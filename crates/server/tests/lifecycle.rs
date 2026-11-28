@@ -598,6 +598,54 @@ async fn with_no_socket_the_daemon_starts_and_drives_its_own_tmux_server() {
     assert_eq!(s.endpoints[0].socket, "-L dreamer (Dreamer's own)");
 }
 
+/// #584: Dreamer's own server reads `tmux.conf` in Dreamer's
+/// configuration directory, written from the starter when missing; a
+/// server already running gets it when the daemon attaches, and an edit is
+/// applied when saved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dreamer_s_own_server_reads_tmux_conf_from_the_configuration_directory() {
+    let d = Dirs::new();
+    let (launch, tmpdir) = unnamed_launch(&d, "font:\n  size: 14\n");
+    let conf = d.root.join("cfg/tmux.conf");
+    let tmux = |args: &[&str]| {
+        let out = Command::new(tmux_program())
+            .args(["-L", "dreamer"])
+            .args(args)
+            .env("TMUX_TMPDIR", &tmpdir)
+            .output()
+            .expect("tmux");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    // A server an earlier Dreamer started with other settings.
+    let started = Command::new(tmux_program())
+        .args(["-L", "dreamer", "-f", "/dev/null", "new-session", "-d"])
+        .env("TMUX_TMPDIR", &tmpdir)
+        .env("SHELL", "/bin/sh")
+        .status()
+        .expect("tmux");
+    assert!(started.success());
+    assert_eq!(tmux(&["show", "-sv", "escape-time"]), "10");
+
+    let (c, _) = ensure_running(&launch, "test").await.expect("ensure");
+    c.call(Request::TmuxTopology(api::TopologyParams::default()))
+        .await
+        .expect("topology");
+    let written = std::fs::read_to_string(&conf).expect("tmux.conf written");
+    assert_eq!(written, workspace_config::tmux_conf::STARTER);
+    assert_eq!(tmux(&["show", "-sv", "escape-time"]), "0");
+    assert_eq!(tmux(&["show", "-sv", "extended-keys"]), "on");
+    assert_eq!(tmux(&["show", "-gv", "history-limit"]), "100000");
+
+    // Saving an edit applies it.
+    std::fs::write(&conf, format!("{written}set -g history-limit 4242\n")).expect("edit");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while tmux(&["show", "-gv", "history-limit"]) != "4242" {
+        assert!(Instant::now() < deadline, "the edit was never applied");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let _ = tmux(&["kill-server"]);
+}
+
 /// Driving the default server is opt-in, and a test daemon still refuses
 /// it (`DREAMER_FORBID_DEFAULT_TMUX`) without starting anything.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

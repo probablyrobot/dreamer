@@ -22,9 +22,13 @@ pub struct EndpointConfig {
     pub socket: Socket,
     /// Dreamer's own server (ADR 0015): started when it is not running.
     pub own: bool,
-    /// `-f` when starting Dreamer's own server; `None` lets tmux find the
-    /// user's configuration.
+    /// `-f` when starting Dreamer's own server, and sourced into it when
+    /// the daemon attaches and when the file changes; `None` lets tmux find
+    /// the user's configuration.
     pub config_file: Option<PathBuf>,
+    /// `config_file` is Dreamer's `tmux.conf`, written from its starter
+    /// when missing.
+    pub starter: bool,
 }
 
 /// Unfinished pastes by pane and paste id: the bytes so far, and when the
@@ -53,6 +57,50 @@ impl EndpointConfig {
         }
     }
 
+    /// Write Dreamer's `tmux.conf` from its starter when it is the file to
+    /// read and it is missing.
+    fn prepare(&self) -> Result<(), String> {
+        if tmux_backend::choice::prepare(self.config_file.as_deref(), self.starter)? {
+            log::info(format!(
+                "wrote {} from Dreamer's starter",
+                self.config_file
+                    .as_deref()
+                    .unwrap_or_else(|| "".as_ref())
+                    .display()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Read `config_file` into Dreamer's own server again (`source-file`):
+    /// a server an earlier Dreamer started with another file, or an edit
+    /// saved since. Only Dreamer's own server; a problem is logged and
+    /// nothing else changes.
+    pub(crate) async fn apply_config(&self) {
+        let Some(f) = self.config_file.as_ref().filter(|_| self.own) else {
+            return;
+        };
+        if f.as_os_str() == "/dev/null" {
+            return;
+        }
+        if let Err(e) = self.prepare() {
+            log::warn(format!("tmux configuration not applied: {e}"));
+            return;
+        }
+        let out = self.command().arg("source-file").arg(f).output().await;
+        match out {
+            Ok(o) if o.status.success() => {
+                log::info(format!("tmux configuration applied: {}", f.display()));
+            }
+            Ok(o) => log::warn(format!(
+                "tmux configuration {}: {}",
+                f.display(),
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
+            Err(e) => log::warn(format!("cannot run {}: {e}", self.program.display())),
+        }
+    }
+
     /// Start Dreamer's own server with a first session, in the home
     /// folder, reading `config_file` (or the user's tmux configuration).
     /// Never any other server.
@@ -60,6 +108,7 @@ impl EndpointConfig {
         if !self.own {
             return Err("only Dreamer's own tmux server is started".into());
         }
+        self.prepare()?;
         let mut c = self.command();
         if let Some(f) = &self.config_file {
             c.arg("-f").arg(f);
@@ -233,6 +282,9 @@ impl State {
                     unavailable(format!("cannot start tmux {}: {e}", cfg.describe()))
                 })?;
                 chosen = sessions().await?;
+            } else if chosen.is_some() {
+                // Running already, maybe started with another file.
+                cfg.apply_config().await;
             }
             let Some(session) = chosen else {
                 return Err(unavailable(format!(

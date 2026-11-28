@@ -23,12 +23,22 @@ pub struct Server {
     pub socket: Socket,
     /// Dreamer's own server: Dreamer starts it when it is not running.
     pub own: bool,
-    /// `-f` for starting Dreamer's own server: `None` lets tmux find the
-    /// user's configuration.
+    /// `-f` for starting Dreamer's own server, and what the daemon sources
+    /// into it when it attaches and when the file changes: `None` lets tmux
+    /// find the user's configuration.
     pub config_file: Option<PathBuf>,
+    /// `config_file` is Dreamer's `tmux.conf`, which [`Server::prepare`]
+    /// writes from the starter when it is missing.
+    pub starter: bool,
 }
 
 impl Server {
+    /// Write Dreamer's `tmux.conf` from its starter if it is the file to
+    /// read and it is missing. Before starting the server or sourcing it.
+    pub fn prepare(&self) -> Result<bool, String> {
+        prepare(self.config_file.as_deref(), self.starter)
+    }
+
     /// `default`, `-L NAME`, or `-S PATH`, as `dream status` says it.
     pub fn describe(&self) -> String {
         match &self.socket {
@@ -56,14 +66,47 @@ pub fn choose(flag: Option<Socket>, settings: &TmuxSettings) -> Server {
     let own = socket == Socket::Name(OWN_SOCKET.into());
     let config_file = match (&settings.config, own) {
         (_, false) | (TmuxConfig::User, true) => None,
+        (TmuxConfig::Dreamer, true) => dreamer_conf(),
         (TmuxConfig::None, true) => Some(PathBuf::from("/dev/null")),
         (TmuxConfig::Path(p), true) => Some(p.clone()),
     };
+    let starter = own
+        && settings.config == TmuxConfig::Dreamer
+        && config_file
+            .as_ref()
+            .is_some_and(|f| f.file_name() == Some(workspace_config::tmux_conf::FILE.as_ref()));
     Server {
         socket,
         own,
         config_file,
+        starter,
     }
+}
+
+/// Write Dreamer's `tmux.conf` at `config_file` from its starter when
+/// `starter` says it is that file and it is missing. True when it wrote it.
+pub fn prepare(config_file: Option<&std::path::Path>, starter: bool) -> Result<bool, String> {
+    match config_file {
+        Some(f) if starter && !f.exists() => {
+            let dir = f.parent().ok_or("tmux.conf has no folder")?;
+            workspace_config::tmux_conf::ensure(dir)
+                .map(|_| true)
+                .map_err(|e| format!("{}: {e}", f.display()))
+        }
+        _ => Ok(false),
+    }
+}
+
+/// `<config dir>/tmux.conf`. A test harness that did not give a private
+/// configuration directory gets no file (tmux's defaults), never the
+/// user's.
+fn dreamer_conf() -> Option<PathBuf> {
+    if std::env::var_os("DREAMER_FORBID_DEFAULT_TMUX").is_some()
+        && std::env::var_os("DREAMER_CONFIG_DIR").is_none()
+    {
+        return Some(PathBuf::from("/dev/null"));
+    }
+    workspace_config::config_dir().map(|d| workspace_config::tmux_conf::path(&d))
 }
 
 /// Why `socket` is off limits under `DREAMER_FORBID_DEFAULT_TMUX`, which
@@ -104,7 +147,17 @@ mod tests {
     fn dreamer_drives_its_own_server_unless_told_otherwise() {
         let s = choose(None, &TmuxSettings::default());
         assert_eq!(s.socket, Socket::Name("dreamer".into()));
-        assert!(s.own && s.config_file.is_none());
+        // Dreamer's tmux.conf, by path: choosing writes nothing.
+        assert!(s.own);
+        if let Some(f) = &s.config_file {
+            assert!(
+                f.ends_with("tmux.conf") || f == std::path::Path::new("/dev/null"),
+                "{f:?}"
+            );
+        }
+        let users = settings(TmuxServerChoice::Own, TmuxConfig::User);
+        let s = choose(None, &users);
+        assert!(s.own && s.config_file.is_none() && !s.starter);
 
         let mine = settings(TmuxServerChoice::Default, TmuxConfig::None);
         let s = choose(None, &mine);

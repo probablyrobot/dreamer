@@ -645,6 +645,7 @@ fn up(target: &str, rest: &[&str]) -> Result<(), String> {
             None => {
                 let mut config = ConnectionConfig::new(&tmux, socket.clone(), &plan.session);
                 // Starting Dreamer's own server: it reads `tmux.config`.
+                server.prepare()?;
                 config.config_file = server.config_file.clone();
                 config.new_session_args = Some(new_session_args(&plan));
                 let (conn, _events) = Connection::spawn(config).await.map_err(|e| e.to_string())?;

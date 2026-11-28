@@ -37,8 +37,11 @@ dreamerd --version | --self-check
 Without a socket option, the daemon drives **Dreamer's own tmux server**,
 `tmux -L dreamer`, so the tmux you run in a terminal stays out of it.
 When that server is not running, or has no sessions, the daemon starts it
-with one session in your home folder; it reads your tmux configuration as
-tmux does, or what `tmux.config` names. `tmux -L dreamer attach` (or
+with one session in your home folder. It reads `tmux.conf` in Dreamer's
+configuration directory, which Dreamer writes with settings tuned for it
+when missing (or what `tmux.config` names; see
+[settings.md](settings.md#tmux-server)); the daemon reads that file into
+the server again when it attaches and whenever the file is saved. `tmux -L dreamer attach` (or
 `ls`) reaches Dreamer's sessions from any terminal.
 
 To drive another server, give `-L NAME` (`-L default` is your default tmux

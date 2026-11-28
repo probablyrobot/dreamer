@@ -47,9 +47,23 @@ pub async fn run(state: Arc<State>) {
     };
     let mut seen = workspace_config::check::stamp(&dir);
     let mut packages = stamp_packages(&dir);
+    let conf = state.endpoint_config.config_file.clone();
+    let stamp_conf = |f: &Option<std::path::PathBuf>| {
+        f.as_ref()
+            .and_then(|f| std::fs::metadata(f).ok())
+            .map(|m| (m.len(), m.modified().ok()))
+    };
+    let mut tmux_conf = stamp_conf(&conf);
     sync_apps().await;
     loop {
         tokio::time::sleep(EVERY).await;
+        // Dreamer's own tmux server reads its configuration file again
+        // when the file is saved.
+        let now = stamp_conf(&conf);
+        if now != tmux_conf {
+            tmux_conf = now;
+            state.endpoint_config.apply_config().await;
+        }
         let now = stamp_packages(&dir);
         if now != packages {
             packages = now;

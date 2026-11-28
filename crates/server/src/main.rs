@@ -109,6 +109,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             socket: server.socket,
             own: server.own,
             config_file: server.config_file,
+            starter: server.starter,
         },
     })
 }

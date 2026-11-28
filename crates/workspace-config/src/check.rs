@@ -381,9 +381,9 @@ pub const SCHEMA: &[Key] = &[
     },
     Key {
         path: "tmux.config",
-        kind: "none | absolute path, or one from ~/",
-        default: "your tmux configuration, as tmux finds it",
-        doc: "What Dreamer's own server reads when Dreamer starts it: by default your tmux configuration (~/.tmux.conf or ~/.config/tmux/tmux.conf), so your key bindings and options apply; none reads none; a path reads that file. A server Dreamer did not start keeps what it read.",
+        kind: "dreamer | user | none | absolute path, or one from ~/",
+        default: "dreamer",
+        doc: "What Dreamer's own server reads. dreamer is tmux.conf in Dreamer's configuration directory: Dreamer writes it with settings tuned for Dreamer when it is missing (no wait after Escape, extended keys, focus events, clipboard, true colour, a long history) and never overwrites it, so edit it freely; saving it applies it. user reads your own tmux configuration (~/.tmux.conf or ~/.config/tmux/tmux.conf) instead; none reads none; a path reads that file. Your default tmux server, when Dreamer drives it, is never reconfigured.",
         example: "none",
         live: false,
     },

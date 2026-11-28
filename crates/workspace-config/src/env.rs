@@ -17,6 +17,7 @@
 //! | `apps/.last-good/` | `dream app rollback` | `dream app install` | no: the previous install, kept for rollback |
 //! | `apps/.staging-<name>/`, `apps/.unpack-<pid>/` | nothing | `dream app install`, for a moment | no |
 //! | `apps/.edited-<name>/` | the user | `dream app sync` | no: a hand edit an unpacking replaced |
+//! | `tmux.conf` | Dreamer's own tmux server | the daemon (once, when missing), the user | yes |
 //! | `extensions.yaml` | the daemon | the user | yes |
 //! | `hosts.yaml` | the daemon, the desktop | the user; the desktop's connect dialog | no: host names are private |
 //! | `memory/` | the daemon (files memory) | the daemon, agents | no: personal |
