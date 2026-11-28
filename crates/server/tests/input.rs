@@ -190,7 +190,7 @@ async fn keys_are_encoded_against_the_pane_s_current_modes() {
 }
 
 #[tokio::test]
-async fn kitty_keyboard_flags_a_program_sets_shape_its_keys_but_its_query_gets_no_answer() {
+async fn kitty_keyboard_flags_a_program_pushes_are_not_used_and_its_query_gets_no_answer() {
     let s = Setup::new();
     let c = s.client().await;
     // The mirror is live first. tmux keeps no Kitty keyboard flags, so a
@@ -218,14 +218,36 @@ async fn kitty_keyboard_flags_a_program_sets_shape_its_keys_but_its_query_gets_n
             && !reply.contains(&"75"),
         "the reply was not DA1 alone: {reply:?}\n{screen}"
     );
-    // A program that pushes the flags anyway (1: disambiguate) gets keys
-    // encoded with them: the mirror sees the push in the pane's output.
+    // A program that pushes the flags anyway (Claude Code pushes 5, then
+    // sees no answer) gets keys as tmux would send them: tmux keeps no
+    // flags, so Escape is ESC and Ctrl-C is ETX, never `CSI 27 u` or
+    // `CSI 99;5u`.
     s.type_line(
-        "printf '\\033[>1u'; stty raw -echo; printf 'K''3\\r\\n'; od -An -tx1 -N5; printf '\\033[<u'; stty sane",
+        "printf '\\033[>5u'; stty raw -echo min 64 time 20; printf 'K''3\\r\\n'; dd bs=64 count=1 2>/dev/null | od -An -tx1; printf '\\033[<u'; stty sane; echo D''ONE3",
     );
     s.wait_mirror(&c, "K3").await;
-    input(&c, key("Escape"), None).await.expect("key");
-    s.wait_line("1b 5b 32 37 75");
+    input(&c, key("Escape"), None).await.expect("escape");
+    input(
+        &c,
+        Event::Key(api::KeyInput {
+            key: "KeyC".into(),
+            mods: 2,
+            ..api::KeyInput::default()
+        }),
+        None,
+    )
+    .await
+    .expect("ctrl-c");
+    input(&c, Event::Text(api::TextInput { text: " ".into() }), None)
+        .await
+        .expect("space");
+    let screen = s.wait_line("DONE3");
+    assert!(
+        screen
+            .lines()
+            .any(|l| l.split_whitespace().eq(["1b", "03", "20"])),
+        "Escape, Ctrl-C and Space as tmux sends them:\n{screen}"
+    );
 }
 
 #[tokio::test]
