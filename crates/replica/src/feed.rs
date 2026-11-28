@@ -434,7 +434,17 @@ struct InputSender {
 impl InputSender {
     async fn run(self, mut rx: tokio::sync::mpsc::UnboundedReceiver<api::terminal_input::Event>) {
         let mut client: Option<client::Client> = None;
-        while let Some(event) = rx.recv().await {
+        // An event taken from the queue while gathering text, sent next.
+        let mut next: Option<api::terminal_input::Event> = None;
+        loop {
+            let event = match next.take() {
+                Some(e) => e,
+                None => match rx.recv().await {
+                    Some(e) => e,
+                    None => break,
+                },
+            };
+            let event = gather_text(event, &mut rx, &mut next);
             if !self.target.known.load(Ordering::Acquire) {
                 // No pane yet: nothing to type into.
                 self.dropped.fetch_add(1, Ordering::Relaxed);
@@ -490,6 +500,32 @@ impl InputSender {
             }
         }
     }
+}
+
+/// Text typed while the last request was on its way (a held key
+/// repeating, fast typing) goes in one request: each request waits for
+/// tmux, so one at a time would hold typing to one character per round
+/// trip. Order is kept: anything else ends the run and is left in `next`,
+/// to be sent after it.
+fn gather_text(
+    event: api::terminal_input::Event,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<api::terminal_input::Event>,
+    next: &mut Option<api::terminal_input::Event>,
+) -> api::terminal_input::Event {
+    use api::terminal_input::Event;
+    let Event::Text(mut t) = event else {
+        return event;
+    };
+    while let Ok(more) = rx.try_recv() {
+        match more {
+            Event::Text(m) => t.text.push_str(&m.text),
+            other => {
+                *next = Some(other);
+                break;
+            }
+        }
+    }
+    Event::Text(t)
 }
 
 struct Owner {
@@ -1181,5 +1217,30 @@ mod tests {
         p.changed(false);
         assert!(p.built(start));
         assert!(!p.built(start));
+    }
+
+    #[test]
+    fn typed_text_queued_behind_a_request_goes_in_one_and_keeps_its_order() {
+        use api::terminal_input::Event;
+        let text = |t: &str| Event::Text(api::TextInput { text: t.into() });
+        let enter = Event::Key(api::KeyInput {
+            key: "Enter".into(),
+            ..api::KeyInput::default()
+        });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        for e in [text("b"), text("c"), enter.clone(), text("d")] {
+            tx.send(e).expect("send");
+        }
+        let mut next = None;
+        assert_eq!(
+            super::gather_text(text("a"), &mut rx, &mut next),
+            text("abc")
+        );
+        assert_eq!(next.take(), Some(enter.clone()));
+        // A key is sent as it is, and the text after it gathers again.
+        assert_eq!(super::gather_text(enter.clone(), &mut rx, &mut next), enter);
+        let first = rx.try_recv().expect("d");
+        assert_eq!(super::gather_text(first, &mut rx, &mut next), text("d"));
+        assert!(next.is_none());
     }
 }
