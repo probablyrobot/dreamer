@@ -7,15 +7,15 @@ the keys themselves, start at [In the desktop app](#in-the-desktop-app).
 Clients never encode terminal input themselves. They send semantic events
 with `terminal.input`, and the daemon encodes each one on the pane's
 mirror worker against the pane's current state. That state
-includes the cursor-key and keypad modes, the Kitty keyboard flags,
+includes the cursor-key and keypad modes,
 modifyOtherKeys, focus reporting, mouse tracking, and bracketed paste, so the bytes match
 what the application asked for at that moment.
 
-Kitty keyboard flags count only when the program pushed them while the
-pane's mirror was live: tmux 3.8 does not keep them, so a mirror attached
-later starts without them. Nothing answers the flags query (`CSI ? u`), so
-a program that asks before enabling the protocol keeps the legacy
-encoding. See
+Kitty keyboard flags are never used. Every pane is behind tmux, and tmux
+3.8 keeps no Kitty flags, so a program reads keys as tmux sends them even
+after it pushed flags. Nothing answers the flags query (`CSI ? u`).
+Claude Code, for example, pushes flags, finds no answer, and expects
+Ctrl-C as `0x03`. See
 [terminal-compatibility.md](terminal-compatibility.md#input-what-the-program-receives).
 
 | Event | Fields | Encoded as |

@@ -151,6 +151,20 @@ impl Engine {
                     "ghostty_key_encoder_set_from_terminal",
                     ghostty_key_encoder_set_from_terminal(encoder, self.term),
                 )?;
+                // Every pane is behind tmux, which keeps no Kitty keyboard
+                // flags: a program that pushes them (Claude Code pushes
+                // `CSI > 5 u`, then finds no support) reads keys as tmux
+                // sends them. Encoding with the pushed flags would send
+                // Ctrl-C as `CSI 99;5u`, which it ignores.
+                let none: GhosttyKittyKeyFlags = 0;
+                check(
+                    "ghostty_key_encoder_set(kitty_flags)",
+                    ghostty_key_encoder_set(
+                        encoder,
+                        GhosttyKeyEncoderOption::GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS,
+                        (&raw const none).cast(),
+                    ),
+                )?;
                 let action = match action {
                     KeyAction::Press => GHOSTTY_KEY_ACTION_PRESS,
                     KeyAction::Repeat => GHOSTTY_KEY_ACTION_REPEAT,
