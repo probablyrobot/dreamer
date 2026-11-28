@@ -58,11 +58,15 @@ pub enum TmuxServerChoice {
     Path(PathBuf),
 }
 
-/// `tmux.config`: what Dreamer's own server reads when Dreamer starts it.
+/// `tmux.config`: what Dreamer's own server reads.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum TmuxConfig {
-    /// The user's tmux configuration, found as tmux finds it.
+    /// `<config dir>/tmux.conf`, written from Dreamer's starter when it is
+    /// missing (see [`crate::tmux_conf`]).
     #[default]
+    Dreamer,
+    /// The user's tmux configuration, found as tmux finds it
+    /// (`config: user`).
     User,
     /// No configuration (`config: none`).
     None,
@@ -1367,7 +1371,8 @@ fn parse_tmux(f: &TmuxFile) -> Result<TmuxSettings, (String, String)> {
         (None, Some(p)) => TmuxServerChoice::Path(path("tmux.server_path", p)?),
     };
     let config = match f.config.as_deref() {
-        None => TmuxConfig::User,
+        None | Some("dreamer") => TmuxConfig::Dreamer,
+        Some("user") => TmuxConfig::User,
         Some("none") => TmuxConfig::None,
         Some(p) => TmuxConfig::Path(path("tmux.config", p)?),
     };

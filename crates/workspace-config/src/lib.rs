@@ -23,6 +23,7 @@ mod plan;
 mod schema;
 pub mod settings;
 pub mod themes;
+pub mod tmux_conf;
 
 pub use dirs::{config_dir, workspace_dir, workspace_path};
 pub use plan::{Arrange, PanePlan, PaneRef, Plan, SizeArg, SplitStep, Start, WindowPlan};

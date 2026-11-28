@@ -412,10 +412,28 @@ name is `tmux -L NAME`; `tmux.server_path` is `tmux -S PATH`. The `-L`
 and `--tmux-socket-path` options come first. The daemon reads this when it
 starts: after a change, `dream shutdown` and start Dreamer again.
 
-`tmux.config` is what Dreamer's own server reads when Dreamer starts it:
-by default your tmux configuration, found as tmux finds it
+`tmux.config` is what Dreamer's own server reads. By default
+(`dreamer`) it is `tmux.conf` in Dreamer's configuration directory, next
+to `dreamer.yaml`: versioned with your environment like the rest of it.
+Dreamer writes it when it is missing and never overwrites it, so edit it
+as you like; saving it applies it to the running server
+(`source-file`), and a server an earlier Dreamer started with other
+settings gets it when the daemon attaches. The file Dreamer writes:
+
+| Setting | Why |
+| --- | --- |
+| `escape-time 0` | Keys reach the program at once; tmux's default waits 10 ms after Escape to tell it from Alt |
+| `extended-keys on`, `extended-keys-format xterm` | Programs that ask for modified keys (Shift-Enter, Ctrl-Tab) get them, in the form Dreamer sends |
+| `focus-events on` | Programs learn when their pane gains or loses focus |
+| `set-clipboard on` | A program's copy (OSC 52) reaches the clipboard through Dreamer |
+| `default-terminal tmux-256color` (`screen-256color` where the system has no `tmux-256color` entry), `terminal-features ,*:RGB` | Italics, true colour and current capabilities |
+| `history-limit 100000` | Long agent transcripts stay scrollable (tmux keeps 2000 lines by default) |
+| `allow-passthrough on` | Images and other passthrough sequences reach Dreamer |
+
+`user` reads your own tmux configuration instead, found as tmux finds it
 (`~/.tmux.conf`, or `~/.config/tmux/tmux.conf`); `none` reads none; a
-path reads that file.
+path reads that file. Your default tmux server, when Dreamer drives it,
+is never reconfigured.
 
 ```yaml
 tmux:
