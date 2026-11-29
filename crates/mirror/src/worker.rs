@@ -996,6 +996,42 @@ fn encode(engine: &Engine, event: InputEvent) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Output batches taken off the data lane, served one batch per pane in
+/// turn: a pane that floods its output cannot keep another pane's output
+/// (the echo of a keystroke) waiting behind all of its own. Each pane's
+/// batches stay in order. Batches held here still count against the data
+/// lane's bound until they are applied, so the lane's backpressure is
+/// unchanged.
+#[derive(Default)]
+struct Turns {
+    queues: HashMap<TmuxPaneId, std::collections::VecDeque<WorkerMsg>>,
+    order: std::collections::VecDeque<TmuxPaneId>,
+}
+
+impl Turns {
+    /// Queue an `Apply` batch behind the pane's earlier ones.
+    fn push(&mut self, pane: TmuxPaneId, msg: WorkerMsg) {
+        let q = self.queues.entry(pane).or_default();
+        if q.is_empty() {
+            self.order.push_back(pane);
+        }
+        q.push_back(msg);
+    }
+
+    /// The next pane's oldest batch.
+    fn pop(&mut self) -> Option<WorkerMsg> {
+        let pane = self.order.pop_front()?;
+        let q = self.queues.get_mut(&pane)?;
+        let msg = q.pop_front();
+        if q.is_empty() {
+            self.queues.remove(&pane);
+        } else {
+            self.order.push_back(pane);
+        }
+        msg
+    }
+}
+
 pub fn spawn(
     index: usize,
     capacity: usize,
@@ -1026,13 +1062,37 @@ pub fn spawn(
             // from the mirror so a mirror rebuilt for the same pane (a tier
             // change, a restore) still sends clipboard writes to it.
             let mut focus: HashMap<TmuxPaneId, u64> = HashMap::new();
+            let mut turns = Turns::default();
+            // A message other than output, taken off the data lane: it waits
+            // until the output queued before it is applied.
+            let mut barrier: Option<WorkerMsg> = None;
             loop {
-                let msg = match urgent.try_recv() {
-                    Ok(m) => m,
-                    Err(_) => match rx.blocking_recv() {
-                        Some(m) => m,
-                        None => break,
-                    },
+                let msg = if let Ok(m) = urgent.try_recv() {
+                    m
+                } else {
+                    while barrier.is_none() {
+                        match rx.try_recv() {
+                            Ok(m @ WorkerMsg::Apply { .. }) => {
+                                let WorkerMsg::Apply { pane, .. } = &m else {
+                                    unreachable!()
+                                };
+                                turns.push(*pane, m);
+                            }
+                            Ok(WorkerMsg::Wake) => {}
+                            Ok(m) => barrier = Some(m),
+                            Err(_) => break,
+                        }
+                    }
+                    if let Some(m) = turns.pop() {
+                        m
+                    } else if let Some(m) = barrier.take() {
+                        m
+                    } else {
+                        match rx.blocking_recv() {
+                            Some(m) => m,
+                            None => break,
+                        }
+                    }
                 };
                 match msg {
                     WorkerMsg::Wake => {}
@@ -1332,4 +1392,43 @@ pub fn spawn(
         records,
         capacity,
     })
+}
+
+#[cfg(test)]
+mod turns_tests {
+    use super::{Turns, WorkerMsg};
+    use domain::{PaneGeneration, TmuxPaneId};
+
+    fn batch(pane: u32, attach: u32) -> WorkerMsg {
+        WorkerMsg::Apply {
+            pane: TmuxPaneId(pane),
+            generation: PaneGeneration(1),
+            attach,
+            records: Vec::new(),
+        }
+    }
+
+    fn served(t: &mut Turns) -> Vec<(u32, u32)> {
+        std::iter::from_fn(|| t.pop())
+            .map(|m| match m {
+                WorkerMsg::Apply { pane, attach, .. } => (pane.0, attach),
+                _ => unreachable!(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_flooding_pane_takes_turns_with_a_quiet_one_and_each_keeps_its_order() {
+        let mut t = Turns::default();
+        // Pane 0 floods: five batches queued before pane 1's one.
+        for i in 0..5 {
+            t.push(TmuxPaneId(0), batch(0, i));
+        }
+        t.push(TmuxPaneId(1), batch(1, 0));
+        t.push(TmuxPaneId(1), batch(1, 1));
+        assert_eq!(
+            served(&mut t),
+            [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (0, 3), (0, 4)]
+        );
+    }
 }
