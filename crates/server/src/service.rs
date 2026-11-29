@@ -1271,8 +1271,8 @@ impl api::Service for DaemonService {
         } else {
             if received.is_some() {
                 perf::finish(perf::Stage::Input, received);
-                host.note_input(pane);
             }
+            host.note_input(pane);
             tmux_backend::ops::send_bytes(&conn, pane, &bytes)
                 .await
                 .map_err(|e| {

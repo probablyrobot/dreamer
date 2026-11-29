@@ -2124,11 +2124,17 @@ fn main() -> ExitCode {
             cx.spawn(async move |cx| {
                 while feed.wake.recv().await.is_ok() {
                     let Some(frame) = feed.take() else { continue };
-                    let text = frame.text_dump();
                     let meta = feed.meta();
                     let bells = feed.take_bells();
                     let clipboard = feed.take_clipboard();
                     let done = window.update(cx, |shell, window, cx| {
+                        // The screen's text, for the smoke checks only: not
+                        // built for every frame of a normal window.
+                        let text = if matches!(shell.smoke, Smoke::Off) {
+                            String::new()
+                        } else {
+                            frame.text_dump()
+                        };
                         shell.frame = frame;
                         shell.live_frames += 1;
                         shell.frame_changed(cx);
