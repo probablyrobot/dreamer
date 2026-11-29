@@ -70,8 +70,12 @@ dream update --version 0.15.1
 ```
 
 `dream update` runs the new release's installer into the place Dreamer is
-already installed. Quit and reopen Dreamer afterwards. Your tmux sessions
-keep running through an update: Dreamer draws them, tmux owns them.
+already installed. The installer restarts a running Dreamer server on the
+new version (through systemd when the server runs as its service;
+`DREAMER_NO_RESTART=1` leaves it running), and open windows reconnect to
+it. Quit and reopen Dreamer's windows to use the new app too. Your tmux
+sessions keep running through an update: Dreamer draws them, tmux owns
+them. `dream restart` restarts the server by hand.
 
 On Linux the installer keeps the version you had before, in
 `~/.local/share/dreamer/versions/`, and removes older ones.

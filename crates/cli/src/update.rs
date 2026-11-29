@@ -156,8 +156,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     match status {
         Ok(s) if s.success() => {
             println!(
-                "dream: restart Dreamer to use {target} (`dream shutdown` stops the daemon; \
-                 your tmux sessions keep running)."
+                "dream: {target} installed; reopen Dreamer's windows to use it (your tmux sessions keep running)."
             );
             Ok(())
         }
