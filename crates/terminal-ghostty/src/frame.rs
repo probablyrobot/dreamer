@@ -64,8 +64,18 @@ pub(crate) fn build(e: &mut Engine) -> Result<Arc<FrameSnapshot>, EngineError> {
         };
         get(e.render, GHOSTTY_RENDER_STATE_DATA_COLORS, &mut raw_colors)?;
         let colors = convert_colors(&raw_colors);
+        // Also read every time: the render state is not marked dirty when
+        // only the cursor moves (a program that redraws by difference moves
+        // just the cursor past a typed space at the end of a line).
+        let mut raw_cursor = GhosttyRenderStateCursor {
+            size: size_of::<GhosttyRenderStateCursor>(),
+            ..Default::default()
+        };
+        get(e.render, GHOSTTY_RENDER_STATE_DATA_CURSOR, &mut raw_cursor)?;
+        let cursor = convert_cursor(&raw_cursor);
         if dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE
             && let Some(prev) = previous
+            && prev.cursor == cursor
             && *prev.colors == colors
             && prev.render_hold == held
             && prev.view == view
@@ -80,13 +90,6 @@ pub(crate) fn build(e: &mut Engine) -> Result<Arc<FrameSnapshot>, EngineError> {
             Some(prev) if *prev.colors == colors => Arc::clone(&prev.colors),
             _ => Arc::new(colors),
         };
-
-        let mut raw_cursor = GhosttyRenderStateCursor {
-            size: size_of::<GhosttyRenderStateCursor>(),
-            ..Default::default()
-        };
-        get(e.render, GHOSTTY_RENDER_STATE_DATA_CURSOR, &mut raw_cursor)?;
-        let cursor = convert_cursor(&raw_cursor);
 
         get(
             e.render,

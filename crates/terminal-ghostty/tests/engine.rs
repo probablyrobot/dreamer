@@ -618,3 +618,18 @@ fn the_tail_text_is_the_end_of_the_screen_text() {
         );
     }
 }
+
+#[test]
+fn a_frame_follows_the_cursor_when_nothing_else_changed() {
+    // A typed space at the end of a line that a program redraws by
+    // difference: the cells stay as they were, only the cursor moves.
+    let mut e = engine();
+    e.feed(b"> abc").expect("feed");
+    let before = e.frame().expect("frame");
+    assert_eq!((before.cursor.x, before.cursor.y), (5, 0));
+    e.feed(b"\x1b[C").expect("feed");
+    let after = e.frame().expect("frame");
+    assert_eq!((after.cursor.x, after.cursor.y), (6, 0), "the cursor moved");
+    e.feed(b"\x1b[1;3H").expect("feed");
+    assert_eq!(e.frame().expect("frame").cursor.x, 2, "and moved again");
+}
