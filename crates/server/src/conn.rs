@@ -2455,7 +2455,11 @@ async fn stream(
                 }
             }
             () = link.changed.notified(), if feed.frames && pending.is_none() => {
-                tokio::time::sleep_until(last_frame + FRAME_INTERVAL).await;
+                // A frame that may show a keystroke's echo goes at once;
+                // others at most one per interval.
+                if !host.typed_since(pane, last_frame.into_std()) {
+                    tokio::time::sleep_until(last_frame + FRAME_INTERVAL).await;
+                }
                 match host.frame(pane, link.clone()).await {
                     Ok(f) => {
                         // Every effect of the records in the frame was kept

@@ -290,6 +290,10 @@ pub struct MirrorHost {
     /// What Dreamer itself last wrote to a buffer, so its own write is not
     /// reported back as a change from tmux.
     written: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// When each pane last had input typed into it, so the next screen
+    /// frame that may show its echo is not held to the frame interval.
+    typed:
+        std::sync::Arc<std::sync::Mutex<std::collections::HashMap<TmuxPaneId, std::time::Instant>>>,
 }
 
 /// A fresh file in the daemon's private runtime directory for one paste
@@ -384,6 +388,7 @@ impl MirrorHost {
                 conn: tmux,
                 buffers,
                 written: std::sync::Arc::default(),
+                typed: std::sync::Arc::default(),
             },
             changes,
         ))
@@ -818,15 +823,26 @@ impl MirrorHost {
         answer.await.ok().flatten()
     }
 
-    /// Diagnostics: input is being sent to `pane` now, so the time to its
-    /// next output can be timed. Nothing while diagnostics are off.
+    /// Input is being sent to `pane` now: its next screen frame is not held
+    /// to the frame interval, and with diagnostics on, the time to its next
+    /// output is timed.
     pub fn note_input(&self, pane: TmuxPaneId) {
+        if let Ok(mut t) = self.typed.lock() {
+            t.insert(pane, std::time::Instant::now());
+        }
         if perf::on() {
             let _ = self.control.try_send(Control::Input {
                 pane,
                 at: std::time::Instant::now(),
             });
         }
+    }
+
+    /// Whether input was typed into `pane` after `since`.
+    pub fn typed_since(&self, pane: TmuxPaneId, since: std::time::Instant) -> bool {
+        self.typed
+            .lock()
+            .is_ok_and(|t| t.get(&pane).is_some_and(|at| *at > since))
     }
 
     /// The depth of every queue on this connection's terminal path.
