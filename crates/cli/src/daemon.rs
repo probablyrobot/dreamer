@@ -326,6 +326,23 @@ pub fn ensure(d: &DaemonArgs) -> Result<(), String> {
 /// Stop the running daemon and start this version's. tmux keeps running.
 pub fn restart(d: &DaemonArgs) -> Result<(), String> {
     rt()?.block_on(async {
+        // A daemon from another build refuses this client's protocol:
+        // stop it by the pid in its startup lock, as `dream shutdown` does.
+        if let Err(ClientError::Handshake(_)) =
+            Client::connect(&platform::socket_path(), "cli").await
+            && let Some(pid) = platform::lock_holder().filter(|p| platform::process_alive(*p))
+        {
+            platform::terminate(pid)?;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while platform::process_alive(pid) && platform::socket_path().exists() {
+                if std::time::Instant::now() >= deadline {
+                    return Err(format!(
+                        "dreamerd (pid {pid}) from another build did not stop"
+                    ));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
         let c = client::restart(&Launch::new(d.start.clone()), "cli")
             .await
             .map_err(explain)?;

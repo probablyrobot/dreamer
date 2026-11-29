@@ -18,7 +18,9 @@
 #   --uninstall        remove what this script installed
 #
 # Environment: DREAMER_VERSION, DREAMER_PREFIX and DREAMER_APP_DIR mirror
-# the options. Run it again, or `dream update`, to update.
+# the options. Run it again, or `dream update`, to update. A running
+# Dreamer server is restarted on the new version (tmux sessions keep
+# running); DREAMER_NO_RESTART=1 leaves it as it is.
 #
 # Linux layout:
 #   PREFIX/share/dreamer/versions/<version>/   unpacked release
@@ -54,7 +56,7 @@ while [ $# -gt 0 ]; do
     --app-dir) APP_DIR="${2:?--app-dir needs a directory}"; shift 2 ;;
     --enable-service) SERVICE=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
-    -h|--help) sed -n '2,21p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -148,6 +150,24 @@ fi
 
 mkdir -p "$WORK/unpacked"
 
+# A running Dreamer server from the version this replaced: restart it now,
+# so the new version serves. tmux and its sessions keep running, and open
+# windows reconnect. DREAMER_NO_RESTART=1 leaves it running.
+restart_server() {
+  [ "${DREAMER_NO_RESTART:-0}" = 1 ] && return 0
+  if [ "$OS" = Linux ] && command -v systemctl >/dev/null 2>&1 \
+    && systemctl --user is-active --quiet dreamerd 2>/dev/null; then
+    systemctl --user restart dreamerd && say "restarted Dreamer's server (systemd); your tmux sessions keep running"
+    return 0
+  fi
+  pgrep -x dreamerd >/dev/null 2>&1 || return 0
+  if "$PREFIX/bin/dream" restart >/dev/null 2>&1; then
+    say "restarted Dreamer's server; your tmux sessions keep running"
+  else
+    say "could not restart Dreamer's server; run: dream restart"
+  fi
+}
+
 path_note() {
   case ":$PATH:" in
     *":$PREFIX/bin:"*) ;;
@@ -186,9 +206,10 @@ if [ "$OS" = Darwin ]; then
 
   say "installed $VER as $APP_DIR/Dreamer.app"
   "$PREFIX/bin/dream" --version >/dev/null 2>&1 || say "warning: $PREFIX/bin/dream does not run on this system"
+  restart_server
   path_note
   if [ "$RUNNING" = 1 ]; then
-    say "Dreamer is running: quit and reopen it to use $VER (your tmux sessions keep running)"
+    say "Dreamer is open: quit and reopen it to use $VER (your tmux sessions keep running)"
   else
     say "open Dreamer from Launchpad or Spotlight, or run: open -a Dreamer"
   fi
@@ -239,5 +260,6 @@ fi
 
 say "installed $VER into $HOME_DIR"
 "$PREFIX/bin/dream" --version >/dev/null 2>&1 || say "warning: $PREFIX/bin/dream does not run on this system"
+restart_server
 path_note
 say "run \`dreamer\` (or find Dreamer in your app launcher)"

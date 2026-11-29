@@ -5206,7 +5206,7 @@ fn server_age(
             .child(div().text_color(c(t.muted)).child("sessions keep running")),
         ),
         client::Age::Newer { daemon, ours } => Some(row.text_color(c(t.warning)).child(format!(
-            "Dreamer's server is {daemon}, newer than this app ({ours}): update Dreamer"
+            "Dreamer's server is {daemon}, newer than this app ({ours}): reopen Dreamer"
         ))),
     }
 }
