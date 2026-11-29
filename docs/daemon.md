@@ -25,6 +25,7 @@ dream shutdown   # stop it; tmux keeps running
 | `dream diagnostics on\|off\|reset [--json]` | Turn performance diagnostics on or off, or zero them. They are off by default |
 | `dream version` | Client version and build family, plus the daemon's version if one is running |
 | `dream shutdown` | Stop the daemon and report what keeps running. A daemon from another build refuses this client's protocol, so `dream shutdown` sends that daemon SIGTERM instead, using the pid recorded in its startup lock |
+| `dream restart [tmux options]` | Stop the running daemon and start this version's. tmux and its sessions keep running, and clients reconnect |
 | `dream doctor` | The runtime and state directories and their permissions, the socket, the startup lock, a summary of the action ledger, and, if a daemon runs, its tmux link. Never starts the daemon |
 
 `dreamerd` itself takes:
@@ -167,6 +168,13 @@ reason, before anything binds.
   is missing or differs from its package ([termapp.md](termapp.md#the-local-registry)).
   A daemon started with `DREAMER_FORBID_DEFAULT_TMUX` but without its own
   `DREAMER_CONFIG_DIR` and `DREAMER_DATA_DIR` skips it.
+- **After an upgrade:** a daemon from an older version of Dreamer may still
+  be running. When the desktop or `dream` connects to it as its only
+  client, they stop it and start their own version's daemon; tmux and its
+  sessions keep running. With other clients attached it is left running:
+  the desktop says so in the tab strip and offers to restart it, and
+  `dream status` says so beside the version (`dream restart` restarts it).
+  A daemon newer than the client is never restarted; update Dreamer.
 - **Stopping:** SIGTERM, SIGINT, or `dream shutdown` stop the daemon, which
   then removes its socket and releases the lock. Actions left unfinished by
   a crash are settled at the next start (see [actions.md](actions.md)).
@@ -240,6 +248,7 @@ demand.
 | `DREAMER_SERVER_ARTIFACTS` | A directory of server archives for `hosts.install` to use, with no download (default: `share/dreamer/server` beside the daemon, then the downloaded ones, then this version's release; see [remote.md](remote.md#where-the-archive-comes-from)) |
 | `DREAMER_SERVER_URL` | Where `hosts.install` downloads server archives from instead of this version's release: the address of a directory holding them and their `.sha256` files |
 | `DREAMER_TEST_BUILD_FAMILY` | Report this build family instead of the real one, to test incompatible peers |
+| `DREAMER_TEST_SOFTWARE_VERSION` | Report this version instead of the real one, to test an older or newer daemon |
 | `DREAMER_TEST_BACKOFF_MS` | The first reconnect delay in milliseconds (default 1000), so reconnect tests run quickly |
 | `DREAMER_TEST_SMALL_QUEUES` | Shrink the subscriber and connection queues, so back-pressure tests behave the same on every platform regardless of socket buffer sizes |
 

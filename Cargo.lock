@@ -1807,6 +1807,7 @@ dependencies = [
  "dreamer-wire",
  "prost",
  "rustix",
+ "semver",
  "tokio",
 ]
 

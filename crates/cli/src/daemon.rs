@@ -130,6 +130,15 @@ pub fn status(json: bool, perf: bool) -> Result<(), String> {
                 "  version  {} (protocol {}.{}, {})",
                 v.daemon_version, v.protocol_major, v.protocol_minor, v.build_family
             );
+            match client::Age::of(&v.daemon_version, env!("CARGO_PKG_VERSION")) {
+                client::Age::Same => {}
+                client::Age::Older { ours, .. } => println!(
+                    "           older than this dream ({ours}): `dream restart` upgrades it; tmux sessions keep running"
+                ),
+                client::Age::Newer { ours, .. } => println!(
+                    "           newer than this dream ({ours}): update Dreamer"
+                ),
+            }
         }
         for e in &s.endpoints {
             let state = match api::LinkState::try_from(e.state) {
@@ -309,6 +318,20 @@ pub fn ensure(d: &DaemonArgs) -> Result<(), String> {
             },
             c.welcome.pid,
             c.welcome.instance
+        );
+        Ok(())
+    })
+}
+
+/// Stop the running daemon and start this version's. tmux keeps running.
+pub fn restart(d: &DaemonArgs) -> Result<(), String> {
+    rt()?.block_on(async {
+        let c = client::restart(&Launch::new(d.start.clone()), "cli")
+            .await
+            .map_err(explain)?;
+        println!(
+            "dreamerd {} running (pid {}); tmux sessions kept",
+            c.welcome.software_version, c.welcome.pid
         );
         Ok(())
     })

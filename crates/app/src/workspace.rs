@@ -2389,6 +2389,8 @@ impl Render for Workspace {
                     .text_color(c(t.warning))
                     .child(s)
             }))
+            // A daemon from another version of Dreamer, still running.
+            .children(server_age(&self.topology.age(), &t, entity.clone()))
             // Dreamer Web, offered once at the first start.
             .children(crate::webcomp::offer(&t))
             // A configuration change that was not applied, and why: the
@@ -5178,6 +5180,35 @@ fn swatch(s: &'static terminal_ghostty::core::schemes::Scheme) -> gpui::Div {
 /// Present once the tmux line was dismissed.
 fn tmux_hint_marker() -> Option<std::path::PathBuf> {
     workspace_config::desktop_state::state_dir().map(|d| d.join("tmux-hint-dismissed"))
+}
+
+/// A local daemon from another version, for the tab strip: an older one
+/// offers a restart (tmux sessions keep running), a newer one asks for an
+/// update of this app.
+fn server_age(
+    age: &client::Age,
+    t: &crate::theme::Theme,
+    ws: Entity<Workspace>,
+) -> Option<gpui::Div> {
+    let row = div().flex().items_center().gap_1().px_2();
+    match age {
+        client::Age::Same => None,
+        client::Age::Older { daemon, ours } => Some(
+            row.child(div().text_color(c(t.warning)).child(format!(
+                "Dreamer's server is {daemon}, older than this app ({ours})"
+            )))
+            .child(crate::webcomp::strip_button(
+                "server-restart",
+                "Restart it",
+                t.accent,
+                move |cx| ws.read(cx).topology.restart(),
+            ))
+            .child(div().text_color(c(t.muted)).child("sessions keep running")),
+        ),
+        client::Age::Newer { daemon, ours } => Some(row.text_color(c(t.warning)).child(format!(
+            "Dreamer's server is {daemon}, newer than this app ({ours}): update Dreamer"
+        ))),
+    }
 }
 
 #[cfg(test)]
