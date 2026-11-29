@@ -43,12 +43,15 @@ enum Command {
     Drawer(api::DrawerRequest),
     WebOpen(api::WebOpen),
     WebState(api::WebState),
+    /// Stop the daemon and start this version's.
+    Restart,
 }
 
 #[derive(Debug)]
 pub struct TopologyFeed {
     latest: Arc<Mutex<Option<api::TopologyUpdate>>>,
     status: Arc<Mutex<TopologyStatus>>,
+    age: Arc<Mutex<client::Age>>,
     actions: tokio::sync::mpsc::UnboundedSender<Command>,
     /// This view's client id, for window sizing ownership.
     pub client: u64,
@@ -73,6 +76,7 @@ impl TopologyFeed {
     ) -> std::io::Result<TopologyFeed> {
         let latest = Arc::new(Mutex::new(None));
         let status = Arc::new(Mutex::new(TopologyStatus::Connecting));
+        let age = Arc::new(Mutex::new(client::Age::Same));
         let (wake_tx, wake) = async_channel::bounded(1);
         let (actions, actions_rx) = tokio::sync::mpsc::unbounded_channel();
         let client = {
@@ -85,6 +89,7 @@ impl TopologyFeed {
             via,
             latest: latest.clone(),
             status: status.clone(),
+            age: age.clone(),
             wake: wake_tx,
             client,
         };
@@ -103,6 +108,7 @@ impl TopologyFeed {
         Ok(TopologyFeed {
             latest,
             status,
+            age,
             actions,
             client,
             wake,
@@ -119,6 +125,22 @@ impl TopologyFeed {
             .lock()
             .map(|s| s.clone())
             .unwrap_or(TopologyStatus::Connecting)
+    }
+
+    /// The local daemon's version against this build's. A daemon older
+    /// than this build is left running only while it has other clients
+    /// (see `client::ensure_running`); the view offers [`Self::restart`].
+    pub fn age(&self) -> client::Age {
+        self.age
+            .lock()
+            .map(|a| a.clone())
+            .unwrap_or(client::Age::Same)
+    }
+
+    /// Stop the local daemon and start this build's. tmux and its sessions
+    /// keep running; every view reconnects to the new daemon.
+    pub fn restart(&self) {
+        let _ = self.actions.send(Command::Restart);
     }
 
     /// Ask the daemon to run an action (for example select a window). Its
@@ -172,6 +194,7 @@ struct Owner {
     via: crate::Via,
     latest: Arc<Mutex<Option<api::TopologyUpdate>>>,
     status: Arc<Mutex<TopologyStatus>>,
+    age: Arc<Mutex<client::Age>>,
     wake: async_channel::Sender<()>,
     client: u64,
 }
@@ -252,7 +275,10 @@ impl Owner {
             {
                 cannot_start = start(l).await;
             }
-            let why = match self.follow(&socket, &mut actions, &mut seen).await {
+            let why = match self
+                .follow(&socket, launch.as_ref(), &mut actions, &mut seen)
+                .await
+            {
                 Ok(()) => return,
                 Err(e) => e,
             };
@@ -269,12 +295,24 @@ impl Owner {
     async fn follow(
         &self,
         socket: &std::path::Path,
+        launch: Option<&client::Launch>,
         actions: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
         seen: &mut u64,
     ) -> Result<(), String> {
         let mut c = client::Client::connect(socket, "gui")
             .await
             .map_err(|e| e.to_string())?;
+        if matches!(self.via, crate::Via::Local) {
+            let age = c.age();
+            let changed = self.age.lock().map(|mut a| {
+                let changed = *a != age;
+                *a = age;
+                changed
+            });
+            if changed.unwrap_or(false) {
+                let _ = self.wake.try_send(());
+            }
+        }
         let mut pushed = c.pushed().ok_or("no event stream")?;
         let first = self.via.watch(&c).await.map_err(|e| e.to_string())?;
         self.set(TopologyStatus::Following);
@@ -338,6 +376,15 @@ impl Owner {
                     Some(Command::WebState(request)) => {
                         if let Err(e) = self.via.call(&c, Request::WebState(request)).await {
                             eprintln!("dreamer: the web pane's state was not kept: {e}");
+                        }
+                    }
+                    Some(Command::Restart) => {
+                        if let Some(l) = launch {
+                            drop(c);
+                            return Err(match client::restart(l, "gui").await {
+                                Ok(_) => "restarted Dreamer's server".into(),
+                                Err(e) => format!("restarting Dreamer's server: {e}"),
+                            });
                         }
                     }
                     None => return Ok(()),

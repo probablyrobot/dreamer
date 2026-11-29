@@ -373,7 +373,7 @@ fn size_label() -> String {
 }
 
 /// A small text button in the tab strip.
-fn strip_button(
+pub(crate) fn strip_button(
     id: &'static str,
     label: &'static str,
     color: u32,

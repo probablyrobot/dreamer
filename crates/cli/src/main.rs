@@ -17,6 +17,7 @@
 //! dream ensure-running [-L socket | --tmux-socket-path P] [--tmux PATH]
 //!                                       start dreamerd unless it is running
 //! dream shutdown                        stop dreamerd (tmux keeps running)
+//! dream restart [-L socket | ...]       stop dreamerd and start this version's (tmux keeps running)
 //! dream ls [--json] [-L socket]         sessions, windows, and panes through dreamerd
 //! dream act <action> ... [-L socket]    run a typed action (see `dream act`)
 //! dream actions [ID] [--limit N] [--json]
@@ -90,6 +91,7 @@ const USAGE: &str = "usage:
   dream diagnostics on|off|reset [--json]
   dream ensure-running [-L socket | --tmux-socket-path PATH] [--tmux PATH]
   dream shutdown
+  dream restart [-L socket | --tmux-socket-path PATH] [--tmux PATH]
   dream ls [--json] [-L socket | --tmux-socket-path PATH] [--tmux PATH]
   dream act <action> ... [-L socket | --tmux-socket-path PATH] [--tmux PATH]
   dream actions [ID] [--limit N] [--json]
@@ -164,6 +166,13 @@ fn main() -> ExitCode {
             daemon::diagnostics(what, true)
         }
         ["shutdown"] => daemon::shutdown(),
+        ["restart", rest @ ..] => daemon::split_daemon_args(rest).and_then(|(d, extra)| {
+            if extra.is_empty() {
+                daemon::restart(&d)
+            } else {
+                Err(format!("unexpected arguments {extra:?}\n{USAGE}"))
+            }
+        }),
         ["ls", rest @ ..] => {
             daemon::split_daemon_args(rest).and_then(|(d, extra)| match extra.as_slice() {
                 [] => remote::ls(&d, false),

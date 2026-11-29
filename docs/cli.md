@@ -81,6 +81,7 @@ refused (the output says why), and 3 when the outcome is unknown. See
 | `dream diagnostics on\|off\|reset [--json]` | Turn performance diagnostics on or off, or zero them; see [daemon.md](daemon.md#diagnostics) |
 | `dream version` | Client and daemon versions and build family |
 | `dream shutdown` | Stop `dreamerd`. tmux keeps running |
+| `dream restart [tmux options]` | Stop `dreamerd` and start this version's; tmux and its sessions keep running |
 | `dream doctor` | Diagnostics: directories and their permissions, socket, startup lock, ledger summary, daemon, and tmux link. Never starts the daemon |
 | `dream service install [--no-start] [tmux options]` | Install an optional per-user service (systemd on Linux, a launch agent on macOS) that keeps `dreamerd` running from login; `--no-start` only writes its definition |
 | `dream service status` | Whether the service is installed and running |

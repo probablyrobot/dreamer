@@ -244,6 +244,54 @@ async fn ensure_running_starts_a_daemon_that_outlives_its_terminal() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_older_daemon_is_restarted_once_it_has_no_other_clients_and_tmux_keeps_its_sessions() {
+    let d = Dirs::new();
+    let tmux = TmuxServer::start(80, 24, "sleep 600").expect("tmux");
+    let launch = d.launch(&["--tmux-socket", tmux.socket()]);
+    // An older Dreamer's daemon, left running across an upgrade.
+    let mut older = launch.clone();
+    older
+        .env
+        .push(("DREAMER_TEST_SOFTWARE_VERSION".into(), "0.1.0".into()));
+    let (old, started) = ensure_running(&older, "test").await.expect("older");
+    assert!(started);
+    let old_pid = old.welcome.pid;
+    assert!(
+        matches!(old.age(), client::Age::Older { ref daemon, .. } if daemon == "0.1.0"),
+        "{:?}",
+        old.age()
+    );
+
+    // With another client attached, it is left running for the user to
+    // restart.
+    let (kept, started) = ensure_running(&launch, "test").await.expect("kept");
+    assert!(!started);
+    assert_eq!(kept.welcome.pid, old_pid);
+    assert!(matches!(kept.age(), client::Age::Older { .. }));
+    drop(kept);
+    drop(old);
+    // The daemon notices the closed connections.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // As the only client, this version's daemon replaces it.
+    let (new, started) = ensure_running(&launch, "test").await.expect("restarted");
+    assert!(started, "the older daemon was restarted");
+    assert_ne!(new.welcome.pid, old_pid);
+    assert_eq!(new.age(), client::Age::Same);
+    assert_eq!(new.welcome.software_version, env!("CARGO_PKG_VERSION"));
+    tmux.run_checked(&["has-session", "-t", "main"])
+        .expect("tmux session survives the restart");
+    match new
+        .call(Request::TmuxTopology(api::TopologyParams::default()))
+        .await
+        .expect("topology")
+    {
+        Response::TmuxTopology(t) => assert_eq!(t.sessions.len(), 1),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nothing_but_frames_reaches_stdout_or_the_socket() {
     let d = Dirs::new();
     let child = d

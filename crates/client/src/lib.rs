@@ -394,12 +394,105 @@ pub fn daemon_executable() -> PathBuf {
 /// Connect, starting the daemon first if nothing answers. Returns the
 /// client and whether this call started a daemon. Concurrent callers race
 /// safely: the daemon's startup lock lets exactly one instance run.
+///
+/// A running daemon older than this client is restarted with this
+/// client's daemon when the caller is its only client: an upgrade then
+/// takes effect at the next start, and tmux sessions survive it. With
+/// other clients attached it is left running; see [`Client::age`] and
+/// [`restart`].
 pub async fn ensure_running(launch: &Launch, role: &str) -> Result<(Client, bool), ClientError> {
     match Client::connect(&launch.socket, role).await {
+        Ok(c) if matches!(c.age(), Age::Older { .. }) && only_client(&c).await => {
+            drop(c);
+            return restart(launch, role).await.map(|c| (c, true));
+        }
         Ok(c) => return Ok((c, false)),
         Err(ClientError::NotRunning(_)) => {}
         Err(e) => return Err(e),
     }
+    start_and_connect(launch, role).await
+}
+
+/// Whether `c` is the daemon's only client. A daemon too old to count its
+/// clients says 0.
+async fn only_client(c: &Client) -> bool {
+    matches!(
+        c.call(api::Request::DaemonStatus(api::Empty {})).await,
+        Ok(api::Response::DaemonStatus(s)) if s.clients <= 1
+    )
+}
+
+/// Stop the running daemon and start this client's: tmux and its sessions
+/// keep running, and clients reconnect to the new daemon. Returns a client
+/// of the new daemon.
+pub async fn restart(launch: &Launch, role: &str) -> Result<Client, ClientError> {
+    if let Ok(c) = Client::connect(&launch.socket, role).await {
+        let pid = c.welcome.pid;
+        // The reply may not arrive: the daemon is on its way out.
+        let _ = c.call(api::Request::DaemonShutdown(api::Empty {})).await;
+        drop(c);
+        let deadline = tokio::time::Instant::now() + launch.wait;
+        // Gone once its socket is: a daemon this process started stays a
+        // zombie until reaped.
+        while platform::process_alive(pid) && launch.socket.exists() {
+            if tokio::time::Instant::now() >= deadline {
+                return Err(ClientError::Spawn(format!(
+                    "the running daemon (pid {pid}) did not stop"
+                )));
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+    start_and_connect(launch, role).await.map(|(c, _)| c)
+}
+
+/// How a daemon's version compares with this client's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Age {
+    Same,
+    /// Older than this client: restart it to upgrade.
+    Older {
+        daemon: String,
+        ours: String,
+    },
+    /// Newer than this client: this client is the one to update.
+    Newer {
+        daemon: String,
+        ours: String,
+    },
+}
+
+impl Age {
+    /// `daemon` against `ours`, both semantic versions. Versions that do
+    /// not parse compare as the same.
+    pub fn of(daemon: &str, ours: &str) -> Age {
+        let (Ok(d), Ok(o)) = (semver::Version::parse(daemon), semver::Version::parse(ours)) else {
+            return Age::Same;
+        };
+        let pair = || (daemon.to_owned(), ours.to_owned());
+        match d.cmp_precedence(&o) {
+            std::cmp::Ordering::Less => {
+                let (daemon, ours) = pair();
+                Age::Older { daemon, ours }
+            }
+            std::cmp::Ordering::Greater => {
+                let (daemon, ours) = pair();
+                Age::Newer { daemon, ours }
+            }
+            std::cmp::Ordering::Equal => Age::Same,
+        }
+    }
+}
+
+impl Client {
+    /// The daemon's version against this client's.
+    pub fn age(&self) -> Age {
+        Age::of(&self.welcome.software_version, env!("CARGO_PKG_VERSION"))
+    }
+}
+
+/// Start the daemon and connect once it answers.
+async fn start_and_connect(launch: &Launch, role: &str) -> Result<(Client, bool), ClientError> {
     let mut child = start(launch)?;
     let deadline = tokio::time::Instant::now() + launch.wait;
     loop {
@@ -502,4 +595,21 @@ fn written(stderr: std::process::ChildStderr) -> String {
 
 fn start_timeout() -> ClientError {
     ClientError::Timeout("waiting for dreamerd to start; see its log for the reason")
+}
+
+#[cfg(test)]
+mod age_tests {
+    use super::Age;
+
+    #[test]
+    fn a_daemon_is_older_newer_or_the_same_by_semantic_version() {
+        assert_eq!(Age::of("0.15.1", "0.15.1"), Age::Same);
+        assert!(matches!(Age::of("0.5.0", "0.15.1"), Age::Older { .. }));
+        assert!(matches!(
+            Age::of("0.15.1-dev.2", "0.15.1"),
+            Age::Older { .. }
+        ));
+        assert!(matches!(Age::of("0.16.0", "0.15.1"), Age::Newer { .. }));
+        assert_eq!(Age::of("unknown", "0.15.1"), Age::Same);
+    }
 }
