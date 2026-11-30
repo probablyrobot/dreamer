@@ -367,7 +367,7 @@ impl State {
             // Dreamer started, `existing: true` pins); later windows come
             // through `reconcile`.
             if let Some(ep) = guard.as_mut() {
-                crate::pins::sync(self, ep).await;
+                crate::pins::sync(self, ep, true).await;
             }
         }
         Ok(guard)
@@ -506,7 +506,7 @@ async fn reconcile(
             log::warn(format!("re-reading tmux for mirrors: {e}"));
             continue;
         }
-        crate::pins::sync(&state, ep).await;
+        crate::pins::sync(&state, ep, false).await;
         publish_topology(&state, ep);
         let tmux = ep.tracker.inventory().server.clone();
         let panes = mirrored_panes(&ep.tracker);

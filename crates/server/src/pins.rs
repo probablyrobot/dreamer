@@ -351,7 +351,23 @@ async fn keep_size(
 /// into force, close the panes of pins no longer configured, and add pins
 /// to the windows that should have them. Returns whether tmux changed, so
 /// the caller reads the inventory again.
-pub async fn apply(conn: &Connection, inv: &Inventory, pins: &[Pin]) -> Result<bool, CommandError> {
+pub async fn apply(
+    conn: &Connection,
+    inv: &Inventory,
+    pins: &[Pin],
+    first: bool,
+) -> Result<bool, CommandError> {
+    // Nothing pinned and nothing left of earlier pins: no tmux round trip
+    // on this re-read (they come with every structural change). The first
+    // apply after connecting always runs, so a server Dreamer started is
+    // unmarked even with no pins: windows made later are not its first.
+    if !first
+        && pins.is_empty()
+        && inv.panes.values().all(|p| p.pin.is_none())
+        && inv.windows.values().all(|w| w.pins.is_empty())
+    {
+        return Ok(false);
+    }
     let mut changed = false;
     let mut from = parse_from(&ops::global_option(conn, PINS_FROM).await?);
     let fresh = !ops::global_option(conn, FRESH).await?.is_empty();
@@ -435,9 +451,9 @@ pub async fn apply(conn: &Connection, inv: &Inventory, pins: &[Pin]) -> Result<b
 /// Apply the configured pins to the endpoint's tmux server, and read the
 /// inventory again when that changed it. A failure is logged; the next
 /// change to tmux tries again.
-pub async fn sync(state: &crate::service::State, ep: &mut workspace_host::Endpoint) {
+pub async fn sync(state: &crate::service::State, ep: &mut workspace_host::Endpoint, first: bool) {
     let pins = state.pins.lock().map(|p| p.clone()).unwrap_or_default();
-    match apply(&ep.conn, ep.tracker.inventory(), &pins).await {
+    match apply(&ep.conn, ep.tracker.inventory(), &pins, first).await {
         Ok(true) => {
             if let Err(e) = ep.tracker.refresh().await {
                 log::warn(format!("pins: re-reading tmux: {e}"));
