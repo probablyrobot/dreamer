@@ -47,6 +47,7 @@ mod sessions;
 mod taps;
 mod tiers;
 mod tools;
+mod usage;
 mod user_path;
 mod web;
 
@@ -346,6 +347,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
             }),
             pinned_apps: crate::pinned_apps::PinnedApps::default(),
             record: crate::record::Record::load(),
+            usage: std::sync::Arc::new(crate::usage::Usage::default()),
             pins: std::sync::Mutex::new(
                 settings
                     .as_ref()

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 75;
+pub const PROTOCOL_MINOR: u32 = 76;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -5698,6 +5698,66 @@ pub struct PinChange {
     pub pane: Option<u32>,
 }
 
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SystemUsageRequest {
+    /// Also return this many of the newest samples the sampler kept (600 at most, ten minutes), oldest first: what a chart draws.
+    #[prost(uint32, optional, tag = "1")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history: Option<u32>,
+    /// Read now without keeping the sampler going for this caller. Without it, the call counts as listening: the sampler runs while calls keep coming.
+    #[prost(bool, tag = "2")]
+    pub once: bool,
+}
+
+/// The daemon's host at one moment. CPU shares are of the time since the sample before it.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UsageSample {
+    #[prost(uint64, tag = "1")]
+    pub time_unix_ms: u64,
+    /// The share of CPU time in use over all cores, 0 to 1.
+    #[prost(double, tag = "2")]
+    pub cpu: f64,
+    /// The same per core, 0 to 1 each.
+    #[prost(double, repeated, tag = "3")]
+    pub cores: Vec<f64>,
+    /// Bytes in use: on Linux, total less available; on macOS, app, wired, and compressed memory.
+    #[prost(uint64, tag = "4")]
+    pub memory_used: u64,
+    /// Bytes of physical memory.
+    #[prost(uint64, tag = "5")]
+    pub memory_total: u64,
+    /// The load average over one minute.
+    #[prost(double, tag = "6")]
+    pub load1: f64,
+    #[prost(double, tag = "7")]
+    pub load5: f64,
+    #[prost(double, tag = "8")]
+    pub load15: f64,
+    /// Seconds since the host started.
+    #[prost(uint64, tag = "9")]
+    pub uptime_s: u64,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SystemUsage {
+    /// The newest sample: at most two steps old, else measured for this call.
+    #[prost(message, optional, tag = "1")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest: Option<UsageSample>,
+    /// With `history`: the newest samples kept, oldest first.
+    #[prost(message, repeated, tag = "2")]
+    pub samples: Vec<UsageSample>,
+    /// How often the sampler reads the host.
+    #[prost(uint32, tag = "3")]
+    pub step_ms: u32,
+    /// Whether the sampler is running after this call. It stops a few steps after the last call that listened.
+    #[prost(bool, tag = "4")]
+    pub sampling: bool,
+}
+
 /// Open a web page in a new tmux pane: a placeholder pane, marked as a web pane, whose rectangle desktops that can draw web pages fill with the page. With pane, the pane is split; otherwise a new window opens in session.
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
@@ -6517,6 +6577,7 @@ pub mod method {
     pub const PINS_LIST: &str = "pins.list";
     pub const PINS_SHOW: &str = "pins.show";
     pub const PINS_HIDE: &str = "pins.hide";
+    pub const SYSTEM_USAGE: &str = "system.usage";
     pub const DRAWER_STATUS: &str = "drawer.status";
     pub const AGENT_SESSIONS_CREATE: &str = "agent.sessions.create";
     pub const AGENT_SESSIONS_SEND: &str = "agent.sessions.send";
@@ -7230,6 +7291,13 @@ pub const METHODS: &[MethodInfo] = &[
         doc: "Close a pin's pane in a window; it is not added there again until shown (owner only).",
     },
     MethodInfo {
+        name: "system.usage",
+        params: "SystemUsageRequest",
+        result: "SystemUsage",
+        mutation: false,
+        doc: "The CPU, memory, load, and uptime of this daemon's host, read from the system without starting a program. One sampler serves every caller, once a second while anyone is listening.",
+    },
+    MethodInfo {
         name: "drawer.status",
         params: "DrawerRequest",
         result: "DrawerStatus",
@@ -7574,6 +7642,7 @@ pub enum Request {
     PinsList(PinsRequest),
     PinsShow(PinsRequest),
     PinsHide(PinsRequest),
+    SystemUsage(SystemUsageRequest),
     DrawerStatus(DrawerRequest),
     AgentSessionsCreate(AgentSessionCreate),
     AgentSessionsSend(AgentSessionSend),
@@ -7709,6 +7778,7 @@ impl Request {
             Self::PinsList(_) => "pins.list",
             Self::PinsShow(_) => "pins.show",
             Self::PinsHide(_) => "pins.hide",
+            Self::SystemUsage(_) => "system.usage",
             Self::DrawerStatus(_) => "drawer.status",
             Self::AgentSessionsCreate(_) => "agent.sessions.create",
             Self::AgentSessionsSend(_) => "agent.sessions.send",
@@ -7845,6 +7915,7 @@ impl Request {
             Self::PinsList(v) => ::prost::Message::encode_to_vec(v),
             Self::PinsShow(v) => ::prost::Message::encode_to_vec(v),
             Self::PinsHide(v) => ::prost::Message::encode_to_vec(v),
+            Self::SystemUsage(v) => ::prost::Message::encode_to_vec(v),
             Self::DrawerStatus(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentSessionsCreate(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentSessionsSend(v) => ::prost::Message::encode_to_vec(v),
@@ -7992,6 +8063,7 @@ impl Request {
             "pins.list" => Ok(Self::PinsList(::prost::Message::decode(bytes)?)),
             "pins.show" => Ok(Self::PinsShow(::prost::Message::decode(bytes)?)),
             "pins.hide" => Ok(Self::PinsHide(::prost::Message::decode(bytes)?)),
+            "system.usage" => Ok(Self::SystemUsage(::prost::Message::decode(bytes)?)),
             "drawer.status" => Ok(Self::DrawerStatus(::prost::Message::decode(bytes)?)),
             "agent.sessions.create" => {
                 Ok(Self::AgentSessionsCreate(::prost::Message::decode(bytes)?))
@@ -8140,6 +8212,7 @@ impl Request {
             Self::PinsList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::PinsShow(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::PinsHide(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::SystemUsage(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DrawerStatus(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentSessionsCreate(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentSessionsSend(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -8283,6 +8356,7 @@ impl Request {
             "pins.list" => Ok(Self::PinsList(serde_json::from_value(value)?)),
             "pins.show" => Ok(Self::PinsShow(serde_json::from_value(value)?)),
             "pins.hide" => Ok(Self::PinsHide(serde_json::from_value(value)?)),
+            "system.usage" => Ok(Self::SystemUsage(serde_json::from_value(value)?)),
             "drawer.status" => Ok(Self::DrawerStatus(serde_json::from_value(value)?)),
             "agent.sessions.create" => {
                 Ok(Self::AgentSessionsCreate(serde_json::from_value(value)?))
@@ -8431,6 +8505,7 @@ pub enum Response {
     PinsList(PinList),
     PinsShow(PinChange),
     PinsHide(PinChange),
+    SystemUsage(SystemUsage),
     DrawerStatus(DrawerStatus),
     AgentSessionsCreate(AgentSession),
     AgentSessionsSend(AgentSession),
@@ -8566,6 +8641,7 @@ impl Response {
             Self::PinsList(_) => "pins.list",
             Self::PinsShow(_) => "pins.show",
             Self::PinsHide(_) => "pins.hide",
+            Self::SystemUsage(_) => "system.usage",
             Self::DrawerStatus(_) => "drawer.status",
             Self::AgentSessionsCreate(_) => "agent.sessions.create",
             Self::AgentSessionsSend(_) => "agent.sessions.send",
@@ -8702,6 +8778,7 @@ impl Response {
             Self::PinsList(v) => ::prost::Message::encode_to_vec(v),
             Self::PinsShow(v) => ::prost::Message::encode_to_vec(v),
             Self::PinsHide(v) => ::prost::Message::encode_to_vec(v),
+            Self::SystemUsage(v) => ::prost::Message::encode_to_vec(v),
             Self::DrawerStatus(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentSessionsCreate(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentSessionsSend(v) => ::prost::Message::encode_to_vec(v),
@@ -8849,6 +8926,7 @@ impl Response {
             "pins.list" => Ok(Self::PinsList(::prost::Message::decode(bytes)?)),
             "pins.show" => Ok(Self::PinsShow(::prost::Message::decode(bytes)?)),
             "pins.hide" => Ok(Self::PinsHide(::prost::Message::decode(bytes)?)),
+            "system.usage" => Ok(Self::SystemUsage(::prost::Message::decode(bytes)?)),
             "drawer.status" => Ok(Self::DrawerStatus(::prost::Message::decode(bytes)?)),
             "agent.sessions.create" => {
                 Ok(Self::AgentSessionsCreate(::prost::Message::decode(bytes)?))
@@ -8997,6 +9075,7 @@ impl Response {
             Self::PinsList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::PinsShow(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::PinsHide(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::SystemUsage(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DrawerStatus(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentSessionsCreate(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentSessionsSend(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -9140,6 +9219,7 @@ impl Response {
             "pins.list" => Ok(Self::PinsList(serde_json::from_value(value)?)),
             "pins.show" => Ok(Self::PinsShow(serde_json::from_value(value)?)),
             "pins.hide" => Ok(Self::PinsHide(serde_json::from_value(value)?)),
+            "system.usage" => Ok(Self::SystemUsage(serde_json::from_value(value)?)),
             "drawer.status" => Ok(Self::DrawerStatus(serde_json::from_value(value)?)),
             "agent.sessions.create" => {
                 Ok(Self::AgentSessionsCreate(serde_json::from_value(value)?))
@@ -9656,6 +9736,11 @@ pub trait Service: Sync {
         &self,
         params: PinsRequest,
     ) -> impl ::core::future::Future<Output = Result<PinChange, RpcError>> + Send;
+    /// The CPU, memory, load, and uptime of this daemon's host, read from the system without starting a program. One sampler serves every caller, once a second while anyone is listening.
+    fn system_usage(
+        &self,
+        params: SystemUsageRequest,
+    ) -> impl ::core::future::Future<Output = Result<SystemUsage, RpcError>> + Send;
     /// A session's harness drawer: whether it exists, where it is, and whether it is shown and focused.
     fn drawer_status(
         &self,
@@ -10031,6 +10116,7 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
         Request::PinsList(p) => service.pins_list(p).await.map(Response::PinsList),
         Request::PinsShow(p) => service.pins_show(p).await.map(Response::PinsShow),
         Request::PinsHide(p) => service.pins_hide(p).await.map(Response::PinsHide),
+        Request::SystemUsage(p) => service.system_usage(p).await.map(Response::SystemUsage),
         Request::DrawerStatus(p) => service.drawer_status(p).await.map(Response::DrawerStatus),
         Request::AgentSessionsCreate(p) => service
             .agent_sessions_create(p)

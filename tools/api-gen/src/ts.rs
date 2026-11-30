@@ -180,7 +180,7 @@ fn ts_scalar(ty: &str) -> &str {
     match ty {
         "string" | "bytes" => "string",
         "bool" => "boolean",
-        "u32" | "u64" | "i32" | "i64" => "number",
+        "u32" | "u64" | "i32" | "i64" | "f64" => "number",
         other => other,
     }
 }

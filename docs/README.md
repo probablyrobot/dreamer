@@ -55,6 +55,7 @@ New here? Read these in order:
 | [Collectors](collectors.md) | Turn terminal output into rows you can query |
 | [Scripts](scripts.md) | Small sandboxed Luau programs inside the daemon |
 | [Jobs](jobs.md) | Long-running programs in their own tmux windows |
+| [Host usage](usage.md) | CPU, memory, load, and uptime, for meters and charts |
 | [Apps](apps.md) | What apps are, and a walk from a first app to window apps and pinned apps |
 | [Apps: the reference](termapp.md) | The manifest, every component, the script API, views and instances, packages |
 | [The app process protocol](app-protocol.md) | Apps that draw their own view, and the Rust SDK |

@@ -96,6 +96,7 @@ fn scalar_schema(ty: &str) -> Value {
         "bool" => json!({ "type": "boolean" }),
         "u32" | "u64" => json!({ "type": "integer", "minimum": 0 }),
         "i32" | "i64" => json!({ "type": "integer" }),
+        "f64" => json!({ "type": "number" }),
         _ => json!({ "type": "string", "contentEncoding": "base64" }),
     }
 }
@@ -177,6 +178,7 @@ pub fn proto(s: &Schema) -> String {
                 "u64" => "uint64",
                 "i32" => "int32",
                 "i64" => "int64",
+                "f64" => "double",
                 other => other,
             };
             let card = if f.repeated {
@@ -247,7 +249,7 @@ pub fn luau(s: &Schema) -> String {
             let base = match f.ty.as_str() {
                 "string" | "bytes" => "string".to_owned(),
                 "bool" => "boolean".to_owned(),
-                "u32" | "u64" | "i32" | "i64" => "number".to_owned(),
+                "u32" | "u64" | "i32" | "i64" | "f64" => "number".to_owned(),
                 other => other.to_owned(),
             };
             let ty = if f.repeated {
