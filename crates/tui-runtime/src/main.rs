@@ -202,7 +202,34 @@ fn checked(path: &str) -> Result<Manifest, String> {
         let (name, js) = app_model::script_js(dir, &m)?;
         app_script::check(&name, &js).map_err(|e| format!("{}: {e}", dir.join(&name).display()))?;
     }
+    check_window(dir, &m)?;
     Ok(m)
+}
+
+/// A window app's `window.yaml`: its layout, and, for a manifest app, that
+/// every view it shows is one the app has. A script or process app's
+/// views are known only once it runs; a view pane says when one is
+/// missing.
+fn check_window(dir: &std::path::Path, m: &Manifest) -> Result<(), String> {
+    let path = dir.join(workspace_config::window_app::FILE);
+    if !path.is_file() {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let views: Option<Vec<String>> = (!m.is_script() && !m.draws_own_view()).then(|| {
+        std::iter::once(app_protocol::MAIN_VIEW.to_owned())
+            .chain(m.views.keys().cloned())
+            .collect()
+    });
+    workspace_config::window_app::parse(&text, Some(&path), dir, views.as_deref())
+        .map(|_| ())
+        .map_err(|errors| {
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
 }
 
 /// Draw the package once, as it first looks, from its fixtures and with

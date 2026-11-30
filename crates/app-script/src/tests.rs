@@ -26,6 +26,7 @@ impl Host {
             id: "test.app".into(),
             version: "0.1.0".into(),
             title: "Test".into(),
+            panes: Default::default(),
         };
         spawn(
             EngineStart {

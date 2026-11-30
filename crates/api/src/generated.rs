@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 71;
+pub const PROTOCOL_MINOR: u32 = 72;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3462,6 +3462,64 @@ pub struct AppInstance {
     pub problem: Option<String>,
     #[prost(uint64, tag = "8")]
     pub started_unix_ms: u64,
+    /// For a window app's instance (apps.open_window), the tmux window it was opened in. Since API 1.72.
+    #[prost(uint32, optional, tag = "9")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<u32>,
+    /// For a window app's instance, its terminals by role. Since API 1.72.
+    #[prost(message, repeated, tag = "10")]
+    pub roles: Vec<AppRole>,
+}
+
+/// A terminal of a window app, named by its function (`role:` in window.yaml). Since API 1.72.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppRole {
+    #[prost(string, tag = "1")]
+    pub role: String,
+    #[prost(uint32, tag = "2")]
+    pub pane: u32,
+}
+
+/// Open a window app: start an instance of it (as apps.start does) and a tmux window laid out by its `window.yaml`, whose view panes show the instance's views and whose terminals it reads by role. Its grant's panes are the terminals the window declares. With `single: true` in the layout and an instance of the app already showing a window, that window is selected instead. Since API 1.72.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenWindowApp {
+    #[prost(string, tag = "1")]
+    pub app_id: String,
+    /// What the app may do, but for panes: those are the window's terminals.
+    #[prost(message, optional, tag = "2")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Grant>,
+    /// The instance's program and arguments (dreamer-termapp --instance MANIFEST); never a shell string.
+    #[prost(string, repeated, tag = "3")]
+    pub argv: Vec<String>,
+    /// Where the instance and the window's terminals start; the user's home when absent.
+    #[prost(string, optional, tag = "4")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// The text of the package's window.yaml.
+    #[prost(string, tag = "5")]
+    pub layout: String,
+    /// The session to open it in; the first session when absent.
+    #[prost(uint32, optional, tag = "6")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<u32>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppWindowOpened {
+    #[prost(string, tag = "1")]
+    pub instance: String,
+    #[prost(uint32, tag = "2")]
+    pub window: u32,
+    /// The window's panes, in the order the layout declares them.
+    #[prost(uint32, repeated, tag = "3")]
+    pub panes: Vec<u32>,
+    /// An open window was selected (`single: true`); nothing was started.
+    #[prost(bool, tag = "4")]
+    pub existing: bool,
 }
 
 /// Show a view of an app instance in a new view pane: a split beside `beside`, or a new window of `session`. Since API 1.71.
@@ -6420,6 +6478,7 @@ pub mod method {
     pub const APPS_START: &str = "apps.start";
     pub const APPS_INSTANCES: &str = "apps.instances";
     pub const APPS_OPEN_VIEW: &str = "apps.open_view";
+    pub const APPS_OPEN_WINDOW: &str = "apps.open_window";
     pub const APPS_STOP: &str = "apps.stop";
     pub const APPS_REGISTER: &str = "apps.register";
     pub const TERMINAL_LIST: &str = "terminal.list";
@@ -7036,6 +7095,13 @@ pub const METHODS: &[MethodInfo] = &[
         doc: "Show a view of an app instance in a new view pane (owner only). The pane's program draws the view as text; desktops draw it natively; input made in either reaches the instance.",
     },
     MethodInfo {
+        name: "apps.open_window",
+        params: "OpenWindowApp",
+        result: "AppWindowOpened",
+        mutation: true,
+        doc: "Open a window app: an instance and a window laid out by its window.yaml (owner only). Since API 1.72.",
+    },
+    MethodInfo {
         name: "apps.stop",
         params: "AppInstanceRef",
         result: "Empty",
@@ -7469,6 +7535,7 @@ pub enum Request {
     AppsStart(StartApp),
     AppsInstances(Empty),
     AppsOpenView(AppViewOpen),
+    AppsOpenWindow(OpenWindowApp),
     AppsStop(AppInstanceRef),
     AppsRegister(RegisterApp),
     TerminalList(TopologyParams),
@@ -7603,6 +7670,7 @@ impl Request {
             Self::AppsStart(_) => "apps.start",
             Self::AppsInstances(_) => "apps.instances",
             Self::AppsOpenView(_) => "apps.open_view",
+            Self::AppsOpenWindow(_) => "apps.open_window",
             Self::AppsStop(_) => "apps.stop",
             Self::AppsRegister(_) => "apps.register",
             Self::TerminalList(_) => "terminal.list",
@@ -7738,6 +7806,7 @@ impl Request {
             Self::AppsStart(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsInstances(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsOpenView(v) => ::prost::Message::encode_to_vec(v),
+            Self::AppsOpenWindow(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsStop(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsRegister(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalList(v) => ::prost::Message::encode_to_vec(v),
@@ -7884,6 +7953,7 @@ impl Request {
             "apps.start" => Ok(Self::AppsStart(::prost::Message::decode(bytes)?)),
             "apps.instances" => Ok(Self::AppsInstances(::prost::Message::decode(bytes)?)),
             "apps.open_view" => Ok(Self::AppsOpenView(::prost::Message::decode(bytes)?)),
+            "apps.open_window" => Ok(Self::AppsOpenWindow(::prost::Message::decode(bytes)?)),
             "apps.stop" => Ok(Self::AppsStop(::prost::Message::decode(bytes)?)),
             "apps.register" => Ok(Self::AppsRegister(::prost::Message::decode(bytes)?)),
             "terminal.list" => Ok(Self::TerminalList(::prost::Message::decode(bytes)?)),
@@ -8031,6 +8101,7 @@ impl Request {
             Self::AppsStart(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsInstances(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsOpenView(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AppsOpenWindow(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsStop(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsRegister(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalList(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -8173,6 +8244,7 @@ impl Request {
             "apps.start" => Ok(Self::AppsStart(serde_json::from_value(value)?)),
             "apps.instances" => Ok(Self::AppsInstances(serde_json::from_value(value)?)),
             "apps.open_view" => Ok(Self::AppsOpenView(serde_json::from_value(value)?)),
+            "apps.open_window" => Ok(Self::AppsOpenWindow(serde_json::from_value(value)?)),
             "apps.stop" => Ok(Self::AppsStop(serde_json::from_value(value)?)),
             "apps.register" => Ok(Self::AppsRegister(serde_json::from_value(value)?)),
             "terminal.list" => Ok(Self::TerminalList(serde_json::from_value(value)?)),
@@ -8320,6 +8392,7 @@ pub enum Response {
     AppsStart(AppInstance),
     AppsInstances(AppInstances),
     AppsOpenView(AppViewOpened),
+    AppsOpenWindow(AppWindowOpened),
     AppsStop(Empty),
     AppsRegister(Registration),
     TerminalList(TerminalList),
@@ -8454,6 +8527,7 @@ impl Response {
             Self::AppsStart(_) => "apps.start",
             Self::AppsInstances(_) => "apps.instances",
             Self::AppsOpenView(_) => "apps.open_view",
+            Self::AppsOpenWindow(_) => "apps.open_window",
             Self::AppsStop(_) => "apps.stop",
             Self::AppsRegister(_) => "apps.register",
             Self::TerminalList(_) => "terminal.list",
@@ -8589,6 +8663,7 @@ impl Response {
             Self::AppsStart(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsInstances(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsOpenView(v) => ::prost::Message::encode_to_vec(v),
+            Self::AppsOpenWindow(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsStop(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsRegister(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalList(v) => ::prost::Message::encode_to_vec(v),
@@ -8735,6 +8810,7 @@ impl Response {
             "apps.start" => Ok(Self::AppsStart(::prost::Message::decode(bytes)?)),
             "apps.instances" => Ok(Self::AppsInstances(::prost::Message::decode(bytes)?)),
             "apps.open_view" => Ok(Self::AppsOpenView(::prost::Message::decode(bytes)?)),
+            "apps.open_window" => Ok(Self::AppsOpenWindow(::prost::Message::decode(bytes)?)),
             "apps.stop" => Ok(Self::AppsStop(::prost::Message::decode(bytes)?)),
             "apps.register" => Ok(Self::AppsRegister(::prost::Message::decode(bytes)?)),
             "terminal.list" => Ok(Self::TerminalList(::prost::Message::decode(bytes)?)),
@@ -8882,6 +8958,7 @@ impl Response {
             Self::AppsStart(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsInstances(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsOpenView(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AppsOpenWindow(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsStop(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsRegister(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalList(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -9024,6 +9101,7 @@ impl Response {
             "apps.start" => Ok(Self::AppsStart(serde_json::from_value(value)?)),
             "apps.instances" => Ok(Self::AppsInstances(serde_json::from_value(value)?)),
             "apps.open_view" => Ok(Self::AppsOpenView(serde_json::from_value(value)?)),
+            "apps.open_window" => Ok(Self::AppsOpenWindow(serde_json::from_value(value)?)),
             "apps.stop" => Ok(Self::AppsStop(serde_json::from_value(value)?)),
             "apps.register" => Ok(Self::AppsRegister(serde_json::from_value(value)?)),
             "terminal.list" => Ok(Self::TerminalList(serde_json::from_value(value)?)),
@@ -9476,6 +9554,11 @@ pub trait Service: Sync {
         &self,
         params: AppViewOpen,
     ) -> impl ::core::future::Future<Output = Result<AppViewOpened, RpcError>> + Send;
+    /// Open a window app: an instance and a window laid out by its window.yaml (owner only). Since API 1.72.
+    fn apps_open_window(
+        &self,
+        params: OpenWindowApp,
+    ) -> impl ::core::future::Future<Output = Result<AppWindowOpened, RpcError>> + Send;
     /// Stop an app instance; its trees are gone with it (owner only).
     fn apps_stop(
         &self,
@@ -9903,6 +9986,10 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
         Request::AppsStart(p) => service.apps_start(p).await.map(Response::AppsStart),
         Request::AppsInstances(p) => service.apps_instances(p).await.map(Response::AppsInstances),
         Request::AppsOpenView(p) => service.apps_open_view(p).await.map(Response::AppsOpenView),
+        Request::AppsOpenWindow(p) => service
+            .apps_open_window(p)
+            .await
+            .map(Response::AppsOpenWindow),
         Request::AppsStop(p) => service.apps_stop(p).await.map(Response::AppsStop),
         Request::AppsRegister(p) => service.apps_register(p).await.map(Response::AppsRegister),
         Request::TerminalList(p) => service.terminal_list(p).await.map(Response::TerminalList),

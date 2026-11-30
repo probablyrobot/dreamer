@@ -692,6 +692,62 @@ impl NodeType {
     }
 }
 
+/// A pane a node shows or taps: by number, or, in a window app, the
+/// terminal its window gave a role (`"{train}"`), found when it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaneArg {
+    Pane(u32),
+    Role(String),
+}
+
+impl PaneArg {
+    /// The pane, once known.
+    pub fn pane(&self) -> Option<u32> {
+        match self {
+            PaneArg::Pane(p) => Some(*p),
+            PaneArg::Role(_) => None,
+        }
+    }
+
+    /// The role it names, if it is one not found.
+    pub fn role(&self) -> Option<&str> {
+        match self {
+            PaneArg::Pane(_) => None,
+            PaneArg::Role(r) => Some(r),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for PaneArg {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Pane(u32),
+            Text(String),
+        }
+        match Raw::deserialize(d)? {
+            Raw::Pane(p) => Ok(PaneArg::Pane(p)),
+            Raw::Text(t) => {
+                let role = t.strip_prefix('{').and_then(|r| r.strip_suffix('}'));
+                match role {
+                    Some(r)
+                        if !r.is_empty()
+                            && r.len() <= 40
+                            && r.chars()
+                                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') =>
+                    {
+                        Ok(PaneArg::Role(r.to_owned()))
+                    }
+                    _ => Err(serde::de::Error::custom(format!(
+                        "`{t}` is not a pane number or a role (`{{name}}`)"
+                    ))),
+                }
+            }
+        }
+    }
+}
+
 /// A node of a tree manifest: a layout node with `children` (keys of other
 /// nodes), or a data node with a version 1 view's fields.
 #[derive(Debug, Clone, Deserialize)]
@@ -766,10 +822,11 @@ pub struct NodeSpec {
     /// Log: the pane whose committed lines it shows, as a tap, instead of
     /// a `source`.
     #[serde(default)]
-    pub tap: Option<u32>,
-    /// Terminal: the tmux pane shown, by number (`3` for `%3`).
+    pub tap: Option<PaneArg>,
+    /// Terminal: the tmux pane shown, by number (`3` for `%3`), or a
+    /// window app's terminal by role (`"{train}"`).
     #[serde(default)]
-    pub pane: Option<u32>,
+    pub pane: Option<PaneArg>,
     /// Image: a PNG or JPEG file in the package, by its path there. Web:
     /// a page in the package's `web/` directory, or a URL on the app's
     /// origin or its allow-list.
@@ -1088,7 +1145,11 @@ impl Manifest {
 
     /// The panes bound logs tap.
     pub fn tapped_panes(&self) -> Vec<u32> {
-        let mut out: Vec<u32> = self.nodes.values().filter_map(|n| n.tap).collect();
+        let mut out: Vec<u32> = self
+            .nodes
+            .values()
+            .filter_map(|n| n.tap.as_ref()?.pane())
+            .collect();
         out.sort_unstable();
         out.dedup();
         out
@@ -1120,7 +1181,7 @@ impl Manifest {
         }
         // The panes its `terminal` nodes show.
         if self.is_tree() {
-            for p in self.nodes.values().filter_map(|n| n.pane) {
+            for p in self.nodes.values().filter_map(|n| n.pane.as_ref()?.pane()) {
                 if !panes.contains(&p) {
                     panes.push(p);
                 }
@@ -1251,6 +1312,21 @@ impl Manifest {
     }
 
     /// Parse and validate; every problem, each with where it is.
+    /// Give the nodes that name a window app's terminal by role its pane
+    /// (`roles`, from the window the app was opened in). A role the window
+    /// did not give stays unknown, and its node says so.
+    pub fn resolve_roles(&mut self, roles: &BTreeMap<String, u32>) {
+        for n in self.nodes.values_mut() {
+            for arg in [&mut n.pane, &mut n.tap].into_iter().flatten() {
+                if let PaneArg::Role(r) = arg
+                    && let Some(p) = roles.get(r.as_str())
+                {
+                    *arg = PaneArg::Pane(*p);
+                }
+            }
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Manifest, Vec<String>> {
         let raw: toml::Table = toml::from_str(text).map_err(|e| vec![e.to_string()])?;
         let has_view = raw.contains_key("view");

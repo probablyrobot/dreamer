@@ -396,6 +396,9 @@ Each pin has exactly one of:
   A `select-layout` preset rearranges it with the other panes, and it is
   then left where the preset put it.
 
+A window app's window gets the pins like any other window, unless its
+`window.yaml` says `pinned: false`.
+
 `dream pin list` shows the pins and the windows they are in.
 
 ## Window decorations

@@ -509,6 +509,8 @@ async fn reconcile(
             continue;
         }
         crate::pins::sync(&state, ep, false).await;
+        // A window app whose last view pane closed stops.
+        state.instances.reap(&state, ep.tracker.inventory());
         publish_topology(&state, ep);
         let tmux = ep.tracker.inventory().server.clone();
         let panes = mirrored_panes(&ep.tracker);
@@ -2034,8 +2036,20 @@ impl api::Service for DaemonService {
         self.0.instances.open_view(&self.0, p).await
     }
 
+    async fn apps_open_window(
+        &self,
+        p: api::OpenWindowApp,
+    ) -> Result<api::AppWindowOpened, RpcError> {
+        self.0.instances.open_window(&self.0, p).await
+    }
+
     async fn apps_stop(&self, p: api::AppInstanceRef) -> Result<api::Empty, RpcError> {
         self.0.instances.stop(&self.0, &p.instance)?;
+        // Its view panes are no longer its: desktops draw them as their
+        // program again.
+        if let Some(ep) = self.0.endpoint.lock().await.as_ref() {
+            publish_topology(&self.0, ep);
+        }
         Ok(api::Empty {})
     }
 

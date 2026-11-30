@@ -126,7 +126,7 @@ Building an app package ([termapp.md](termapp.md#building-an-app)):
 | `dream app sync` | Record apps an earlier Dreamer installed, and unpack each installed package whose folder is missing or edited (an edited folder is kept as `apps/.edited-NAME/`). The daemon runs it when it starts and when a package changes |
 | `dream app rollback NAME` | Put the kept version back (and keep the one it replaces) |
 | `dream app list` | Installed packages, which have a kept version, and which differ from their package |
-| `dream app launch NAME [--session $N \| --beside %N] [--request]` | Run an installed package in a new tmux window (or in a pane split from `%N`, side by side) with the grant it declares; `--request` prints the `apps.launch` parameters as JSON instead, for a client that launches on its own connection |
+| `dream app launch NAME [--session $N \| --beside %N] [--request]` | Run an installed package in a new tmux window (or in a pane split from `%N`, side by side) with the grant it declares; `--request` prints the `apps.launch` parameters as JSON instead, for a client that launches on its own connection. A window app (a package with `window.yaml`) opens its whole window, laid out by that file, with its terminals in the current directory; `--beside` and `--request` are refused for it |
 | `dream app start NAME [--json]` | Run an installed package as an [app instance](termapp.md#app-instances): its logic run by the daemon with no pane, started again if it stops |
 | `dream app ps [--json]` | The app instances the daemon runs: state, process, restarts, and views |
 | `dream app stop INSTANCE` | Stop an instance; its trees go with it |

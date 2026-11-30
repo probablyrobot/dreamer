@@ -104,6 +104,7 @@ fn targets(r: &Request) -> Targets {
         | Request::PinsShow(_)
         | Request::PinsHide(_)
         | Request::AppsStart(_)
+        | Request::AppsOpenWindow(_)
         | Request::AppsStop(_)
         | Request::DaemonShutdown(_)
         | Request::HostsConnect(_)

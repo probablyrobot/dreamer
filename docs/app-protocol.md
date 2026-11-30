@@ -44,7 +44,7 @@ Host to app:
 | Field | Means |
 | --- | --- |
 | `protocol` | The host's protocol version |
-| `app` | `id`, `version`, and `title` from the manifest |
+| `app` | `id`, `version`, and `title` from the manifest; in a window app, also `panes`: its terminals by role, such as `{"train":"%12"}` |
 | `methods` | The methods the app may call: its manifest's capabilities, without `process` (`service.*` stands for a whole service) |
 | `live` | Whether the host is connected to the daemon now |
 

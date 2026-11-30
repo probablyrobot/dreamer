@@ -321,6 +321,11 @@ impl Js {
             info.set("id", app.id.as_str())?;
             info.set("version", app.version.as_str())?;
             info.set("title", app.title.as_str())?;
+            let panes = Object::new(ctx.clone())?;
+            for (role, pane) in &app.panes {
+                panes.set(role.as_str(), pane.as_str())?;
+            }
+            info.set("panes", panes)?;
             let fixture = match fixture {
                 Some(text) => ctx.json_parse(text)?,
                 None => Value::new_null(ctx.clone()),

@@ -300,6 +300,10 @@ fn info(m: &Manifest) -> AppInfo {
         id: m.id.clone(),
         version: m.version.clone(),
         title: m.title.clone(),
+        panes: crate::roles()
+            .into_iter()
+            .map(|(role, pane)| (role, format!("%{pane}")))
+            .collect(),
     }
 }
 

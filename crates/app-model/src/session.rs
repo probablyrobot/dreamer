@@ -184,7 +184,7 @@ impl App {
             },
             _ => Kind::Log,
         };
-        let bind = match spec.tap {
+        let bind = match spec.tap.as_ref().and_then(crate::manifest::PaneArg::pane) {
             Some(pane) => Some(Bind::Tap(pane)),
             None => self.session_of(key).map(Bind::Session),
         };

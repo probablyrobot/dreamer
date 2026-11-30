@@ -1011,6 +1011,63 @@ dream app view local.monitor-3fa2c1 --session '$0'   # main view, new window
 - With the daemon away, it shows the last view, marked stale. A daemon
   that restarted cannot take its ticket again: open the view again.
 
+### Window apps
+
+A package with a `window.yaml` is a window app: launching it opens one
+tmux window with several panes. Some panes show the app's views (each a
+view pane, as above); the others are real terminals that the app knows by
+their function.
+
+```yaml
+# window.yaml
+name: fine-tune
+layout:
+  split: horizontal
+  panes:
+    - view: runs              # one of the app's views
+      size: 25%
+    - split: vertical
+      panes:
+        - view: main
+          size: 55%
+        - role: train         # a terminal, named by its function
+          title: training
+          run: ""             # your shell
+        - view: log
+```
+
+- **The grammar is the workspace file's** for one window
+  ([workspaces.md](workspaces.md)): `name`, and either `layout` (with
+  `split`, `panes`, and `size`) or `panes` with `arrange`.
+- **A pane is a view or a terminal.** A view pane is `view: NAME` (`main`
+  for the main view), with `size`, `title`, and `focus` only. A terminal
+  pane takes `run`, `exec`, `shell`, `cwd`, `env`, `title`, `keep`, and
+  `focus`, and may have a `role`. Role names are unique in the window.
+- **Window keys:** `single: true` makes launching again select the open
+  window instead of opening another. `pinned: false` keeps pinned panes
+  ([settings.md](settings.md#pinned-panes)) out of the window. Unknown
+  keys are errors, with the file, line, and column.
+- **`dream app check`** validates it: every `view:` must be one the app
+  has (for a manifest app; a script or process app's views are known only
+  when it runs, and a view pane says if one is missing), roles must be
+  unique, and sizes must add up. `dream app pack` includes it.
+- **`dream app launch NAME`** starts an instance and opens the window in
+  the first session (or `--session $N`). Its terminals start in the
+  directory `dream` was run from. Launching again opens another window
+  with another instance, unless `single: true`. The daemon builds the
+  window through its typed tmux operations (`apps.open_window`).
+- **Roles.** The app finds its terminals by role: `app.panes()` in
+  `app.ts` gives `{ train: "%12" }`; a process app gets the same as
+  `app.panes` in the host's hello; a manifest app writes `"{train}"` for a
+  `terminal` node's `pane` or a log's `tap`.
+- **The grant** covers the terminals the window declared, and nothing
+  else: a pane the user splits in later is outside it.
+- **After it opens, the window is tmux's.** Closing, moving, or resizing
+  panes, or adding new ones, changes that window only. Closing a view
+  pane leaves the others running; `dream app view INSTANCE NAME` brings
+  one back. When the last view pane closes, the instance stops and its
+  terminals stay as ordinary panes.
+
 ## Process apps
 
 A process app's own program draws its view tree, in any language. The

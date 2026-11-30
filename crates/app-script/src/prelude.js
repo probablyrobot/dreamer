@@ -500,6 +500,14 @@
     dirty = true;
   }
 
+  // A window app's terminals by role, as its window declared them
+  // (`{ train: "%12" }`); empty when it was not opened as one.
+  Object.defineProperty(app, "panes", {
+    value: () => Object.assign({}, info.panes || {}),
+    enumerable: false,
+    writable: false,
+  });
+
   const console = Object.freeze({
     log: (...a) => host.log(a.map(cell).join(" ")),
     warn: (...a) => host.log(a.map(cell).join(" ")),

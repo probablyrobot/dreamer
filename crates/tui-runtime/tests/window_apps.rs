@@ -1,0 +1,449 @@
+//! Window apps against a real daemon and an isolated tmux: a package's
+//! `window.yaml` opens as one window whose view panes show the instance's
+//! views and whose terminals the app reads by role, within a grant of only
+//! those terminals. After that the window is tmux's: closing a view pane
+//! leaves the rest, and closing the last one stops the instance and leaves
+//! its terminals.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use api::{Request, Response};
+use tmux_backend::TmuxServer;
+use tmux_backend::server::tmux_program;
+
+const APP: &str = env!("CARGO_BIN_EXE_dreamer-termapp");
+
+const MANIFEST: &str = r#"
+schema_version = 2
+id = "test.window"
+version = "0.1.0"
+title = "Window"
+capabilities = ["terminal.read"]
+
+[script]
+source = "app.ts"
+"#;
+
+/// The main view shows the `train` terminal and reads any pane typed into
+/// its field; `log` is a second view.
+const APP_TS: &str = r#"import { app, ui, dreamer } from "dreamer";
+
+const roles = app.panes();
+
+app({
+  state: { said: "" },
+  view: (s: { said: string }) =>
+    ui.column({ key: "main", children: [
+      ui.input({ key: "probe", onSubmit: async (v, ctx) => {
+        try {
+          await dreamer.terminal.read({ pane: Number(v) });
+          ctx.set({ said: "read " + v });
+        } catch (e) {
+          ctx.set({ said: "refused " + v + ": " + String(e) });
+        }
+      }}),
+      ui.terminal({ key: "out", pane: roles.train }),
+      ui.text({ key: "said", text: s.said }),
+    ]}),
+  views: {
+    log: () => ui.text({ key: "log", text: "the log view" }),
+  },
+});
+"#;
+
+const WINDOW: &str = r#"name: tuning
+layout:
+  split: horizontal
+  panes:
+    - view: main
+      size: 40%
+    - split: vertical
+      panes:
+        - role: train
+          title: training
+          run: "echo TRAIN-READY"
+        - view: log
+"#;
+
+struct Setup {
+    root: PathBuf,
+    tmux: TmuxServer,
+    daemon: Child,
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let _ = Command::new("kill")
+            .arg(self.daemon.id().to_string())
+            .status();
+        let _ = self.daemon.wait();
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn beside(name: &str, package: &str) -> PathBuf {
+    let p = PathBuf::from(APP).parent().expect("target dir").join(name);
+    assert!(p.exists(), "{} is missing; build {package}", p.display());
+    p
+}
+
+fn private(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(dir).expect("dir");
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).expect("mode");
+}
+
+fn setup() -> Setup {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let root = PathBuf::from(format!(
+        "/tmp/drm-windows-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    private(&root);
+    for d in ["rt", "st", "config", "data"] {
+        private(&root.join(d));
+    }
+    let tmux = TmuxServer::start(160, 40, "/bin/sh").expect("tmux");
+    let daemon = Command::new(beside("dreamerd", "dreamer-server"))
+        .args(["--background", "--tmux-socket", tmux.socket(), "--tmux"])
+        .arg(tmux_program())
+        .env("DREAMER_RUNTIME_DIR", root.join("rt"))
+        .env("DREAMER_STATE_DIR", root.join("st"))
+        .env("DREAMER_CONFIG_DIR", root.join("config"))
+        .env("DREAMER_DATA_DIR", root.join("data"))
+        .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("dreamerd");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !root.join("rt/dreamerd.sock").exists() {
+        assert!(Instant::now() < deadline, "daemon never started");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Setup { root, tmux, daemon }
+}
+
+fn package(dir: &Path, manifest: &str, ts: Option<&str>, window: &str) {
+    std::fs::create_dir_all(dir).expect("dir");
+    std::fs::write(dir.join("app.toml"), manifest).expect("manifest");
+    std::fs::write(dir.join("window.yaml"), window).expect("window.yaml");
+    if let Some(ts) = ts {
+        std::fs::write(dir.join("app.ts"), ts).expect("app.ts");
+        // Builds `build/app.js` from it.
+        let out = Command::new(beside("dream", "dreamer-cli"))
+            .args(["app", "check"])
+            .arg(dir)
+            .env("DREAMER_CONFIG_DIR", dir.join("config"))
+            .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+            .output()
+            .expect("dream app check");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+fn tmux(s: &Setup, args: &[&str]) -> String {
+    let out = Command::new(tmux_program())
+        .args(["-L", s.tmux.socket()])
+        .args(args)
+        .output()
+        .expect("tmux");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn open(dir: &Path, window: &str) -> Request {
+    Request::AppsOpenWindow(api::OpenWindowApp {
+        app_id: "test.window".into(),
+        grant: Some(api::Grant {
+            methods: vec!["terminal.read".into()],
+            ..api::Grant::default()
+        }),
+        argv: vec![
+            APP.into(),
+            "--instance".into(),
+            dir.join("app.toml").display().to_string(),
+        ],
+        cwd: Some(dir.display().to_string()),
+        layout: window.into(),
+        session: None,
+    })
+}
+
+async fn tree(c: &client::Client, instance: &str, view: &str) -> Option<(view_tree::Frame, bool)> {
+    let answer = c
+        .call(Request::AppsTree(api::AppTreeQuery {
+            instance: instance.into(),
+            view: view.into(),
+            wait_ms: Some(0),
+            ..api::AppTreeQuery::default()
+        }))
+        .await;
+    let Ok(Response::AppsTree(t)) = answer else {
+        return None;
+    };
+    let mut m = view_tree::Mirror::default();
+    m.take(t.seq, &t.tree, &t.patches).ok()?;
+    m.frame.map(|f| (f, t.live))
+}
+
+async fn until<T>(what: &str, mut f: impl AsyncFnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(v) = f().await {
+            return v;
+        }
+        assert!(Instant::now() < deadline, "never: {what}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn said(f: &view_tree::Frame) -> String {
+    match f.root.find("said").map(|n| &n.kind) {
+        Some(view_tree::Kind::Text { text }) => text.clone(),
+        _ => String::new(),
+    }
+}
+
+async fn instances(c: &client::Client) -> Vec<api::AppInstance> {
+    match c.call(Request::AppsInstances(api::Empty {})).await {
+        Ok(Response::AppsInstances(l)) => l.instances,
+        other => panic!("instances: {other:?}"),
+    }
+}
+
+#[test]
+fn a_window_app_opens_its_layout_reads_its_terminal_by_role_and_ends_with_its_last_view() {
+    let s = setup();
+    let dir = s.root.join("tuning");
+    package(&dir, MANIFEST, Some(APP_TS), WINDOW);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        let Response::AppsOpenWindow(w) = c.call(open(&dir, WINDOW)).await.expect("open") else {
+            panic!("not opened");
+        };
+        assert!(!w.existing);
+        let [main, train, log] = w.panes[..] else {
+            panic!("three panes: {:?}", w.panes);
+        };
+        // One window of three panes, laid out as declared: the main view
+        // on the left, the terminal over the log view on the right.
+        let listed = tmux(
+            &s,
+            &[
+                "list-panes",
+                "-t",
+                &format!("@{}", w.window),
+                "-F",
+                "#{pane_id} #{pane_left} #{pane_top} #{@dreamer_view} #{pane_title}",
+            ],
+        );
+        let rows: Vec<Vec<&str>> = listed.lines().map(|l| l.split(' ').collect()).collect();
+        assert_eq!(rows.len(), 3, "{listed}");
+        let row = |p: u32| {
+            rows.iter()
+                .find(|r| r[0] == format!("%{p}"))
+                .unwrap_or_else(|| panic!("%{p} in {listed}"))
+                .clone()
+        };
+        assert_eq!(row(main)[1], "0", "{listed}");
+        assert_eq!(row(main)[3], format!("{}/", w.instance), "{listed}");
+        assert_eq!(row(log)[3], format!("{}/log", w.instance), "{listed}");
+        assert!(
+            row(train)[3].is_empty() && row(train)[4] == "training",
+            "{listed}"
+        );
+        assert!(
+            row(train)[1] == row(log)[1] && row(train)[2] < row(log)[2],
+            "{listed}"
+        );
+        let target = format!("@{}", w.window);
+        assert_eq!(
+            tmux(
+                &s,
+                &["display-message", "-p", "-t", &target, "#{window_name}"]
+            )
+            .trim(),
+            "tuning"
+        );
+
+        // The app knows its terminal by role and shows it, within its grant.
+        let (f, _) = until("the main view shows the train terminal", async || {
+            let (f, live) = tree(&c, &w.instance, "").await?;
+            match &f.root.find("out")?.kind {
+                view_tree::Kind::Terminal { pane, refused } if live && *pane == train => {
+                    assert!(refused.is_empty(), "{refused}");
+                    Some((f, live))
+                }
+                _ => None,
+            }
+        })
+        .await;
+        assert_eq!(said(&f), "");
+        let described = instances(&c).await;
+        let me = described
+            .iter()
+            .find(|i| i.instance == w.instance)
+            .expect("listed");
+        assert_eq!(me.window, Some(w.window));
+        assert_eq!(
+            me.roles,
+            vec![api::AppRole {
+                role: "train".into(),
+                pane: train
+            }]
+        );
+
+        // A pane the user splits in afterwards is outside its grant; its
+        // own terminal is not.
+        let added = tmux(
+            &s,
+            &[
+                "split-window",
+                "-d",
+                "-P",
+                "-F",
+                "#{pane_id}",
+                "-t",
+                &format!("%{train}"),
+            ],
+        );
+        let added: u32 = added
+            .trim()
+            .trim_start_matches('%')
+            .parse()
+            .expect("pane id");
+        let probe = |pane: u32| {
+            let c = &c;
+            let instance = w.instance.clone();
+            async move {
+                for input in [
+                    api::AppInput {
+                        text: Some(pane.to_string()),
+                        ..api::AppInput::default()
+                    },
+                    api::AppInput {
+                        key: "Enter".into(),
+                        ..api::AppInput::default()
+                    },
+                ] {
+                    c.call(Request::AppsInput(api::AppInput {
+                        instance: instance.clone(),
+                        ..input
+                    }))
+                    .await
+                    .expect("input");
+                }
+            }
+        };
+        // The field, first in the view, has the focus.
+        assert_eq!(f.focus.as_deref(), Some("probe"));
+        probe(added).await;
+        let refused = until("the added pane refused", async || {
+            let (f, _) = tree(&c, &w.instance, "").await?;
+            let s = said(&f);
+            s.starts_with(&format!("refused {added}")).then_some(s)
+        })
+        .await;
+        assert!(
+            refused.contains(&format!("%{added}")) || refused.contains("grant"),
+            "{refused}"
+        );
+
+        // Closing one view pane leaves the rest running.
+        tmux(&s, &["kill-pane", "-t", &format!("%{log}")]);
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(
+            instances(&c).await.iter().any(|i| i.instance == w.instance),
+            "the instance stopped with one of its views"
+        );
+        // Closing the last stops the instance; its terminal stays.
+        tmux(&s, &["kill-pane", "-t", &format!("%{main}")]);
+        until("the instance stopped with its last view", async || {
+            (!instances(&c).await.iter().any(|i| i.instance == w.instance)).then_some(())
+        })
+        .await;
+        let left = tmux(&s, &["list-panes", "-a", "-F", "#{pane_id}"]);
+        assert!(left.lines().any(|l| l == format!("%{train}")), "{left}");
+
+        // Launching again opens another window with another instance.
+        let Response::AppsOpenWindow(a) = c.call(open(&dir, WINDOW)).await.expect("open") else {
+            panic!("not opened");
+        };
+        let Response::AppsOpenWindow(b) = c.call(open(&dir, WINDOW)).await.expect("open") else {
+            panic!("not opened");
+        };
+        assert!(a.window != b.window && a.instance != b.instance && !b.existing);
+        // With `single: true`, the window open is selected instead.
+        let single = format!("single: true\n{WINDOW}");
+        let Response::AppsOpenWindow(c1) = c.call(open(&dir, &single)).await.expect("open") else {
+            panic!("not opened");
+        };
+        let Response::AppsOpenWindow(c2) = c.call(open(&dir, &single)).await.expect("open") else {
+            panic!("not opened");
+        };
+        assert!(
+            c2.existing && c2.instance == c1.instance && c2.window == c1.window,
+            "{c2:?}"
+        );
+        let active = tmux(&s, &["display-message", "-p", "#{window_id}"]);
+        assert_eq!(active.trim(), format!("@{}", c2.window));
+    });
+}
+
+#[test]
+fn check_refuses_a_window_whose_view_the_app_does_not_have_with_the_line() {
+    let s = setup();
+    let dir = s.root.join("tree");
+    let manifest = "schema_version = 2\nid = \"test.tree\"\nversion = \"0.1.0\"\ntitle = \"Tree\"\n\
+         root = \"main\"\n\n[views]\ncharts = \"big\"\n\n\
+         [nodes.main]\ntype = \"button\"\nlabel = \"MAIN\"\n\n\
+         [nodes.big]\ntype = \"button\"\nlabel = \"CHARTS\"\n";
+    let check = |window: &str| {
+        package(&dir, manifest, None, window);
+        Command::new(beside("dream", "dreamer-cli"))
+            .args(["app", "check"])
+            .arg(&dir)
+            .env("DREAMER_CONFIG_DIR", s.root.join("config"))
+            .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+            .output()
+            .expect("dream app check")
+    };
+    let out = check("panes:\n  - view: main\n  - view: charts\n  - role: shell\n");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (window, said) in [
+        (
+            "panes:\n  - view: main\n  - view: nope\n",
+            "window.yaml:3: the app has no view `nope`",
+        ),
+        ("panes:\n  - view: main\n  - roll: x\n", "window.yaml:3"),
+        (
+            "panes:\n  - view: main\n  - role: a\n  - role: a\n",
+            "two terminals have the role `a`",
+        ),
+        ("panes:\n  - role: a\n", "at least one of its views"),
+    ] {
+        let out = check(window);
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{window}");
+        assert!(text.contains(said), "{window}: {text}");
+    }
+}
