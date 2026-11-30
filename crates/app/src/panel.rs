@@ -281,11 +281,13 @@ impl AppPanel {
     }
 
     /// Draw the app pane `pane`, whose host is the app `instance`, from the
-    /// views its host publishes through the daemon at `socket`. When the
-    /// host stops, its last view stays, marked stale.
+    /// views its host publishes through the daemon at `socket`; or, for a
+    /// view pane (`shows`), the view of that name the instance publishes.
+    /// When the host stops, its last view stays, marked stale.
     pub(crate) fn follow(
         pane: u32,
         instance: String,
+        shows: Option<String>,
         socket: PathBuf,
         workspace: gpui::WeakEntity<crate::workspace::Workspace>,
         cx: &mut Context<Self>,
@@ -307,6 +309,7 @@ impl AppPanel {
             seq.clone(),
         );
         let daemon = socket.clone();
+        let of = instance.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("dreamer-app-pane-{pane}"))
             .spawn(move || {
@@ -327,7 +330,11 @@ impl AppPanel {
                     seq: sq,
                 };
                 let channels = (rx, calls_rx, bridge_rx);
-                rt.block_on(follow_pane(pane, socket, channels, shared, wake));
+                let target = match shows {
+                    Some(view) => Target::View { instance: of, view },
+                    None => Target::Pane(pane),
+                };
+                rt.block_on(follow_pane(target, socket, channels, shared, wake));
             });
         if let Err(why) = spawned
             && let Ok(mut e) = ended.lock()
@@ -551,9 +558,17 @@ impl AppPanel {
         });
     }
 
+    /// The title to show for it: its app's, else its tree's.
+    pub(crate) fn title(&self) -> Option<String> {
+        match &self.shown {
+            Some(a) => Some(a.manifest.title.clone()),
+            None => self.drawn_tree().map(|t| t.title).filter(|t| !t.is_empty()),
+        }
+    }
+
     /// The tree drawn: an app pane's host's, else the model's (a panel,
     /// or a host that publishes none); `None` for an agentic pane.
-    fn drawn_tree(&self) -> Option<Tree> {
+    pub(crate) fn drawn_tree(&self) -> Option<Tree> {
         let host = match self.pane {
             Some(_) => self.tree.lock().ok().and_then(|t| t.clone()),
             None => None,
@@ -601,8 +616,11 @@ impl AppPanel {
     /// focused node's selected row (a table's columns separated by tabs)
     /// or focused form field, or an agent view's latest answer.
     pub(crate) fn copy_text(&self) -> Option<String> {
-        let app = self.shown.as_ref()?;
         let tree = self.drawn_tree();
+        let app = self.shown.as_ref();
+        if tree.is_none() && app.is_none() {
+            return None;
+        }
         if let Some(sel) = &self.lines {
             let text = sel
                 .range()
@@ -934,10 +952,10 @@ fn tree_takes_text(tree: &Tree) -> bool {
 /// (columns separated by tabs), a list's or log's row, a form field's
 /// value, a text node's text; or, in an agentic pane (no tree), a
 /// transcript entry.
-fn line_text(tree: Option<&Tree>, app: &App, key: &str, i: usize) -> Option<String> {
+fn line_text(tree: Option<&Tree>, app: Option<&App>, key: &str, i: usize) -> Option<String> {
     let Some(tree) = tree else {
         return (key == AGENT)
-            .then(|| app.agent.transcript.get(i).map(|e| e.text.clone()))
+            .then(|| app?.agent.transcript.get(i).map(|e| e.text.clone()))
             .flatten();
     };
     let n = tree.root.find(key)?;
@@ -996,8 +1014,26 @@ type Channels = (
     tokio::sync::mpsc::UnboundedReceiver<web_engine::BridgeCall>,
 );
 
+/// What a pane's follower draws: the app hosted in this pane, or a view
+/// of an app instance (a view pane).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Target {
+    Pane(u32),
+    View { instance: String, view: String },
+}
+
+impl Target {
+    /// `apps.tree`'s and `apps.input`'s fields for it.
+    fn fields(&self) -> (u32, String, String) {
+        match self {
+            Target::Pane(p) => (*p, String::new(), String::new()),
+            Target::View { instance, view } => (0, instance.clone(), view.clone()),
+        }
+    }
+}
+
 async fn follow_pane(
-    pane: u32,
+    target: Target,
     socket: PathBuf,
     (mut inputs, mut calls, mut bridge): Channels,
     shared: Shared,
@@ -1011,8 +1047,10 @@ async fn follow_pane(
         streams,
         seq,
     } = shared;
+    let (pane, instance, view_name) = target.fields();
+    let view_pane = matches!(target, Target::View { .. });
     // The streams the tree binds, followed for the app in this pane.
-    let mut follower = app_model::bound::Follower::new(Some(pane));
+    let mut follower = app_model::bound::Follower::new((!view_pane).then_some(pane));
     let set_ended = |why: Option<String>| {
         if let Ok(mut e) = ended.lock()
             && *e != why
@@ -1049,9 +1087,13 @@ async fn follow_pane(
                 let _ = sender.call(api::Request::AppsInput(input)).await;
             }
         });
+        // A view pane has no model of its own: only its view's tree.
         let next = |after: u64| {
             let c = c.clone();
             Box::pin(async move {
+                if view_pane {
+                    return std::future::pending().await;
+                }
                 c.call(api::Request::AppsView(api::AppViewQuery {
                     pane,
                     after,
@@ -1061,22 +1103,26 @@ async fn follow_pane(
             })
         };
         let mut view = next(0);
-        let next_tree = |after: u64, seq: u64| {
+        let next_tree = |after: u64, seq: u64, wait: Duration| {
             let c = c.clone();
+            let (instance, view) = (instance.clone(), view_name.clone());
             Box::pin(async move {
+                if !wait.is_zero() {
+                    tokio::time::sleep(wait).await;
+                }
                 c.call(api::Request::AppsTree(api::AppTreeQuery {
                     pane,
                     after,
                     seq,
                     wait_ms: None,
-                    view: String::new(),
-                    instance: String::new(),
+                    view,
+                    instance,
                 }))
                 .await
             })
         };
         let mut mirror = view_tree::Mirror::default();
-        let mut trees = next_tree(0, 0);
+        let mut trees = next_tree(0, 0, Duration::ZERO);
         let mut follow_trees = true;
         follower.reset();
         let lost = loop {
@@ -1112,6 +1158,13 @@ async fn follow_pane(
                     });
                 }
                 Some(call) = bridge.recv() => {
+                    if view_pane {
+                        (call.reply)(Err((
+                            api::code::PRECONDITION,
+                            "a page in a view pane cannot call its app".into(),
+                        )));
+                        continue;
+                    }
                     // A page's call, made as the app in this pane.
                     let c = c.clone();
                     tokio::spawn(async move {
@@ -1135,7 +1188,11 @@ async fn follow_pane(
                     }
                     Some(Input::Redraw) => {}
                     Some(i) => {
-                        if let Some(input) = to_remote(pane, i) {
+                        if let Some(mut input) = to_remote(pane, i) {
+                            if view_pane {
+                                input.instance.clone_from(&instance);
+                                input.view.clone_from(&view_name);
+                            }
                             let _ = keys.send(input);
                         }
                     }
@@ -1182,15 +1239,29 @@ async fn follow_pane(
                                 if changed {
                                     wake();
                                 }
-                                trees = next_tree(t.revision, mirror.seq);
+                                if view_pane {
+                                    // Its liveness comes with its tree.
+                                    set_ended((!t.live).then(|| "the app's host stopped".to_owned()));
+                                }
+                                trees = next_tree(t.revision, mirror.seq, Duration::ZERO);
                             }
                             // An unreadable whole tree: draw the model.
-                            Err(_) if whole => follow_trees = false,
+                            Err(_) if whole && !view_pane => follow_trees = false,
+                            Err(e) if whole => {
+                                set_ended(Some(format!("unreadable view: {e}")));
+                                trees = next_tree(0, 0, Duration::from_secs(1));
+                            }
                             // Lost track: ask for the whole tree.
-                            Err(_) => trees = next_tree(0, 0),
+                            Err(_) => trees = next_tree(0, 0, Duration::ZERO),
                         }
                     }
-                    Ok(_) => trees = next_tree(0, mirror.seq),
+                    Ok(_) => trees = next_tree(0, mirror.seq, Duration::ZERO),
+                    // A view pane's instance is not up, or has not published
+                    // the view yet: said, and asked again.
+                    Err(client::ClientError::Rpc(e)) if view_pane => {
+                        set_ended(Some(e.message));
+                        trees = next_tree(0, 0, Duration::from_secs(1));
+                    }
                     // A daemon without trees, or none for this pane yet.
                     Err(client::ClientError::Rpc(_)) => follow_trees = false,
                     Err(e) => break e.to_string(),
@@ -1237,9 +1308,9 @@ fn to_remote(pane: u32, i: Input) -> Option<api::AppInput> {
 /// the focused table's or list's selected row (a table's columns
 /// separated by tabs) or the focused form field, else a text view's text;
 /// from an agentic pane (no tree), its latest answer.
-fn copy_text(tree: Option<&Tree>, app: &App) -> Option<String> {
+fn copy_text(tree: Option<&Tree>, app: Option<&App>) -> Option<String> {
     let Some(tree) = tree else {
-        return app
+        return app?
             .agent
             .transcript
             .iter()
@@ -1388,7 +1459,8 @@ impl AppPanel {
             self.sync_embeds(tree, cx);
             self.sync_pages(tree, window_, cx);
         }
-        let Some(app) = self.shown.as_ref() else {
+        // A view pane has only its tree, no model.
+        if tree.is_none() && self.shown.is_none() {
             return root
                 .child(
                     div()
@@ -1431,6 +1503,9 @@ impl AppPanel {
                 }),
             ),
             None => {
+                let Some(app) = self.shown.as_ref() else {
+                    unreachable!("a tree or a model, checked above")
+                };
                 let title = if app.version > 1 {
                     format!("{} (reloaded {})", app.manifest.title, app.version - 1)
                 } else {
@@ -2447,9 +2522,12 @@ columns = ["id", "name"]
         let a = table();
         let tree = a.frame();
         let tree = tree.as_ref();
-        assert_eq!(line_text(tree, &a, "view", 1).as_deref(), Some("2\ttwo"));
-        assert_eq!(line_text(tree, &a, "view", 2), None);
-        assert_eq!(copy_text(tree, &a).as_deref(), Some("1\tone"));
+        assert_eq!(
+            line_text(tree, Some(&a), "view", 1).as_deref(),
+            Some("2\ttwo")
+        );
+        assert_eq!(line_text(tree, Some(&a), "view", 2), None);
+        assert_eq!(copy_text(tree, Some(&a)).as_deref(), Some("1\tone"));
     }
 
     #[test]
@@ -2503,14 +2581,14 @@ field = "name"
         // A click on the list's second row, as the host takes it.
         a.select_at(Some("names"), 1);
         let tree = a.frame().expect("a tree");
-        assert_eq!(copy_text(Some(&tree), &a).as_deref(), Some("logs"));
+        assert_eq!(copy_text(Some(&tree), Some(&a)).as_deref(), Some("logs"));
         // Wheel steps over the table: its selected row is copied.
         a.scroll(Some("left"), 1);
         let tree = a.frame().expect("a tree");
-        assert_eq!(copy_text(Some(&tree), &a).as_deref(), Some("2\tvim"));
+        assert_eq!(copy_text(Some(&tree), Some(&a)).as_deref(), Some("2\tvim"));
         // A mouse selection reads lines of the node it is in.
         assert_eq!(
-            line_text(Some(&tree), &a, "names", 0).as_deref(),
+            line_text(Some(&tree), Some(&a), "names", 0).as_deref(),
             Some("build")
         );
         assert!(!tree_takes_text(&tree));
@@ -2527,19 +2605,19 @@ field = "name"
         a.insert_text("Ada");
         let tree = a.frame().expect("a tree");
         assert!(tree_takes_text(&tree));
-        assert_eq!(copy_text(Some(&tree), &a).as_deref(), Some("Ada"));
+        assert_eq!(copy_text(Some(&tree), Some(&a)).as_deref(), Some("Ada"));
         // A click on an option, as the host takes it: Copy takes it.
         a.select_at(Some("skin"), 1);
         let tree = a.frame().expect("a tree");
         assert!(!tree_takes_text(&tree));
-        assert_eq!(copy_text(Some(&tree), &a).as_deref(), Some("light"));
+        assert_eq!(copy_text(Some(&tree), Some(&a)).as_deref(), Some("light"));
         // A mouse selection reads the lines of markdown as drawn.
         assert_eq!(
-            line_text(Some(&tree), &a, "readme", 2).as_deref(),
+            line_text(Some(&tree), Some(&a), "readme", 2).as_deref(),
             Some("Text with strong and emphasis, inline code, and a link.")
         );
         assert_eq!(
-            line_text(Some(&tree), &a, "change", 5).as_deref(),
+            line_text(Some(&tree), Some(&a), "change", 5).as_deref(),
             Some("-    println!(\"hello\");")
         );
     }

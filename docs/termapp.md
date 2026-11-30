@@ -996,8 +996,16 @@ dream app view local.monitor-3fa2c1 --session '$0'   # main view, new window
   keys go to the main view.
 - **Its grant** is to read its own view and type into it, nothing else.
 - **The pane is tagged** `@dreamer_view=INSTANCE/VIEW`; the topology
-  marks it (`shows_view`, and `app` with `view_pane`). Desktops draw it
-  as text for now.
+  marks it (`shows_view`, and `app` with `view_pane`).
+- **The desktop draws it natively**, from the instance's tree for that
+  view, with the same keys, clicks, and text input (IME) as an app pane;
+  its input goes to the instance with the view's name. When the
+  instance's program stops, the view stays, marked stale with the
+  reason, until it is back. Pages (`web` nodes) in a view pane cannot
+  call the app. In a remote host's session, view panes are drawn by
+  their program, as text, as app panes are.
+- **When the instance is stopped**, its view panes stay open and say so;
+  close them as any pane.
 - **Closing it** leaves the instance and its other panes running. Keys
   in a view pane never quit the app.
 - With the daemon away, it shows the last view, marked stale. A daemon
