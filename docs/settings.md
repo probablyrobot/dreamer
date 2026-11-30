@@ -380,6 +380,11 @@ Each pin has exactly one of:
   `kill-pane`, or the program ending) and it stays closed in that window;
   other windows keep theirs. `dream pin show NAME` adds it back to the
   current window, and `dream pin hide NAME` closes it there.
+- **Sizes.** A share (`30%`) scales with the window; a number of cells
+  is put back when the window is resized (tmux alone would take a shrink
+  from the last pane). Resize a pinned pane yourself, or move it away
+  from its side, and that window keeps what you did. A changed `size`
+  reaches the windows where you did not. A zoomed window is left alone.
 - **Too small.** A window whose other panes would keep fewer than 20
   columns (sides) or 5 rows (top, bottom) gets no pin until it is big
   enough.
@@ -388,7 +393,8 @@ Each pin has exactly one of:
   panes in every window.
 - **What it costs.** A pinned pane is a tmux pane: plain tmux clients
   show it, pane navigation visits it, and zooming another pane hides it.
-  A `select-layout` preset rearranges it with the other panes.
+  A `select-layout` preset rearranges it with the other panes, and it is
+  then left where the preset put it.
 
 `dream pin list` shows the pins and the windows they are in.
 

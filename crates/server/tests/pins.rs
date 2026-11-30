@@ -334,3 +334,95 @@ async fn a_pin_closed_in_one_window_stays_closed_there_until_shown() {
     })
     .await;
 }
+
+impl Setup {
+    fn resize_window(&self, w: u32, cols: u32) {
+        self.tmux
+            .run_checked(&[
+                "resize-window",
+                "-t",
+                &format!("@{w}"),
+                "-x",
+                &cols.to_string(),
+            ])
+            .expect("resize window");
+    }
+
+    fn resize_pane(&self, pane: u32, cols: u32) {
+        self.tmux
+            .run_checked(&[
+                "resize-pane",
+                "-t",
+                &format!("%{pane}"),
+                "-x",
+                &cols.to_string(),
+            ])
+            .expect("resize pane");
+    }
+}
+
+fn width_of(t: &api::Topology, w: u32, pin: &str) -> Option<u32> {
+    pinned(t, w, pin).first().map(|p| p.width)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fixed_pin_keeps_its_size_a_share_scales_and_the_users_size_stays() {
+    let s = Setup::new(&format!(
+        "{BASE}pinned:
+  - {{exec: [sleep, '600'], side: right, size: 30, name: fixed}}
+  - {{exec: [sleep, '601'], side: left, size: 20%, name: share}}
+"
+    ));
+    let c = s.client().await;
+    topology(&c).await;
+    let a = s.window("a");
+    let b = s.window("b");
+    for w in [a, b] {
+        until(&c, "both pins at their sizes", |t| {
+            width_of(t, w, "fixed") == Some(30) && width_of(t, w, "share") == Some(20)
+        })
+        .await;
+    }
+
+    // The window narrows: tmux would take it all from the last pane; the
+    // fixed pin keeps 30 and the share becomes a fifth of 70.
+    s.resize_window(a, 70);
+    until(&c, "sizes kept after the window narrowed", |t| {
+        width_of(t, a, "fixed") == Some(30) && width_of(t, a, "share") == Some(14)
+    })
+    .await;
+    s.resize_window(a, 100);
+    until(&c, "sizes kept after the window widened", |t| {
+        width_of(t, a, "fixed") == Some(30) && width_of(t, a, "share") == Some(20)
+    })
+    .await;
+
+    // The user widens the fixed pin in b: that size stays, through a
+    // window resize, and a is unaffected.
+    let t = topology(&c).await;
+    s.resize_pane(pinned(&t, b, "fixed")[0].id, 45);
+    until(&c, "the user's size", |t| {
+        width_of(t, b, "fixed") == Some(45)
+    })
+    .await;
+    stays(&c, "the user's size stays", |t| {
+        width_of(t, b, "fixed") == Some(45) && width_of(t, a, "fixed") == Some(30)
+    })
+    .await;
+
+    // A new configured size reaches the pins the user did not size.
+    s.settings(&format!(
+        "{BASE}pinned:
+  - {{exec: [sleep, '600'], side: right, size: 36, name: fixed}}
+  - {{exec: [sleep, '601'], side: left, size: 20%, name: share}}
+"
+    ));
+    until(&c, "the new size in a", |t| {
+        width_of(t, a, "fixed") == Some(36)
+    })
+    .await;
+    stays(&c, "b keeps the user's size", |t| {
+        width_of(t, b, "fixed") == Some(45)
+    })
+    .await;
+}

@@ -196,7 +196,7 @@ async fn apply(state: &State) {
         // them on its first reconcile.
         let mut guard = state.endpoint.lock().await;
         if let Some(ep) = guard.as_mut() {
-            crate::pins::sync(state, ep).await;
+            crate::pins::sync(state, ep, false).await;
             crate::service::publish_topology(state, ep);
         }
     }
