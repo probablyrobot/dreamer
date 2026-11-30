@@ -2030,6 +2030,10 @@ impl api::Service for DaemonService {
         Ok(self.0.instances.list(&self.0))
     }
 
+    async fn apps_open_view(&self, p: api::AppViewOpen) -> Result<api::AppViewOpened, RpcError> {
+        self.0.instances.open_view(&self.0, p).await
+    }
+
     async fn apps_stop(&self, p: api::AppInstanceRef) -> Result<api::Empty, RpcError> {
         self.0.instances.stop(&self.0, &p.instance)?;
         Ok(api::Empty {})

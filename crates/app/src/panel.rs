@@ -1223,6 +1223,11 @@ fn to_remote(pane: u32, i: Input) -> Option<api::AppInput> {
             out.scroll = Some(i32::try_from(steps).ok()?);
             out.node = node;
         }
+        Input::InView { view, input } => {
+            let mut inner = to_remote(pane, *input)?;
+            inner.view = view;
+            return Some(inner);
+        }
         Input::Redraw | Input::Quit => return None,
     }
     Some(out)

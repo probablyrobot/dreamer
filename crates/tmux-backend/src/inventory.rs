@@ -79,6 +79,9 @@ pub struct PaneInfo {
     /// The pin this pane is, from its `@dreamer_pin` user option
     /// ([`crate::ops::PIN`]).
     pub pin: Option<String>,
+    /// The view this pane shows, from its `@dreamer_view` user option
+    /// ([`crate::ops::VIEW`]): `INSTANCE/VIEW`.
+    pub view: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,6 +254,11 @@ impl Inventory {
                 "list-panes",
                 true,
                 format!("#{{{}}}", crate::ops::PIN),
+            ))
+            .push(list(
+                "list-panes",
+                true,
+                format!("#{{{}}}", crate::ops::VIEW),
             ));
         let r = conn.execute(batch).await?;
 
@@ -334,8 +342,10 @@ impl Inventory {
         aligned(pane_rows.len(), &pane_scrolls, "pane scroll positions")?;
         let pane_pins = text_rows(&r[14]);
         aligned(pane_rows.len(), &pane_pins, "pane pins")?;
+        let pane_views = text_rows(&r[15]);
+        aligned(pane_rows.len(), &pane_views, "pane views")?;
         let mut panes = BTreeMap::new();
-        for (((((((f, command), title), mode), drawer), surface), scroll), pin) in pane_rows
+        for ((((((((f, command), title), mode), drawer), surface), scroll), pin), view) in pane_rows
             .iter()
             .zip(pane_commands)
             .zip(pane_titles)
@@ -344,6 +354,7 @@ impl Inventory {
             .zip(pane_surfaces)
             .zip(pane_scrolls)
             .zip(pane_pins)
+            .zip(pane_views)
         {
             let pane = id(&f[0], '%', TmuxPaneId)?;
             let window = id(&f[1], '@', TmuxWindowId)?;
@@ -370,6 +381,7 @@ impl Inventory {
                     surface: Some(surface).filter(|s| !s.is_empty()),
                     web_scroll: crate::ops::web_scroll(&scroll),
                     pin: Some(pin).filter(|p| !p.is_empty()),
+                    view: Some(view).filter(|v| !v.is_empty()),
                 },
             );
         }

@@ -58,6 +58,11 @@ fn targets(r: &Request) -> Targets {
         Request::WebClick(p) => Targets::Panes(vec![p.pane]),
         Request::WebType(p) => Targets::Panes(vec![p.pane]),
         Request::AppsTree(p) => Targets::Panes(vec![p.pane]),
+        // A view pane beside a pane splits it; else it gets a window.
+        Request::AppsOpenView(p) => match p.beside {
+            Some(pane) => Targets::Panes(vec![pane]),
+            None => Targets::Everything,
+        },
         Request::AppsCapture(p) => Targets::Panes(vec![p.pane]),
         // A collector reads its panes for as long as it runs; one that
         // names only listed panes needs those, any other every pane.

@@ -98,6 +98,7 @@ pub fn topology(endpoint: &str, tracker: &InventoryTracker) -> api::Topology {
                 web_scroll_x: p.web_scroll.map_or(0, |s| s.0),
                 web_scroll_y: p.web_scroll.map_or(0, |s| s.1),
                 pin: p.pin.clone(),
+                shows_view: p.view.clone(),
             }
         })
         .collect();

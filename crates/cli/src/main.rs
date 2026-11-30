@@ -225,6 +225,9 @@ fn main() -> ExitCode {
         ["app", "ps", rest @ ..] => {
             daemon::split_daemon_args(rest).and_then(|(d, extra)| build::ps(&d, &extra))
         }
+        ["app", "view", rest @ ..] => {
+            daemon::split_daemon_args(rest).and_then(|(d, extra)| build::view(&d, &extra))
+        }
         ["app", "stop", rest @ ..] => {
             daemon::split_daemon_args(rest).and_then(|(d, extra)| build::stop(&d, &extra))
         }

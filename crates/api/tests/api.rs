@@ -260,6 +260,9 @@ impl Service for Fixed {
     async fn apps_instances(&self, _: api::Empty) -> Result<api::AppInstances, RpcError> {
         Ok(api::AppInstances::default())
     }
+    async fn apps_open_view(&self, _: api::AppViewOpen) -> Result<api::AppViewOpened, RpcError> {
+        Ok(api::AppViewOpened::default())
+    }
     async fn apps_stop(&self, _: api::AppInstanceRef) -> Result<api::Empty, RpcError> {
         Ok(api::Empty {})
     }

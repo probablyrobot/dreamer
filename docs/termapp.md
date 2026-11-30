@@ -975,6 +975,34 @@ dream app stop local.monitor-3fa2c1
 
 At most 64 instances run at a time.
 
+### View panes
+
+A **view pane** shows one view of an instance in a real tmux pane:
+
+```sh
+dream app view local.monitor-3fa2c1 charts      # beside the pane you are in
+dream app view local.monitor-3fa2c1 --session '$0'   # main view, new window
+```
+
+- **Its program is the view holder** (`dreamer-termapp --view INSTANCE
+  VIEW`). It draws the view as text from the trees the daemon keeps, at
+  the pane's own size, and sends the keys and text typed in it to the
+  instance as `apps.input` with the view's name. It holds no app state
+  and runs no app code.
+- **Any number of panes** may show one view, in one window or many. The
+  view has one state (what is selected, typed, focused) wherever it is
+  shown. In a script app each named view keeps its own focus and input;
+  in a manifest app, clicks and wheel steps work in a named view, and
+  keys go to the main view.
+- **Its grant** is to read its own view and type into it, nothing else.
+- **The pane is tagged** `@dreamer_view=INSTANCE/VIEW`; the topology
+  marks it (`shows_view`, and `app` with `view_pane`). Desktops draw it
+  as text for now.
+- **Closing it** leaves the instance and its other panes running. Keys
+  in a view pane never quit the app.
+- With the daemon away, it shows the last view, marked stale. A daemon
+  that restarted cannot take its ticket again: open the view again.
+
 ## Process apps
 
 A process app's own program draws its view tree, in any language. The

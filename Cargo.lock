@@ -1960,6 +1960,7 @@ dependencies = [
  "dreamer-api",
  "dreamer-app-protocol",
  "dreamer-client",
+ "dreamer-platform",
  "dreamer-tmux-backend",
  "dreamer-view-tree",
  "ratatui",

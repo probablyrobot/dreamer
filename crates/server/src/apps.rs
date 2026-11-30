@@ -56,6 +56,20 @@ struct Pending {
     /// daemon started for it, once it runs.
     instance: Option<String>,
     pid: Option<u32>,
+    /// A view pane's launch: the instance and view it shows.
+    holder: Option<(String, String)>,
+}
+
+/// What a registration is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Registered {
+    /// A pane app: the host of its pane.
+    Pane,
+    /// An instance's program (`apps.start`), with no pane.
+    Instance,
+    /// A view pane's program (`apps.open_view`): it shows the view `.1` of
+    /// instance `.0` and does nothing else.
+    Holder(String, String),
 }
 
 /// What an app host hosts: a pane (a pane app), or an instance the daemon
@@ -72,6 +86,8 @@ pub struct Apps {
     /// App hosts by pane or instance, and a counter that grows with every
     /// change to them (the revisions `apps.view` waits on).
     hosted: std::sync::Mutex<HashMap<Host, Hosted>>,
+    /// View pane programs by connection: the instance and view each shows.
+    holders: std::sync::Mutex<HashMap<u64, (String, String)>>,
     changed: tokio::sync::watch::Sender<u64>,
 }
 
@@ -225,6 +241,7 @@ impl Apps {
                 pane: None,
                 instance: None,
                 pid: None,
+                holder: None,
             },
         );
         let env = vec![
@@ -262,6 +279,45 @@ impl Apps {
         Ok((id, env))
     }
 
+    /// Prepare the launch of a view pane's program, showing view `view` of
+    /// instance `instance`: its grant is to read that view and type into
+    /// it, nothing else. Returns the launch id and the environment.
+    pub async fn prepare_holder(
+        &self,
+        instance: &str,
+        view: &str,
+        argv: Vec<String>,
+    ) -> Result<(String, Vec<(String, String)>), RpcError> {
+        let launch = api::LaunchApp {
+            app_id: format!("{instance}/{view}"),
+            grant: Some(api::Grant {
+                panes: vec![u32::MAX],
+                ..api::Grant::default()
+            }),
+            argv,
+            ..api::LaunchApp::default()
+        };
+        let (id, env, _) = self.prepare(&launch).await?;
+        if let Some(pending) = self.pending.lock().await.get_mut(&id) {
+            pending.holder = Some((instance.to_owned(), view.to_owned()));
+        }
+        Ok((id, env))
+    }
+
+    /// The view `(instance, view)` connection `conn` shows, if it is a
+    /// view pane's program.
+    pub fn holder_of(&self, conn: u64) -> Option<(String, String)> {
+        self.holders.lock().ok()?.get(&conn).cloned()
+    }
+
+    /// Connection `conn` is a view pane's program, showing `view` of
+    /// `instance`.
+    pub fn hold(&self, conn: u64, instance: &str, view: &str) {
+        if let Ok(mut h) = self.holders.lock() {
+            h.insert(conn, (instance.to_owned(), view.to_owned()));
+        }
+    }
+
     /// The instance launch `id` runs as process `pid`.
     pub async fn spawned(&self, id: &str, pid: u32) {
         if let Some(p) = self.pending.lock().await.get_mut(id) {
@@ -292,7 +348,7 @@ impl Apps {
         r: &api::RegisterApp,
         peer: Option<u32>,
         pane_pid: F,
-    ) -> Result<(api::Registration, bool), RpcError>
+    ) -> Result<(api::Registration, Registered), RpcError>
     where
         F: FnOnce(u32) -> Fut,
         Fut: std::future::Future<Output = Option<u32>>,
@@ -364,7 +420,7 @@ impl Apps {
                     pane: 0,
                     grant: Some(p.grant),
                 },
-                true,
+                Registered::Instance,
             ));
         }
         let Some(pane) = p.pane else {
@@ -382,6 +438,22 @@ impl Apps {
                 "the registering process is not running in pane %{pane}"
             )));
         }
+        if let Some((instance, view)) = p.holder {
+            log::info(format!(
+                "apps: view pane %{pane} registered for {instance}/{view}"
+            ));
+            return Ok((
+                api::Registration {
+                    instance: format!("{instance}/{view}"),
+                    app_id: p.app_id,
+                    pane,
+                    // Nothing in scope: a view pane reads its view and
+                    // types into it, which the connection checks itself.
+                    grant: Some(p.grant),
+                },
+                Registered::Holder(instance, view),
+            ));
+        }
         let mut grant = p.grant;
         if grant.panes.is_empty() && !grant.all_panes {
             grant.panes = vec![pane];
@@ -398,7 +470,7 @@ impl Apps {
                 pane,
                 grant: Some(grant),
             },
-            false,
+            Registered::Pane,
         ))
     }
 }
@@ -640,6 +712,9 @@ impl Apps {
     /// Connection `conn` closed: the panes it hosted keep their last view,
     /// no longer live. Whether anything changed.
     pub fn closed(&self, conn: u64) -> bool {
+        if let Ok(mut holders) = self.holders.lock() {
+            holders.remove(&conn);
+        }
         let Ok(mut h) = self.hosted.lock() else {
             return false;
         };
@@ -672,7 +747,22 @@ impl Apps {
                 instance: e.instance.clone(),
                 app_id: e.app_id.clone(),
                 live: e.live,
+                view: String::new(),
+                view_pane: false,
             });
+            // A view pane shows its instance's view, live while the
+            // instance's host is.
+            if let Some((instance, view)) = p.shows_view.as_deref().and_then(|v| v.split_once('/'))
+                && let Some(e) = h.get(&Host::Instance(instance.to_owned()))
+            {
+                p.app = Some(api::PaneApp {
+                    instance: instance.to_owned(),
+                    app_id: e.app_id.clone(),
+                    live: e.live,
+                    view: view.to_owned(),
+                    view_pane: true,
+                });
+            }
         }
     }
 
@@ -725,8 +815,13 @@ impl Apps {
             .hosted
             .lock()
             .map_err(|_| RpcError::new(code::INTERNAL, "app registry poisoned"))?;
+        let key = if i.instance.is_empty() {
+            Host::Pane(i.pane)
+        } else {
+            Host::Instance(i.instance.clone())
+        };
         let sent = h
-            .get(&Host::Pane(i.pane))
+            .get(&key)
             .and_then(|e| e.keys.as_ref())
             .is_some_and(|k| k.send(i.clone()).is_ok());
         if sent {
@@ -734,7 +829,11 @@ impl Apps {
         } else {
             Err(RpcError::new(
                 code::PRECONDITION,
-                format!("pane %{} has no running app host", i.pane),
+                if i.instance.is_empty() {
+                    format!("pane %{} has no running app host", i.pane)
+                } else {
+                    format!("app instance `{}` is not running", i.instance)
+                },
             ))
         }
     }
