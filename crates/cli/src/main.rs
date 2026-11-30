@@ -214,6 +214,7 @@ fn main() -> ExitCode {
         ["app", "install", rest @ ..] => build::install(&to_owned(rest)),
         ["app", "rollback", rest @ ..] => build::rollback(&to_owned(rest)),
         ["app", "list"] => build::list(),
+        ["app", "window", rest @ ..] => build::window(&to_owned(rest)),
         ["app", "sync", rest @ ..] => installed::sync(&to_owned(rest)),
         ["app", "types", rest @ ..] => build::types(&to_owned(rest)),
         ["app", "launch", rest @ ..] => {

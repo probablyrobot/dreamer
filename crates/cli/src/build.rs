@@ -42,6 +42,9 @@ pub const USAGE: &str = "usage:
                                           run it in a new tmux window (or beside a pane) with the grant it declares;
                                           --request prints the apps.launch parameters instead;
                                           a window app (window.yaml) opens its window, or selects it with single: true
+  dream app window show NAME [--json]     the window app's layout in force, and where it comes from
+  dream app window edit NAME              edit your own layout (windows/<app id>.yaml), from the package's
+  dream app window reset NAME             remove your layout: the package's opens again
   dream app start NAME [--json]           run an installed package as an app instance the daemon supervises, with no pane
   dream app ps [--json]                   the app instances the daemon runs
   dream app stop INSTANCE                 stop one
@@ -812,7 +815,13 @@ pub fn launch(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                 "{name} is a window app: it opens a window of its own (no --beside or --request)"
             ));
         }
-        return launch_window(d, name, &window, session_id);
+        let layout = layout_in_force(name, &window)?;
+        if let Some(why) = &layout.refused {
+            eprintln!(
+                "dream: {why}\ndream: your layout does not validate; the package's opens instead"
+            );
+        }
+        return launch_window(d, name, &layout.text, session_id);
     }
     let mut r = launch_request(name)?;
     r.split = beside;
@@ -852,12 +861,11 @@ pub fn launch(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
 fn launch_window(
     d: &DaemonArgs,
     name: &str,
-    window: &Path,
+    layout: &str,
     session: Option<u32>,
 ) -> Result<(), String> {
     let launch = launch_request(name)?;
-    let layout =
-        std::fs::read_to_string(window).map_err(|e| format!("{}: {e}", window.display()))?;
+    let layout = layout.to_owned();
     let mut argv = launch.argv.clone();
     argv.insert(1, "--instance".into());
     let r = api::OpenWindowApp {
@@ -896,6 +904,137 @@ fn launch_window(
         }
         Ok(())
     })
+}
+
+/// The layout installed window app `name` (whose package's `window.yaml`
+/// is `package`) opens with: the user's `windows/<app id>.yaml` when it
+/// validates, with the app's views when they are known.
+fn layout_in_force(
+    name: &str,
+    package: &Path,
+) -> Result<workspace_config::window_app::InForce, String> {
+    let v = checked(&apps()?.join(name).join("app.toml"))?;
+    ok_or_error(&v)?;
+    let id = v["id"].as_str().unwrap_or(name);
+    let views: Option<Vec<String>> = v["views"].as_array().map(|a| {
+        a.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    });
+    workspace_config::window_app::in_force(
+        workspace_config::config_dir().as_deref(),
+        id,
+        package,
+        views.as_deref(),
+    )
+}
+
+/// `dream app window show|edit|reset NAME`: the layout a window app opens
+/// with, changed by hand in `windows/<app id>.yaml`. A change applies to
+/// windows opened afterwards; an open window is tmux's.
+pub fn window(args: &[String]) -> Result<(), String> {
+    const WINDOW_USAGE: &str =
+        "usage: dream app window show NAME [--json] | edit NAME | reset NAME";
+    let (verb, name, json) = match args {
+        [v, n] => (v.as_str(), n.as_str(), false),
+        [v, n, j] if v == "show" && j == "--json" => (v.as_str(), n.as_str(), true),
+        _ => return Err(WINDOW_USAGE.into()),
+    };
+    valid_name(name)?;
+    let package = apps()?.join(name).join(workspace_config::window_app::FILE);
+    if !package.is_file() {
+        return Err(format!(
+            "{name} is not an installed window app (its package has no window.yaml)"
+        ));
+    }
+    let config = workspace_config::config_dir()
+        .ok_or("cannot determine the configuration directory (HOME unset)")?;
+    let v = checked(&apps()?.join(name).join("app.toml"))?;
+    ok_or_error(&v)?;
+    let id = v["id"].as_str().unwrap_or(name).to_owned();
+    let user = workspace_config::window_app::user_path(&config, &id);
+    match verb {
+        "show" => {
+            let layout = layout_in_force(name, &package)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "app_id": id,
+                        "file": layout.file,
+                        "source": if layout.user { "user" } else { "package" },
+                        "refused": layout.refused,
+                        "layout": layout.text,
+                    })
+                );
+            } else {
+                println!(
+                    "# {} ({})",
+                    layout.file.display(),
+                    if layout.user {
+                        "your layout"
+                    } else {
+                        "the package's layout"
+                    }
+                );
+                if let Some(why) = &layout.refused {
+                    println!("# not used: {}", why.replace('\n', "\n#   "));
+                }
+                print!("{}", layout.text);
+            }
+            Ok(())
+        }
+        "edit" => {
+            if !user.exists() {
+                let dir = user.parent().unwrap_or(&config);
+                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                std::fs::copy(&package, &user).map_err(|e| format!("{}: {e}", user.display()))?;
+                println!("copied the package's layout to {}", user.display());
+            }
+            let editor = std::env::var("VISUAL")
+                .or_else(|_| std::env::var("EDITOR"))
+                .unwrap_or_else(|_| "vi".to_owned());
+            // The editor may carry arguments (`code -w`).
+            let status = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(format!("{editor} \"$1\""))
+                .arg("sh")
+                .arg(&user)
+                .status()
+                .map_err(|e| format!("{editor}: {e}"))?;
+            if !status.success() {
+                return Err(format!("{editor} ended with {status}"));
+            }
+            let layout = layout_in_force(name, &package)?;
+            match layout.refused {
+                Some(why) => Err(format!(
+                    "{why}\nthe package's layout opens until this is fixed"
+                )),
+                None => {
+                    println!(
+                        "{}: windows of {id} opened from now on use it",
+                        user.display()
+                    );
+                    Ok(())
+                }
+            }
+        }
+        "reset" => {
+            match std::fs::remove_file(&user) {
+                Ok(()) => println!(
+                    "removed {}: {id} opens with the package's layout",
+                    user.display()
+                ),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    println!("{id} has no layout of yours: the package's is in force");
+                }
+                Err(e) => return Err(format!("{}: {e}", user.display())),
+            }
+            Ok(())
+        }
+        _ => Err(WINDOW_USAGE.into()),
+    }
 }
 
 /// `dream app start NAME [--json]`: the installed package `NAME` as an app

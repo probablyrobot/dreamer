@@ -563,6 +563,18 @@ pub fn check(dir: &Path) -> Vec<Checked> {
             notes: Vec::new(),
         });
     }
+    for (file, problem) in crate::window_app::check_user_layouts(dir) {
+        out.push(Checked {
+            notes: problem
+                .is_some()
+                .then(|| "the app's own window.yaml opens instead until this is fixed".to_owned())
+                .into_iter()
+                .collect(),
+            file,
+            problem,
+            exists: true,
+        });
+    }
     let hosts = dir.join("hosts.yaml");
     if hosts.exists() {
         out.push(Checked {

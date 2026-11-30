@@ -130,6 +130,9 @@ Building an app package ([termapp.md](termapp.md#building-an-app)):
 | `dream app start NAME [--json]` | Run an installed package as an [app instance](termapp.md#app-instances): its logic run by the daemon with no pane, started again if it stops |
 | `dream app ps [--json]` | The app instances the daemon runs: state, process, restarts, and views |
 | `dream app stop INSTANCE` | Stop an instance; its trees go with it |
+| `dream app window show NAME [--json]` | The layout window app `NAME` opens with, and where it comes from: your `windows/<app id>.yaml` or the package's `window.yaml`. A layout of yours that does not validate is shown as not used, with why |
+| `dream app window edit NAME` | Copy the package's layout to `windows/<app id>.yaml` in the configuration directory (when you have none yet), open it in `$VISUAL` or `$EDITOR`, and check it. It applies to windows opened afterwards |
+| `dream app window reset NAME` | Remove your layout; the package's opens again |
 | `dream app view INSTANCE [VIEW] [--beside %N \| --session $N]` | Show an instance's view (main when left out) in a new [view pane](termapp.md#view-panes), beside the pane you are in by default |
 
 `dream app run APP_ID [--method METHOD]... [--all-panes | --pane %N...] [--session $N]

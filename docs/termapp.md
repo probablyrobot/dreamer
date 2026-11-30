@@ -1062,6 +1062,17 @@ layout:
   `terminal` node's `pane` or a log's `tap`.
 - **The grant** covers the terminals the window declared, and nothing
   else: a pane the user splits in later is outside it.
+- **Your own layout.** `<config>/windows/<app id>.yaml` replaces the
+  package's `window.yaml` for that app, in the same grammar with the same
+  checks. `dream app window edit NAME` copies the package's layout there
+  (when you have none yet) and opens `$EDITOR`; `dream app window show
+  NAME` prints the layout in force and where it comes from (`--json` for
+  data); `dream app window reset NAME` removes yours. `dream config
+  check` validates these files. One that does not validate is named with
+  its line at launch, and the package's layout opens instead. A change
+  applies to windows opened afterwards, never to an open one. The files
+  are part of the [environment](cli.md#the-environment): saved, restored and
+  cloned with it.
 - **After it opens, the window is tmux's.** Closing, moving, or resizing
   panes, or adding new ones, changes that window only. Closing a view
   pane leaves the others running; `dream app view INSTANCE NAME` brings

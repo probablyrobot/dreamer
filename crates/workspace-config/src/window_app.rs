@@ -4,7 +4,7 @@
 //! (`role: NAME`). See `docs/termapp.md`, "Window apps".
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -14,6 +14,117 @@ use crate::schema::{NodeSpec, WindowSpec};
 
 /// The file's name in a package.
 pub const FILE: &str = "window.yaml";
+
+/// The folder, in the configuration directory, of the layouts the user
+/// changed: `windows/<app id>.yaml` overrides that app's `window.yaml`.
+pub const DIR: &str = "windows";
+
+/// Where the user's layout for app `app_id` is, in configuration
+/// directory `config`.
+pub fn user_path(config: &Path, app_id: &str) -> PathBuf {
+    config.join(DIR).join(format!("{app_id}.yaml"))
+}
+
+/// The layout a window app opens with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InForce {
+    /// The layout's text, as the daemon is sent it.
+    pub text: String,
+    /// The file it comes from.
+    pub file: PathBuf,
+    /// It is the user's (`windows/<app id>.yaml`), not the package's.
+    pub user: bool,
+    /// The user's file, when there is one that does not validate: why,
+    /// with its file and line. The package's layout is in force then.
+    pub refused: Option<String>,
+}
+
+/// The layout in force for app `app_id`, whose package's `window.yaml` is
+/// `package`: the user's file in configuration directory `config` when
+/// there is one and it validates, the package's otherwise. `views` are
+/// the app's views when known, as for [`parse`].
+pub fn in_force(
+    config: Option<&Path>,
+    app_id: &str,
+    package: &Path,
+    views: Option<&[String]>,
+) -> Result<InForce, String> {
+    let mut refused = None;
+    if let Some(user) = config.map(|c| user_path(c, app_id)) {
+        match std::fs::read_to_string(&user) {
+            Ok(text) => match parse(&text, Some(&user), Path::new("/"), views) {
+                Ok(_) => {
+                    return Ok(InForce {
+                        text,
+                        file: user,
+                        user: true,
+                        refused: None,
+                    });
+                }
+                Err(errors) => {
+                    refused = Some(
+                        errors
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    );
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => refused = Some(format!("{}: {e}", user.display())),
+        }
+    }
+    let text =
+        std::fs::read_to_string(package).map_err(|e| format!("{}: {e}", package.display()))?;
+    Ok(InForce {
+        text,
+        file: package.to_path_buf(),
+        user: false,
+        refused,
+    })
+}
+
+/// Check every layout in `<config>/windows/`: each file with why it does
+/// not validate (with its line), or `None`. Views are not known here;
+/// `dream app check` and the launch check those.
+pub fn check_user_layouts(config: &Path) -> Vec<(PathBuf, Option<String>)> {
+    let Ok(entries) = std::fs::read_dir(config.join(DIR)) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "yaml"))
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .map(|f| {
+            let problem = match std::fs::read_to_string(&f) {
+                Ok(text) => parse(&text, Some(&f), Path::new("/"), None)
+                    .err()
+                    .map(|errors| {
+                        errors
+                            .iter()
+                            .map(|e| {
+                                // The file is already named on the line above.
+                                let mut e = e.clone();
+                                e.file = None;
+                                match e.line {
+                                    Some(l) => format!("line {l}: {e}"),
+                                    None => e.to_string(),
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n  ")
+                    }),
+                Err(e) => Some(e.to_string()),
+            };
+            (f, problem)
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -200,6 +311,40 @@ mod tests {
             bad("panes:\n  - {view: runs, run: top}\n  - role: a\n").contains("no terminal fields")
         );
         assert!(bad("panes:\n  - view: 'two words'\n  - role: a\n").contains("not a view name"));
+    }
+
+    #[test]
+    fn the_users_layout_wins_when_it_validates() {
+        let dir = std::env::temp_dir().join(format!("wc-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(DIR)).expect("dir");
+        let package = dir.join("window.yaml");
+        std::fs::write(&package, WINDOW).expect("package");
+        let theirs = in_force(Some(&dir), "a.b", &package, Some(&views())).expect("in force");
+        assert!(!theirs.user && theirs.refused.is_none());
+        let mine = "panes:\n  - role: train\n  - view: runs\n";
+        std::fs::write(user_path(&dir, "a.b"), mine).expect("mine");
+        let used = in_force(Some(&dir), "a.b", &package, Some(&views())).expect("in force");
+        assert!(used.user && used.text == mine);
+        std::fs::write(
+            user_path(&dir, "a.b"),
+            "panes:\n  - role: train\n  - viw: runs\n",
+        )
+        .expect("bad");
+        let used = in_force(Some(&dir), "a.b", &package, Some(&views())).expect("in force");
+        assert!(!used.user && used.text == WINDOW);
+        let why = used.refused.expect("refused");
+        assert!(why.contains("a.b.yaml:3"), "{why}");
+        let checked = check_user_layouts(&dir);
+        assert_eq!(checked.len(), 1);
+        assert!(
+            checked[0]
+                .1
+                .as_deref()
+                .is_some_and(|p| p.starts_with("line 3")),
+            "{checked:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

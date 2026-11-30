@@ -12,6 +12,7 @@
 //! | `dreamer.yaml` | every program | the user; the desktop's theme picker | yes |
 //! | `themes/` | every program | the user | yes |
 //! | `workspaces/` | `dream workspace`, the desktop | the user | yes |
+//! | `windows/<app id>.yaml` | `dream app launch` | the user, `dream app window edit` | yes |
 //! | `packages/<name>.dreamerapp` | `dream app sync` | `dream app install` | yes: the package of each installed app |
 //! | `apps/<name>/` | the desktop, `dreamer-termapp` | `dream app install`, `dream app sync` | no: unpacked from its package |
 //! | `apps/.last-good/` | `dream app rollback` | `dream app install` | no: the previous install, kept for rollback |
@@ -277,6 +278,7 @@ mod tests {
             "dreamer.yaml",
             "themes",
             "workspaces",
+            "windows",
             "extensions.yaml",
             "env.toml",
             "packages",
