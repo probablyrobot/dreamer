@@ -50,6 +50,9 @@ pub struct WindowInfo {
     pub active_pane: Option<TmuxPaneId>,
     /// The active pane fills the window (`resize-pane -Z`).
     pub zoomed: bool,
+    /// The window's pin state ([`crate::ops::WINDOW_PINS`]); empty when
+    /// none.
+    pub pins: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +76,9 @@ pub struct PaneInfo {
     /// A web pane's page scroll position as last reported, from the pane's
     /// `@dreamer_web_scroll` user option ([`crate::ops::WEB_SCROLL`]).
     pub web_scroll: Option<(i32, i32)>,
+    /// The pin this pane is, from its `@dreamer_pin` user option
+    /// ([`crate::ops::PIN`]).
+    pub pin: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,6 +210,11 @@ impl Inventory {
             .push(list("list-windows", true, "#{window_name}".into()))
             .push(list("list-windows", true, "#{window_layout}".into()))
             .push(list(
+                "list-windows",
+                true,
+                format!("#{{{}}}", crate::ops::WINDOW_PINS),
+            ))
+            .push(list(
                 "list-panes",
                 true,
                 fields(&[
@@ -235,6 +246,11 @@ impl Inventory {
                 "list-panes",
                 true,
                 format!("#{{{}}}", crate::ops::WEB_SCROLL),
+            ))
+            .push(list(
+                "list-panes",
+                true,
+                format!("#{{{}}}", crate::ops::PIN),
             ));
         let r = conn.execute(batch).await?;
 
@@ -269,10 +285,17 @@ impl Inventory {
         let window_rows = rows(&r[3], 5, "window")?;
         let window_names = text_rows(&r[4]);
         let window_layouts = text_rows(&r[5]);
+        let window_pins = text_rows(&r[6]);
         aligned(window_rows.len(), &window_names, "window names")?;
         aligned(window_rows.len(), &window_layouts, "window layouts")?;
+        aligned(window_rows.len(), &window_pins, "window pins")?;
         let mut windows: BTreeMap<TmuxWindowId, WindowInfo> = BTreeMap::new();
-        for ((f, name), layout) in window_rows.iter().zip(window_names).zip(window_layouts) {
+        for (((f, name), layout), pins) in window_rows
+            .iter()
+            .zip(window_names)
+            .zip(window_layouts)
+            .zip(window_pins)
+        {
             let session = id(&f[0], '$', TmuxSessionId)?;
             let window = id(&f[1], '@', TmuxWindowId)?;
             let index: u32 = num(&f[2])?;
@@ -290,26 +313,29 @@ impl Inventory {
                     sessions: BTreeSet::new(),
                     active_pane: None,
                     zoomed: f[4] == "1",
+                    pins,
                 })
                 .sessions
                 .insert(session);
         }
 
-        let pane_rows = rows(&r[6], 9, "pane")?;
-        let pane_commands = text_rows(&r[7]);
-        let pane_titles = text_rows(&r[8]);
-        let pane_modes = text_rows(&r[9]);
+        let pane_rows = rows(&r[7], 9, "pane")?;
+        let pane_commands = text_rows(&r[8]);
+        let pane_titles = text_rows(&r[9]);
+        let pane_modes = text_rows(&r[10]);
         aligned(pane_rows.len(), &pane_commands, "pane commands")?;
         aligned(pane_rows.len(), &pane_titles, "pane titles")?;
-        let pane_drawers = text_rows(&r[10]);
+        let pane_drawers = text_rows(&r[11]);
         aligned(pane_rows.len(), &pane_modes, "pane modes")?;
         aligned(pane_rows.len(), &pane_drawers, "pane drawers")?;
-        let pane_surfaces = text_rows(&r[11]);
+        let pane_surfaces = text_rows(&r[12]);
         aligned(pane_rows.len(), &pane_surfaces, "pane surfaces")?;
-        let pane_scrolls = text_rows(&r[12]);
+        let pane_scrolls = text_rows(&r[13]);
         aligned(pane_rows.len(), &pane_scrolls, "pane scroll positions")?;
+        let pane_pins = text_rows(&r[14]);
+        aligned(pane_rows.len(), &pane_pins, "pane pins")?;
         let mut panes = BTreeMap::new();
-        for ((((((f, command), title), mode), drawer), surface), scroll) in pane_rows
+        for (((((((f, command), title), mode), drawer), surface), scroll), pin) in pane_rows
             .iter()
             .zip(pane_commands)
             .zip(pane_titles)
@@ -317,6 +343,7 @@ impl Inventory {
             .zip(pane_drawers)
             .zip(pane_surfaces)
             .zip(pane_scrolls)
+            .zip(pane_pins)
         {
             let pane = id(&f[0], '%', TmuxPaneId)?;
             let window = id(&f[1], '@', TmuxWindowId)?;
@@ -342,6 +369,7 @@ impl Inventory {
                     drawer_for: id(drawer.trim(), '$', TmuxSessionId).ok(),
                     surface: Some(surface).filter(|s| !s.is_empty()),
                     web_scroll: crate::ops::web_scroll(&scroll),
+                    pin: Some(pin).filter(|p| !p.is_empty()),
                 },
             );
         }

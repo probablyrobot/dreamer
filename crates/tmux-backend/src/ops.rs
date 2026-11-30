@@ -89,15 +89,52 @@ pub async fn split_pane(
     if launch.background {
         cmd = cmd.flag("-d");
     }
-    let mut cmd = cmd
+    let cmd = cmd
         .flag("-P")
         .opt_format("-F", "#{pane_id}")
         .opt("-t", pane(target));
-    match size {
-        Some(Size::Cells(c)) => cmd = cmd.opt("-l", c.to_string()),
-        Some(Size::Percent(p)) => cmd = cmd.opt("-l", format!("{p}%")),
-        None => {}
+    let cmd = with_launch(with_size(cmd, size), launch);
+    new_pane_id(conn.execute(cmd).await?)
+}
+
+/// Split the whole window of pane `target` (`split-window -f`): the new
+/// pane spans the window's full height (left or right) or width (top or
+/// bottom) on `side`, taking `size` of it. Focus stays where it was.
+/// Returns the new pane.
+pub async fn split_full(
+    conn: &Connection,
+    target: TmuxPaneId,
+    side: Side,
+    size: Option<Size>,
+    launch: &Launch,
+) -> Result<TmuxPaneId, CommandError> {
+    let cmd = TmuxCommand::new("split-window").flag("-d").flag("-f");
+    let cmd = side_flags(cmd, side)
+        .flag("-P")
+        .opt_format("-F", "#{pane_id}")
+        .opt("-t", pane(target));
+    let cmd = with_launch(with_size(cmd, size), launch);
+    new_pane_id(conn.execute(cmd).await?)
+}
+
+fn side_flags(cmd: TmuxCommand, side: Side) -> TmuxCommand {
+    match side {
+        Side::Bottom => cmd.flag("-v"),
+        Side::Top => cmd.flag("-v").flag("-b"),
+        Side::Right => cmd.flag("-h"),
+        Side::Left => cmd.flag("-h").flag("-b"),
     }
+}
+
+fn with_size(cmd: TmuxCommand, size: Option<Size>) -> TmuxCommand {
+    match size {
+        Some(Size::Cells(c)) => cmd.opt("-l", c.to_string()),
+        Some(Size::Percent(p)) => cmd.opt("-l", format!("{p}%")),
+        None => cmd,
+    }
+}
+
+fn with_launch(mut cmd: TmuxCommand, launch: &Launch) -> TmuxCommand {
     if let Some(cwd) = &launch.cwd {
         cmd = cmd.opt("-c", cwd.clone());
     }
@@ -113,7 +150,10 @@ pub async fn split_pane(
     for a in argv {
         cmd = cmd.arg(a);
     }
-    let r = conn.execute(cmd).await?;
+    cmd
+}
+
+fn new_pane_id(r: Vec<tmux_protocol::Response>) -> Result<TmuxPaneId, CommandError> {
     let line = r.first().map(first_line).unwrap_or_default();
     line.strip_prefix('%')
         .and_then(|n| n.parse().ok())
@@ -453,6 +493,15 @@ pub const DRAWER_HARNESS: &str = "@dreamer_drawer_harness";
 /// daemon and desktop restarts.
 pub const SURFACE: &str = "@dreamer_surface";
 
+/// The pane user option that makes a pane a pinned pane: the pin's name
+/// from the settings. It lives in tmux, so a restarted daemon finds every
+/// pinned pane again from the inventory.
+pub const PIN: &str = "@dreamer_pin";
+
+/// The window user option that holds the window's pin state: which pins
+/// were added, hidden, or resized by the user in it.
+pub const WINDOW_PINS: &str = "@dreamer_pins";
+
 /// A web pane's page scroll position as the desktop last reported it, in
 /// CSS pixels: `X Y`.
 pub const WEB_SCROLL: &str = "@dreamer_web_scroll";
@@ -481,6 +530,7 @@ pub const DRAWER_HOLDING: &str = "_dreamer_drawers";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Bottom,
+    Top,
     Right,
     Left,
 }
@@ -495,17 +545,8 @@ pub async fn dock_pane(
     side: Side,
     size: Option<Size>,
 ) -> Result<(), CommandError> {
-    let mut cmd = TmuxCommand::new("join-pane").flag("-d").flag("-f");
-    cmd = match side {
-        Side::Bottom => cmd.flag("-v"),
-        Side::Right => cmd.flag("-h"),
-        Side::Left => cmd.flag("-h").flag("-b"),
-    };
-    match size {
-        Some(Size::Cells(c)) => cmd = cmd.opt("-l", c.to_string()),
-        Some(Size::Percent(p)) => cmd = cmd.opt("-l", format!("{p}%")),
-        None => {}
-    }
+    let cmd = TmuxCommand::new("join-pane").flag("-d").flag("-f");
+    let cmd = with_size(side_flags(cmd, side), size);
     conn.execute(cmd.opt("-s", pane(source)).opt("-t", pane(target)))
         .await
         .map(drop)
@@ -601,6 +642,43 @@ pub async fn pane_option(
             TmuxCommand::new("display-message")
                 .flag("-p")
                 .opt("-t", pane(target))
+                .format(format!("#{{{name}}}")),
+        )
+        .await?;
+    Ok(r.first().map(first_line).unwrap_or_default())
+}
+
+/// Set a user option (`@name`) on a window; an empty value unsets it.
+pub async fn set_window_option(
+    conn: &Connection,
+    target: TmuxWindowId,
+    name: &'static str,
+    value: &str,
+) -> Result<(), CommandError> {
+    debug_assert!(name.starts_with('@'));
+    let cmd = TmuxCommand::new("set-option")
+        .flag("-w")
+        .opt("-t", window(target));
+    let cmd = if value.is_empty() {
+        cmd.flag("-u").arg(name)
+    } else {
+        cmd.arg(name).arg(value.to_owned())
+    };
+    conn.execute(cmd).await.map(drop)
+}
+
+/// A window's user option (`@name`); empty when unset.
+pub async fn window_option(
+    conn: &Connection,
+    target: TmuxWindowId,
+    name: &'static str,
+) -> Result<String, CommandError> {
+    debug_assert!(name.starts_with('@'));
+    let r = conn
+        .execute(
+            TmuxCommand::new("display-message")
+                .flag("-p")
+                .opt("-t", window(target))
                 .format(format!("#{{{name}}}")),
         )
         .await?;
