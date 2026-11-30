@@ -64,6 +64,7 @@ mod strip;
 mod templates;
 mod typecheck;
 mod update;
+mod usage;
 mod webcomp;
 mod workspace_apps;
 
@@ -122,6 +123,7 @@ const USAGE: &str = "usage:
   dream collect create -f FILE | create NAME ... | create --preset NAME ... | list | query NAME ... | stop NAME [--delete]
   dream memory recall|remember|list|get|update|forget ... (see `dream memory`)
   dream hosts connect|list|verify|install|upgrade|reconnect|call|disconnect ... (see `dream hosts`)
+  dream usage [--host NAME] [--json]      CPU, memory, load, and uptime of this machine, or of a connected host
   dream service install [--no-start] [-L socket | --tmux-socket-path PATH] [--tmux PATH]
   dream service status
   dream service uninstall [--no-stop]
@@ -218,6 +220,9 @@ fn main() -> ExitCode {
         ["app", "window", rest @ ..] => build::window(&to_owned(rest)),
         ["app", "sync", rest @ ..] => installed::sync(&to_owned(rest)),
         ["app", "types", rest @ ..] => build::types(&to_owned(rest)),
+        ["usage", rest @ ..] => {
+            daemon::split_daemon_args(rest).and_then(|(d, extra)| usage::run(&d, &extra))
+        }
         ["app", "launch", rest @ ..] => {
             daemon::split_daemon_args(rest).and_then(|(d, extra)| build::launch(&d, &extra))
         }

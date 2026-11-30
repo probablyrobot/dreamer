@@ -272,6 +272,9 @@ impl Service for Fixed {
     async fn apps_stop(&self, _: api::AppInstanceRef) -> Result<api::Empty, RpcError> {
         Ok(api::Empty {})
     }
+    async fn system_usage(&self, _: api::SystemUsageRequest) -> Result<api::SystemUsage, RpcError> {
+        Ok(api::SystemUsage::default())
+    }
     async fn pins_list(&self, _: api::PinsRequest) -> Result<api::PinList, RpcError> {
         Ok(api::PinList::default())
     }

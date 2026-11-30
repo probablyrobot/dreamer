@@ -77,6 +77,7 @@ refused (the output says why), and 3 when the outcome is unknown. See
 | --- | --- |
 | `dream ensure-running [tmux options]` | Start `dreamerd` unless it is running |
 | `dream status [--json]` | Process, socket, log, clients, heap in use, version, and tmux endpoint state |
+| `dream usage [--host NAME] [--json]` | The CPU, memory, load, and uptime of this machine, or of a connected host ([usage.md](usage.md)) |
 | `dream status --perf [--json]` | The same, then performance diagnostics: stage timings, traffic counters, and queue depths |
 | `dream diagnostics on\|off\|reset [--json]` | Turn performance diagnostics on or off, or zero them; see [daemon.md](daemon.md#diagnostics) |
 | `dream version` | Client and daemon versions and build family |

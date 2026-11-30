@@ -97,7 +97,7 @@ pub struct MethodDef {
     pub doc: Option<String>,
 }
 
-pub const SCALARS: [&str; 7] = ["string", "bool", "u32", "u64", "i32", "i64", "bytes"];
+pub const SCALARS: [&str; 8] = ["string", "bool", "u32", "u64", "i32", "i64", "f64", "bytes"];
 
 /// Names generated code uses as identifiers in Rust or Luau.
 const RESERVED_WORDS: [&str; 24] = [

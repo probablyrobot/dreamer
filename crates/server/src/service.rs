@@ -205,6 +205,8 @@ pub struct State {
     pub pinned_apps: crate::pinned_apps::PinnedApps,
     /// The instances and view panes, kept for a restart.
     pub record: crate::record::Record,
+    /// The host usage sampler (`system.usage`).
+    pub usage: Arc<crate::usage::Usage>,
     /// When view subscriptions switch between the stream and screen
     /// frames (`render.frames_*`), changed live by the configuration.
     pub frames: crate::feeds::Shared,
@@ -2035,6 +2037,10 @@ impl api::Service for DaemonService {
     async fn drawer_status(&self, p: api::DrawerRequest) -> Result<api::DrawerStatus, RpcError> {
         self.check_endpoint(p.endpoint.as_deref())?;
         crate::drawer::run(&self.0, p, false).await
+    }
+
+    async fn system_usage(&self, p: api::SystemUsageRequest) -> Result<api::SystemUsage, RpcError> {
+        self.0.usage.get(p).await
     }
 
     async fn pins_list(&self, p: api::PinsRequest) -> Result<api::PinList, RpcError> {

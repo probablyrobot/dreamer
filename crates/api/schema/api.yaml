@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 75 }
+version: { major: 1, minor: 76 }
 package: dreamer.v1
 
 types:
@@ -2167,6 +2167,35 @@ types:
       - { n: 2, name: window, type: u32 }
       - { n: 3, name: pane, type: u32, optional: true, doc: "The pin's pane in the window after the call; absent once hidden, or when the window is too small for it." }
 
+  # ---- host usage ---------------------------------------------------------
+
+  - message: SystemUsageRequest
+    fields:
+      - { n: 1, name: history, type: u32, optional: true, doc: "Also return this many of the newest samples the sampler kept (600 at most, ten minutes), oldest first: what a chart draws." }
+      - { n: 2, name: once, type: bool, doc: "Read now without keeping the sampler going for this caller. Without it, the call counts as listening: the sampler runs while calls keep coming." }
+
+  - message: UsageSample
+    doc: >-
+      The daemon's host at one moment. CPU shares are of the time since the
+      sample before it.
+    fields:
+      - { n: 1, name: time_unix_ms, type: u64 }
+      - { n: 2, name: cpu, type: f64, doc: "The share of CPU time in use over all cores, 0 to 1." }
+      - { n: 3, name: cores, type: f64, repeated: true, doc: "The same per core, 0 to 1 each." }
+      - { n: 4, name: memory_used, type: u64, doc: "Bytes in use: on Linux, total less available; on macOS, app, wired, and compressed memory." }
+      - { n: 5, name: memory_total, type: u64, doc: "Bytes of physical memory." }
+      - { n: 6, name: load1, type: f64, doc: "The load average over one minute." }
+      - { n: 7, name: load5, type: f64 }
+      - { n: 8, name: load15, type: f64 }
+      - { n: 9, name: uptime_s, type: u64, doc: "Seconds since the host started." }
+
+  - message: SystemUsage
+    fields:
+      - { n: 1, name: latest, type: UsageSample, doc: "The newest sample: at most two steps old, else measured for this call." }
+      - { n: 2, name: samples, type: UsageSample, repeated: true, doc: "With `history`: the newest samples kept, oldest first." }
+      - { n: 3, name: step_ms, type: u32, doc: "How often the sampler reads the host." }
+      - { n: 4, name: sampling, type: bool, doc: "Whether the sampler is running after this call. It stops a few steps after the last call that listened." }
+
   # ---- web panes ----------------------------------------------------------
 
   - message: WebOpen
@@ -2663,6 +2692,7 @@ methods:
   - { method: pins.list, params: PinsRequest, result: PinList, doc: "The pinned panes configured (`pinned:`), with the windows each is in now and the windows it was closed in." }
   - { method: pins.show, params: PinsRequest, result: PinChange, mutation: true, doc: "Add a pin to a window now, even one it was closed in or that was open before the pin came into force (owner only)." }
   - { method: pins.hide, params: PinsRequest, result: PinChange, mutation: true, doc: "Close a pin's pane in a window; it is not added there again until shown (owner only)." }
+  - { method: system.usage, params: SystemUsageRequest, result: SystemUsage, doc: "The CPU, memory, load, and uptime of this daemon's host, read from the system without starting a program. One sampler serves every caller, once a second while anyone is listening." }
   - { method: drawer.status, params: DrawerRequest, result: DrawerStatus, doc: "A session's harness drawer: whether it exists, where it is, and whether it is shown and focused." }
   - { method: agent.sessions.create, params: AgentSessionCreate, result: AgentSession, mutation: true, doc: "Start an agent session: a harness process of the daemon, bound to a grant within the caller's." }
   - { method: agent.sessions.send, params: AgentSessionSend, result: AgentSession, mutation: true, doc: "Send a prompt; events follow on agent.sessions.events. A detached session is resumed first." }

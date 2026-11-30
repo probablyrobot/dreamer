@@ -187,6 +187,7 @@ fn field(o: &mut String, s: &Schema, f: &Field) {
             "u64" => ("uint64".into(), "u64".into()),
             "i32" => ("int32".into(), "i32".into()),
             "i64" => ("int64".into(), "i64".into()),
+            "f64" => ("double".into(), "f64".into()),
             _ => ("bytes = \"vec\"".into(), "Vec<u8>".into()),
         },
     };
