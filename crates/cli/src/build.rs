@@ -44,6 +44,8 @@ pub const USAGE: &str = "usage:
   dream app start NAME [--json]           run an installed package as an app instance the daemon supervises, with no pane
   dream app ps [--json]                   the app instances the daemon runs
   dream app stop INSTANCE                 stop one
+  dream app view INSTANCE [VIEW] [--beside %N]
+                                          show an instance's view (main when left out) in a new view pane
   dream app run APP_ID [--method M]... [--all-panes] [--session $N] -- PROGRAM [ARGS...]";
 
 /// `dreamer-termapp` beside this program, else on `PATH`.
@@ -947,6 +949,69 @@ pub fn stop(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
         .await
         .map_err(crate::daemon::explain)?;
         println!("stopped {instance}");
+        Ok(())
+    })
+}
+
+/// `dream app view INSTANCE [VIEW] [--beside %N] [--session $N]`.
+pub fn view(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
+    let [instance, rest @ ..] = args else {
+        return Err(USAGE.into());
+    };
+    let mut req = api::AppViewOpen {
+        instance: instance.clone(),
+        ..api::AppViewOpen::default()
+    };
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let mut value = || it.next().cloned().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--beside" => {
+                let v = value()?;
+                req.beside = Some(
+                    v.trim_start_matches('%')
+                        .parse::<u32>()
+                        .map_err(|_| format!("`{v}` is not a pane (%N)"))?,
+                );
+            }
+            "--session" => {
+                let v = value()?;
+                req.session = Some(
+                    v.trim_start_matches('$')
+                        .parse::<u32>()
+                        .map_err(|_| format!("`{v}` is not a session id"))?,
+                );
+            }
+            v if !v.starts_with('-') && req.view.is_empty() => req.view = v.to_owned(),
+            other => return Err(format!("unknown option {other}\n{USAGE}")),
+        }
+    }
+    // Beside the pane this runs in, by default.
+    if req.beside.is_none()
+        && req.session.is_none()
+        && let Ok(here) = std::env::var("TMUX_PANE")
+    {
+        req.beside = here.trim_start_matches('%').parse().ok();
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let c = crate::remote::session(d).await?;
+        let api::Response::AppsOpenView(o) = c
+            .call(api::Request::AppsOpenView(req.clone()))
+            .await
+            .map_err(crate::daemon::explain)?
+        else {
+            return Err("unexpected reply".into());
+        };
+        let view = if req.view.is_empty() {
+            "main"
+        } else {
+            &req.view
+        };
+        println!("{instance} {view} in pane %{}", o.pane);
         Ok(())
     })
 }

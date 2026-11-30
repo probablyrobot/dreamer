@@ -663,10 +663,6 @@
       }
       return main;
     },
-    // Draw again (a named view's tree is to be sent whole).
-    touch() {
-      dirty = true;
-    },
     // The named views drawn with the last frame, as JSON of frames by
     // name; null when there are none new.
     renderViews() {

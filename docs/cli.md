@@ -130,6 +130,7 @@ Building an app package ([termapp.md](termapp.md#building-an-app)):
 | `dream app start NAME [--json]` | Run an installed package as an [app instance](termapp.md#app-instances): its logic run by the daemon with no pane, started again if it stops |
 | `dream app ps [--json]` | The app instances the daemon runs: state, process, restarts, and views |
 | `dream app stop INSTANCE` | Stop an instance; its trees go with it |
+| `dream app view INSTANCE [VIEW] [--beside %N \| --session $N]` | Show an instance's view (main when left out) in a new [view pane](termapp.md#view-panes), beside the pane you are in by default |
 
 `dream app run APP_ID [--method METHOD]... [--all-panes | --pane %N...] [--session $N]
 [--ttl-ms N] [--name NAME] -- PROGRAM [ARGS...]` starts a program in a new

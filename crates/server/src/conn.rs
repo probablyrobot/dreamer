@@ -639,6 +639,26 @@ fn refuse(state: &State, conn: &Conn, req: &wire::Request) -> Option<wire::Respo
     // `elsewhere` may too, for a grant within its own, and may watch and
     // capture the app panes it launched; an app's grant can never include
     // any of that, whatever it lists.
+    // A view pane's program reads its own view and types into it, and
+    // calls nothing else, whatever its grant lists.
+    if let Some((instance, view)) = state.apps.holder_of(conn.id) {
+        let own = match api::Request::decode(&req.method, &req.payload) {
+            Ok(api::Request::AppsTree(q)) => q.instance == instance && q.view == view,
+            Ok(api::Request::AppsInput(i)) => i.instance == instance && i.view == view,
+            _ => false,
+        };
+        return (!own).then(|| {
+            failure(
+                req.id,
+                RpcError::new(
+                    code::FORBIDDEN,
+                    format!(
+                        "a view pane reads and types into its own view ({instance}/{view}) only"
+                    ),
+                ),
+            )
+        });
+    }
     if [
         api::method::APPS_LAUNCH,
         api::method::APPS_TREE,
@@ -1100,10 +1120,24 @@ async fn register(state: &Arc<State>, conn: &Conn, req: &wire::Request) -> wire:
             .ok()
     };
     match state.apps.register(&p, conn.peer_pid, pane_pid).await {
-        Ok((r, headless)) => {
+        Ok((r, kind)) => {
             if let (Ok(mut g), Some(narrow)) = (conn.grant.lock(), r.grant.clone()) {
                 *g = crate::grants::Grant(narrow);
             }
+            // A view pane's program: it reads its view and types into it,
+            // and hosts nothing.
+            if let crate::apps::Registered::Holder(instance, view) = &kind {
+                state.apps.hold(conn.id, instance, view);
+                if let Ok(mut me) = conn.identity.lock() {
+                    *me = Some(crate::messages::Identity {
+                        instance: r.instance.clone(),
+                        app_id: None,
+                        pane: Some(r.pane),
+                    });
+                }
+                return ok(req.id, r.encode_to_vec());
+            }
+            let headless = kind == crate::apps::Registered::Instance;
             if !headless {
                 state.events.app(&p.launch_id, r.pane);
             }

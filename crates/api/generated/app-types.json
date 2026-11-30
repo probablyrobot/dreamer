@@ -896,6 +896,10 @@
     },
     "AppInput": {
       "fields": {
+        "instance": {
+          "repeated": false,
+          "type": "string"
+        },
         "key": {
           "repeated": false,
           "type": "string"
@@ -917,6 +921,10 @@
           "type": "u32"
         },
         "text": {
+          "repeated": false,
+          "type": "string"
+        },
+        "view": {
           "repeated": false,
           "type": "string"
         }
@@ -1091,6 +1099,34 @@
         "view": {
           "repeated": false,
           "type": "string"
+        }
+      }
+    },
+    "AppViewOpen": {
+      "fields": {
+        "beside": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "instance": {
+          "repeated": false,
+          "type": "string"
+        },
+        "session": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "view": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "AppViewOpened": {
+      "fields": {
+        "pane": {
+          "repeated": false,
+          "type": "u32"
         }
       }
     },
@@ -3803,6 +3839,10 @@
           "repeated": false,
           "type": "string"
         },
+        "shows_view": {
+          "repeated": false,
+          "type": "string"
+        },
         "title": {
           "repeated": false,
           "type": "string"
@@ -3844,6 +3884,14 @@
           "type": "string"
         },
         "live": {
+          "repeated": false,
+          "type": "bool"
+        },
+        "view": {
+          "repeated": false,
+          "type": "string"
+        },
+        "view_pane": {
           "repeated": false,
           "type": "bool"
         }
@@ -5952,6 +6000,7 @@
     "apps.input": "AppInput",
     "apps.instances": "Empty",
     "apps.launch": "LaunchApp",
+    "apps.open_view": "AppViewOpen",
     "apps.publish": "AppViewPublish",
     "apps.publish_tree": "AppTreePublish",
     "apps.register": "RegisterApp",
@@ -6315,5 +6364,5 @@
       }
     }
   },
-  "version": "1.70"
+  "version": "1.71"
 }

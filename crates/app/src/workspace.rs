@@ -121,7 +121,12 @@ fn app_drawn<'a>(p: &'a api::Pane, via: &replica::Via) -> Option<&'a str> {
     if *via != replica::Via::Local {
         return None;
     }
-    p.app.as_ref().map(|a| a.instance.as_str())
+    // A view pane's program draws its view as text until desktops draw
+    // view panes natively.
+    p.app
+        .as_ref()
+        .filter(|a| !a.view_pane)
+        .map(|a| a.instance.as_str())
 }
 
 /// The web page a pane's view draws instead of its terminal: its
@@ -5269,6 +5274,7 @@ mod tests {
             instance: "local.x-1".into(),
             app_id: "local.x".into(),
             live: false,
+            ..api::PaneApp::default()
         });
         assert_eq!(app_drawn(&p, &local), Some("local.x-1"));
         // A host's panes: its own daemon serves their views, not this one.

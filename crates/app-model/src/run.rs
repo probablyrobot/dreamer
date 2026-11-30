@@ -42,6 +42,11 @@ pub enum Input {
     /// Draw again (the presentation was resized or exposed).
     Redraw,
     Quit,
+    /// Input made in a named view (a view pane of an instance).
+    InView {
+        view: String,
+        input: Box<Input>,
+    },
 }
 
 /// Which daemon the app talks to, and as what.
@@ -475,6 +480,18 @@ fn source_events(m: &Manifest) -> (Vec<String>, Option<Duration>) {
 /// The next input: the presentation's, or a key a desktop sent.
 /// An input a desktop sent through the daemon (`apps.input`).
 pub(crate) fn from_remote(i: &api::AppInput) -> Option<Input> {
+    let input = from_remote_main(i)?;
+    Some(if i.view.is_empty() || i.view == app_protocol::MAIN_VIEW {
+        input
+    } else {
+        Input::InView {
+            view: i.view.clone(),
+            input: Box::new(input),
+        }
+    })
+}
+
+fn from_remote_main(i: &api::AppInput) -> Option<Input> {
     if let Some(t) = &i.text {
         Some(Input::Text(t.clone()))
     } else if let Some(s) = i.select {
@@ -664,6 +681,15 @@ fn take_input(app: &mut App, input: Input) -> Option<Vec<(String, Option<Event>)
     match input {
         Input::Quit => return None,
         Input::Redraw => return Some(commands),
+        // A named view of a manifest app: clicks and wheel steps name
+        // their node, which works in any view; keys and text go to the
+        // main view's focus, so they are not taken here.
+        Input::InView { input, .. } => {
+            return match *input {
+                i @ (Input::Select { .. } | Input::Scroll { .. }) => take_input(app, i),
+                _ => Some(commands),
+            };
+        }
         Input::Text(text) => {
             app.insert_text(&text);
         }

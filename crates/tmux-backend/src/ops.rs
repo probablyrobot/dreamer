@@ -498,6 +498,10 @@ pub const SURFACE: &str = "@dreamer_surface";
 /// pinned pane again from the inventory.
 pub const PIN: &str = "@dreamer_pin";
 
+/// The pane user option that makes a pane a view pane: the app instance
+/// and view it shows, as `INSTANCE/VIEW` (`VIEW` empty for the main view).
+pub const VIEW: &str = "@dreamer_view";
+
 /// The window user option that holds the window's pin state: which pins
 /// were added, hidden, or resized by the user in it.
 pub const WINDOW_PINS: &str = "@dreamer_pins";

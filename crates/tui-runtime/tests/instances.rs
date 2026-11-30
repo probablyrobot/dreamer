@@ -75,7 +75,12 @@ fn beside(name: &str, package: &str) -> PathBuf {
 }
 
 fn setup() -> Setup {
-    let root = PathBuf::from(format!("/tmp/drm-instances-{}", std::process::id()));
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let root = PathBuf::from(format!(
+        "/tmp/drm-instances-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("root");
     let tmux = TmuxServer::start(120, 30, "/bin/sh").expect("tmux");
@@ -105,9 +110,13 @@ fn setup() -> Setup {
 }
 
 fn package(dir: &Path) {
+    package_of(dir, MANIFEST, APP_TS);
+}
+
+fn package_of(dir: &Path, manifest: &str, ts: &str) {
     std::fs::create_dir_all(dir).expect("dir");
-    std::fs::write(dir.join("app.toml"), MANIFEST).expect("manifest");
-    std::fs::write(dir.join("app.ts"), APP_TS).expect("app.ts");
+    std::fs::write(dir.join("app.toml"), manifest).expect("manifest");
+    std::fs::write(dir.join("app.ts"), ts).expect("app.ts");
     let out = Command::new(beside("dream", "dreamer-cli"))
         .args(["app", "check"])
         .arg(dir)
@@ -295,5 +304,192 @@ fn an_instance_runs_with_no_pane_comes_back_when_killed_and_ends_when_stopped() 
             .await
             .expect_err("gone");
         assert!(err.to_string().contains(&id), "{err}");
+    });
+}
+
+/// A counter in two views: the main one, and `pad`, whose button counts.
+const COUNTER_TS: &str = r#"import { app, ui } from "dreamer";
+
+app({
+  state: { n: 0 },
+  view: (s: { n: number }) => ui.text({ key: "main", text: "main sees " + s.n }),
+  views: {
+    pad: (s: { n: number }) =>
+      ui.button({ key: "add", label: "count " + s.n, onPress: (ctx) => ({ n: ctx.state.n + 1 }) }),
+  },
+});
+"#;
+
+fn screen(s: &Setup, pane: u32) -> String {
+    let out = Command::new(tmux_program())
+        .args([
+            "-L",
+            s._tmux.socket(),
+            "capture-pane",
+            "-p",
+            "-t",
+            &format!("%{pane}"),
+        ])
+        .output()
+        .expect("capture");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn until_screen(s: &Setup, pane: u32, needle: &str) -> Duration {
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(15);
+    loop {
+        let text = screen(s, pane);
+        if text.contains(needle) {
+            return started.elapsed();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "%{pane} never showed {needle:?}:\n{text}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn two_view_panes_show_one_view_and_a_key_in_either_reaches_the_app() {
+    let s = setup();
+    let dir = s.root.join("counter");
+    package_of(
+        &dir,
+        &MANIFEST.replace("test.instance", "test.counter"),
+        COUNTER_TS,
+    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let (id, a, b) = rt.block_on(async {
+        let c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        let Response::AppsStart(started) = c
+            .call(Request::AppsStart(api::StartApp {
+                app_id: "test.counter".into(),
+                grant: Some(api::Grant::default()),
+                argv: vec![
+                    APP.into(),
+                    "--instance".into(),
+                    dir.join("app.toml").display().to_string(),
+                ],
+                cwd: None,
+            }))
+            .await
+            .expect("start")
+        else {
+            panic!("not started");
+        };
+        let id = started.instance;
+        view_until(&c, &id, "pad", "drew", |f, live| {
+            live && f.root.find("add").is_some()
+        })
+        .await;
+        let open = |beside: Option<u32>| api::AppViewOpen {
+            instance: id.clone(),
+            view: "pad".into(),
+            beside,
+            session: None,
+        };
+        let Response::AppsOpenView(a) = c
+            .call(Request::AppsOpenView(open(None)))
+            .await
+            .expect("open")
+        else {
+            panic!("not opened");
+        };
+        let Response::AppsOpenView(b) = c
+            .call(Request::AppsOpenView(open(Some(a.pane))))
+            .await
+            .expect("open beside")
+        else {
+            panic!("not opened");
+        };
+        // The topology marks both as view panes of the instance.
+        let Response::TmuxTopology(t) = c
+            .call(Request::TmuxTopology(api::TopologyParams::default()))
+            .await
+            .expect("topology")
+        else {
+            panic!("not a topology");
+        };
+        for pane in [a.pane, b.pane] {
+            let p = t.panes.iter().find(|p| p.id == pane).expect("the pane");
+            assert_eq!(p.shows_view.as_deref(), Some(format!("{id}/pad").as_str()));
+            let app = p.app.as_ref().expect("marked");
+            assert!(
+                app.view_pane && app.view == "pad" && app.instance == id,
+                "{app:?}"
+            );
+        }
+        // A view that is not a view name, and an instance that does not
+        // run, are refused.
+        let bad = c
+            .call(Request::AppsOpenView(api::AppViewOpen {
+                view: "two words".into(),
+                ..open(None)
+            }))
+            .await;
+        assert!(bad.is_err());
+        let gone = c
+            .call(Request::AppsOpenView(api::AppViewOpen {
+                instance: "nope".into(),
+                ..open(None)
+            }))
+            .await
+            .expect_err("no such instance");
+        assert!(gone.to_string().contains("nope"), "{gone}");
+        (id, a.pane, b.pane)
+    });
+    // Both draw the view.
+    until_screen(&s, a, "count 0");
+    until_screen(&s, b, "count 0");
+    // Enter in one pane presses the button; both panes follow, each at
+    // its own size.
+    let pressed = Instant::now();
+    Command::new(tmux_program())
+        .args([
+            "-L",
+            s._tmux.socket(),
+            "send-keys",
+            "-t",
+            &format!("%{b}"),
+            "Enter",
+        ])
+        .status()
+        .expect("send-keys");
+    until_screen(&s, b, "count 1");
+    let echo = pressed.elapsed();
+    until_screen(&s, a, "count 1");
+    eprintln!("view pane: Enter to redraw in {echo:?}");
+    // Closing one leaves the other and the instance.
+    Command::new(tmux_program())
+        .args(["-L", s._tmux.socket(), "kill-pane", "-t", &format!("%{a}")])
+        .status()
+        .expect("kill-pane");
+    Command::new(tmux_program())
+        .args([
+            "-L",
+            s._tmux.socket(),
+            "send-keys",
+            "-t",
+            &format!("%{b}"),
+            "Enter",
+        ])
+        .status()
+        .expect("send-keys");
+    until_screen(&s, b, "count 2");
+    rt.block_on(async {
+        let c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        let i = instances(&c).await;
+        assert_eq!(i.len(), 1);
+        assert_eq!(i[0].instance, id);
+        assert_eq!(i[0].state, "live");
     });
 }

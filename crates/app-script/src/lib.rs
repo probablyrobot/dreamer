@@ -484,9 +484,9 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
     let mut drawn: Option<Frame> = None;
     let mut shown: Option<Frame> = None;
     let mut out = view_tree::Outgoing::default();
-    // The named views' versions, by name.
-    let mut view_outs: std::collections::BTreeMap<String, view_tree::Outgoing> =
-        std::collections::BTreeMap::new();
+    // The named views, by name: each with its own controls (focus, what
+    // is typed) and versions, as the main view has.
+    let mut lanes: std::collections::BTreeMap<String, Lane> = std::collections::BTreeMap::new();
     let mut reshape = false;
     loop {
         for n in js.take_queue() {
@@ -528,18 +528,9 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
                     let f: Frame = serde_json::from_str(&json)
                         .map_err(|e| format!("the view `{name}`: {e}"))?;
                     f.check().map_err(|e| format!("the view `{name}`: {e}"))?;
-                    let out = view_outs.entry(name.clone()).or_default();
-                    match out.next(&f) {
-                        Some(view_tree::Update::Full { frame, .. }) => send(&AppMessage::View {
-                            tree: frame,
-                            view: Some(name),
-                        }),
-                        Some(view_tree::Update::Patch { ops, .. }) => send(&AppMessage::Patch {
-                            ops,
-                            view: Some(name),
-                        }),
-                        None => {}
-                    }
+                    let lane = lanes.entry(name).or_default();
+                    lane.drawn = Some(f);
+                    lane.reshape = true;
                 }
             }
         }
@@ -559,6 +550,26 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
             }
             shown = Some(s);
             reshape = false;
+        }
+        for (name, lane) in &mut lanes {
+            if !lane.reshape {
+                continue;
+            }
+            lane.reshape = false;
+            let Some(d) = &lane.drawn else { continue };
+            let s = lane.controls.shape(d);
+            match lane.out.next(&s) {
+                Some(view_tree::Update::Full { frame, .. }) => send(&AppMessage::View {
+                    tree: frame,
+                    view: Some(name.clone()),
+                }),
+                Some(view_tree::Update::Patch { ops, .. }) => send(&AppMessage::Patch {
+                    ops,
+                    view: Some(name.clone()),
+                }),
+                None => {}
+            }
+            lane.shown = Some(s);
         }
         let timer = js.next_timer();
         let wait = async {
@@ -597,11 +608,10 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
             HostMessage::Resync {
                 view: Some(name), ..
             } if name != app_protocol::MAIN_VIEW => {
-                if let Some(o) = view_outs.get_mut(&name) {
-                    o.resync();
+                if let Some(lane) = lanes.get_mut(&name) {
+                    lane.out.resync();
+                    lane.reshape = true;
                 }
-                // Sent whole with the next drawing.
-                js.hook::<_, ()>("redrawing", "touch", ())?;
             }
             HostMessage::Resync { .. } => {
                 out.resync();
@@ -618,12 +628,28 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
             HostMessage::Notify { topic, payload } => {
                 js.hook::<_, ()>("an event", "notify", (topic, payload.to_string()))?;
             }
-            HostMessage::Event { event, .. } => {
-                let Some(s) = &shown else { continue };
-                let acts = controls.on(s, event);
-                reshape = true;
+            HostMessage::Event { event, view } => {
+                let in_view = view.filter(|v| v != app_protocol::MAIN_VIEW);
+                let acts = match &in_view {
+                    None => {
+                        let Some(s) = &shown else { continue };
+                        reshape = true;
+                        controls.on(s, event)
+                    }
+                    Some(name) => {
+                        let Some(lane) = lanes.get_mut(name) else {
+                            continue;
+                        };
+                        let Some(s) = &lane.shown else { continue };
+                        lane.reshape = true;
+                        lane.controls.on(s, event)
+                    }
+                };
                 for act in acts {
                     match act {
+                        // A named view is one pane of the app's window:
+                        // its keys never quit the app.
+                        Act::Quit if in_view.is_some() => {}
                         Act::Quit => return Ok(End::Quit),
                         Act::Key(k) => js.hook::<_, ()>("a key handler", "key", (k,))?,
                         Act::Component {
@@ -639,6 +665,16 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
             }
         }
     }
+}
+
+/// A named view's own drawing state.
+#[derive(Debug, Default)]
+struct Lane {
+    controls: Controls,
+    drawn: Option<Frame>,
+    shown: Option<Frame>,
+    out: view_tree::Outgoing,
+    reshape: bool,
 }
 
 #[cfg(test)]

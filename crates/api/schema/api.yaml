@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 70 }
+version: { major: 1, minor: 71 }
 package: dreamer.v1
 
 types:
@@ -167,12 +167,15 @@ types:
       - { n: 17, name: web_scroll_x, type: i32, doc: "A web pane's scroll position in CSS pixels as the desktop drawing it last reported it (web.state), kept in the placeholder for the page to open there again; 0 before a report." }
       - { n: 18, name: web_scroll_y, type: i32 }
       - { n: 19, name: pin, type: string, optional: true, doc: "This pane is the pinned pane of that name (`pinned:` in the settings): one of the panes the daemon adds across a side of each new window. Since API 1.68." }
+      - { n: 20, name: shows_view, type: string, optional: true, doc: "This pane is a view pane: it shows the view of an app instance, as INSTANCE/VIEW (the pane option @dreamer_view). Since API 1.71." }
 
   - message: PaneApp
     fields:
       - { n: 1, name: instance, type: string }
       - { n: 2, name: app_id, type: string }
       - { n: 3, name: live, type: bool, doc: "The host is connected. When false, apps.view keeps its last view, to be shown as stale." }
+      - { n: 4, name: view, type: string, doc: "A view pane: the view of the instance it shows (empty for the main view, or for a pane app). Since API 1.71." }
+      - { n: 5, name: view_pane, type: bool, doc: "This pane shows a view of an app instance (apps.open_view) instead of running the app itself. Since API 1.71." }
 
   - message: Topology
     fields:
@@ -1092,6 +1095,18 @@ types:
       - { n: 7, name: problem, type: string, optional: true, doc: "Why it last stopped." }
       - { n: 8, name: started_unix_ms, type: u64 }
 
+  - message: AppViewOpen
+    doc: "Show a view of an app instance in a new view pane: a split beside `beside`, or a new window of `session`. Since API 1.71."
+    fields:
+      - { n: 1, name: instance, type: string }
+      - { n: 2, name: view, type: string, doc: "Empty for the main view." }
+      - { n: 3, name: beside, type: u32, optional: true }
+      - { n: 4, name: session, type: u32, optional: true }
+
+  - message: AppViewOpened
+    fields:
+      - { n: 1, name: pane, type: u32 }
+
   - message: AppInstances
     fields:
       - { n: 1, name: instances, type: AppInstance, repeated: true }
@@ -1226,6 +1241,8 @@ types:
       - { n: 4, name: select, type: u32, optional: true, doc: "A click: select this row of a table or list, or focus this form field, by index." }
       - { n: 5, name: scroll, type: i32, optional: true, doc: "Wheel steps: positive moves a table's or list's selection down, negative up." }
       - { n: 6, name: node, type: string, optional: true, doc: "In a view tree (manifest version 2), the node a click or wheel steps are for, by key; the host focuses it first. Without it they go to the focused node. Only with select or scroll." }
+      - { n: 7, name: instance, type: string, doc: "An app instance (apps.start) instead of a pane; `pane` is then ignored. Since API 1.71." }
+      - { n: 8, name: view, type: string, doc: "The view the input was made in: empty for the main view. Since API 1.71." }
 
   # ---- events -------------------------------------------------------------
 
@@ -2592,6 +2609,7 @@ methods:
   - { method: taps.unsubscribe, params: Unsubscribe, result: Empty }
   - { method: apps.start, params: StartApp, result: AppInstance, mutation: true, doc: "Start an app instance the daemon runs and supervises, with no pane (owner only)." }
   - { method: apps.instances, params: Empty, result: AppInstances, doc: "The app instances the daemon runs." }
+  - { method: apps.open_view, params: AppViewOpen, result: AppViewOpened, mutation: true, doc: "Show a view of an app instance in a new view pane (owner only). The pane's program draws the view as text; desktops draw it natively; input made in either reaches the instance." }
   - { method: apps.stop, params: AppInstanceRef, result: Empty, mutation: true, doc: "Stop an app instance; its trees are gone with it (owner only)." }
   - { method: apps.register, params: RegisterApp, result: Registration, mutation: true, doc: "Trade a launch ticket for the app's narrow grant on this connection." }
   - { method: terminal.list, params: TopologyParams, result: TerminalList, doc: "Every pane in scope with its session, window, command, directory, title, size, tier, and activity." }

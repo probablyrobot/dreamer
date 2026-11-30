@@ -558,6 +558,7 @@ async fn call(c: &client::Client, method: &str, params: Value) -> Result<Value, 
 /// The input as an event for the program.
 fn event(i: Input) -> Option<Event> {
     Some(match i {
+        Input::InView { input, .. } => return event(*input),
         Input::Key(key) => Event::Key { key },
         Input::Text(text) => Event::Text { text },
         Input::Select { node, index } => Event::Select {
@@ -1098,12 +1099,13 @@ pub async fn run_process_with(
                     continue;
                 }
             }
+            let view = match &i {
+                Input::InView { view, .. } => Some(view.clone()),
+                _ => None,
+            };
             if let (Some(e), Some(r)) = (event(i), running.as_ref()) {
-                status = (!r.send(&HostMessage::Event {
-                    event: e,
-                    view: None,
-                }))
-                .then(|| "the app is not reading its input; input was not sent".to_owned());
+                status = (!r.send(&HostMessage::Event { event: e, view }))
+                    .then(|| "the app is not reading its input; input was not sent".to_owned());
             }
         }
         if let Some(why) = lost {

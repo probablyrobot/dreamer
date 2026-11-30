@@ -92,6 +92,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        ["--view", instance, view] => match view_pane(instance, view) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("dreamer-termapp: {e}");
+                ExitCode::FAILURE
+            }
+        },
         ["--instance", path] => match instance(PathBuf::from(path)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -557,6 +564,180 @@ fn instance(path: PathBuf) -> Result<(), String> {
         &mut publish,
         &streams,
     ))
+}
+
+/// A view pane (`apps.open_view`): draw view `view` of app instance
+/// `instance` from the trees the daemon keeps, and send the keys and text
+/// typed here to it. Holds no app state and runs no app code. Runs until
+/// the pane is closed.
+fn view_pane(instance: &str, view: &str) -> Result<(), String> {
+    let wire_view = if view == app_protocol::MAIN_VIEW {
+        String::new()
+    } else {
+        view.to_owned()
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let screen = Screen::enter()?;
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))
+            .map_err(|e| e.to_string())?;
+    let (input, mut inputs) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        while let Ok(ev) = crossterm::event::read() {
+            let sent = match ev {
+                Event::Key(k) if k.kind == KeyEventKind::Release => continue,
+                Event::Key(k) => match key_name(&k) {
+                    Some(name) => input.send(Input::Key(name)),
+                    None => continue,
+                },
+                Event::Paste(text) => input.send(Input::Text(text)),
+                _ => input.send(Input::Redraw),
+            };
+            if sent.is_err() {
+                return;
+            }
+        }
+    });
+    let mut state = view::ViewState::default();
+    let embeds = app_model::embeds::Embeds::default();
+    let result = rt.block_on(async {
+        let mut mirror = view_tree::Mirror::default();
+        let mut live = false;
+        let mut note = "connecting…".to_owned();
+        let mut after = 0u64;
+        let mut client: Option<std::sync::Arc<client::Client>> = None;
+        let mut registered = false;
+        let mut backoff = std::time::Duration::from_millis(250);
+        let (answers_tx, mut answers) = tokio::sync::mpsc::unbounded_channel();
+        let mut asking = false;
+        loop {
+            // Draw what is held.
+            let mut shown = mirror.frame.clone().unwrap_or_else(|| view_tree::Frame {
+                title: format!("{instance} {view}"),
+                status: String::new(),
+                focus: None,
+                root: view_tree::Node::new(
+                    "waiting",
+                    view_tree::Kind::Text { text: note.clone() },
+                ),
+            });
+            if !live && mirror.frame.is_some() {
+                shown.status = format!("stale: {note}");
+            }
+            terminal
+                .draw(|f| view::draw_tree(&shown, &embeds, &mut state, f))
+                .map_err(|e| e.to_string())?;
+            // Connect (once: a used ticket cannot register again).
+            if client.is_none() && !registered {
+                match connect_view().await {
+                    Ok(c) => {
+                        client = Some(std::sync::Arc::new(c));
+                        registered = true;
+                        note = "waiting for the app…".into();
+                    }
+                    Err(e) => {
+                        note = e;
+                        tokio::time::sleep(backoff).await;
+                        backoff = (backoff * 2).min(std::time::Duration::from_secs(5));
+                        continue;
+                    }
+                }
+            }
+            // Ask for the next version of the view.
+            if let (Some(c), false) = (client.clone(), asking) {
+                asking = true;
+                let q = api::AppTreeQuery {
+                    instance: instance.to_owned(),
+                    view: wire_view.clone(),
+                    after,
+                    seq: mirror.seq,
+                    wait_ms: Some(20_000),
+                    ..api::AppTreeQuery::default()
+                };
+                let tx = answers_tx.clone();
+                tokio::spawn(async move {
+                    let _ = tx.send(c.call(api::Request::AppsTree(q)).await);
+                });
+            }
+            tokio::select! {
+                Some(answer) = answers.recv() => {
+                    asking = false;
+                    match answer {
+                        Ok(api::Response::AppsTree(t)) => {
+                            after = t.revision;
+                            live = t.live;
+                            if mirror.take(t.seq, &t.tree, &t.patches).is_err() {
+                                // Asked again for the whole tree.
+                                mirror = view_tree::Mirror::default();
+                            }
+                            note = if live { String::new() } else { "the app is restarting".into() };
+                        }
+                        Ok(_) => {}
+                        Err(client::ClientError::Rpc(e)) => {
+                            live = false;
+                            note = e.message;
+                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        }
+                        Err(e) => {
+                            live = false;
+                            client = None;
+                            note = format!("the daemon went away ({e}); reopen this view");
+                        }
+                    }
+                }
+                i = inputs.recv() => {
+                    let Some(i) = i else { return Ok(()) };
+                    let (Some(c), Some(sent)) = (client.as_ref(), view_input(instance, &wire_view, i)) else {
+                        continue;
+                    };
+                    if let Err(e) = c.call(api::Request::AppsInput(sent)).await {
+                        note = e.to_string();
+                    }
+                }
+            }
+        }
+    });
+    drop(screen);
+    result
+}
+
+/// Connect to the daemon and register with the view pane's ticket.
+async fn connect_view() -> Result<client::Client, String> {
+    let c = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        client::Client::connect(&platform::socket_path(), "view"),
+    )
+    .await
+    .map_err(|_| "the daemon did not answer".to_owned())?
+    .map_err(|e| e.to_string())?;
+    let id = std::env::var("DREAMER_LAUNCH_ID").map_err(|_| "no launch ticket".to_owned())?;
+    let path = std::env::var("DREAMER_LAUNCH_TICKET").map_err(|_| "no launch ticket".to_owned())?;
+    let ticket = std::fs::read_to_string(path).map_err(|e| format!("the launch ticket: {e}"))?;
+    c.call(api::Request::AppsRegister(api::RegisterApp {
+        launch_id: id,
+        ticket: ticket.trim().to_owned(),
+    }))
+    .await
+    .map_err(|e| format!("could not register: {e}"))?;
+    Ok(c)
+}
+
+/// What a key or text typed in a view pane sends to its view.
+fn view_input(instance: &str, view: &str, i: Input) -> Option<api::AppInput> {
+    let mut a = api::AppInput {
+        instance: instance.to_owned(),
+        view: view.to_owned(),
+        ..api::AppInput::default()
+    };
+    match i {
+        Input::Key(k) => a.key = k,
+        Input::Text(t) => a.text = Some(t),
+        _ => return None,
+    }
+    Some(a)
 }
 
 fn key_name(k: &KeyEvent) -> Option<String> {

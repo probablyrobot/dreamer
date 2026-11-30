@@ -27,6 +27,8 @@ const MAX_INSTANCES: usize = 64;
 #[derive(Debug, Clone)]
 struct Info {
     app_id: String,
+    /// The program, `dreamer-termapp`, whose `--view` draws a view pane.
+    program: String,
     pid: Option<u32>,
     restarts: u32,
     problem: Option<String>,
@@ -91,6 +93,7 @@ impl Instances {
         }
         let info = Arc::new(Mutex::new(Info {
             app_id: p.app_id.clone(),
+            program: p.argv[0].clone(),
             pid: None,
             restarts: 0,
             problem: None,
@@ -130,6 +133,131 @@ impl Instances {
         state.apps.forget(instance);
         log::info(format!("apps: instance {instance} stopped"));
         Ok(())
+    }
+
+    /// `apps.open_view`: a view pane showing `p.view` of `p.instance`, a
+    /// split beside `p.beside` or a new window of `p.session` (else of the
+    /// first session).
+    pub async fn open_view(
+        &self,
+        state: &Arc<crate::service::State>,
+        p: api::AppViewOpen,
+    ) -> Result<api::AppViewOpened, RpcError> {
+        let (program, app_id) = {
+            let running = self
+                .running
+                .lock()
+                .map_err(|_| RpcError::new(code::INTERNAL, "instances poisoned"))?;
+            let s = running.get(&p.instance).ok_or_else(|| {
+                RpcError::new(code::NOT_FOUND, format!("no app instance `{}`", p.instance))
+            })?;
+            let i = s
+                .info
+                .lock()
+                .map_err(|_| RpcError::new(code::INTERNAL, "instances poisoned"))?;
+            (i.program.clone(), i.app_id.clone())
+        };
+        let view = if p.view == app_protocol::MAIN_VIEW {
+            String::new()
+        } else {
+            p.view.clone()
+        };
+        if !view.is_empty() && !app_protocol::valid_view_name(&view) {
+            return Err(invalid(format!("`{view}` is not a view name")));
+        }
+        let argv = vec![
+            program,
+            "--view".to_owned(),
+            p.instance.clone(),
+            if view.is_empty() {
+                app_protocol::MAIN_VIEW.to_owned()
+            } else {
+                view.clone()
+            },
+        ];
+        let (id, env) = state
+            .apps
+            .prepare_holder(&p.instance, &view, argv.clone())
+            .await?;
+        let made = async {
+            let mut guard = state.endpoint().await?;
+            let ep = guard
+                .as_mut()
+                .ok_or_else(|| RpcError::new(code::UNAVAILABLE, "endpoint not connected"))?;
+            let refused = |e: tmux_backend::CommandError| {
+                RpcError::new(code::INVALID_PARAMS, tmux_backend::ops::failure_message(&e))
+            };
+            let launch = tmux_backend::ops::Launch {
+                argv,
+                cwd: None,
+                env,
+                background: true,
+            };
+            let pane = match (p.beside, p.session) {
+                (Some(beside), _) => tmux_backend::ops::split_pane(
+                    &ep.conn,
+                    domain::TmuxPaneId(beside),
+                    tmux_backend::ops::Split::Horizontal,
+                    None,
+                    &launch,
+                )
+                .await
+                .map_err(refused)?,
+                (None, session) => {
+                    let inv = ep.tracker.inventory();
+                    let session = session.map(domain::TmuxSessionId).or_else(|| {
+                        inv.sessions
+                            .iter()
+                            .find(|(_, s)| !s.name.starts_with("_dreamer_"))
+                            .map(|(id, _)| *id)
+                    });
+                    let session =
+                        session.ok_or_else(|| invalid("tmux has no session for the view"))?;
+                    let name = if view.is_empty() {
+                        app_id.clone()
+                    } else {
+                        format!("{app_id} {view}")
+                    };
+                    tmux_backend::ops::new_window(&ep.conn, session, Some(&name), &launch)
+                        .await
+                        .map_err(refused)?
+                }
+            };
+            // Tagged before it is shown, so no desktop draws it as a
+            // terminal first.
+            tmux_backend::ops::set_pane_option(
+                &ep.conn,
+                pane,
+                tmux_backend::ops::VIEW,
+                &format!("{}/{view}", p.instance),
+            )
+            .await
+            .map_err(refused)?;
+            if let Some(window) = {
+                let _ = ep.tracker.refresh().await;
+                ep.tracker.inventory().panes.get(&pane).map(|i| i.window)
+            } {
+                let _ = tmux_backend::ops::select_window(&ep.conn, window).await;
+            }
+            let _ = tmux_backend::ops::select_pane(&ep.conn, pane).await;
+            crate::service::publish_topology(state, ep);
+            Ok::<_, RpcError>(pane)
+        }
+        .await;
+        match made {
+            Ok(pane) => {
+                state.apps.launched(&id, pane.0).await;
+                log::info(format!(
+                    "apps: view pane %{} shows {}/{view}",
+                    pane.0, p.instance
+                ));
+                Ok(api::AppViewOpened { pane: pane.0 })
+            }
+            Err(e) => {
+                state.apps.abandon(&id).await;
+                Err(e)
+            }
+        }
     }
 
     /// Stop every instance (the daemon is shutting down).
