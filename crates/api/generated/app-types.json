@@ -4295,6 +4295,10 @@
           "repeated": false,
           "type": "string"
         },
+        "resume": {
+          "repeated": false,
+          "type": "bool"
+        },
         "ticket": {
           "repeated": false,
           "type": "string"
@@ -6453,5 +6457,5 @@
       }
     }
   },
-  "version": "1.74"
+  "version": "1.75"
 }

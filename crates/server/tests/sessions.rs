@@ -510,6 +510,7 @@ async fn a_session_grant_stays_within_its_creators_and_binds_its_harness() {
         .call(Request::AppsRegister(api::RegisterApp {
             launch_id: format!("session:{}", s.id),
             ticket,
+            ..api::RegisterApp::default()
         }))
         .await
         .expect_err("refused");
@@ -518,6 +519,7 @@ async fn a_session_grant_stays_within_its_creators_and_binds_its_harness() {
         .call(Request::AppsRegister(api::RegisterApp {
             launch_id: format!("session:{}", s.id),
             ticket: "0".repeat(64),
+            ..api::RegisterApp::default()
         }))
         .await
         .expect_err("refused");

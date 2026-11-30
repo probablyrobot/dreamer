@@ -203,6 +203,8 @@ pub struct State {
     pub pins: std::sync::Mutex<Vec<workspace_config::pins::Pin>>,
     /// The pinned apps' checks (`app:` pins).
     pub pinned_apps: crate::pinned_apps::PinnedApps,
+    /// The instances and view panes, kept for a restart.
+    pub record: crate::record::Record,
     /// When view subscriptions switch between the stream and screen
     /// frames (`render.frames_*`), changed live by the configuration.
     pub frames: crate::feeds::Shared,
@@ -371,6 +373,9 @@ impl State {
             // Dreamer started, `existing: true` pins); later windows come
             // through `reconcile`.
             if let Some(ep) = guard.as_mut() {
+                // What the last daemon ran comes back first, so a pinned
+                // app's panes find their instance.
+                crate::record::restore(self, ep).await;
                 crate::pins::sync(self, ep, true).await;
             }
         }
@@ -513,6 +518,12 @@ async fn reconcile(
         crate::pins::sync(&state, ep, false).await;
         // A window app whose last view pane closed stops.
         state.instances.reap(&state, ep.tracker.inventory());
+        {
+            let inv = ep.tracker.inventory();
+            state
+                .record
+                .prune(&|pane| inv.panes.contains_key(&domain::TmuxPaneId(pane)));
+        }
         publish_topology(&state, ep);
         let tmux = ep.tracker.inventory().server.clone();
         let panes = mirrored_panes(&ep.tracker);

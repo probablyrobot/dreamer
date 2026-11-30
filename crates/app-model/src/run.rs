@@ -223,6 +223,7 @@ pub(crate) async fn connect(
             .call(api::Request::AppsRegister(api::RegisterApp {
                 launch_id,
                 ticket,
+                ..api::RegisterApp::default()
             }))
             .await
             .map_err(|e| format!("could not register: {e}"))?;

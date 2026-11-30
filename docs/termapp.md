@@ -1079,6 +1079,28 @@ layout:
   one back. When the last view pane closes, the instance stops and its
   terminals stay as ordinary panes.
 
+### After a restart
+
+App instances and their view panes survive a daemon restart (`dream
+restart`, an upgrade, or a crash), as tmux sessions do:
+
+- **The record.** The daemon keeps its instances (how each was started,
+  its grant, a window app's window and roles) and its view panes (pane,
+  the pane's process, the view) in `instances.json` in its state
+  directory, readable only by you.
+- **Instances start again.** On start the daemon starts each recorded
+  instance that still has a view pane, as the installed version of its
+  app. One with no view pane left is dropped. An app removed while the
+  daemon was down is not started, and its view panes say so.
+- **View panes take their pane back.** A view pane's program reconnects
+  and resumes, with no ticket: the daemon accepts it only from the
+  pane's own recorded process (or one it started), while the pane still
+  shows that view, once per daemon start. A process elsewhere with the
+  same launch id is refused. The pane shows its last view, marked stale,
+  until the instance draws again.
+- **Pinned apps** come back the same way: their instance starts again and
+  their panes resume.
+
 ## Process apps
 
 A process app's own program draws its view tree, in any language. The

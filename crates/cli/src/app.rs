@@ -145,6 +145,7 @@ pub fn probe(args: &[String]) -> Result<(), String> {
             Request::AppsRegister(api::RegisterApp {
                 launch_id: id.clone(),
                 ticket: ticket.trim().to_owned(),
+                ..api::RegisterApp::default()
             })
         };
         match call(&mut c, register()).await {

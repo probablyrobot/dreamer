@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 74;
+pub const PROTOCOL_MINOR: u32 = 75;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3591,6 +3591,9 @@ pub struct RegisterApp {
     /// The contents of the ticket file.
     #[prost(string, tag = "2")]
     pub ticket: String,
+    /// A view pane's program taking its pane back after a daemon restart, with no ticket: accepted only from the pane's recorded process, once per daemon start. Since API 1.75.
+    #[prost(bool, tag = "3")]
+    pub resume: bool,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]

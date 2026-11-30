@@ -664,9 +664,26 @@ fn view_pane(instance: &str, view: &str) -> Result<(), String> {
             terminal
                 .draw(|f| view::draw_tree(&shown, &embeds, &mut state, f))
                 .map_err(|e| e.to_string())?;
-            // Connect (once: a used ticket cannot register again).
-            if client.is_none() && !registered {
-                match connect_view().await {
+            // Connect: with the ticket the first time, and by resuming
+            // after the daemon restarted (a used ticket cannot register
+            // again).
+            if client.is_none() {
+                let connected = if registered {
+                    match resume_view().await {
+                        Ok(c) => Ok(c),
+                        Err((why, refused)) => {
+                            // Refused (the app was removed, say): what it
+                            // showed is not coming back, so say why instead.
+                            if refused {
+                                mirror = view_tree::Mirror::default();
+                            }
+                            Err(why)
+                        }
+                    }
+                } else {
+                    connect_view().await
+                };
+                match connected {
                     Ok(c) => {
                         client = Some(std::sync::Arc::new(c));
                         registered = true;
@@ -718,7 +735,8 @@ fn view_pane(instance: &str, view: &str) -> Result<(), String> {
                         Err(e) => {
                             live = false;
                             client = None;
-                            note = format!("the daemon went away ({e}); reopen this view");
+                            note = format!("the daemon went away ({e}); reconnecting");
+                            backoff = std::time::Duration::from_millis(250);
                         }
                     }
                 }
@@ -738,6 +756,31 @@ fn view_pane(instance: &str, view: &str) -> Result<(), String> {
     result
 }
 
+/// Connect to the daemon again after it restarted, and take this view
+/// pane back (`resume`): no ticket, the daemon knows the pane's process.
+/// An error says whether the daemon refused (rather than not answering).
+async fn resume_view() -> Result<client::Client, (String, bool)> {
+    let c = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        client::Client::connect(&platform::socket_path(), "view"),
+    )
+    .await
+    .map_err(|_| ("the daemon did not answer".to_owned(), false))?
+    .map_err(|e| (e.to_string(), false))?;
+    let id = std::env::var("DREAMER_LAUNCH_ID").map_err(|_| ("no launch id".to_owned(), true))?;
+    c.call(api::Request::AppsRegister(api::RegisterApp {
+        launch_id: id,
+        resume: true,
+        ..api::RegisterApp::default()
+    }))
+    .await
+    .map_err(|e| match e {
+        client::ClientError::Rpc(e) => (e.message, e.code == api::code::FORBIDDEN),
+        e => (e.to_string(), false),
+    })?;
+    Ok(c)
+}
+
 /// Connect to the daemon and register with the view pane's ticket.
 async fn connect_view() -> Result<client::Client, String> {
     let c = tokio::time::timeout(
@@ -753,6 +796,7 @@ async fn connect_view() -> Result<client::Client, String> {
     c.call(api::Request::AppsRegister(api::RegisterApp {
         launch_id: id,
         ticket: ticket.trim().to_owned(),
+        ..api::RegisterApp::default()
     }))
     .await
     .map_err(|e| format!("could not register: {e}"))?;

@@ -95,6 +95,23 @@ fn private(dir: &Path) {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).expect("mode");
 }
 
+/// A daemon on `root`'s private directories and `tmux`'s server.
+fn spawn_daemon(root: &Path, tmux: &TmuxServer) -> Child {
+    Command::new(beside("dreamerd", "dreamer-server"))
+        .args(["--background", "--tmux-socket", tmux.socket(), "--tmux"])
+        .arg(tmux_program())
+        .env("DREAMER_RUNTIME_DIR", root.join("rt"))
+        .env("DREAMER_STATE_DIR", root.join("st"))
+        .env("DREAMER_CONFIG_DIR", root.join("config"))
+        .env("DREAMER_DATA_DIR", root.join("data"))
+        .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("dreamerd")
+}
+
 fn setup() -> Setup {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let root = PathBuf::from(format!(
@@ -108,19 +125,7 @@ fn setup() -> Setup {
         private(&root.join(d));
     }
     let tmux = TmuxServer::start(160, 40, "/bin/sh").expect("tmux");
-    let daemon = Command::new(beside("dreamerd", "dreamer-server"))
-        .args(["--background", "--tmux-socket", tmux.socket(), "--tmux"])
-        .arg(tmux_program())
-        .env("DREAMER_RUNTIME_DIR", root.join("rt"))
-        .env("DREAMER_STATE_DIR", root.join("st"))
-        .env("DREAMER_CONFIG_DIR", root.join("config"))
-        .env("DREAMER_DATA_DIR", root.join("data"))
-        .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("dreamerd");
+    let daemon = spawn_daemon(&root, &tmux);
     let deadline = Instant::now() + Duration::from_secs(10);
     while !root.join("rt/dreamerd.sock").exists() {
         assert!(Instant::now() < deadline, "daemon never started");
@@ -876,5 +881,211 @@ fn a_pinned_app_runs_once_with_a_view_pane_in_each_new_window() {
             },
         )
         .await;
+    });
+}
+
+impl Setup {
+    /// Stop the daemon and start another on the same directories and
+    /// tmux server, as `dream restart` does; the panes stay.
+    fn restart_daemon(&mut self) {
+        let _ = Command::new("kill")
+            .arg(self.daemon.id().to_string())
+            .status();
+        let _ = self.daemon.wait();
+        let sock = self.root.join("rt/dreamerd.sock");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while sock.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = std::fs::remove_file(&sock);
+        self.daemon = spawn_daemon(&self.root, &self.tmux);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !sock.exists() {
+            assert!(Instant::now() < deadline, "daemon never started again");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// What pane `pane` shows, as text.
+fn screen(s: &Setup, pane: u32) -> String {
+    tmux(s, &["capture-pane", "-p", "-t", &format!("%{pane}")])
+}
+
+#[test]
+fn instances_and_view_panes_come_back_after_a_restart() {
+    let mut s = setup();
+    let tuning = s.root.join("tuning");
+    package(&tuning, MANIFEST, Some(APP_TS), WINDOW);
+    let counter = s.root.join("counter");
+    std::fs::create_dir_all(&counter).expect("dir");
+    std::fs::write(counter.join("app.toml"), COUNTER).expect("manifest");
+    std::fs::write(counter.join("app.js"), COUNTER_JS).expect("app.js");
+    for (dir, name) in [(&tuning, "tuning"), (&counter, "counter")] {
+        let out = dream(
+            &s,
+            &["app", "install", &dir.display().to_string(), "--name", name],
+        );
+        assert!(out.status.success(), "{}", said_by(&out));
+    }
+    std::fs::write(
+        s.root.join("config/dreamer.yaml"),
+        "pinned:\n  - app: counter\n    name: count\n",
+    )
+    .expect("settings");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let connect = |s: &Setup| {
+        let sock = s.root.join("rt/dreamerd.sock");
+        async move {
+            client::Client::connect(&sock, "test")
+                .await
+                .expect("connect")
+        }
+    };
+    // A window app, and a pinned app in a new window.
+    let (window_instance, log_pane) = rt.block_on(async {
+        let c = connect(&s).await;
+        until("the pin in force", async || {
+            match c.call(Request::PinsList(api::PinsRequest::default())).await {
+                Ok(Response::PinsList(l)) if !l.pins.is_empty() => Some(()),
+                _ => None,
+            }
+        })
+        .await;
+        let out = dream(&s, &["app", "launch", "tuning"]);
+        assert!(out.status.success(), "{}", said_by(&out));
+        tmux(&s, &["new-window", "-d"]);
+        until("a pinned pane", async || {
+            (!pin_panes(&s, "count").is_empty()).then_some(())
+        })
+        .await;
+        let listed = instances(&c).await;
+        let w = listed
+            .iter()
+            .find(|i| i.app_id == "test.window")
+            .expect("the window app")
+            .instance
+            .clone();
+        until("both live", async || {
+            let a = tree(&c, &w, "log").await?.1;
+            let b = tree(&c, "pin.count", "").await?.1;
+            (a && b).then_some(())
+        })
+        .await;
+        let log_pane = tmux(
+            &s,
+            &["list-panes", "-a", "-F", "#{pane_id} #{@dreamer_view}"],
+        )
+        .lines()
+        .find_map(|l| {
+            let (p, v) = l.split_once(' ')?;
+            (v == format!("{w}/log")).then(|| p.trim_start_matches('%').parse::<u32>().ok())?
+        })
+        .expect("the log view pane");
+        (w, log_pane)
+    });
+    let pin_pane: u32 = pin_panes(&s, "count")[0]
+        .1
+        .trim_start_matches('%')
+        .parse()
+        .expect("pane");
+
+    s.restart_daemon();
+    rt.block_on(async {
+        let c = connect(&s).await;
+        // Both instances run again, and every view pane took its pane
+        // back: live trees, with no relaunch (the same panes).
+        until("both instances again", async || {
+            let names: Vec<String> = instances(&c)
+                .await
+                .into_iter()
+                .map(|i| i.instance)
+                .collect();
+            (names.contains(&window_instance) && names.contains(&"pin.count".to_owned()))
+                .then_some(())
+        })
+        .await;
+        until("the view panes live again", async || {
+            let up = screen(&s, log_pane).contains("the log view")
+                && !screen(&s, log_pane).contains("reconnecting")
+                && screen(&s, pin_pane).contains("count 0")
+                && tree(&c, "pin.count", "").await?.1;
+            up.then_some(())
+        })
+        .await;
+        // Input works: Enter on the pinned app's button counts.
+        c.call(Request::AppsInput(api::AppInput {
+            instance: "pin.count".into(),
+            key: "Enter".into(),
+            ..api::AppInput::default()
+        }))
+        .await
+        .expect("input");
+        until("the count in the pinned pane", async || {
+            screen(&s, pin_pane).contains("count 1").then_some(())
+        })
+        .await;
+
+        // A process that is not the pane's cannot resume it, launch id or
+        // not: this one copies the pinned pane's.
+        let record: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(s.root.join("st/instances.json")).expect("the record"),
+        )
+        .expect("json");
+        let id = record["holders"]
+            .as_object()
+            .and_then(|h| {
+                h.iter()
+                    .find(|(_, v)| v["pane"] == serde_json::json!(pin_pane))
+                    .map(|(k, _)| k.clone())
+            })
+            .expect("the pinned pane's launch id");
+        let other = connect(&s).await;
+        let refused = other
+            .call(Request::AppsRegister(api::RegisterApp {
+                launch_id: id,
+                resume: true,
+                ..api::RegisterApp::default()
+            }))
+            .await;
+        assert!(refused.is_err(), "{refused:?}");
+    });
+
+    // An app removed while the daemon was down: its panes say so, and
+    // nothing crashes.
+    // Removed: its folder and its package (or the daemon unpacks it again).
+    std::fs::remove_dir_all(s.root.join("config/apps/counter")).expect("remove");
+    for e in std::fs::read_dir(s.root.join("config/packages"))
+        .expect("packages")
+        .flatten()
+    {
+        if e.file_name().to_string_lossy().contains("counter") {
+            std::fs::remove_file(e.path()).expect("remove the package");
+        }
+    }
+    s.restart_daemon();
+    rt.block_on(async {
+        let c = connect(&s).await;
+        until("the window app again", async || {
+            instances(&c)
+                .await
+                .iter()
+                .any(|i| i.instance == window_instance)
+                .then_some(())
+        })
+        .await;
+        until("the pinned pane says the app was removed", async || {
+            screen(&s, pin_pane).contains("removed").then_some(())
+        })
+        .await;
+        assert!(
+            !instances(&c)
+                .await
+                .iter()
+                .any(|i| i.instance == "pin.count")
+        );
     });
 }

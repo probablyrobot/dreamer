@@ -139,6 +139,14 @@ impl Instances {
             )));
         }
         let (window, roles) = window.map_or((None, Vec::new()), |(w, r)| (Some(w), r));
+        state.record.started(
+            &instance,
+            crate::record::Instance {
+                start: p.clone(),
+                window,
+                roles: roles.clone(),
+            },
+        );
         let info = Arc::new(Mutex::new(Info {
             app_id: p.app_id.clone(),
             program: p.argv[0].clone(),
@@ -171,6 +179,14 @@ impl Instances {
 
     /// `apps.stop`.
     pub fn stop(&self, state: &crate::service::State, instance: &str) -> Result<(), RpcError> {
+        self.halt(state, instance)?;
+        state.record.stopped(instance);
+        Ok(())
+    }
+
+    /// Stop instance `instance`, keeping its record: the daemon is going
+    /// away, and the next one starts it again.
+    fn halt(&self, state: &crate::service::State, instance: &str) -> Result<(), RpcError> {
         let s = self
             .running
             .lock()
@@ -565,7 +581,7 @@ impl Instances {
             .map(|r| r.keys().cloned().collect())
             .unwrap_or_default();
         for n in names {
-            let _ = self.stop(state, &n);
+            let _ = self.halt(state, &n);
         }
     }
 
