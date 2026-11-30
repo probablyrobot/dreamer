@@ -110,6 +110,86 @@ pub fn set_theme(path: &Path, name: &str) -> Result<Settings, String> {
     Ok(settings)
 }
 
+/// A pin added to `pinned:` from the desktop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewPin {
+    /// An installed pane app (`app:`).
+    App(String),
+    /// A command typed into the user's shell (`run:`).
+    Run(String),
+}
+
+/// `text` with `pin` added at the end of `pinned:`, in block style; the
+/// section is added at the end when missing, and an empty `pinned: []`
+/// becomes a list. Other lines, comments, and order stay as they were.
+pub fn with_pin(text: &str, pin: &NewPin) -> Result<String, String> {
+    let entry = match pin {
+        NewPin::App(name) => format!("- app: {}", quote(name)),
+        NewPin::Run(cmd) => format!("- run: {}", quote(cmd)),
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    fn head(l: &str) -> Option<&str> {
+        l.strip_prefix("pinned")?.strip_prefix(':').map(str::trim)
+    }
+    let Some(at) = lines.iter().position(|l| head(l).is_some()) else {
+        let mut out = text.to_owned();
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&format!("pinned:\n  {entry}\n"));
+        return Ok(out);
+    };
+    let after = head(lines[at]).unwrap_or_default();
+    let mut out: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
+    if after == "[]" {
+        out[at] = "pinned:".to_owned();
+        out.insert(at + 1, format!("  {entry}"));
+    } else if after.is_empty() || after.starts_with('#') {
+        let end = lines[at + 1..]
+            .iter()
+            .position(|l| {
+                let t = l.trim_start();
+                !t.is_empty() && !t.starts_with('#') && l.len() == t.len() && !t.starts_with('-')
+            })
+            .map_or(lines.len(), |n| at + 1 + n);
+        // The list's own indent, from its first item.
+        let indent = lines[at + 1..end]
+            .iter()
+            .find(|l| l.trim_start().starts_with('-'))
+            .map_or(2, |l| l.len() - l.trim_start().len());
+        // After the section's last line with something on it.
+        let last = (at + 1..end)
+            .rev()
+            .find(|&i| !lines[i].trim().is_empty())
+            .unwrap_or(at);
+        out.insert(last + 1, format!("{}{entry}", " ".repeat(indent)));
+    } else {
+        return Err("`pinned` is written on one line; add the pin by hand".to_owned());
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    Ok(text)
+}
+
+/// Add `pin` to `pinned:` in the settings file at `path` (made if
+/// missing). The new text must read as settings with one more pin, else
+/// the file is left alone and the error says why.
+pub fn add_pin(path: &Path, pin: &NewPin) -> Result<Settings, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let before = parse_settings(&text, Some(path)).map_err(|e| e.to_string())?;
+    let new = with_pin(&text, pin)?;
+    let settings = parse_settings(&new, Some(path)).map_err(|e| e.to_string())?;
+    if settings.pinned.len() != before.pinned.len() + 1 {
+        return Err("the pin did not take".to_owned());
+    }
+    write(path, &new)?;
+    Ok(settings)
+}
+
 /// Put `text` back at `path` exactly, or remove the file when `None` (it
 /// did not exist): undoing a preview.
 pub fn restore(path: &Path, text: Option<&str>) -> Result<(), String> {
@@ -136,6 +216,28 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pin_is_added_at_the_end_of_the_list_and_nothing_else_moves() {
+        let app = NewPin::App("notes".into());
+        assert_eq!(
+            with_pin("", &app).expect("new"),
+            "pinned:\n  - app: \"notes\"\n"
+        );
+        let text = "font:\n  size: 13\npinned:\n    - run: btop   # usage\n      side: bottom\n\nwindow:\n  decorations: full\n";
+        let added = with_pin(text, &NewPin::Run("htop -d 5".into())).expect("added");
+        assert_eq!(
+            added,
+            "font:\n  size: 13\npinned:\n    - run: btop   # usage\n      side: bottom\n    - run: \"htop -d 5\"\n\nwindow:\n  decorations: full\n"
+        );
+        assert_eq!(
+            with_pin("pinned: []\n", &app).expect("empty"),
+            "pinned:\n  - app: \"notes\"\n"
+        );
+        assert!(with_pin("pinned: [{run: top}]\n", &app).is_err());
+        let s = parse_settings(&added, None).expect("reads");
+        assert_eq!(s.pinned.len(), 2);
+    }
 
     #[test]
     fn only_the_themes_line_changes_and_comments_stay() {

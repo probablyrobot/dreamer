@@ -119,6 +119,62 @@ impl PaneView {
     }
 }
 
+/// Add `pin` to `pinned:` in `dreamer.yaml`, and save the environment
+/// (`env.autosave`). Runs off the UI thread; a failure is logged.
+fn pin_to_settings(pin: &workspace_config::edit::NewPin) {
+    let Some(path) = workspace_config::settings_path() else {
+        return;
+    };
+    if let Err(e) = workspace_config::edit::add_pin(&path, pin) {
+        eprintln!("dreamer: not pinned: {e}");
+        return;
+    }
+    let what = match pin {
+        workspace_config::edit::NewPin::App(name) => format!("Pin app {name}"),
+        workspace_config::edit::NewPin::Run(cmd) => format!("Pin {cmd}"),
+    };
+    if let Some(dir) = workspace_config::config_dir()
+        && let Err(e) = environment::Environment::new(&dir).autosave(&["dreamer.yaml"], &what)
+    {
+        eprintln!("dreamer: the environment was not saved: {e}");
+    }
+}
+
+/// Show (`pins.show`) or hide (`pins.hide`) pin `name` in tmux window
+/// `window`, on a thread of its own; a failure is logged.
+fn change_pin(socket: PathBuf, name: String, window: u32, show: bool) {
+    std::thread::spawn(move || {
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        rt.block_on(async {
+            let c = match client::Client::connect(&socket, "desktop-pins").await {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("dreamer: pins: {e}");
+                    return;
+                }
+            };
+            let req = api::PinsRequest {
+                name: Some(name),
+                window: Some(window),
+                ..api::PinsRequest::default()
+            };
+            let r = if show {
+                api::Request::PinsShow(req)
+            } else {
+                api::Request::PinsHide(req)
+            };
+            if let Err(e) = c.call(r).await {
+                eprintln!("dreamer: pins: {e}");
+            }
+        });
+    });
+}
+
 /// The app a pane's view draws instead of its terminal: the registered app
 /// whose host is the pane's program, or for a view pane the instance and
 /// the view it shows, for a pane of the local daemon (whose `apps.view`
@@ -989,7 +1045,7 @@ impl Workspace {
                 step(-1).map(|window| Kind::SelectWindow(api::SelectWindow { window }))
             }
             C::NextPane => {
-                let ids = self.pane_ids();
+                let ids = self.navigable();
                 let next = pane
                     .and_then(|p| ids.iter().position(|i| *i == p))
                     .map(|i| ids[(i + 1) % ids.len()])
@@ -1001,6 +1057,51 @@ impl Workspace {
             }
             C::Zoom => {
                 self.toggle_zoom(cx);
+                None
+            }
+            C::PinApp | C::PinProgram => {
+                if let Some(text) = name {
+                    let pin = if cmd == C::PinApp {
+                        workspace_config::edit::NewPin::App(text)
+                    } else {
+                        workspace_config::edit::NewPin::Run(text)
+                    };
+                    cx.background_executor()
+                        .spawn(async move { pin_to_settings(&pin) })
+                        .detach();
+                }
+                None
+            }
+            C::ShowPin | C::HidePin => {
+                if let (Some(name), Some(window)) = (name, win) {
+                    change_pin(self.socket.clone(), name, window, cmd == C::ShowPin);
+                }
+                None
+            }
+            C::OpenWindowApp => {
+                if let (Some(name), Some(session)) = (name, self.session) {
+                    self.run_dream(
+                        vec![
+                            "app".into(),
+                            "launch".into(),
+                            name,
+                            "--session".into(),
+                            format!("${session}"),
+                        ],
+                        cx,
+                    );
+                }
+                None
+            }
+            C::ShowView => {
+                if let Some(text) = name {
+                    let mut args: Vec<String> = vec!["app".into(), "view".into()];
+                    args.extend(text.split_whitespace().map(str::to_owned));
+                    if let Some(p) = pane {
+                        args.extend(["--beside".to_owned(), format!("%{p}")]);
+                    }
+                    self.run_dream(args, cx);
+                }
                 None
             }
             C::CloseView => {
@@ -1264,6 +1365,56 @@ impl Workspace {
             PaneView::App { view, .. } => view.read(cx).root_page(),
             PaneView::Terminal(_) => None,
         }
+    }
+
+    /// The panes the next-pane command visits: pinned panes only with
+    /// `window.pinned_in_navigation`.
+    pub(crate) fn navigable(&self) -> Vec<u32> {
+        let with_pins = crate::live::with(|l| l.pinned_in_navigation).unwrap_or(false);
+        self.pane_ids()
+            .into_iter()
+            .filter(|id| with_pins || self.pin_of(*id).is_none())
+            .collect()
+    }
+
+    /// The pin pane `pane` is, if it is one.
+    pub(crate) fn pin_of(&self, pane: u32) -> Option<String> {
+        self.current
+            .as_ref()?
+            .panes
+            .iter()
+            .find(|p| p.id == pane)?
+            .pin
+            .clone()
+    }
+
+    /// Run `dream ARGS` (beside this program) for this daemon, off the UI
+    /// thread; a failure is logged.
+    fn run_dream(&self, args: Vec<String>, cx: &mut Context<Self>) {
+        let dream = std::env::current_exe()
+            .ok()
+            .map(|e| e.with_file_name("dream"))
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| PathBuf::from("dream"));
+        let daemon = self.daemon_args.clone();
+        cx.background_executor()
+            .spawn(async move {
+                match std::process::Command::new(&dream)
+                    .args(&args)
+                    .args(&daemon)
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                {
+                    Ok(o) if o.status.success() => {}
+                    Ok(o) => eprintln!(
+                        "dreamer: dream {}: {}",
+                        args.join(" "),
+                        String::from_utf8_lossy(&o.stderr).trim()
+                    ),
+                    Err(e) => eprintln!("dreamer: {}: {e}", dream.display()),
+                }
+            })
+            .detach();
     }
 
     pub(crate) fn pane_ids(&self) -> Vec<u32> {
@@ -2525,6 +2676,31 @@ impl Render for Workspace {
                 let id = p.id;
                 let entity = entity.clone();
                 let right = entity.clone();
+                // A pinned pane is drawn quietly: no focus border, and its
+                // name with a way to hide it only while hovered.
+                let pin = p.pin.clone();
+                let quiet = pin.is_some();
+                let pin_chip = pin.map(|name| {
+                    let socket = self.socket.clone();
+                    let window = p.window;
+                    div()
+                        .id(("pin", id as usize))
+                        .absolute()
+                        .top_1()
+                        .right_1()
+                        .px_1()
+                        .rounded_sm()
+                        .bg(c(t.raised))
+                        .text_size(px(11.0))
+                        .text_color(c(t.muted))
+                        .opacity(0.0)
+                        .group_hover("pane", |s| s.opacity(1.0))
+                        .hover(|s| s.text_color(c(t.text)))
+                        .child(format!("{name} · hide"))
+                        .on_click(move |_, _, _| {
+                            change_pin(socket.clone(), name.clone(), window, false);
+                        })
+                });
                 Some(
                     div()
                         .absolute()
@@ -2533,7 +2709,7 @@ impl Render for Workspace {
                         .w(m.width * cols as f32)
                         .h(m.height * rows as f32)
                         // Which pane has focus matters only among several.
-                        .when(Some(id) == focused && !zoomed && zoomable, |d| {
+                        .when(Some(id) == focused && !zoomed && zoomable && !quiet, |d| {
                             d.border_1().border_color(c(t.focus))
                         })
                         .group("pane")
@@ -2552,6 +2728,7 @@ impl Render for Workspace {
                         )
                         .child(view)
                         .children(mode_banners.remove(&id))
+                        .children(pin_chip)
                         .when(Some(id) == focused && zoomable, |d| {
                             // Zoom control on the focused pane: shown only
                             // while the pointer is over the pane, on its
@@ -3641,6 +3818,7 @@ mod smoke {
     //! having printed `READY-%<pane id>`.
 
     pub(super) mod clipboard;
+    mod pinned;
     mod view_panes;
     #[cfg(feature = "web")]
     pub(super) mod web;

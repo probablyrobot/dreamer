@@ -316,6 +316,14 @@ pub const SCHEMA: &[Key] = &[
         live: true,
     },
     Key {
+        path: "window.pinned_in_navigation",
+        kind: "bool",
+        default: "false",
+        doc: "Whether the desktop's next-pane command visits pinned panes. By default it skips them; a click still focuses one.",
+        example: "true",
+        live: true,
+    },
+    Key {
         path: "memory.provider",
         kind: "files | sqlite | kosmonaut",
         default: "sqlite",
