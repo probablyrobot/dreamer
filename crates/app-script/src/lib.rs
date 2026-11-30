@@ -484,6 +484,9 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
     let mut drawn: Option<Frame> = None;
     let mut shown: Option<Frame> = None;
     let mut out = view_tree::Outgoing::default();
+    // The named views' versions, by name.
+    let mut view_outs: std::collections::BTreeMap<String, view_tree::Outgoing> =
+        std::collections::BTreeMap::new();
     let mut reshape = false;
     loop {
         for n in js.take_queue() {
@@ -515,14 +518,43 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
             f.check().map_err(|e| format!("the view: {e}"))?;
             drawn = Some(f);
             reshape = true;
+            // The named views, drawn with it: each sent as its own tree.
+            if let Some(json) =
+                js.hook::<_, Option<String>>("drawing the named views", "renderViews", ())?
+            {
+                let views: std::collections::BTreeMap<String, String> =
+                    serde_json::from_str(&json).map_err(|e| format!("the views: {e}"))?;
+                for (name, json) in views {
+                    let f: Frame = serde_json::from_str(&json)
+                        .map_err(|e| format!("the view `{name}`: {e}"))?;
+                    f.check().map_err(|e| format!("the view `{name}`: {e}"))?;
+                    let out = view_outs.entry(name.clone()).or_default();
+                    match out.next(&f) {
+                        Some(view_tree::Update::Full { frame, .. }) => send(&AppMessage::View {
+                            tree: frame,
+                            view: Some(name),
+                        }),
+                        Some(view_tree::Update::Patch { ops, .. }) => send(&AppMessage::Patch {
+                            ops,
+                            view: Some(name),
+                        }),
+                        None => {}
+                    }
+                }
+            }
         }
         if reshape && let Some(d) = &drawn {
             let s = controls.shape(d);
             match out.next(&s) {
                 Some(view_tree::Update::Full { frame, .. }) => {
-                    send(&AppMessage::View { tree: frame });
+                    send(&AppMessage::View {
+                        tree: frame,
+                        view: None,
+                    });
                 }
-                Some(view_tree::Update::Patch { ops, .. }) => send(&AppMessage::Patch { ops }),
+                Some(view_tree::Update::Patch { ops, .. }) => {
+                    send(&AppMessage::Patch { ops, view: None })
+                }
                 None => {}
             }
             shown = Some(s);
@@ -562,6 +594,15 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
         match msg {
             HostMessage::Hello { .. } => {}
             HostMessage::Quit => return Ok(End::Closed),
+            HostMessage::Resync {
+                view: Some(name), ..
+            } if name != app_protocol::MAIN_VIEW => {
+                if let Some(o) = view_outs.get_mut(&name) {
+                    o.resync();
+                }
+                // Sent whole with the next drawing.
+                js.hook::<_, ()>("redrawing", "touch", ())?;
+            }
             HostMessage::Resync { .. } => {
                 out.resync();
                 reshape = true;
@@ -577,7 +618,7 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
             HostMessage::Notify { topic, payload } => {
                 js.hook::<_, ()>("an event", "notify", (topic, payload.to_string()))?;
             }
-            HostMessage::Event { event } => {
+            HostMessage::Event { event, .. } => {
                 let Some(s) = &shown else { continue };
                 let acts = controls.on(s, event);
                 reshape = true;

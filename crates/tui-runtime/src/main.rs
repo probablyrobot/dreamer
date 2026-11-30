@@ -195,8 +195,34 @@ fn checked(path: &str) -> Result<Manifest, String> {
 /// no daemon; the screen as text, one line per row, trailing blanks
 /// trimmed.
 fn preview(path: &str, args: &[&str]) -> Result<String, String> {
-    let (w, h) = size_arg(args, "--preview")?;
+    // `--view NAME` anywhere; the rest is the size.
+    let mut view: Option<&str> = None;
+    let mut rest: Vec<&str> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if *a == "--view" {
+            view = Some(it.next().ok_or("--view needs a view name")?);
+        } else {
+            rest.push(a);
+        }
+    }
+    let (w, h) = size_arg(&rest, "--preview")?;
     let manifest = checked(path)?;
+    let view = view.filter(|v| *v != app_protocol::MAIN_VIEW);
+    if let Some(v) = view
+        && !manifest.draws_own_view()
+        && !manifest.views.contains_key(v)
+    {
+        let known: Vec<&str> = manifest.views.keys().map(String::as_str).collect();
+        return Err(if known.is_empty() {
+            format!("the app has no view `{v}`; it has only its main view")
+        } else {
+            format!(
+                "the app has no view `{v}`; its views: main, {}",
+                known.join(", ")
+            )
+        });
+    }
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -206,9 +232,10 @@ fn preview(path: &str, args: &[&str]) -> Result<String, String> {
     if manifest.draws_own_view() {
         // A process or script app's first view, from its code, with no
         // daemon.
-        let tree = rt.block_on(app_model::preview_process(
+        let tree = rt.block_on(app_model::preview_process_view(
             std::path::Path::new(path),
             Some(app_script::engine()),
+            view,
         ))?;
         let Ok(_) = terminal.draw(|f| {
             view::draw_tree(
@@ -220,7 +247,19 @@ fn preview(path: &str, args: &[&str]) -> Result<String, String> {
         });
     } else {
         let app = rt.block_on(app_model::preview(std::path::Path::new(path)))?;
-        let Ok(_) = terminal.draw(|f| view::draw(&app, f));
+        match view {
+            None => {
+                let Ok(_) = terminal.draw(|f| view::draw(&app, f));
+            }
+            Some(v) => {
+                let tree = app
+                    .frame_of(Some(v))
+                    .ok_or_else(|| format!("the view `{v}` draws nothing"))?;
+                let Ok(_) = terminal.draw(|f| {
+                    view::draw_tree(&tree, &app.embeds, &mut view::ViewState::default(), f)
+                });
+            }
+        }
     }
     Ok(screen_text(&terminal))
 }
@@ -239,7 +278,7 @@ fn size_arg(args: &[&str], mode: &str) -> Result<(u16, u16), String> {
             Ok((w, h))
         }
         _ => Err(format!(
-            "usage: dreamer-termapp {mode} MANIFEST [--size WxH]"
+            "usage: dreamer-termapp {mode} MANIFEST [--size WxH] [--view NAME]"
         )),
     }
 }

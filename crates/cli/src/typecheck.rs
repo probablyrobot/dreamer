@@ -132,6 +132,7 @@ fn known() -> &'static Known {
             ("load", "() => unknown"),
             ("refresh", "number"),
             ("view", "() => unknown"),
+            ("views", "unknown"),
             ("onKey", "() => unknown"),
             ("onEvent", "() => unknown"),
         ]

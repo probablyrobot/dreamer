@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 68;
+pub const PROTOCOL_MINOR: u32 = 69;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3498,6 +3498,9 @@ pub struct AppTreePublish {
     /// The changes from version seq - 1 as a JSON list of keyed ops; empty with a tree.
     #[prost(string, tag = "3")]
     pub patch: String,
+    /// The app's view this tree is: empty for its main view, else a named view (docs/termapp.md, named views). Each view has its own versions. Since API 1.69.
+    #[prost(string, tag = "4")]
+    pub view: String,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -3515,6 +3518,9 @@ pub struct AppTreeQuery {
     #[prost(uint32, optional, tag = "4")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<u32>,
+    /// The view: empty for the app's main view, else a named one. Since API 1.69.
+    #[prost(string, tag = "5")]
+    pub view: String,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -3541,6 +3547,12 @@ pub struct AppTree {
     /// The changes from the caller's version, one JSON list of ops per version, in order.
     #[prost(string, repeated, tag = "8")]
     pub patches: Vec<String>,
+    /// The view this is, as asked. Since API 1.69.
+    #[prost(string, tag = "9")]
+    pub view: String,
+    /// Every named view the host has published, in name order; the main view is not listed. Since API 1.69.
+    #[prost(string, repeated, tag = "10")]
+    pub views: Vec<String>,
 }
 
 /// Ask the user's desktop for an image of an app pane as the desktop draws it natively (dream app preview --png).

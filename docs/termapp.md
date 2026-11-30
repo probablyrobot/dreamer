@@ -894,6 +894,57 @@ the path from the root:
 Renderers keep what they hold per key (scroll positions, the selection
 last scrolled to) across changes, so an update never resets them.
 
+### Named views
+
+An app can draw more than one view from the same state: a run list, a
+chart of the runs, and a log, say, each in a pane of its own window.
+The view an app draws without naming one is `main`; the others have
+names (letters, digits, `-` and `_`, starting with a letter, at most 40).
+A pane app shows its main view; named views are for window and pinned
+apps, whose panes each show one.
+
+- **A tree manifest** names each view's root node under `[views]`:
+
+  ```toml
+  schema_version = 2
+  root = "runs"          # the main view
+
+  [views]
+  charts = "loss"        # the view `charts` is the tree under node `loss`
+
+  [nodes.runs]
+  type = "table"
+  source = "runs"
+
+  [nodes.loss]
+  type = "chart"
+  source = "steps"
+  field = "loss"
+  ```
+
+  A view's root has no parent, and every node belongs to one view.
+  Named views need a tree manifest.
+- **A script app** adds `views` to what it gives `app()`, each a
+  function like `view`:
+
+  ```ts
+  app({
+    view: (s, d) => ui.table({ key: "runs", rows: d.runs }),
+    views: {
+      charts: (s, d) => ui.chart({ key: "loss", values: d.loss }),
+    },
+  });
+  ```
+
+- **A process app** names the view in its `view` and `patch` messages
+  ([app-protocol.md](app-protocol.md#the-view-app-to-host)).
+
+Each view is a tree of its own on the wire, with its own versions. The
+host publishes every view to the daemon, which keeps each one apart
+(`apps.tree` with `view`; its answer lists the app's named views in
+`views`). `dream app check` checks every view, and
+`dream app preview DIR --text --view NAME` draws one.
+
 ## Process apps
 
 A process app's own program draws its view tree, in any language. The

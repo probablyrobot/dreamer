@@ -955,6 +955,14 @@
         "tree": {
           "repeated": false,
           "type": "string"
+        },
+        "view": {
+          "repeated": false,
+          "type": "string"
+        },
+        "views": {
+          "repeated": true,
+          "type": "string"
         }
       }
     },
@@ -969,6 +977,10 @@
           "type": "u64"
         },
         "tree": {
+          "repeated": false,
+          "type": "string"
+        },
+        "view": {
           "repeated": false,
           "type": "string"
         }
@@ -987,6 +999,10 @@
         "seq": {
           "repeated": false,
           "type": "u64"
+        },
+        "view": {
+          "repeated": false,
+          "type": "string"
         },
         "wait_ms": {
           "repeated": false,
@@ -6220,5 +6236,5 @@
       }
     }
   },
-  "version": "1.68"
+  "version": "1.69"
 }

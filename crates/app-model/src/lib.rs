@@ -19,6 +19,7 @@ pub use model::{
 };
 pub use process::{
     Engine, EngineOut, EngineStart, NetGrant, Preview, Stamp, allowed, package_stamp,
-    preview_process, replay_process, run_process, run_process_with, script_js,
+    preview_process, preview_process_view, replay_process, run_process, run_process_with,
+    script_js,
 };
 pub use run::{Endpoint, Input, Session, check_module, load, preview, replay, run, run_with};

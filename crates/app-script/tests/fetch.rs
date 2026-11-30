@@ -184,6 +184,7 @@ impl Host {
     async fn press(&mut self, key: &str) -> String {
         self.send(&HostMessage::Event {
             event: Event::Key { key: key.into() },
+            view: None,
         });
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         let before = self.out();
@@ -193,8 +194,8 @@ impl Host {
                 .unwrap_or_else(|_| panic!("`{key}` never showed anything"));
             match o {
                 Some(EngineOut::Line(l)) => match serde_json::from_str(&l).expect("a message") {
-                    AppMessage::View { tree } => self.view = Some(tree),
-                    AppMessage::Patch { ops } => {
+                    AppMessage::View { tree, .. } => self.view = Some(tree),
+                    AppMessage::Patch { ops, .. } => {
                         let v = self.view.as_mut().expect("a view before a patch");
                         view_tree::apply(v, &ops).expect("the patch applies");
                     }

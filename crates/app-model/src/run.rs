@@ -529,7 +529,9 @@ pub(crate) fn host_views(client: Arc<client::Client>) -> tokio::sync::watch::Sen
 /// connection does.
 pub(crate) fn host_trees(
     client: Arc<client::Client>,
+    view: Option<String>,
 ) -> tokio::sync::watch::Sender<Option<view_tree::Frame>> {
+    let view = view.unwrap_or_default();
     let (tx, mut rx) = tokio::sync::watch::channel(None::<view_tree::Frame>);
     tokio::spawn(async move {
         let mut out = view_tree::Outgoing::default();
@@ -547,11 +549,13 @@ pub(crate) fn host_trees(
                         seq,
                         tree: serde_json::to_string(&frame).unwrap_or_default(),
                         patch: String::new(),
+                        view: view.clone(),
                     },
                     view_tree::Update::Patch { seq, ops } => api::AppTreePublish {
                         seq,
                         tree: String::new(),
                         patch: serde_json::to_string(&ops).unwrap_or_default(),
+                        view: view.clone(),
                     },
                 };
                 match client.call(api::Request::AppsPublishTree(p)).await {
@@ -821,10 +825,21 @@ pub async fn run_with(
     // the daemon, and keys typed in desktops come back as events.
     let mut hosting: Option<tokio::sync::watch::Sender<String>> = None;
     let mut hosting_tree: Option<tokio::sync::watch::Sender<Option<view_tree::Frame>>> = None;
+    // The named views' publishers, by name.
+    let mut hosting_views: Vec<(String, tokio::sync::watch::Sender<Option<view_tree::Frame>>)> =
+        Vec::new();
     let (remote_tx, mut remote) = tokio::sync::mpsc::unbounded_channel::<Input>();
     loop {
         if dirty {
             let frame = app.frame();
+            let named: Vec<(String, Option<view_tree::Frame>)> = app
+                .view_names()
+                .into_iter()
+                .map(|n| {
+                    let f = app.frame_of(Some(&n));
+                    (n, f)
+                })
+                .collect();
             // The streams the tree binds are followed before it is drawn.
             if let (Some(c), Some(f)) = (conn.as_ref(), frame.as_ref())
                 && let Err(why) = follower.sync(&c.client, f, streams).await
@@ -841,15 +856,37 @@ pub async fn run_with(
                 h.send_replace(app.to_published(&pkg.source));
             }
             if let Some(f) = &terminals {
-                f.want(
-                    frame
-                        .as_ref()
-                        .map(crate::embeds::panes_named)
-                        .unwrap_or_default(),
-                );
+                let mut panes: Vec<u32> = frame
+                    .as_ref()
+                    .map(crate::embeds::panes_named)
+                    .unwrap_or_default();
+                for p in named
+                    .iter()
+                    .filter_map(|(_, f)| f.as_ref())
+                    .flat_map(crate::embeds::panes_named)
+                {
+                    if !panes.contains(&p) {
+                        panes.push(p);
+                    }
+                }
+                f.want(panes);
             }
             if let Some(h) = &hosting_tree {
                 h.send_replace(frame);
+                if let Some(c) = conn.as_ref() {
+                    for (n, f) in named {
+                        match hosting_views.iter().find(|(name, _)| *name == n) {
+                            Some((_, h)) => {
+                                h.send_replace(f);
+                            }
+                            None => {
+                                let h = host_trees(c.client.clone(), Some(n.clone()));
+                                h.send_replace(f);
+                                hosting_views.push((n, h));
+                            }
+                        }
+                    }
+                }
             }
             dirty = false;
         }
@@ -1070,7 +1107,7 @@ pub async fn run_with(
                             terminals = Some(crate::embeds::Follower::start(c.client.clone()));
                             if registered && hosting.is_none() {
                                 hosting = Some(host_views(c.client.clone()));
-                                hosting_tree = Some(host_trees(c.client.clone()));
+                                hosting_tree = Some(host_trees(c.client.clone(), None));
                             }
                             crate::agent::refresh_filters(&mut app, &c.client).await;
                             conn = Some(c);

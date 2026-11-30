@@ -43,6 +43,11 @@ pub struct Manifest {
     pub root: Option<String>,
     #[serde(default)]
     pub nodes: BTreeMap<String, NodeSpec>,
+    /// A tree manifest's named views besides its main one (`root`): the
+    /// key of each one's root node, by view name. Shown in view panes of
+    /// a window or pinned app.
+    #[serde(default)]
+    pub views: BTreeMap<String, String>,
     #[serde(default)]
     pub commands: BTreeMap<String, Command>,
     /// An agentic pane: the package bound to a provider and a
@@ -1177,10 +1182,17 @@ impl Manifest {
         self.schema_version == TREE_SCHEMA_VERSION
     }
 
-    /// The keys of the nodes reached from a tree's root, parents first.
+    /// The keys of the nodes reached from a tree's root, parents first,
+    /// then from each named view's root in name order.
     pub fn tree_order(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        let mut stack: Vec<&str> = self.root.as_deref().into_iter().collect();
+        let roots: Vec<&str> = self
+            .root
+            .as_deref()
+            .into_iter()
+            .chain(self.views.values().map(String::as_str))
+            .collect();
+        let mut stack: Vec<&str> = roots.into_iter().rev().collect();
         while let Some(k) = stack.pop() {
             if out.iter().any(|o| o == k) {
                 continue;
@@ -1362,6 +1374,11 @@ impl Manifest {
                 errors.push(format!("{at}.params: placeholders belong to commands"));
             }
         }
+        if (self.is_process() || self.is_script()) && !self.views.is_empty() {
+            errors.push(
+                "views: a script or process app names its views in the trees it sends".into(),
+            );
+        }
         if self.is_process() && self.is_script() {
             errors.push("script: a package is a process app or a script app, not both".into());
         } else if self.is_script() {
@@ -1376,6 +1393,12 @@ impl Manifest {
             self.validate_agent(&mut errors);
             if self.root.is_some() || !self.nodes.is_empty() {
                 errors.push("root, nodes: a tree needs schema_version = 2".into());
+            }
+            if !self.views.is_empty() {
+                errors.push(
+                    "views: named views are trees: schema_version = 2 with `root` and `[nodes]`"
+                        .into(),
+                );
             }
             self.validate_view(&self.view, "view", &mut errors);
         }
@@ -1746,11 +1769,33 @@ impl Manifest {
                 errors.push(format!("nodes.{key}: the root has no parent"));
             }
         }
-        // Every node hangs from the root, once: the nodes form a tree.
+        for (name, key) in &self.views {
+            let at = format!("views.{name}");
+            if !app_protocol::valid_view_name(name) {
+                errors.push(format!(
+                    "{at}: a view name is letters, digits, `-`, and `_`, starting with a letter"
+                ));
+            }
+            if name == app_protocol::MAIN_VIEW {
+                errors.push(format!("{at}: `main` is the view `root` names"));
+            }
+            if !self.nodes.contains_key(key) {
+                errors.push(format!("{at}: no node `{key}`"));
+            } else if key == root || parents.contains_key(key.as_str()) {
+                errors.push(format!(
+                    "{at}: `{key}` is in another view; a view's root has no parent"
+                ));
+            }
+            if self.views.iter().any(|(n, k)| k == key && n < name) {
+                errors.push(format!("{at}: another view starts at `{key}`"));
+            }
+        }
+        // Every node hangs from the root or a view's, once: the nodes
+        // form trees.
         let reached = self.tree_order();
         for key in self.nodes.keys() {
             if !reached.contains(key) {
-                errors.push(format!("nodes.{key}: not reached from the root"));
+                errors.push(format!("nodes.{key}: not reached from the root or a view"));
             }
         }
         for (name, c) in &self.commands {

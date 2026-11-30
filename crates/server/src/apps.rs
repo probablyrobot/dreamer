@@ -90,9 +90,15 @@ struct Hosted {
     /// its last change (the revisions `apps.tree` waits on).
     tree: view_tree::Kept,
     tree_revision: u64,
+    /// Its named views' trees, by name (`tree` is its main view). The
+    /// revision above grows with a change to any of them.
+    views: std::collections::BTreeMap<String, view_tree::Kept>,
     /// Keys for the host, while it is connected.
     keys: Option<tokio::sync::mpsc::UnboundedSender<api::AppInput>>,
 }
+
+/// The most named views an app host may publish.
+const MAX_VIEWS: usize = 32;
 
 /// The longest key name `apps.input` takes.
 const MAX_KEY: usize = 32;
@@ -357,6 +363,7 @@ impl Apps {
                     revision,
                     tree: view_tree::Kept::default(),
                     tree_revision: revision,
+                    views: std::collections::BTreeMap::new(),
                     keys: Some(tx),
                 },
             );
@@ -399,11 +406,26 @@ impl Apps {
         let Some(entry) = h.values_mut().find(|e| e.conn == conn && e.live) else {
             return Err(forbidden("only a registered app host publishes a view"));
         };
-        let before = entry.tree.seq();
-        let result = entry
-            .tree
-            .publish_checked(p.seq, &p.tree, &p.patch, may_show);
-        if entry.tree.seq() != before || result.is_ok() {
+        let kept = if p.view.is_empty() || p.view == app_protocol::MAIN_VIEW {
+            &mut entry.tree
+        } else {
+            if !app_protocol::valid_view_name(&p.view) {
+                return Err(RpcError::new(
+                    code::INVALID_PARAMS,
+                    format!("`{}` is not a view name", p.view),
+                ));
+            }
+            if !entry.views.contains_key(&p.view) && entry.views.len() >= MAX_VIEWS {
+                return Err(RpcError::new(
+                    code::INVALID_PARAMS,
+                    format!("an app has at most {MAX_VIEWS} named views"),
+                ));
+            }
+            entry.views.entry(p.view.clone()).or_default()
+        };
+        let before = kept.seq();
+        let result = kept.publish_checked(p.seq, &p.tree, &p.patch, may_show);
+        if kept.seq() != before || result.is_ok() {
             entry.tree_revision = self.bump();
         }
         result.map_err(|r| match r {
@@ -426,7 +448,17 @@ impl Apps {
                 format!("pane %{} runs no registered app", q.pane),
             )
         })?;
-        let since = e.tree.since(q.seq);
+        let kept = if q.view.is_empty() || q.view == app_protocol::MAIN_VIEW {
+            &e.tree
+        } else {
+            e.views.get(&q.view).ok_or_else(|| {
+                RpcError::new(
+                    code::NOT_FOUND,
+                    format!("the app in pane %{} has no view `{}`", q.pane, q.view),
+                )
+            })?
+        };
+        let since = kept.since(q.seq);
         Ok(api::AppTree {
             pane: q.pane,
             instance: e.instance.clone(),
@@ -436,6 +468,8 @@ impl Apps {
             seq: since.seq,
             tree: since.tree,
             patches: since.patches,
+            view: q.view.clone(),
+            views: e.views.keys().cloned().collect(),
         })
     }
 
@@ -792,11 +826,13 @@ mod tests {
             }
         };
         let full = |seq, f: &view_tree::Frame| api::AppTreePublish {
+            view: String::new(),
             seq,
             tree: serde_json::to_string(f).expect("json"),
             patch: String::new(),
         };
         let patch = |seq, ops: Vec<view_tree::Op>| api::AppTreePublish {
+            view: String::new(),
             seq,
             tree: String::new(),
             patch: serde_json::to_string(&ops).expect("json"),
@@ -815,6 +851,7 @@ mod tests {
             after,
             seq,
             wait_ms: Some(50),
+            view: String::new(),
         };
         let first = apps.tree(&q(0, 0)).await.expect("tree");
         assert_eq!(first.seq, 1);

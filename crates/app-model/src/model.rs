@@ -725,12 +725,28 @@ impl App {
     /// `None` for an agentic pane, which is drawn on its own. A version 1
     /// manifest is one data node keyed `view`.
     pub fn frame(&self) -> Option<Frame> {
+        self.frame_of(None)
+    }
+
+    /// The names of the manifest's named views (not `main`).
+    pub fn view_names(&self) -> Vec<String> {
+        self.manifest.views.keys().cloned().collect()
+    }
+
+    /// The view `view` as a tree of components: the main view for `None`
+    /// or `main`, else a tree manifest's named view, whose focus is its
+    /// own (none until it is shown with input).
+    pub fn frame_of(&self, view: Option<&str>) -> Option<Frame> {
+        let named = view.filter(|v| *v != app_protocol::MAIN_VIEW);
         let title = if self.version > 1 {
             format!("{} (reloaded {})", self.manifest.title, self.version - 1)
         } else {
             self.manifest.title.clone()
         };
-        let (root, focus) = if self.manifest.is_tree() {
+        let (root, focus) = if let Some(name) = named {
+            let root = self.manifest.views.get(name)?;
+            (self.tree_node(root, 0)?, None)
+        } else if self.manifest.is_tree() {
             let root = self.manifest.root.as_deref()?;
             (self.tree_node(root, 0)?, self.focused.clone())
         } else {

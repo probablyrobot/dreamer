@@ -83,6 +83,16 @@ The view is a tree of components, as described in
   {"type":"resync","reason":"no node `main/count`"}
   ```
 
+An app with [named views](termapp.md#named-views) sends each one the
+same way, with the view's name in `view`; without it, a message is about
+the main view. Each view has its own tree, and a `resync` names the view
+whose patch did not apply:
+
+```json
+{"type":"view","view":"charts","tree":{"title":"Loss","status":"","root":{"key":"loss","type":"chart","values":[3.1,2.4,1.9]}}}
+{"type":"resync","view":"charts","reason":"no node `loss/x`"}
+```
+
 Send a new tree, or a patch, whenever the state changes. The host draws
 the newest in the pane and publishes it to desktops. A tree can be sent
 any time after the handshake. Until the first one arrives, the pane says

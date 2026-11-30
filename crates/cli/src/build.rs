@@ -20,7 +20,7 @@ pub const USAGE: &str = "usage:
                                           a working package to start from
   dream app check PATH [--json]           validate a package (a directory or its app.toml); build and check its app.ts
   dream app types DIR                     write types/dreamer.d.ts (and a tsconfig.json) for editors
-  dream app preview PATH [--text] [--size WxH]
+  dream app preview PATH [--text] [--size WxH] [--view NAME]
                                           draw it once from its fixtures as text, no daemon
   dream app preview PATH --open [--session $N]
                                           a live preview pane the desktop draws; reloads on save
@@ -106,11 +106,18 @@ pub(crate) fn ok_or_error(v: &Value) -> Result<(), String> {
     }
 }
 
-pub(crate) fn preview_text(manifest: &Path, size: Option<&str>) -> Result<String, String> {
+pub(crate) fn preview_text(
+    manifest: &Path,
+    size: Option<&str>,
+    view: Option<&str>,
+) -> Result<String, String> {
     let mut cmd = Command::new(termapp());
     cmd.arg("--preview").arg(manifest);
     if let Some(s) = size {
         cmd.args(["--size", s]);
+    }
+    if let Some(v) = view {
+        cmd.args(["--view", v]);
     }
     let out = cmd
         .output()
@@ -622,7 +629,7 @@ fn install_dir(path: &str, name: Option<String>, dev: bool) -> Result<(), String
     let id = v["id"].as_str().unwrap_or_default().to_owned();
     // A package with fixtures must draw from them.
     if dir.join("fixtures").is_dir() {
-        preview_text(&m, None).map_err(|e| format!("the preview failed: {e}"))?;
+        preview_text(&m, None, None).map_err(|e| format!("the preview failed: {e}"))?;
     }
     let name = name.unwrap_or_else(|| id.clone());
     valid_name(&name)?;

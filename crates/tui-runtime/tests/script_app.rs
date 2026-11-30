@@ -167,6 +167,7 @@ async fn tree_until(
                 after: *after,
                 seq: mirror.seq,
                 wait_ms: Some(500),
+                view: String::new(),
             }))
             .await;
         // The pane is known once its host registered.
@@ -556,5 +557,148 @@ fn fetch_needs_net_fetch_in_the_launch_grant() {
             )
             .await;
         }
+    });
+}
+
+/// Two views from one state: the main one in the pane, a named one kept
+/// by the daemon apart from it.
+const VIEWS_TS: &str = r#"import { app, ui, dreamer } from "dreamer";
+
+app({
+  state: { n: 0 },
+  async load() {
+    const t = await dreamer.tmux.topology();
+    return { panes: t.panes.length };
+  },
+  view: (s: { n: number }, d: { panes: number }) =>
+    ui.button({ key: "add", label: "main " + s.n, onPress: (ctx) => ({ n: ctx.state.n + 1 }) }),
+  views: {
+    count: (s: { n: number }, d: { panes: number }) =>
+      ui.text({ key: "count", text: "count " + s.n + " of " + d.panes + " panes" }),
+  },
+});
+"#;
+
+/// The named view `view` of the app in `pane`, read until `ok` holds.
+async fn view_until(
+    c: &client::Client,
+    pane: u32,
+    view: &str,
+    what: &str,
+    ok: impl Fn(&view_tree::Frame) -> bool,
+) -> (view_tree::Frame, Vec<String>) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut mirror = view_tree::Mirror::default();
+    loop {
+        let answer = c
+            .call(Request::AppsTree(api::AppTreeQuery {
+                pane,
+                after: 0,
+                seq: mirror.seq,
+                wait_ms: Some(0),
+                view: view.into(),
+            }))
+            .await;
+        if let Ok(Response::AppsTree(t)) = answer {
+            assert_eq!(t.view, view);
+            mirror.take(t.seq, &t.tree, &t.patches).expect("a tree");
+            if let Some(f) = mirror.frame.as_ref().filter(|f| ok(f)) {
+                return (f.clone(), t.views);
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the view `{view}` never {what}: {:?}",
+            mirror.frame.as_ref().map(view_tree::Frame::outline)
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[test]
+fn a_named_view_is_kept_by_the_daemon_apart_from_the_main_one() {
+    let s = setup("views");
+    let dir = s.root.join("pkg");
+    package(&dir, VIEWS_TS);
+    let out = check(&dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let socket = s.root.join("rt/dreamerd.sock");
+        let c = client::Client::connect(&socket, "test")
+            .await
+            .expect("connect");
+        let Response::TmuxTopology(t) = call(&c, Request::TmuxTopology(Default::default())).await
+        else {
+            panic!("not a topology");
+        };
+        let Response::AppsLaunch(launched) = call(
+            &c,
+            Request::AppsLaunch(api::LaunchApp {
+                app_id: "test.script".into(),
+                grant: Some(api::Grant {
+                    methods: ["tmux.topology"].map(String::from).to_vec(),
+                    all_panes: true,
+                    ..api::Grant::default()
+                }),
+                argv: vec![APP.into(), dir.join("app.toml").display().to_string()],
+                session: t.sessions[0].id,
+                ..api::LaunchApp::default()
+            }),
+        )
+        .await
+        else {
+            panic!("not launched");
+        };
+        let pane = launched.pane;
+        let text = |f: &view_tree::Frame, key: &str| {
+            f.root
+                .find(key)
+                .and_then(|n| n.kind.text())
+                .map(str::to_owned)
+        };
+        let (count, views) = view_until(&c, pane, "count", "drew", |f| {
+            text(f, "count").is_some_and(|t| t.starts_with("count 0 of"))
+        })
+        .await;
+        assert_eq!(views, vec!["count".to_owned()]);
+        assert!(count.root.find("add").is_none(), "the views stay apart");
+        let (main, _) = view_until(&c, pane, "", "drew", |f| f.root.find("add").is_some()).await;
+        assert!(main.root.find("count").is_none());
+
+        // A press in the pane changes the state; the named view follows.
+        call(
+            &c,
+            Request::AppsInput(api::AppInput {
+                pane,
+                key: "Enter".into(),
+                ..api::AppInput::default()
+            }),
+        )
+        .await;
+        view_until(&c, pane, "count", "followed the state", |f| {
+            text(f, "count").is_some_and(|t| t.starts_with("count 1 of"))
+        })
+        .await;
+
+        // A view it does not have is not found.
+        let err = c
+            .call(Request::AppsTree(api::AppTreeQuery {
+                pane,
+                after: 0,
+                seq: 0,
+                wait_ms: Some(0),
+                view: "nope".into(),
+            }))
+            .await
+            .expect_err("no such view");
+        assert!(err.to_string().contains("nope"), "{err}");
     });
 }

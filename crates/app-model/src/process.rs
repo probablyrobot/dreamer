@@ -230,6 +230,8 @@ struct Running {
     /// Reading its standard error, until it ends.
     said: tokio::task::JoinHandle<()>,
     hello: bool,
+    /// Its named views' trees (its main view is kept by the caller).
+    views: std::collections::BTreeMap<String, Frame>,
 }
 
 impl Running {
@@ -357,6 +359,7 @@ fn start_script(
         let _ = out_tx.send(Out::End).await;
     });
     Ok(Running {
+        views: std::collections::BTreeMap::new(),
         child: None,
         to_app: Some(to_app),
         out,
@@ -425,6 +428,7 @@ fn start_program(dir: &Path, m: &Manifest) -> Result<Running, String> {
         }
     });
     Ok(Running {
+        views: std::collections::BTreeMap::new(),
         child: Some(child),
         to_app: Some(to_app),
         out,
@@ -439,6 +443,8 @@ enum Said {
     Nothing,
     /// The view changed.
     Drawn,
+    /// A named view changed (`Running::views`).
+    Other(String),
     /// Answer this call.
     Call(u64, String, Value),
     /// A broken exchange: stop the program, for this reason.
@@ -468,27 +474,53 @@ fn take_line(line: &str, running: &mut Running, view: &mut Option<Frame>) -> Sai
     }
     match msg {
         AppMessage::Hello { .. } => Said::Broken("a second hello".into()),
-        AppMessage::View { tree } => match tree.check() {
-            Ok(()) => {
-                *view = Some(tree);
-                Said::Drawn
+        AppMessage::View { tree, view: named } => {
+            if let Err(e) = tree.check() {
+                return Said::Broken(format!("a bad tree: {e}"));
             }
-            Err(e) => Said::Broken(format!("a bad tree: {e}")),
-        },
-        AppMessage::Patch { ops } => {
-            let Some(mut next) = view.clone() else {
+            match named.filter(|n| n != app_protocol::MAIN_VIEW) {
+                None => {
+                    *view = Some(tree);
+                    Said::Drawn
+                }
+                Some(n) if !app_protocol::valid_view_name(&n) => {
+                    Said::Broken(format!("`{n}` is not a view name"))
+                }
+                Some(n) => {
+                    running.views.insert(n.clone(), tree);
+                    Said::Other(n)
+                }
+            }
+        }
+        AppMessage::Patch { ops, view: named } => {
+            let named = named.filter(|n| n != app_protocol::MAIN_VIEW);
+            let current = match &named {
+                None => view.clone(),
+                Some(n) => running.views.get(n).cloned(),
+            };
+            let Some(mut next) = current else {
                 running.send(&HostMessage::Resync {
                     reason: "no tree yet".into(),
+                    view: named,
                 });
                 return Said::Nothing;
             };
             match view_tree::apply(&mut next, &ops).and_then(|()| next.check()) {
-                Ok(()) => {
-                    *view = Some(next);
-                    Said::Drawn
-                }
+                Ok(()) => match named {
+                    None => {
+                        *view = Some(next);
+                        Said::Drawn
+                    }
+                    Some(n) => {
+                        running.views.insert(n.clone(), next);
+                        Said::Other(n)
+                    }
+                },
                 Err(reason) => {
-                    running.send(&HostMessage::Resync { reason });
+                    running.send(&HostMessage::Resync {
+                        reason,
+                        view: named,
+                    });
                     Said::Nothing
                 }
             }
@@ -731,6 +763,11 @@ pub async fn run_process_with(
     let mut tick = tokio::time::interval(Duration::from_millis(200));
     let mut hosting: Option<tokio::sync::watch::Sender<String>> = None;
     let mut hosting_tree: Option<tokio::sync::watch::Sender<Option<Frame>>> = None;
+    // The named views' publishers, made as each view first draws.
+    let mut hosting_views: std::collections::BTreeMap<
+        String,
+        tokio::sync::watch::Sender<Option<Frame>>,
+    > = std::collections::BTreeMap::new();
     let (answers_tx, mut answers) = mpsc::unbounded_channel::<(u64, Result<Value, CallError>)>();
     let mut dirty = true;
     loop {
@@ -813,6 +850,16 @@ pub async fn run_process_with(
                     match take_line(&line, r, &mut view) {
                         Said::Nothing => {}
                         Said::Drawn => dirty = true,
+                        Said::Other(n) => {
+                            // Kept by the daemon for whoever shows it; the
+                            // pane shows the main view.
+                            if let (Some(c), Some(tree)) = (conn.as_ref().filter(|_| registered), r.views.get(&n)) {
+                                hosting_views
+                                    .entry(n.clone())
+                                    .or_insert_with(|| host_trees(c.client.clone(), Some(n.clone())))
+                                    .send_replace(Some(tree.clone()));
+                            }
+                        }
                         Said::Call(id, method, _) if preview.is_some() => {
                             let (result, error) = match fixture_answer(&calls, &methods, &method) {
                                 Ok(v) => (Some(v), None),
@@ -980,7 +1027,15 @@ pub async fn run_process_with(
                             terminals = Some(crate::embeds::Follower::start(c.client.clone()));
                             if registered && hosting.is_none() {
                                 hosting = Some(host_views(c.client.clone()));
-                                hosting_tree = Some(host_trees(c.client.clone()));
+                                hosting_tree = Some(host_trees(c.client.clone(), None));
+                                // Views drawn before the connection.
+                                if let Some(r) = running.as_ref() {
+                                    for (n, tree) in &r.views {
+                                        let h = host_trees(c.client.clone(), Some(n.clone()));
+                                        h.send_replace(Some(tree.clone()));
+                                        hosting_views.insert(n.clone(), h);
+                                    }
+                                }
                             }
                             conn = Some(c);
                             app.link = Link::Live;
@@ -1044,8 +1099,11 @@ pub async fn run_process_with(
                 }
             }
             if let (Some(e), Some(r)) = (event(i), running.as_ref()) {
-                status = (!r.send(&HostMessage::Event { event: e }))
-                    .then(|| "the app is not reading its input; input was not sent".to_owned());
+                status = (!r.send(&HostMessage::Event {
+                    event: e,
+                    view: None,
+                }))
+                .then(|| "the app is not reading its input; input was not sent".to_owned());
             }
         }
         if let Some(why) = lost {
@@ -1118,6 +1176,17 @@ fn fixture_answer(
 /// (`fixtures/load.json`) as its data, when it has one. Calls are answered
 /// from `fixtures/calls.json`.
 pub async fn preview_process(path: &Path, engine: Option<Engine>) -> Result<Frame, String> {
+    preview_process_view(path, engine, None).await
+}
+
+/// [`preview_process`] for the named view `view` (`None` or `main`: the
+/// main view).
+pub async fn preview_process_view(
+    path: &Path,
+    engine: Option<Engine>,
+    view: Option<&str>,
+) -> Result<Frame, String> {
+    let wanted = view.filter(|v| *v != app_protocol::MAIN_VIEW);
     let (manifest, _) = crate::run::load_with_text(&path.display().to_string())?;
     let dir = path
         .parent()
@@ -1131,9 +1200,20 @@ pub async fn preview_process(path: &Path, engine: Option<Engine>) -> Result<Fram
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let result = loop {
         match tokio::time::timeout_at(deadline, r.out.recv()).await {
-            Err(_) => break Err("the app drew no view within 5 s".to_owned()),
+            Err(_) => {
+                break Err(match wanted {
+                    None => "the app drew no view within 5 s".to_owned(),
+                    Some(w) => format!("the app drew no view `{w}` within 5 s"),
+                });
+            }
             Ok(Some(Out::Line(line))) => match take_line(&line, &mut r, &mut view) {
-                Said::Drawn => break Ok(view.take().unwrap_or_else(|| waiting(&manifest, ""))),
+                Said::Drawn if wanted.is_none() => {
+                    break Ok(view.take().unwrap_or_else(|| waiting(&manifest, "")));
+                }
+                Said::Other(n) if wanted == Some(n.as_str()) => {
+                    break Ok(r.views.remove(&n).unwrap_or_else(|| waiting(&manifest, "")));
+                }
+                Said::Drawn | Said::Other(_) => {}
                 Said::Broken(why) => break Err(why),
                 Said::Call(id, method, _) => {
                     let (result, error) = match fixture_answer(&calls, &methods, &method) {
@@ -1191,6 +1271,7 @@ async fn settle(
         if !synced && view.is_some() {
             r.send(&HostMessage::Resync {
                 reason: "a test takes the whole tree".into(),
+                view: None,
             });
             expect += 1;
             synced = true;
@@ -1209,7 +1290,7 @@ async fn settle(
                 let was_synced = synced;
                 match take_line(&line, r, view) {
                     Said::Drawn if whole && was_synced => expect = expect.saturating_sub(1),
-                    Said::Drawn | Said::Nothing => {}
+                    Said::Drawn | Said::Other(_) | Said::Nothing => {}
                     Said::Call(id, method, _) => {
                         let (result, error) = match fixture_answer(calls, methods, &method) {
                             Ok(v) => (Some(v), None),
@@ -1219,6 +1300,7 @@ async fn settle(
                         if synced {
                             r.send(&HostMessage::Resync {
                                 reason: "a test takes the whole tree".into(),
+                                view: None,
                             });
                             expect += 1;
                         }
@@ -1280,9 +1362,10 @@ pub async fn replay_process(
             if quit {
                 return Err(format!("event {}: the app had quit", n + 1));
             }
-            r.send(&HostMessage::Event { event });
+            r.send(&HostMessage::Event { event, view: None });
             r.send(&HostMessage::Resync {
                 reason: "a test takes the whole tree".into(),
+                view: None,
             });
             quit = matches!(
                 settle(&mut r, &mut view, &calls, &methods, 1)

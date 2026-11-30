@@ -58,6 +58,7 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
         return Err(USAGE.into());
     }
     let (mut modes, mut size, mut session_id, mut level) = (Vec::new(), None, None, None);
+    let mut view: Option<String> = None;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         let mut value = || it.next().cloned().ok_or(format!("{a} needs a value"));
@@ -67,6 +68,7 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
             "--pane" => modes.push(Mode::Pane),
             "--png" => modes.push(Mode::Png(PathBuf::from(value()?))),
             "--size" => size = Some(value()?),
+            "--view" => view = Some(value()?),
             "--level" => level = Some(crate::mcp::parse_level(&value()?)?),
             "--session" => {
                 let v = value()?;
@@ -87,6 +89,9 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
     if size.is_some() && mode != Mode::Text {
         return Err("--size is for --text; the desktop draws the pane at its size".into());
     }
+    if view.is_some() && mode != Mode::Text {
+        return Err("--view is for --text".into());
+    }
     if level.is_some() && !matches!(mode, Mode::Png(_)) {
         return Err("--level is for --png".into());
     }
@@ -94,7 +99,7 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
         Mode::Text => {
             let m = manifest(path);
             crate::strip::build(&m)?;
-            print!("{}", preview_text(&m, size.as_deref())?);
+            print!("{}", preview_text(&m, size.as_deref(), view.as_deref())?);
             Ok(())
         }
         Mode::Open => open(d, path, session_id),
@@ -257,6 +262,7 @@ async fn published(c: &client::Client, pane: u32) -> Result<u64, String> {
                 after: 0,
                 seq: 0,
                 wait_ms: Some(1_000),
+                view: String::new(),
             }))
             .await;
         match answer {

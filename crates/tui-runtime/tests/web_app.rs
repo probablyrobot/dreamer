@@ -192,6 +192,7 @@ fn a_web_apps_calls_run_as_the_app_under_its_grant() {
                     after,
                     seq: mirror.seq,
                     wait_ms: Some(500),
+                    view: String::new(),
                 }))
                 .await
             {
