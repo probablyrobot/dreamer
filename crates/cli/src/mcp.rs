@@ -2096,6 +2096,7 @@ fn session_registration() -> Option<api::Request> {
     Some(api::Request::AppsRegister(api::RegisterApp {
         launch_id: format!("session:{id}"),
         ticket: ticket.trim().to_owned(),
+        ..api::RegisterApp::default()
     }))
 }
 

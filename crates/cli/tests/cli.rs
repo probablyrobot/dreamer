@@ -1220,6 +1220,7 @@ fn a_pane_app_registers_for_a_narrow_grant_and_its_ticket_never_leaks() {
         c.call(api::Request::AppsRegister(api::RegisterApp {
             launch_id: id.clone(),
             ticket: ticket.clone(),
+            ..api::RegisterApp::default()
         }))
         .await
         .expect_err("not in the pane")

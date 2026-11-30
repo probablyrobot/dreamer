@@ -68,8 +68,8 @@ pub enum Registered {
     /// An instance's program (`apps.start`), with no pane.
     Instance,
     /// A view pane's program (`apps.open_view`): it shows the view `.1` of
-    /// instance `.0` and does nothing else.
-    Holder(String, String),
+    /// instance `.0` and does nothing else; `.2` is its pane's process.
+    Holder(String, String, u32),
 }
 
 /// What an app host hosts: a pane (a pane app), or an instance the daemon
@@ -451,7 +451,7 @@ impl Apps {
                     // types into it, which the connection checks itself.
                     grant: Some(p.grant),
                 },
-                Registered::Holder(instance, view),
+                Registered::Holder(instance, view, root),
             ));
         }
         let mut grant = p.grant;

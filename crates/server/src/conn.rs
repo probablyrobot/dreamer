@@ -1087,6 +1087,40 @@ async fn register(state: &Arc<State>, conn: &Conn, req: &wire::Request) -> wire:
         Ok(p) => p,
         Err(e) => return failure(req.id, RpcError::new(code::INVALID_PARAMS, e.to_string())),
     };
+    // A view pane's program taking its pane back after a restart.
+    if p.resume {
+        return match crate::record::resume(state, &p.launch_id, conn.peer_pid).await {
+            Ok(h) => {
+                let grant = api::Grant {
+                    panes: vec![u32::MAX],
+                    ..api::Grant::default()
+                };
+                if let Ok(mut g) = conn.grant.lock() {
+                    *g = crate::grants::Grant(grant.clone());
+                }
+                state.apps.hold(conn.id, &h.instance, &h.view);
+                let shows = format!("{}/{}", h.instance, h.view);
+                if let Ok(mut me) = conn.identity.lock() {
+                    *me = Some(crate::messages::Identity {
+                        instance: shows.clone(),
+                        app_id: None,
+                        pane: Some(h.pane),
+                    });
+                }
+                ok(
+                    req.id,
+                    api::Registration {
+                        instance: shows.clone(),
+                        app_id: shows,
+                        pane: h.pane,
+                        grant: Some(grant),
+                    }
+                    .encode_to_vec(),
+                )
+            }
+            Err(e) => failure(req.id, e),
+        };
+    }
     // A process an agent session's harness started takes the session's
     // grant.
     if p.launch_id.starts_with("session:") {
@@ -1126,8 +1160,18 @@ async fn register(state: &Arc<State>, conn: &Conn, req: &wire::Request) -> wire:
             }
             // A view pane's program: it reads its view and types into it,
             // and hosts nothing.
-            if let crate::apps::Registered::Holder(instance, view) = &kind {
+            if let crate::apps::Registered::Holder(instance, view, root) = &kind {
                 state.apps.hold(conn.id, instance, view);
+                // Kept, so it can take its pane back after a restart.
+                state.record.held(
+                    &p.launch_id,
+                    crate::record::Holder {
+                        pane: r.pane,
+                        pid: *root,
+                        instance: instance.clone(),
+                        view: view.clone(),
+                    },
+                );
                 if let Ok(mut me) = conn.identity.lock() {
                     *me = Some(crate::messages::Identity {
                         instance: r.instance.clone(),

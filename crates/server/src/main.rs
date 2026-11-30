@@ -39,6 +39,7 @@ mod messages;
 mod pinned_apps;
 mod pins;
 mod query;
+mod record;
 mod screen;
 mod scripts;
 mod service;
@@ -344,6 +345,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
                 }
             }),
             pinned_apps: crate::pinned_apps::PinnedApps::default(),
+            record: crate::record::Record::load(),
             pins: std::sync::Mutex::new(
                 settings
                     .as_ref()
@@ -398,6 +400,19 @@ fn run(args: Args) -> Result<ExitCode, String> {
         tokio::spawn(jobs::watch(state.clone()));
         tokio::spawn(config_watch::run(state.clone()));
         tokio::spawn(tiers::run(state.clone()));
+        // Instances the last daemon ran come back now, not on the first
+        // request that needs tmux: connecting restores them.
+        if !state.record.is_empty() {
+            let s = state.clone();
+            tokio::spawn(async move {
+                if let Err(e) = s.endpoint().await {
+                    log::warn(format!(
+                        "apps: instances not started again yet: {}",
+                        e.message
+                    ));
+                }
+            });
+        }
         let r = serve(listener, rpc, state.clone()).await;
         state.filters.remove_all();
         state.collectors.save_all();
