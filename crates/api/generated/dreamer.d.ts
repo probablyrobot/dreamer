@@ -3106,6 +3106,14 @@ declare namespace Dreamer {
 
   // ---- Views
 
+  type ChartAxis = "step" | "time";
+
+  interface ChartSeries {
+    name?: string;
+    points?: number[][];
+    values?: number[];
+  }
+
   type Direction = "row" | "column";
 
   interface StatusItem {
@@ -3208,7 +3216,15 @@ declare namespace Dreamer {
   }
 
   interface ChartProps extends Common {
+    legend?: boolean;
+    limit?: number;
+    series?: ChartSeries[];
     values?: number[];
+    x?: ChartAxis;
+    xLabel?: string;
+    yLabel?: string;
+    yMax?: number;
+    yMin?: number;
   }
 
   interface StatusProps extends Common {
@@ -3324,9 +3340,9 @@ declare namespace Dreamer {
     progress(ratio: number, props?: ProgressProps): Node;
     /** A ratio from 0 to 1, as one thin line with its label. */
     progress(props?: ProgressProps): Node;
-    /** Values, as a sparkline. */
+    /** `values` as a sparkline, or `series` as a line chart with axes, ticks and a legend. A series is a name and its points, each `[x, y]` (or `values`, y alone). `x` says what x is, a `step` or a `time` in milliseconds; the y range is the data's own unless `yMin` and `yMax` give it; a series keeps `limit` points (500 unless given) and thins older ones. */
     chart(values: number[], props?: ChartProps): Node;
-    /** Values, as a sparkline. */
+    /** `values` as a sparkline, or `series` as a line chart with axes, ticks and a legend. A series is a name and its points, each `[x, y]` (or `values`, y alone). `x` says what x is, a `step` or a `time` in milliseconds; the y range is the data's own unless `yMin` and `yMax` give it; a series keeps `limit` points (500 unless given) and thins older ones. */
     chart(props?: ChartProps): Node;
     /** A status line, short items side by side, each in a tone. */
     status(items: StatusItem[], props?: StatusProps): Node;

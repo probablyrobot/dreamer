@@ -1702,6 +1702,151 @@ fn cell(s: String) -> gpui::Div {
         .child(SharedString::from(s))
 }
 
+/// The colour of a chart's series, by its place: the theme's own.
+fn series_color(t: &theme::Theme, i: usize) -> u32 {
+    [
+        t.accent, t.warning, t.success, t.danger, t.keyword, t.string, t.number, t.kind,
+    ][i % 8]
+}
+
+/// How tall a line chart's plot is, and how wide its y labels.
+const CHART_HEIGHT: f32 = 180.0;
+const CHART_GUTTER: f32 = 52.0;
+
+/// A line chart: the legend, the y ticks beside the plot, the x ticks
+/// under it, and the axes' labels. The lines are painted as runs of small
+/// rectangles, one pixel column at a time, over a grid at the y ticks.
+fn line_chart(
+    t: &theme::Theme,
+    p: view_tree::chart::Plot,
+    x_label: &str,
+    y_label: &str,
+) -> gpui::AnyElement {
+    let small = |text: String| {
+        div()
+            .text_size(px(11.0))
+            .text_color(c(t.muted))
+            .child(SharedString::from(text))
+    };
+    let legend = p.legend.then(|| {
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_3()
+            .pl(px(CHART_GUTTER))
+            .children(p.series.iter().enumerate().map(|(i, s)| {
+                let name = if s.name.is_empty() {
+                    format!("series {}", i + 1)
+                } else {
+                    s.name.clone()
+                };
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(div().w(px(10.0)).h(px(2.0)).bg(c(series_color(t, i))))
+                    .child(small(name))
+            }))
+    });
+    // Top to bottom: the largest y first.
+    let y_ticks = div()
+        .w(px(CHART_GUTTER))
+        .h(px(CHART_HEIGHT))
+        .pr_1()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .items_end()
+        .children(p.y_ticks.iter().rev().map(|k| small(k.label.clone())));
+    let x_ticks = div()
+        .pl(px(CHART_GUTTER))
+        .flex()
+        .flex_row()
+        .justify_between()
+        .children(p.x_ticks.iter().map(|k| small(k.label.clone())));
+    let grid = c(t.divider);
+    let colors: Vec<gpui::Rgba> = (0..p.series.len()).map(|i| c(series_color(t, i))).collect();
+    let ((x0, x1), (y0, y1)) = (p.x, p.y);
+    let lines = p.y_ticks.len();
+    let series = p.series;
+    let plot = gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            if w < 2.0 || h < 2.0 {
+                return;
+            }
+            let at = |x: f32, y: f32, w: f32, h: f32| {
+                gpui::Bounds::new(
+                    gpui::point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
+                    gpui::size(px(w), px(h)),
+                )
+            };
+            for i in 0..lines {
+                let y = (h - 1.0) * i as f32 / (lines - 1).max(1) as f32;
+                window.paint_quad(gpui::fill(at(0.0, y, w, 1.0), grid));
+            }
+            let place = |pt: &[f64; 2]| {
+                let fx = ((pt[0] - x0) / (x1 - x0)).clamp(0.0, 1.0) as f32;
+                let fy = ((pt[1] - y0) / (y1 - y0)).clamp(0.0, 1.0) as f32;
+                (fx * (w - 1.0), (1.0 - fy) * (h - 2.0))
+            };
+            for (s, color) in series.iter().zip(&colors) {
+                let mut prev: Option<(f32, f32)> = None;
+                for pt in &s.points {
+                    let (x, y) = place(pt);
+                    match prev {
+                        // A lone point is a dot.
+                        None if s.points.len() == 1 => {
+                            window.paint_quad(gpui::fill(at(x - 1.5, y - 1.5, 3.0, 3.0), *color));
+                        }
+                        None => {}
+                        Some((px0, py0)) => {
+                            // One rectangle per pixel column, as tall as
+                            // the line climbs across it.
+                            let n = ((x - px0).abs().ceil() as usize).clamp(1, 4096);
+                            for k in 0..n {
+                                let (a, b) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+                                let (ya, yb) = (py0 + (y - py0) * a, py0 + (y - py0) * b);
+                                let xa = px0 + (x - px0) * a;
+                                let wide = ((x - px0) / n as f32).abs().max(1.0) + 0.5;
+                                window.paint_quad(gpui::fill(
+                                    at(xa, ya.min(yb), wide, (ya - yb).abs().max(1.5)),
+                                    *color,
+                                ));
+                            }
+                        }
+                    }
+                    prev = Some((x, y));
+                }
+            }
+        },
+    )
+    .flex_1()
+    .h(px(CHART_HEIGHT));
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .children(legend)
+        .when(!y_label.is_empty(), |d| d.child(small(y_label.to_owned())))
+        .child(div().flex().flex_row().child(y_ticks).child(plot))
+        .child(x_ticks)
+        .when(!x_label.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .child(small(x_label.to_owned())),
+            )
+        })
+        .into_any_element()
+}
+
 /// The items shown: up to `MAX_ROWS`, around the selected one (a log, its
 /// newest), with the index of the first.
 fn shown_items(n: &Node) -> (usize, &[Node]) {
@@ -2054,7 +2199,23 @@ fn node(
             )
             .child(SharedString::from(label.clone()))
             .into_any_element(),
-        Kind::Chart { values } => {
+        Kind::Chart {
+            series,
+            x,
+            x_label,
+            y_label,
+            y_min,
+            y_max,
+            legend,
+            limit,
+            ..
+        } if !series.is_empty() => {
+            match view_tree::chart::plot(series, *x, *y_min, *y_max, *legend, *limit) {
+                Some(p) => line_chart(t, p, x_label, y_label),
+                None => div().into_any_element(),
+            }
+        }
+        Kind::Chart { values, .. } => {
             let top = values.iter().copied().fold(0.0, f64::max).max(1.0);
             div()
                 .h(px(80.0))
@@ -2136,8 +2297,8 @@ fn node(
 }
 
 /// Takes the height it needs in a column, not a share of what is left:
-/// text, gauges, controls, badges, progress and status lines, and rows or
-/// columns of only those.
+/// text, gauges, controls, badges, progress and status lines, line
+/// charts, and rows or columns of only those.
 fn fixed_height(n: &Node) -> bool {
     match &n.kind {
         Kind::Text { .. }
@@ -2151,6 +2312,8 @@ fn fixed_height(n: &Node) -> bool {
         | Kind::Status { .. }
         | Kind::Composer { .. }
         | Kind::Image { .. } => true,
+        // A line chart is as tall as its plot, ticks, and legend.
+        Kind::Chart { series, .. } => !series.is_empty(),
         Kind::Row | Kind::Column => !n.children.is_empty() && n.children.iter().all(fixed_height),
         _ => false,
     }

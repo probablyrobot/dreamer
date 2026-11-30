@@ -563,6 +563,29 @@ pub struct View {
     pub fields: Vec<FormField>,
     #[serde(default)]
     pub submit: Option<String>,
+    /// Chart: its series and axes, in a tree manifest.
+    #[serde(skip)]
+    pub chart: ChartSpec,
+}
+
+/// How a chart node reads its rows and draws them. With `y` it is a line
+/// chart: one point per row, grouped into series by the `series` field.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChartSpec {
+    /// The field with a row's x; the row's place in its series when
+    /// absent.
+    pub x: Option<String>,
+    /// The field with a row's y.
+    pub y: Option<String>,
+    /// The field that names a row's series.
+    pub series: Option<String>,
+    pub axis: view_tree::chart::XAxis,
+    pub x_label: Option<String>,
+    pub y_label: Option<String>,
+    pub y_min: Option<f64>,
+    pub y_max: Option<f64>,
+    pub legend: Option<bool>,
+    pub limit: Option<u32>,
 }
 
 impl Default for View {
@@ -576,6 +599,7 @@ impl Default for View {
             label: None,
             fields: Vec::new(),
             submit: None,
+            chart: ChartSpec::default(),
         }
     }
 }
@@ -832,6 +856,35 @@ pub struct NodeSpec {
     /// origin or its allow-list.
     #[serde(default)]
     pub src: Option<String>,
+    /// Chart, as a line chart: the fields with a row's x and y, and the
+    /// field that names its series.
+    #[serde(default)]
+    pub x: Option<String>,
+    #[serde(default)]
+    pub y: Option<String>,
+    #[serde(default)]
+    pub series: Option<String>,
+    /// Chart: what x is, `step` (the default) or `time` (milliseconds
+    /// since the Unix epoch).
+    #[serde(default)]
+    pub axis: view_tree::chart::XAxis,
+    /// Chart: the axes' labels.
+    #[serde(default)]
+    pub x_label: Option<String>,
+    #[serde(default)]
+    pub y_label: Option<String>,
+    /// Chart: the y range, where it is not the data's own.
+    #[serde(default)]
+    pub y_min: Option<f64>,
+    #[serde(default)]
+    pub y_max: Option<f64>,
+    /// Chart: whether the series are named beside it.
+    #[serde(default)]
+    pub legend: Option<bool>,
+    /// Chart: the points kept per series (500 unless given, 5000 at
+    /// most); older ones are thinned.
+    #[serde(default)]
+    pub limit: Option<u32>,
 }
 
 impl NodeSpec {
@@ -860,6 +913,18 @@ impl NodeSpec {
             label: self.label.clone(),
             fields: self.fields.clone(),
             submit: self.submit.clone(),
+            chart: ChartSpec {
+                x: self.x.clone(),
+                y: self.y.clone(),
+                series: self.series.clone(),
+                axis: self.axis,
+                x_label: self.x_label.clone(),
+                y_label: self.y_label.clone(),
+                y_min: self.y_min,
+                y_max: self.y_max,
+                legend: self.legend,
+                limit: self.limit,
+            },
         })
     }
 }

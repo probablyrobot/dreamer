@@ -381,6 +381,67 @@ async fn the_declared_ui_builders_are_the_preludes_and_make_valid_nodes() {
 }
 
 #[tokio::test]
+async fn a_chart_takes_series_and_axes_and_is_thinned_to_its_limit() {
+    let js = r#"
+import { app, ui } from "dreamer";
+const long = Array.from({ length: 900 }, (_, i) => [i, i % 7]);
+app({
+  view() {
+    return ui.column({ key: "main", children: [
+      ui.chart({
+        key: "lines",
+        series: [
+          { name: "train", points: long },
+          { name: "eval", values: [3, 2, NaN, 1] },
+          { name: "xy", points: [{ x: 1, y: 2 }] },
+        ],
+        x: "time", xLabel: "when", yLabel: "loss", yMin: 0, yMax: 10, legend: false, limit: 100,
+      }),
+      ui.chart([1, 2, 3], { key: "spark" }),
+    ]});
+  },
+});
+"#;
+    let mut h = Host::start(js, &[], Limits::default());
+    h.until("drew", |h| h.view.is_some()).await;
+    let view = h.view.as_ref().expect("view");
+    let view_tree::Kind::Chart {
+        series,
+        x,
+        x_label,
+        y_label,
+        y_min,
+        y_max,
+        legend,
+        limit,
+        ..
+    } = &view.root.find("lines").expect("lines").kind
+    else {
+        panic!("not a chart");
+    };
+    assert_eq!(*x, view_tree::chart::XAxis::Time);
+    assert_eq!((x_label.as_str(), y_label.as_str()), ("when", "loss"));
+    assert_eq!(
+        (*y_min, *y_max, *legend, *limit),
+        (Some(0.0), Some(10.0), Some(false), Some(100))
+    );
+    // Over its limit, a series is thinned and keeps its newest point.
+    assert_eq!(series[0].points.len(), 100);
+    assert_eq!(series[0].points.last(), Some(&[899.0, (899 % 7) as f64]));
+    // `values` are y over their index; what is not a number is left out.
+    assert_eq!(series[1].points, [[0.0, 3.0], [1.0, 2.0], [3.0, 1.0]]);
+    assert_eq!(series[2].points, [[1.0, 2.0]]);
+    // `values` alone is still the sparkline.
+    let view_tree::Kind::Chart { values, series, .. } =
+        &view.root.find("spark").expect("spark").kind
+    else {
+        panic!("not a chart");
+    };
+    assert_eq!(values, &[1.0, 2.0, 3.0]);
+    assert!(series.is_empty());
+}
+
+#[tokio::test]
 async fn terminal_and_image_nodes_name_a_pane_and_a_file() {
     let js = r#"
 import { app, ui } from "dreamer";

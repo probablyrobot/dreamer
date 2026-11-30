@@ -247,6 +247,10 @@ fn in_scene(
         themed(&shot, theme)?
     )];
     if !reload {
+        match charts_shot(root, running, &dream, skin, theme, out)? {
+            Ok(line) => said.push(line),
+            Err(not_run) => return Ok(not_run),
+        }
         return Ok(Outcome::Passed(said));
     }
 
@@ -337,7 +341,97 @@ fn in_scene(
             RELOAD_BUDGET.as_millis()
         ));
     }
+    match charts_shot(root, running, &dream, skin, theme, out)? {
+        Ok(line) => said.push(line),
+        Err(not_run) => return Ok(not_run),
+    }
     Ok(Outcome::Passed(said))
+}
+
+/// The charts example (two series of 500 points), drawn natively by the
+/// desktop as an image: its summary, or why it was not run. It opens a
+/// tab of its own, so it goes last in a scene.
+fn charts_shot(
+    root: &Path,
+    running: &Running,
+    dream: &Dream,
+    skin: &str,
+    theme: [u32; 2],
+    out: &Path,
+) -> Result<Result<String, Outcome>, String> {
+    let charts = running.dir.join("charts");
+    copy_dir(&root.join("examples/apps/charts"), &charts)?;
+    let charts_dir = charts.display().to_string();
+    dream.run(&["app", "preview", &charts_dir, "--open"], true)?;
+    let shot = out.join(format!("app-charts-{skin}.png"));
+    let shot_path = shot.display().to_string();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match dream.run(&["app", "preview", &charts_dir, "--png", &shot_path], true) {
+            Ok(_) => break,
+            Err(e) if e.contains("no Dreamer window is running") && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Err(e)
+                if e.contains("could not be captured")
+                    || e.contains("did not draw version")
+                    || e.contains("is not on the screen") =>
+            {
+                return Ok(Err(Outcome::NotRun(format!(
+                    "the charts example could not be drawn as an image: {e}"
+                ))));
+            }
+            Err(e) => return Err(format!("dream app preview --png (charts): {e}")),
+        }
+    }
+    Ok(Ok(format!(
+        "preview: {} ({}; {})",
+        shot.display(),
+        themed(&shot, theme)?,
+        charted(&shot)?
+    )))
+}
+
+/// Copy the files of directory `from` (no subdirectories) into `to`.
+fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let entries = std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    for e in entries.flatten() {
+        if e.path().is_file() {
+            std::fs::copy(e.path(), to.join(e.file_name()))
+                .map_err(|e| format!("{}: {e}", from.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// A line chart's image, in a scheme whose first two series colours are
+/// a blue and a yellow (Dreamer's own schemes): pixels of each hue are
+/// drawn. Hues, not exact colours, because the chrome takes its accent
+/// from the scheme and the display's colour management shifts it. A
+/// one-line summary, or why not.
+fn charted(path: &Path) -> Result<String, String> {
+    let (_, _, rgb) = pixels(path)?;
+    let (mut blue, mut yellow) = (0usize, 0usize);
+    for p in rgb.as_chunks::<3>().0 {
+        let (r, g, b) = (i32::from(p[0]), i32::from(p[1]), i32::from(p[2]));
+        if b > r + 40 && b > g + 20 {
+            blue += 1;
+        } else if r > b + 40 && g > b + 25 {
+            yellow += 1;
+        }
+    }
+    for (count, name) in [(blue, "first (blue)"), (yellow, "second (yellow)")] {
+        if count < 200 {
+            return Err(format!(
+                "{}: the {name} series is not drawn ({count} pixels of its hue)",
+                path.display()
+            ));
+        }
+    }
+    Ok(format!(
+        "two series drawn, {blue} blue and {yellow} yellow pixels"
+    ))
 }
 
 /// A PNG's size and pixels as RGB.

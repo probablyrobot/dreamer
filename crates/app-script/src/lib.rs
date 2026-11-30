@@ -519,8 +519,9 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
             }
         }
         if let Some(json) = js.hook::<_, Option<String>>("drawing the view", "render", ())? {
-            let f: Frame = serde_json::from_str(&json).map_err(|e| format!("the view: {e}"))?;
+            let mut f: Frame = serde_json::from_str(&json).map_err(|e| format!("the view: {e}"))?;
             f.check().map_err(|e| format!("the view: {e}"))?;
+            f.bound_charts();
             drawn = Some(f);
             reshape = true;
             // The named views, drawn with it: each sent as its own tree.
@@ -530,9 +531,10 @@ async fn run(start: EngineStart, limits: Limits) -> Result<End, String> {
                 let views: std::collections::BTreeMap<String, String> =
                     serde_json::from_str(&json).map_err(|e| format!("the views: {e}"))?;
                 for (name, json) in views {
-                    let f: Frame = serde_json::from_str(&json)
+                    let mut f: Frame = serde_json::from_str(&json)
                         .map_err(|e| format!("the view `{name}`: {e}"))?;
                     f.check().map_err(|e| format!("the view `{name}`: {e}"))?;
+                    f.bound_charts();
                     let lane = lanes.entry(name).or_default();
                     lane.drawn = Some(f);
                     lane.reshape = true;

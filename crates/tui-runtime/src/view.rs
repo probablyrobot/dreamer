@@ -67,6 +67,73 @@ fn highlight() -> Style {
     Style::default().add_modifier(Modifier::REVERSED)
 }
 
+/// A line chart in braille cells: one colour per series, the plot's own
+/// ticks on both axes, and a legend when it has one.
+fn line_chart(f: &mut Frame, area: Rect, p: &view_tree::chart::Plot, x_label: &str, y_label: &str) {
+    use ratatui::symbols::Marker;
+    use ratatui::widgets::{Axis as ChartAxis, Chart, Dataset, GraphType};
+    const COLORS: [Color; 8] = [
+        Color::Cyan,
+        Color::Yellow,
+        Color::Green,
+        Color::Magenta,
+        Color::Blue,
+        Color::Red,
+        Color::LightCyan,
+        Color::LightYellow,
+    ];
+    let data: Vec<Vec<(f64, f64)>> = p
+        .series
+        .iter()
+        .map(|s| s.points.iter().map(|p| (p[0], p[1])).collect())
+        .collect();
+    let datasets: Vec<Dataset> = p
+        .series
+        .iter()
+        .zip(&data)
+        .enumerate()
+        .map(|(i, (s, d))| {
+            let set = Dataset::default()
+                .marker(Marker::Braille)
+                .graph_type(GraphType::Line)
+                .style(Style::default().fg(COLORS[i % COLORS.len()]))
+                .data(d);
+            match (p.legend, s.name.is_empty()) {
+                (false, _) => set,
+                (true, false) => set.name(s.name.clone()),
+                (true, true) => set.name(format!("series {}", i + 1)),
+            }
+        })
+        .collect();
+    let dim = Style::default().add_modifier(Modifier::DIM);
+    let labels = |t: &[view_tree::chart::Tick]| -> Vec<Line<'static>> {
+        t.iter().map(|t| Line::from(t.label.clone())).collect()
+    };
+    let mut xa = ChartAxis::default()
+        .bounds([p.x.0, p.x.1])
+        .labels(labels(&p.x_ticks))
+        .style(dim);
+    if !x_label.is_empty() {
+        xa = xa.title(x_label.to_owned());
+    }
+    let mut ya = ChartAxis::default()
+        .bounds([p.y.0, p.y.1])
+        .labels(labels(&p.y_ticks))
+        .style(dim);
+    if !y_label.is_empty() {
+        ya = ya.title(y_label.to_owned());
+    }
+    // The legend shows unless it would cover most of the chart.
+    let half = (Constraint::Ratio(1, 2), Constraint::Ratio(3, 4));
+    f.render_widget(
+        Chart::new(datasets)
+            .x_axis(xa)
+            .y_axis(ya)
+            .hidden_legend_constraints(half),
+        area,
+    );
+}
+
 /// The rows a node wants, to share a column or a scroll.
 fn natural(n: &Node) -> u16 {
     let border = if n.title.is_some() { 2 } else { 0 };
@@ -80,6 +147,7 @@ fn natural(n: &Node) -> u16 {
         Kind::Item { .. } => 1,
         Kind::Text { text } => count(text.lines().count().max(1)),
         Kind::Gauge { .. } => 1,
+        Kind::Chart { series, .. } if !series.is_empty() => 14,
         Kind::Chart { .. } => 3,
         Kind::Form { fields, .. } => count(fields.len()),
         Kind::Markdown { text } => count(rich::markdown(text).len()),
@@ -480,10 +548,23 @@ fn draw_node(
                 area,
             );
         }
-        Kind::Chart { values } => {
-            let data: Vec<u64> = values.iter().map(|v| v.max(0.0).round() as u64).collect();
-            f.render_widget(Sparkline::default().data(&data), area);
-        }
+        Kind::Chart {
+            values,
+            series,
+            x,
+            x_label,
+            y_label,
+            y_min,
+            y_max,
+            legend,
+            limit,
+        } => match view_tree::chart::plot(series, *x, *y_min, *y_max, *legend, *limit) {
+            Some(p) => line_chart(f, area, &p, x_label, y_label),
+            None => {
+                let data: Vec<u64> = values.iter().map(|v| v.max(0.0).round() as u64).collect();
+                f.render_widget(Sparkline::default().data(&data), area);
+            }
+        },
         Kind::Markdown { text } => {
             let code_width = area.width;
             f.render_widget(
@@ -851,6 +932,84 @@ mod tests {
         );
         let bars = shown.chars().filter(|c| "▁▂▃▄▅▆▇█".contains(*c)).count();
         assert!(bars >= 7, "{shown}");
+    }
+
+    /// Two series of 500 points each, from rows: a point per row, in the
+    /// series its row names.
+    const LINES: &str = r#"
+schema_version = 2
+id = "t.lines"
+version = "1"
+title = "Lines"
+root = "loss"
+
+[data.steps]
+method = "daemon.status"
+
+[nodes.loss]
+type = "chart"
+source = "steps"
+x = "step"
+y = "loss"
+series = "run"
+x_label = "step"
+y_label = "loss"
+"#;
+
+    fn steps(n: usize) -> Vec<serde_json::Value> {
+        (0..n)
+            .flat_map(|i| {
+                let x = i as f64;
+                [
+                    serde_json::json!({"run": "train", "step": i, "loss": 2.0 - x / 500.0}),
+                    serde_json::json!({"run": "eval", "step": i, "loss": 2.4 - x / 400.0}),
+                ]
+            })
+            .collect()
+    }
+
+    fn lines_screen(a: &App) -> String {
+        let mut t =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(72, 20)).expect("terminal");
+        t.draw(|f| draw(a, f)).expect("draw");
+        screen(&t).join("\n")
+    }
+
+    #[test]
+    fn a_line_chart_draws_its_series_with_axes_and_a_legend_and_follows_its_rows() {
+        let manifest = app_model::manifest::Manifest::parse(LINES).expect("manifest");
+        let mut a = App::new(manifest);
+        a.link = Link::Live;
+        a.set_source("steps", steps(500), 0);
+        let shown = lines_screen(&a);
+        // The legend names both series; the axes have their labels and
+        // round ticks from one end to the other.
+        for said in ["train", "eval", "step", "loss", "0", "499", "2.4", "1.0"] {
+            assert!(shown.contains(said), "no `{said}` in\n{shown}");
+        }
+        let braille = |s: &str| {
+            s.chars()
+                .filter(|c| ('\u{2801}'..='\u{28ff}').contains(c))
+                .count()
+        };
+        assert!(
+            braille(&shown) > 60,
+            "the lines are drawn in braille cells:\n{shown}"
+        );
+        // Appended rows redraw it: the x axis now ends at the newest step.
+        a.set_source("steps", steps(800), 0);
+        let later = lines_screen(&a);
+        assert!(later.contains("799") && !later.contains("499"), "{later}");
+        // Each series kept 500 points, its newest among them.
+        let tree = a.frame().expect("tree");
+        let view_tree::Kind::Chart { series, .. } = &tree.root.kind else {
+            panic!("not a chart");
+        };
+        assert_eq!(series.len(), 2);
+        for s in series {
+            assert_eq!(s.points.len(), 500, "{}", s.name);
+            assert_eq!(s.points.last().map(|p| p[0]), Some(799.0));
+        }
     }
 
     /// A nested tree: a table beside tabs holding a list and a gauge.

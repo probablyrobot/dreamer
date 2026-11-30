@@ -19,6 +19,7 @@ use std::collections::{HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+pub mod chart;
 pub mod image;
 pub mod rich;
 pub mod transcript;
@@ -123,9 +124,35 @@ pub enum Kind {
         ratio: f64,
         label: String,
     },
-    /// Values, as a sparkline.
+    /// `values` as a sparkline, or `series` as a line chart with axes
+    /// ([`chart`]). The rest say how the line chart is drawn.
     Chart {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         values: Vec<f64>,
+        /// Named lines, each a list of `[x, y]` points.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        series: Vec<chart::Series>,
+        /// What x is: a step, or a time.
+        #[serde(default, skip_serializing_if = "chart::XAxis::is_step")]
+        x: chart::XAxis,
+        // Named on the wire as app.ts writes them.
+        #[serde(default, rename = "xLabel", skip_serializing_if = "String::is_empty")]
+        x_label: String,
+        #[serde(default, rename = "yLabel", skip_serializing_if = "String::is_empty")]
+        y_label: String,
+        /// The y range; the data's own, rounded, where absent.
+        #[serde(default, rename = "yMin", skip_serializing_if = "Option::is_none")]
+        y_min: Option<f64>,
+        #[serde(default, rename = "yMax", skip_serializing_if = "Option::is_none")]
+        y_max: Option<f64>,
+        /// Whether the series are named beside the chart; by default
+        /// when one is named or there are several.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        legend: Option<bool>,
+        /// Points kept per series ([`chart::DEFAULT_LIMIT`] when absent):
+        /// older ones are thinned beyond it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
     },
     Form {
         fields: Vec<Field>,
@@ -463,6 +490,24 @@ impl Frame {
         let mut out = String::new();
         self.root.outline_into(0, &mut out);
         out
+    }
+
+    /// Thin every chart's series to its limit, so a tree never carries
+    /// more points than are drawn.
+    pub fn bound_charts(&mut self) {
+        fn go(n: &mut Node) {
+            if let Kind::Chart { series, limit, .. } = &mut n.kind {
+                let limit = limit.map_or(chart::DEFAULT_LIMIT, |l| l as usize);
+                series.truncate(chart::MAX_SERIES);
+                for s in series.iter_mut() {
+                    if s.points.len() > limit.clamp(2, chart::MAX_LIMIT) {
+                        s.points = chart::thin(&s.points, limit);
+                    }
+                }
+            }
+            n.children.iter_mut().for_each(go);
+        }
+        go(&mut self.root);
     }
 
     /// Keys are present and unique among siblings.

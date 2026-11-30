@@ -240,12 +240,30 @@ pub fn gauge(key: impl Into<String>, ratio: f64, label: impl Into<String>) -> El
 
 /// Values as a sparkline.
 pub fn chart(key: impl Into<String>, values: impl IntoIterator<Item = f64>) -> El {
-    El::new(
-        key,
-        Kind::Chart {
-            values: values.into_iter().collect(),
-        },
-    )
+    El::new(key, chart_kind(values.into_iter().collect(), Vec::new()))
+}
+
+/// Named series as a line chart with axes and a legend; each point is
+/// `[x, y]`. Change how it is drawn through the node's `Kind::Chart`.
+pub fn line_chart(
+    key: impl Into<String>,
+    series: impl IntoIterator<Item = view_tree::chart::Series>,
+) -> El {
+    El::new(key, chart_kind(Vec::new(), series.into_iter().collect()))
+}
+
+fn chart_kind(values: Vec<f64>, series: Vec<view_tree::chart::Series>) -> Kind {
+    Kind::Chart {
+        values,
+        series,
+        x: view_tree::chart::XAxis::Step,
+        x_label: String::new(),
+        y_label: String::new(),
+        y_min: None,
+        y_max: None,
+        legend: None,
+        limit: None,
+    }
 }
 
 /// A form's fields as shown, with `focus` the one being edited.

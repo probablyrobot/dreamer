@@ -280,6 +280,27 @@ windows:
 `dream workspace up training` checks that every app is installed before
 it creates anything.
 
+## Charts
+
+A chart draws numbers over time or over steps: one line per series, with
+axes and a legend, in the desktop and in a terminal alike.
+
+```ts
+ui.chart({
+  key: "loss",
+  series: [
+    { name: "train", points: s.train },   // [[step, value], ...]
+    { name: "eval", points: s.evaluated },
+  ],
+  xLabel: "step",
+  yLabel: "loss",
+})
+```
+
+Keep adding points to the state and the chart follows. A series is drawn
+from at most 500 points: the most recent as they are, older ones thinned,
+so a long run stays quick to draw. [Line charts](termapp.md#line-charts) lists every option.
+
 ## What an app may do
 
 An app can call only the API methods its manifest lists under

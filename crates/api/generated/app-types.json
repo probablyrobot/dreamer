@@ -6314,7 +6314,15 @@
         "form": "content",
         "name": "chart",
         "props": {
-          "values": "number[]"
+          "legend": "boolean",
+          "limit": "number",
+          "series": "ChartSeries[]",
+          "values": "number[]",
+          "x": "ChartAxis",
+          "xLabel": "string",
+          "yLabel": "string",
+          "yMax": "number",
+          "yMin": "number"
         }
       },
       {
@@ -6434,6 +6442,19 @@
       "title": "string"
     },
     "types": {
+      "ChartAxis": {
+        "values": [
+          "step",
+          "time"
+        ]
+      },
+      "ChartSeries": {
+        "fields": {
+          "name": "string",
+          "points": "number[][]",
+          "values": "number[]"
+        }
+      },
       "Direction": {
         "values": [
           "row",

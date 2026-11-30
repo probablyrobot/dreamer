@@ -402,7 +402,17 @@
     badge: { text: "", tone: "neutral" },
     gauge: { ratio: 0, label: "" },
     progress: { ratio: 0, label: "" },
-    chart: { values: [] },
+    chart: {
+      values: [],
+      series: undefined,
+      x: undefined,
+      xLabel: undefined,
+      yLabel: undefined,
+      yMin: undefined,
+      yMax: undefined,
+      legend: undefined,
+      limit: undefined,
+    },
     status: { items: [] },
     button: { label: "" },
     input: { label: "", value: "", placeholder: "" },
@@ -435,6 +445,32 @@
       }
       if (f === "pane" && (v === undefined || v === null)) {
         throw new TypeError("view: a terminal needs `pane`, the pane it shows");
+      }
+      if (n.type === "chart" && (v === undefined || v === null)) continue;
+      if (n.type === "chart" && f === "series") {
+        // Each series: a name, and points as [x, y] pairs or {x, y}; or
+        // `values`, y alone, over their index. What is not a number is
+        // left out.
+        const finite = (p) => Number.isFinite(p[0]) && Number.isFinite(p[1]);
+        v = Array.from(v, (s) => ({
+          name: s && s.name !== undefined ? String(s.name) : "",
+          points: (Array.isArray(s && s.points)
+            ? s.points.map((p) => (Array.isArray(p) ? [Number(p[0]), Number(p[1])] : [Number(p.x), Number(p.y)]))
+            : Array.from((s && s.values) || [], (y, i) => [i, Number(y)])
+          ).filter(finite),
+        }));
+      } else if (n.type === "chart" && f === "values") {
+        v = Array.from(v, (y) => (Number.isFinite(Number(y)) ? Number(y) : 0));
+      } else if (n.type === "chart" && (f === "xLabel" || f === "yLabel")) {
+        v = String(v);
+      } else if (n.type === "chart" && (f === "yMin" || f === "yMax" || f === "limit")) {
+        v = Number(v);
+        if (!Number.isFinite(v)) continue;
+        if (f === "limit") v = Math.max(2, Math.min(5000, Math.round(v)));
+      } else if (n.type === "chart" && f === "legend") {
+        v = Boolean(v);
+      } else if (n.type === "chart" && f === "x") {
+        v = v === "time" ? "time" : "step";
       }
       if (v === undefined) continue;
       if (f === "label" || f === "text" || f === "value" || f === "placeholder" || f === "language" || f === "src") {
