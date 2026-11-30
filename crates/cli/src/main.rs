@@ -65,6 +65,7 @@ mod templates;
 mod typecheck;
 mod update;
 mod webcomp;
+mod workspace_apps;
 
 use std::process::ExitCode;
 
@@ -596,6 +597,7 @@ fn list() -> Result<(), String> {
 
 fn check(target: &str) -> Result<(), String> {
     let plan = load_plan(target)?;
+    let apps = workspace_apps::find(&plan, &resolve(target)?)?;
     println!("session {}  (root {})", plan.session, plan.root.display());
     for (i, w) in plan.windows.iter().enumerate() {
         let focus = if plan.focus_window == Some(i) {
@@ -607,6 +609,10 @@ fn check(target: &str) -> Result<(), String> {
             "  window {}{focus}",
             w.name.as_deref().unwrap_or("(unnamed)")
         );
+        if let Some(line) = apps.window_line(i) {
+            println!("    {line}");
+            continue;
+        }
         for r in &w.declared {
             let p = &w.panes[r.0];
             let what = match &p.start {
@@ -615,6 +621,7 @@ fn check(target: &str) -> Result<(), String> {
                 Start::ShellCommand(c) => format!("sh -c {c:?}"),
                 Start::Run(c) => format!("run {c:?}"),
             };
+            let what = apps.pane_line(i, *r).unwrap_or(what);
             println!(
                 "    pane {:<14} {what}{}",
                 p.title.as_deref().unwrap_or("-"),
@@ -627,6 +634,8 @@ fn check(target: &str) -> Result<(), String> {
 
 fn up(target: &str, rest: &[&str]) -> Result<(), String> {
     let plan = load_plan(target)?;
+    // Apps are checked before anything is created.
+    let apps = workspace_apps::find(&plan, &resolve(target)?)?;
     let mut socket = None;
     let mut tmux = std::env::var_os("DREAMER_TMUX")
         .map(std::path::PathBuf::from)
@@ -651,6 +660,19 @@ fn up(target: &str, rest: &[&str]) -> Result<(), String> {
             .map(|s| s.tmux)
             .unwrap_or_default(),
     };
+    // The daemon launches the apps, on the server it drives: the one `-L`
+    // names, or the one it would choose.
+    let daemon_args = crate::daemon::DaemonArgs {
+        start: match &socket {
+            Some(Socket::Name(n)) => vec![
+                "--tmux-socket".to_owned(),
+                n.clone(),
+                "--tmux".to_owned(),
+                tmux.display().to_string(),
+            ],
+            _ => Vec::new(),
+        },
+    };
     let server = tmux_backend::choose(socket, &settings);
     if let Some(why) = tmux_backend::choice::forbidden(&server.socket) {
         return Err(why.into());
@@ -661,6 +683,13 @@ fn up(target: &str, rest: &[&str]) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     runtime.block_on(async {
+        // Reached before the session exists, so a daemon that cannot run
+        // the apps stops `up` before anything is created.
+        let daemon = if apps.is_empty() {
+            None
+        } else {
+            Some(crate::remote::session(&daemon_args).await?)
+        };
         let existing = first_session(&tmux, &socket);
         let applied = match existing {
             Some(session) => {
@@ -680,6 +709,9 @@ fn up(target: &str, rest: &[&str]) -> Result<(), String> {
         };
         match applied {
             Ok(done) => {
+                if let Some(c) = &daemon {
+                    apps.launch(c, &plan, &done).await?;
+                }
                 let panes: usize = done.windows.iter().map(|(_, p)| p.len()).sum();
                 println!(
                     "created session `{}`: {} window(s), {panes} pane(s)",

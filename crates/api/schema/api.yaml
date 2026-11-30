@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 72 }
+version: { major: 1, minor: 73 }
 package: dreamer.v1
 
 types:
@@ -1070,6 +1070,7 @@ types:
       - { n: 6, name: cwd, type: string, optional: true }
       - { n: 7, name: ttl_ms, type: u32, optional: true, doc: "How long the ticket is valid; default 60000." }
       - { n: 8, name: split, type: u32, optional: true, doc: "Open the app in a pane split from this one, side by side, instead of a new window of `session`." }
+      - { n: 9, name: into, type: u32, optional: true, doc: "Run the app in this existing pane instead, in place of its program, keeping the pane's place in its window (a workspace's `app:` pane). Not with `split`. Since API 1.73." }
 
   - message: StartApp
     doc: >-
@@ -1118,6 +1119,8 @@ types:
       - { n: 4, name: cwd, type: string, optional: true, doc: "Where the instance and the window's terminals start; the user's home when absent." }
       - { n: 5, name: layout, type: string, doc: "The text of the package's window.yaml." }
       - { n: 6, name: session, type: u32, optional: true, doc: "The session to open it in; the first session when absent." }
+      - { n: 7, name: replace, type: u32, optional: true, doc: "A window whose place the app's window takes: it is opened right after it, and that window is closed (a workspace's `app:` window). Since API 1.73." }
+      - { n: 8, name: name, type: string, optional: true, doc: "The window's name, in place of the layout's. Since API 1.73." }
 
   - message: AppWindowOpened
     fields:

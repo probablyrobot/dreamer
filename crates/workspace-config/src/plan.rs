@@ -71,6 +71,12 @@ pub struct WindowPlan {
     pub views: BTreeMap<PaneRef, String>,
     /// In a window app: the terminals named by their function.
     pub roles: BTreeMap<PaneRef, String>,
+    /// In a workspace: the panes that run an installed pane app, by its
+    /// name. Each starts as a shell until the app is launched in it.
+    pub apps: BTreeMap<PaneRef, String>,
+    /// In a workspace: the window is installed window app `app`'s. It is
+    /// planned as one shell pane, which the app's window replaces.
+    pub app: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,6 +259,15 @@ pub(crate) fn window_app(w: &WindowSpec, base: &Path) -> Result<WindowPlan, Vec<
     }
 }
 
+/// An installed app's name, as `dream app install --name` takes it:
+/// letters, digits, `.`, `-` and `_`, not starting with `.`.
+fn valid_app_name(n: &str) -> bool {
+    !n.is_empty()
+        && !n.starts_with('.')
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
 /// A view or role name: letters, digits, `-` and `_`, starting with a
 /// letter, at most 40.
 fn valid_name(n: &str) -> bool {
@@ -301,7 +316,31 @@ fn window(
         focus_pane: None,
         views: BTreeMap::new(),
         roles: BTreeMap::new(),
+        apps: BTreeMap::new(),
+        app: None,
     };
+    if let Some(app) = &w.app {
+        if ctx.window_app {
+            ctx.err(
+                format!("{at}.app"),
+                "`app` is for a workspace file's windows",
+            );
+        } else if !valid_app_name(app) {
+            ctx.err(format!("{at}.app"), format!("`{app}` is not an app name"));
+        }
+        if w.layout.is_some()
+            || w.panes.is_some()
+            || w.arrange.is_some()
+            || w.root.is_some()
+            || !w.env.is_empty()
+        {
+            ctx.err(
+                at,
+                "a window app's window has its own layout: only `name` and `focus` go with `app`",
+            );
+        }
+        plan.app = Some(app.clone());
+    }
     let root_node = match (&w.layout, &w.panes) {
         (Some(layout), None) => {
             if arrange.is_some() {
@@ -368,6 +407,7 @@ fn empty_node() -> NodeSpec {
         keep: false,
         view: None,
         role: None,
+        app: None,
     }
 }
 
@@ -402,7 +442,8 @@ fn node(
             || n.focus
             || n.keep
             || n.view.is_some()
-            || n.role.is_some();
+            || n.role.is_some()
+            || n.app.is_some();
         if has_pane_fields {
             ctx.err(at, "a split cannot also have pane fields (exec, shell, run, cwd, env, title, focus, keep, view, role)");
         }
@@ -454,6 +495,23 @@ fn node(
             );
         }
         plan.roles.insert(slot, r.clone());
+    }
+    if let Some(app) = &n.app {
+        if ctx.window_app {
+            ctx.err(
+                format!("{at}.app"),
+                "`app` is for a workspace file; a window app's panes are its views and terminals",
+            );
+        } else if !valid_app_name(app) {
+            ctx.err(format!("{at}.app"), format!("`{app}` is not an app name"));
+        }
+        if n.exec.is_some() || n.shell.is_some() || n.run.is_some() || n.keep {
+            ctx.err(
+                at,
+                "an app pane runs the app: no `exec`, `shell`, `run`, or `keep`",
+            );
+        }
+        plan.apps.insert(slot, app.clone());
     }
     let starts = [n.exec.is_some(), n.shell.is_some(), n.run.is_some()]
         .iter()

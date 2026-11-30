@@ -1376,6 +1376,21 @@ impl api::Service for DaemonService {
                 background: false,
             };
             let name = p.name.clone().unwrap_or_else(|| p.app_id.clone());
+            if let Some(into) = p.into {
+                if p.split.is_some() {
+                    return Err(RpcError::new(
+                        code::INVALID_PARAMS,
+                        "`into` and `split` are exclusive",
+                    ));
+                }
+                let pane = domain::TmuxPaneId(into);
+                return tmux_backend::ops::respawn_launch(&ep.conn, pane, &launch)
+                    .await
+                    .map(|()| pane)
+                    .map_err(|e| {
+                        RpcError::new(code::INVALID_PARAMS, tmux_backend::ops::failure_message(&e))
+                    });
+            }
             match p.split {
                 Some(beside) => {
                     tmux_backend::ops::split_pane(

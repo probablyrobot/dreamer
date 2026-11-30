@@ -405,8 +405,8 @@ input open to receive notifications from subscriptions.
 | --- | --- |
 | `dream config-dir` | Print the configuration directory |
 | `dream workspace list` | Workspace files, and whether each is valid |
-| `dream workspace check NAME\|PATH` | Validate a workspace and show its windows and panes |
-| `dream workspace up NAME\|PATH [-L socket] [--tmux PATH]` | Create the workspace's tmux session, and print the `tmux attach` command for it |
+| `dream workspace check NAME\|PATH` | Validate a workspace and show its windows and panes, with the grant of each app it opens (`app:`); an app that is not installed is an error with the file and line |
+| `dream workspace up NAME\|PATH [-L socket] [--tmux PATH]` | Create the workspace's tmux session, launch its apps through the daemon, and print the `tmux attach` command for it |
 
 These work on workspace files and tmux directly, without the daemon. See
 [workspaces.md](workspaces.md).
