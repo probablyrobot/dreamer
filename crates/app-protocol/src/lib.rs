@@ -104,6 +104,10 @@ pub struct AppInfo {
 /// What the app sends the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a message lives for one line of the exchange; boxing the tree buys nothing"
+)]
 pub enum AppMessage {
     /// The answer to the host's hello, before anything else.
     Hello {
