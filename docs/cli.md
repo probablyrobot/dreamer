@@ -166,6 +166,22 @@ one again now. See [extensions.md](extensions.md).
 [--all-panes] [--web-inspect]` serves Dreamer's tools to an MCP client on
 standard input and output. See [mcp.md](mcp.md).
 
+## Pinned panes
+
+`dream pin list|show|hide` works the
+[pinned panes](settings.md#pinned-panes) configured in `dreamer.yaml`.
+
+| Command | Does |
+| --- | --- |
+| `list` | Every pin: what it runs, its side and size, the windows it is in (with its pane), and the windows it was closed in |
+| `show [NAME]` | Add the pin to this window now, even one it was closed in or that was open before the pin came into force. Prints its pane, or that the window is too small for it |
+| `hide [NAME]` | Close the pin's pane in this window. It is not added there again until shown |
+
+`NAME` may be left out when one pin is configured. `--window @N` or
+`--pane %N` names the window; without them, the pane the command runs in
+(`TMUX_PANE`), and outside tmux the active window of the session most
+clients are attached to. `--json` prints the reply.
+
 ## Harness drawer
 
 `dream drawer toggle|show|hide|status|new` works the session's

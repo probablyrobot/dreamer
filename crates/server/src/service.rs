@@ -113,7 +113,17 @@ impl EndpointConfig {
         if let Some(f) = &self.config_file {
             c.arg("-f").arg(f);
         }
-        c.args(["new-session", "-d"]);
+        // Marked as started by Dreamer: its first window is new to every
+        // pin (`pins`).
+        c.args([
+            "new-session",
+            "-d",
+            ";",
+            "set-option",
+            "-g",
+            crate::pins::FRESH,
+            "1",
+        ]);
         if let Some(home) = std::env::var_os("HOME") {
             c.current_dir(home);
         }
@@ -188,6 +198,9 @@ pub struct State {
     /// When panes nothing follows go Cold (`tiers:` in the settings),
     /// changed live by the configuration.
     pub tiers: Mutex<mirror::TierPolicy>,
+    /// The pinned panes configured (`pinned:`), changed live by the
+    /// configuration.
+    pub pins: std::sync::Mutex<Vec<workspace_config::pins::Pin>>,
     /// When view subscriptions switch between the stream and screen
     /// frames (`render.frames_*`), changed live by the configuration.
     pub frames: crate::feeds::Shared,
@@ -350,6 +363,12 @@ impl State {
                 conn,
                 tracker,
             });
+            // Pins for the windows there now (the first window of a server
+            // Dreamer started, `existing: true` pins); later windows come
+            // through `reconcile`.
+            if let Some(ep) = guard.as_mut() {
+                crate::pins::sync(self, ep).await;
+            }
         }
         Ok(guard)
     }
@@ -487,6 +506,7 @@ async fn reconcile(
             log::warn(format!("re-reading tmux for mirrors: {e}"));
             continue;
         }
+        crate::pins::sync(&state, ep).await;
         publish_topology(&state, ep);
         let tmux = ep.tracker.inventory().server.clone();
         let panes = mirrored_panes(&ep.tracker);
@@ -1983,6 +2003,21 @@ impl api::Service for DaemonService {
     async fn drawer_status(&self, p: api::DrawerRequest) -> Result<api::DrawerStatus, RpcError> {
         self.check_endpoint(p.endpoint.as_deref())?;
         crate::drawer::run(&self.0, p, false).await
+    }
+
+    async fn pins_list(&self, p: api::PinsRequest) -> Result<api::PinList, RpcError> {
+        self.check_endpoint(p.endpoint.as_deref())?;
+        crate::pins::list(&self.0).await
+    }
+
+    async fn pins_show(&self, p: api::PinsRequest) -> Result<api::PinChange, RpcError> {
+        self.check_endpoint(p.endpoint.as_deref())?;
+        crate::pins::change(&self.0, p, true).await
+    }
+
+    async fn pins_hide(&self, p: api::PinsRequest) -> Result<api::PinChange, RpcError> {
+        self.check_endpoint(p.endpoint.as_deref())?;
+        crate::pins::change(&self.0, p, false).await
     }
 
     async fn web_open(&self, p: api::WebOpen) -> Result<api::WebOpened, RpcError> {

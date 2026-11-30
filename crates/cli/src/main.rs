@@ -105,6 +105,7 @@ const USAGE: &str = "usage:
   dream mcp [--level observe|own|elsewhere] [--method M]... [--pane %N]... [--all-panes] [--web-inspect]
   dream approvals [--json] | allow ID [--pane] | deny ID
   dream drawer toggle|show|hide|status|new [--yes] [--session $N|NAME] [--window @N] [--pane %N] [--json]
+  dream pin list [--json] | dream pin show|hide [NAME] [--window @N] [--pane %N] [--json]   (pinned panes: `pinned:` in dreamer.yaml)
   dream web open URL [--session $N|NAME | --pane %N] [--json]   (a web page in a new pane; drawn by the desktop)
   dream web install [ARCHIVE | DIR | URL] | dream web status | dream web remove   (Dreamer Web: Chromium for web panes, installed apart from Dreamer)
   dream browser ADDRESS [--pane %N | --session $N|NAME] [--json] | dream browser clear   (the browser: a new pane, or another address in web pane %N)
@@ -235,6 +236,9 @@ fn main() -> ExitCode {
         }
         ["drawer", rest @ ..] => {
             daemon::split_daemon_args(rest).and_then(|(d, extra)| remote::drawer(&d, &extra))
+        }
+        ["pin", rest @ ..] => {
+            daemon::split_daemon_args(rest).and_then(|(d, extra)| remote::pin(&d, &extra))
         }
         ["approvals", rest @ ..] => {
             daemon::split_daemon_args(rest).and_then(|(d, extra)| remote::approvals(&d, &extra))

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 67;
+pub const PROTOCOL_MINOR: u32 = 68;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -1843,6 +1843,10 @@ pub struct Pane {
     pub web_scroll_x: i32,
     #[prost(int32, tag = "18")]
     pub web_scroll_y: i32,
+    /// This pane is the pinned pane of that name (`pinned:` in the settings): one of the panes the daemon adds across a side of each new window. Since API 1.68.
+    #[prost(string, optional, tag = "19")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -5433,6 +5437,71 @@ pub struct DrawerStatus {
     pub from_pane: Option<u32>,
 }
 
+/// Which pin, and the window to act in. With no window, the pane's window; with neither, the main session's active window.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PinsRequest {
+    /// The pin's name from `pinned:`. Required by pins.show and pins.hide when more than one pin is configured.
+    #[prost(string, optional, tag = "1")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[prost(uint32, optional, tag = "2")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<u32>,
+    /// The pane asking (a shell's TMUX_PANE): names the window when `window` is absent.
+    #[prost(uint32, optional, tag = "3")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane: Option<u32>,
+    #[prost(string, optional, tag = "4")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PinInfo {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    /// What the pane shows, as configured: `run: btop`, `exec: tail -F f`, `shell: ...`, `web: URL`.
+    #[prost(string, tag = "2")]
+    pub what: String,
+    /// left, right, top, or bottom.
+    #[prost(string, tag = "3")]
+    pub side: String,
+    /// `25%` or a number of cells.
+    #[prost(string, tag = "4")]
+    pub size: String,
+    /// Its panes now, one per window it is in.
+    #[prost(uint32, repeated, tag = "5")]
+    pub panes: Vec<u32>,
+    /// The windows those panes are in, in the same order.
+    #[prost(uint32, repeated, tag = "6")]
+    pub windows: Vec<u32>,
+    /// Windows it was added to and then closed in; it is not added there again until shown.
+    #[prost(uint32, repeated, tag = "7")]
+    pub hidden: Vec<u32>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PinList {
+    #[prost(message, repeated, tag = "1")]
+    pub pins: Vec<PinInfo>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PinChange {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    #[prost(uint32, tag = "2")]
+    pub window: u32,
+    /// The pin's pane in the window after the call; absent once hidden, or when the window is too small for it.
+    #[prost(uint32, optional, tag = "3")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane: Option<u32>,
+}
+
 /// Open a web page in a new tmux pane: a placeholder pane, marked as a web pane, whose rectangle desktops that can draw web pages fill with the page. With pane, the pane is split; otherwise a new window opens in session.
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
@@ -6244,6 +6313,9 @@ pub mod method {
     pub const COLLECT_QUERY: &str = "collect.query";
     pub const COLLECT_STOP: &str = "collect.stop";
     pub const DRAWER_TOGGLE: &str = "drawer.toggle";
+    pub const PINS_LIST: &str = "pins.list";
+    pub const PINS_SHOW: &str = "pins.show";
+    pub const PINS_HIDE: &str = "pins.hide";
     pub const DRAWER_STATUS: &str = "drawer.status";
     pub const AGENT_SESSIONS_CREATE: &str = "agent.sessions.create";
     pub const AGENT_SESSIONS_SEND: &str = "agent.sessions.send";
@@ -6901,6 +6973,27 @@ pub const METHODS: &[MethodInfo] = &[
         doc: "Show, focus, hide, or restart a tmux session's harness drawer: a pane running the configured agent harness, kept in a holding session while hidden (owner only).",
     },
     MethodInfo {
+        name: "pins.list",
+        params: "PinsRequest",
+        result: "PinList",
+        mutation: false,
+        doc: "The pinned panes configured (`pinned:`), with the windows each is in now and the windows it was closed in.",
+    },
+    MethodInfo {
+        name: "pins.show",
+        params: "PinsRequest",
+        result: "PinChange",
+        mutation: true,
+        doc: "Add a pin to a window now, even one it was closed in or that was open before the pin came into force (owner only).",
+    },
+    MethodInfo {
+        name: "pins.hide",
+        params: "PinsRequest",
+        result: "PinChange",
+        mutation: true,
+        doc: "Close a pin's pane in a window; it is not added there again until shown (owner only).",
+    },
+    MethodInfo {
         name: "drawer.status",
         params: "DrawerRequest",
         result: "DrawerStatus",
@@ -7237,6 +7330,9 @@ pub enum Request {
     CollectQuery(CollectQuery),
     CollectStop(CollectRef),
     DrawerToggle(DrawerRequest),
+    PinsList(PinsRequest),
+    PinsShow(PinsRequest),
+    PinsHide(PinsRequest),
     DrawerStatus(DrawerRequest),
     AgentSessionsCreate(AgentSessionCreate),
     AgentSessionsSend(AgentSessionSend),
@@ -7364,6 +7460,9 @@ impl Request {
             Self::CollectQuery(_) => "collect.query",
             Self::CollectStop(_) => "collect.stop",
             Self::DrawerToggle(_) => "drawer.toggle",
+            Self::PinsList(_) => "pins.list",
+            Self::PinsShow(_) => "pins.show",
+            Self::PinsHide(_) => "pins.hide",
             Self::DrawerStatus(_) => "drawer.status",
             Self::AgentSessionsCreate(_) => "agent.sessions.create",
             Self::AgentSessionsSend(_) => "agent.sessions.send",
@@ -7492,6 +7591,9 @@ impl Request {
             Self::CollectQuery(v) => ::prost::Message::encode_to_vec(v),
             Self::CollectStop(v) => ::prost::Message::encode_to_vec(v),
             Self::DrawerToggle(v) => ::prost::Message::encode_to_vec(v),
+            Self::PinsList(v) => ::prost::Message::encode_to_vec(v),
+            Self::PinsShow(v) => ::prost::Message::encode_to_vec(v),
+            Self::PinsHide(v) => ::prost::Message::encode_to_vec(v),
             Self::DrawerStatus(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentSessionsCreate(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentSessionsSend(v) => ::prost::Message::encode_to_vec(v),
@@ -7631,6 +7733,9 @@ impl Request {
             "collect.query" => Ok(Self::CollectQuery(::prost::Message::decode(bytes)?)),
             "collect.stop" => Ok(Self::CollectStop(::prost::Message::decode(bytes)?)),
             "drawer.toggle" => Ok(Self::DrawerToggle(::prost::Message::decode(bytes)?)),
+            "pins.list" => Ok(Self::PinsList(::prost::Message::decode(bytes)?)),
+            "pins.show" => Ok(Self::PinsShow(::prost::Message::decode(bytes)?)),
+            "pins.hide" => Ok(Self::PinsHide(::prost::Message::decode(bytes)?)),
             "drawer.status" => Ok(Self::DrawerStatus(::prost::Message::decode(bytes)?)),
             "agent.sessions.create" => {
                 Ok(Self::AgentSessionsCreate(::prost::Message::decode(bytes)?))
@@ -7771,6 +7876,9 @@ impl Request {
             Self::CollectQuery(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::CollectStop(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DrawerToggle(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::PinsList(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::PinsShow(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::PinsHide(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DrawerStatus(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentSessionsCreate(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentSessionsSend(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -7906,6 +8014,9 @@ impl Request {
             "collect.query" => Ok(Self::CollectQuery(serde_json::from_value(value)?)),
             "collect.stop" => Ok(Self::CollectStop(serde_json::from_value(value)?)),
             "drawer.toggle" => Ok(Self::DrawerToggle(serde_json::from_value(value)?)),
+            "pins.list" => Ok(Self::PinsList(serde_json::from_value(value)?)),
+            "pins.show" => Ok(Self::PinsShow(serde_json::from_value(value)?)),
+            "pins.hide" => Ok(Self::PinsHide(serde_json::from_value(value)?)),
             "drawer.status" => Ok(Self::DrawerStatus(serde_json::from_value(value)?)),
             "agent.sessions.create" => {
                 Ok(Self::AgentSessionsCreate(serde_json::from_value(value)?))
@@ -8046,6 +8157,9 @@ pub enum Response {
     CollectQuery(CollectResult),
     CollectStop(CollectorStatus),
     DrawerToggle(DrawerStatus),
+    PinsList(PinList),
+    PinsShow(PinChange),
+    PinsHide(PinChange),
     DrawerStatus(DrawerStatus),
     AgentSessionsCreate(AgentSession),
     AgentSessionsSend(AgentSession),
@@ -8173,6 +8287,9 @@ impl Response {
             Self::CollectQuery(_) => "collect.query",
             Self::CollectStop(_) => "collect.stop",
             Self::DrawerToggle(_) => "drawer.toggle",
+            Self::PinsList(_) => "pins.list",
+            Self::PinsShow(_) => "pins.show",
+            Self::PinsHide(_) => "pins.hide",
             Self::DrawerStatus(_) => "drawer.status",
             Self::AgentSessionsCreate(_) => "agent.sessions.create",
             Self::AgentSessionsSend(_) => "agent.sessions.send",
@@ -8301,6 +8418,9 @@ impl Response {
             Self::CollectQuery(v) => ::prost::Message::encode_to_vec(v),
             Self::CollectStop(v) => ::prost::Message::encode_to_vec(v),
             Self::DrawerToggle(v) => ::prost::Message::encode_to_vec(v),
+            Self::PinsList(v) => ::prost::Message::encode_to_vec(v),
+            Self::PinsShow(v) => ::prost::Message::encode_to_vec(v),
+            Self::PinsHide(v) => ::prost::Message::encode_to_vec(v),
             Self::DrawerStatus(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentSessionsCreate(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentSessionsSend(v) => ::prost::Message::encode_to_vec(v),
@@ -8440,6 +8560,9 @@ impl Response {
             "collect.query" => Ok(Self::CollectQuery(::prost::Message::decode(bytes)?)),
             "collect.stop" => Ok(Self::CollectStop(::prost::Message::decode(bytes)?)),
             "drawer.toggle" => Ok(Self::DrawerToggle(::prost::Message::decode(bytes)?)),
+            "pins.list" => Ok(Self::PinsList(::prost::Message::decode(bytes)?)),
+            "pins.show" => Ok(Self::PinsShow(::prost::Message::decode(bytes)?)),
+            "pins.hide" => Ok(Self::PinsHide(::prost::Message::decode(bytes)?)),
             "drawer.status" => Ok(Self::DrawerStatus(::prost::Message::decode(bytes)?)),
             "agent.sessions.create" => {
                 Ok(Self::AgentSessionsCreate(::prost::Message::decode(bytes)?))
@@ -8580,6 +8703,9 @@ impl Response {
             Self::CollectQuery(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::CollectStop(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DrawerToggle(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::PinsList(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::PinsShow(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::PinsHide(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DrawerStatus(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentSessionsCreate(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentSessionsSend(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -8715,6 +8841,9 @@ impl Response {
             "collect.query" => Ok(Self::CollectQuery(serde_json::from_value(value)?)),
             "collect.stop" => Ok(Self::CollectStop(serde_json::from_value(value)?)),
             "drawer.toggle" => Ok(Self::DrawerToggle(serde_json::from_value(value)?)),
+            "pins.list" => Ok(Self::PinsList(serde_json::from_value(value)?)),
+            "pins.show" => Ok(Self::PinsShow(serde_json::from_value(value)?)),
+            "pins.hide" => Ok(Self::PinsHide(serde_json::from_value(value)?)),
             "drawer.status" => Ok(Self::DrawerStatus(serde_json::from_value(value)?)),
             "agent.sessions.create" => {
                 Ok(Self::AgentSessionsCreate(serde_json::from_value(value)?))
@@ -9191,6 +9320,21 @@ pub trait Service: Sync {
         &self,
         params: DrawerRequest,
     ) -> impl ::core::future::Future<Output = Result<DrawerStatus, RpcError>> + Send;
+    /// The pinned panes configured (`pinned:`), with the windows each is in now and the windows it was closed in.
+    fn pins_list(
+        &self,
+        params: PinsRequest,
+    ) -> impl ::core::future::Future<Output = Result<PinList, RpcError>> + Send;
+    /// Add a pin to a window now, even one it was closed in or that was open before the pin came into force (owner only).
+    fn pins_show(
+        &self,
+        params: PinsRequest,
+    ) -> impl ::core::future::Future<Output = Result<PinChange, RpcError>> + Send;
+    /// Close a pin's pane in a window; it is not added there again until shown (owner only).
+    fn pins_hide(
+        &self,
+        params: PinsRequest,
+    ) -> impl ::core::future::Future<Output = Result<PinChange, RpcError>> + Send;
     /// A session's harness drawer: whether it exists, where it is, and whether it is shown and focused.
     fn drawer_status(
         &self,
@@ -9555,6 +9699,9 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
         Request::CollectQuery(p) => service.collect_query(p).await.map(Response::CollectQuery),
         Request::CollectStop(p) => service.collect_stop(p).await.map(Response::CollectStop),
         Request::DrawerToggle(p) => service.drawer_toggle(p).await.map(Response::DrawerToggle),
+        Request::PinsList(p) => service.pins_list(p).await.map(Response::PinsList),
+        Request::PinsShow(p) => service.pins_show(p).await.map(Response::PinsShow),
+        Request::PinsHide(p) => service.pins_hide(p).await.map(Response::PinsHide),
         Request::DrawerStatus(p) => service.drawer_status(p).await.map(Response::DrawerStatus),
         Request::AgentSessionsCreate(p) => service
             .agent_sessions_create(p)

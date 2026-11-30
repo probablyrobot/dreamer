@@ -1323,3 +1323,104 @@ mod tests {
         assert!(err(&["frobnicate", "%1"]));
     }
 }
+
+/// `dream pin list|show|hide`: the pinned panes (`pinned:` in the
+/// settings) and the windows they are in.
+pub fn pin(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
+    const USAGE: &str = "usage:
+  dream pin list [--json]
+  dream pin show|hide [NAME] [--window @N] [--pane %N] [--json]";
+    let Some((verb, rest)) = args.split_first() else {
+        return Err(USAGE.into());
+    };
+    if !matches!(verb.as_str(), "list" | "show" | "hide") {
+        return Err(USAGE.into());
+    }
+    let mut req = api::PinsRequest::default();
+    let mut json = false;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let mut value = || {
+            it.next()
+                .ok_or_else(|| format!("{a} needs a value\n{USAGE}"))
+        };
+        match a.as_str() {
+            "--window" => req.window = Some(id(value()?, '@', "window")?),
+            "--pane" => req.pane = Some(id(value()?, '%', "pane")?),
+            "--json" => json = true,
+            other if !other.starts_with('-') && req.name.is_none() && verb != "list" => {
+                req.name = Some(other.to_owned());
+            }
+            other => return Err(format!("unknown option `{other}`\n{USAGE}")),
+        }
+    }
+    if verb != "list" && req.window.is_none() && req.pane.is_none() {
+        // The pane this runs in names the window; outside tmux, the
+        // daemon picks the main session's active window.
+        if let Ok(here) = std::env::var("TMUX_PANE") {
+            req.pane = Some(id(&here, '%', "pane")?);
+        }
+    }
+    rt()?.block_on(async {
+        let mut c = session(d).await?;
+        if verb == "list" {
+            let Response::PinsList(l) = call(&mut c, Request::PinsList(req)).await? else {
+                return Err("unexpected reply".into());
+            };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&l).map_err(|e| e.to_string())?
+                );
+                return Ok(());
+            }
+            if l.pins.is_empty() {
+                println!("no pinned panes (`pinned:` in dreamer.yaml)");
+            }
+            for p in &l.pins {
+                let at: Vec<String> = p
+                    .windows
+                    .iter()
+                    .zip(&p.panes)
+                    .map(|(w, pane)| format!("@{w} (%{pane})"))
+                    .collect();
+                println!("{}  {}, {} {}", p.name, p.what, p.side, p.size);
+                println!(
+                    "    in {}",
+                    if at.is_empty() {
+                        "no window".to_owned()
+                    } else {
+                        at.join(", ")
+                    }
+                );
+                if !p.hidden.is_empty() {
+                    let hidden: Vec<String> = p.hidden.iter().map(|w| format!("@{w}")).collect();
+                    println!("    closed in {}", hidden.join(", "));
+                }
+            }
+            return Ok(());
+        }
+        let request = if verb == "show" {
+            Request::PinsShow(req)
+        } else {
+            Request::PinsHide(req)
+        };
+        let ch = match call(&mut c, request).await? {
+            Response::PinsShow(ch) | Response::PinsHide(ch) => ch,
+            _ => return Err("unexpected reply".into()),
+        };
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&ch).map_err(|e| e.to_string())?
+            );
+        } else if let Some(p) = ch.pane {
+            println!("{} is pane %{p} in @{}", ch.name, ch.window);
+        } else if verb == "show" {
+            println!("@{} is too small for {}", ch.window, ch.name);
+        } else {
+            println!("{} closed in @{}", ch.name, ch.window);
+        }
+        Ok(())
+    })
+}

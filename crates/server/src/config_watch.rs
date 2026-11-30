@@ -180,6 +180,26 @@ async fn apply(state: &State) {
             frames.above, frames.below, frames.dwell, frames.hold
         ));
     }
+    let pins_changed = match state.pins.lock() {
+        Ok(mut current) if *current != settings.pinned => {
+            *current = settings.pinned.clone();
+            true
+        }
+        _ => false,
+    };
+    if pins_changed {
+        log::info(format!(
+            "configuration applied: {} pinned pane(s)",
+            settings.pinned.len()
+        ));
+        // Only a connected endpoint; one that connects later applies
+        // them on its first reconcile.
+        let mut guard = state.endpoint.lock().await;
+        if let Some(ep) = guard.as_mut() {
+            crate::pins::sync(state, ep).await;
+            crate::service::publish_topology(state, ep);
+        }
+    }
     let new = defaults(&settings);
     let changed = {
         let mut current = state.terminal.lock().await;

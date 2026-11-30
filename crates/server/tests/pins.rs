@@ -1,0 +1,336 @@
+//! Pinned panes through a real daemon and an isolated tmux: a pin is
+//! added across its side of every window created after it came into
+//! force, without moving focus; windows that were open are left alone
+//! unless the pin says `existing: true`; a pin closed in one window stays
+//! closed there and nowhere else; `pins.show` and `pins.hide` work one
+//! window; editing `pinned:` applies live.
+
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use api::{Request, Response};
+use client::Client;
+use tmux_backend::TmuxServer;
+use tmux_backend::server::tmux_program;
+
+const EXE: &str = env!("CARGO_BIN_EXE_dreamerd");
+
+const BASE: &str = "tiers:
+  cold_after: never
+  warm_limit: none
+  warm_memory: none
+";
+
+struct Setup {
+    root: PathBuf,
+    tmux: TmuxServer,
+    daemon: Child,
+}
+
+impl Setup {
+    fn new(settings: &str) -> Setup {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let root = PathBuf::from(format!(
+            "/tmp/drm-pins-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("config")).expect("root");
+        std::fs::write(root.join("config/dreamer.yaml"), settings).expect("settings");
+        let tmux = TmuxServer::start(100, 30, "/bin/sh").expect("tmux");
+        let daemon = Command::new(EXE)
+            .args(["--background", "--tmux-socket", tmux.socket(), "--tmux"])
+            .arg(tmux_program())
+            .env("DREAMER_RUNTIME_DIR", root.join("rt"))
+            .env("DREAMER_STATE_DIR", root.join("st"))
+            .env("DREAMER_DATA_DIR", root.join("data"))
+            .env("DREAMER_CONFIG_DIR", root.join("config"))
+            .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("dreamerd");
+        Setup { root, tmux, daemon }
+    }
+
+    fn settings(&self, text: &str) {
+        std::fs::write(self.root.join("config/dreamer.yaml"), text).expect("settings");
+    }
+
+    async fn client(&self) -> Client {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match Client::connect(&self.root.join("rt/dreamerd.sock"), "test").await {
+                Ok(c) => return c,
+                Err(_) if Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(50)).await
+                }
+                Err(e) => panic!("daemon never answered: {e}"),
+            }
+        }
+    }
+
+    /// A new window in session `main`, named `name`; returns its id.
+    fn window(&self, name: &str) -> u32 {
+        let id = self
+            .tmux
+            .run_checked(&[
+                "new-window",
+                "-t",
+                "main:",
+                "-n",
+                name,
+                "-P",
+                "-F",
+                "#{window_id}",
+                "/bin/sh",
+            ])
+            .expect("new window");
+        id.trim()
+            .trim_start_matches('@')
+            .parse()
+            .expect("window id")
+    }
+
+    fn kill(&self, pane: u32) {
+        self.tmux
+            .run_checked(&["kill-pane", "-t", &format!("%{pane}")])
+            .expect("kill");
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        if let Some(pid) = std::fs::read_to_string(self.root.join("rt/dreamerd.lock"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .filter(|p| platform::process_alive(*p))
+        {
+            let _ = Command::new("kill").arg(pid.to_string()).status();
+        }
+        let _ = self.daemon.kill();
+        let _ = self.daemon.wait();
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+async fn topology(c: &Client) -> api::Topology {
+    match c
+        .call(Request::TmuxTopology(api::TopologyParams::default()))
+        .await
+    {
+        Ok(Response::TmuxTopology(t)) => t,
+        other => panic!("topology: {other:?}"),
+    }
+}
+
+/// The pinned panes named `pin` in window `w`.
+fn pinned<'a>(t: &'a api::Topology, w: u32, pin: &str) -> Vec<&'a api::Pane> {
+    t.panes
+        .iter()
+        .filter(|p| p.window == w && p.pin.as_deref() == Some(pin))
+        .collect()
+}
+
+/// Wait until `done` holds for the topology; return it.
+async fn until(c: &Client, what: &str, done: impl Fn(&api::Topology) -> bool) -> api::Topology {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let t = topology(c).await;
+        if done(&t) {
+            return t;
+        }
+        assert!(Instant::now() < deadline, "never {what}: {t:#?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Nothing changes for a while: `held` keeps holding.
+async fn stays(c: &Client, what: &str, held: impl Fn(&api::Topology) -> bool) {
+    let deadline = Instant::now() + Duration::from_millis(800);
+    while Instant::now() < deadline {
+        let t = topology(c).await;
+        assert!(held(&t), "{what}: {t:#?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn window(t: &api::Topology, w: u32) -> &api::Window {
+    t.windows
+        .iter()
+        .find(|x| x.id == w)
+        .unwrap_or_else(|| panic!("no window @{w}"))
+}
+
+async fn pins(c: &Client, req: api::PinsRequest, show: bool) -> api::PinChange {
+    let r = if show {
+        c.call(Request::PinsShow(req)).await
+    } else {
+        c.call(Request::PinsHide(req)).await
+    };
+    match r {
+        Ok(Response::PinsShow(ch) | Response::PinsHide(ch)) => ch,
+        other => panic!("pins: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pin_goes_into_each_new_window_and_leaves_open_ones_alone() {
+    let s = Setup::new(&format!(
+        "{BASE}pinned:
+  - {{exec: [sleep, '600'], side: right, name: side}}
+  - {{web: 'http://localhost:9/board', side: bottom, size: 6, windows: {{except: [scratch]}}}}
+"
+    ));
+    let c = s.client().await;
+    let t = topology(&c).await;
+    let first = t.windows[0].id;
+
+    // A new window: both pins, across their sides; focus unchanged.
+    let w = s.window("work");
+    let t = until(&c, "pinned the new window", |t| {
+        pinned(t, w, "side").len() == 1 && pinned(t, w, "localhost").len() == 1
+    })
+    .await;
+    let win = window(&t, w);
+    let side = pinned(&t, w, "side")[0];
+    assert_eq!(side.left + side.width, win.width, "at the right");
+    assert_eq!(side.top, 0);
+    let board = pinned(&t, w, "localhost")[0];
+    assert_eq!(board.top + board.height, win.height, "at the bottom");
+    assert_eq!(board.height, 6, "a fixed size");
+    assert_eq!(
+        board.web.as_deref(),
+        Some("http://localhost:9/board"),
+        "a web pane"
+    );
+    assert!(
+        side.height >= win.height - board.height - 1,
+        "full height above the bottom pin: {side:?}"
+    );
+    let own = win
+        .panes
+        .iter()
+        .find(|p| t.panes.iter().any(|x| x.id == **p && x.pin.is_none()))
+        .copied();
+    assert_eq!(win.active_pane, own, "focus stays on the window's own pane");
+
+    // The window that was open before stays as it was.
+    stays(&c, "the open window got no pin", |t| {
+        window(t, first).panes.len() == 1
+    })
+    .await;
+
+    // A window named in `except` gets only the other pin.
+    let scratch = s.window("scratch");
+    let t = until(&c, "pinned scratch", |t| {
+        pinned(t, scratch, "side").len() == 1
+    })
+    .await;
+    assert!(pinned(&t, scratch, "localhost").is_empty());
+
+    // `existing: true`, added live, reaches the open windows too.
+    s.settings(&format!(
+        "{BASE}pinned:
+  - {{exec: [sleep, '600'], side: right, name: side}}
+  - {{exec: [sleep, '601'], side: left, size: 20%, name: notes, existing: true}}
+"
+    ));
+    let t = until(&c, "pinned every window with notes", |t| {
+        [first, w, scratch]
+            .iter()
+            .all(|w| pinned(t, *w, "notes").len() == 1)
+    })
+    .await;
+    let notes = pinned(&t, first, "notes")[0];
+    assert_eq!((notes.left, notes.top), (0, 0), "at the left");
+    assert!(
+        pinned(&t, w, "localhost").is_empty(),
+        "a removed pin's panes close"
+    );
+    assert!(
+        pinned(&t, first, "side").is_empty(),
+        "a pin without `existing` still leaves the first window alone"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pin_closed_in_one_window_stays_closed_there_until_shown() {
+    let s = Setup::new(&format!(
+        "{BASE}pinned:\n  - {{exec: [sleep, '600'], name: meter}}\n"
+    ));
+    let c = s.client().await;
+    // The daemon connects to tmux on first use; windows made before that
+    // were open when the pin came into force.
+    topology(&c).await;
+    let a = s.window("a");
+    let b = s.window("b");
+    let t = until(&c, "pinned both windows", |t| {
+        pinned(t, a, "meter").len() == 1 && pinned(t, b, "meter").len() == 1
+    })
+    .await;
+
+    // Closed in a: it stays closed there; b keeps its own.
+    s.kill(pinned(&t, a, "meter")[0].id);
+    until(&c, "closed in a", |t| pinned(t, a, "meter").is_empty()).await;
+    stays(&c, "a stays without it and b keeps it", |t| {
+        pinned(t, a, "meter").is_empty() && pinned(t, b, "meter").len() == 1
+    })
+    .await;
+    let listed = match c.call(Request::PinsList(api::PinsRequest::default())).await {
+        Ok(Response::PinsList(l)) => l,
+        other => panic!("list: {other:?}"),
+    };
+    assert_eq!(listed.pins[0].name, "meter");
+    assert_eq!(listed.pins[0].windows, vec![b]);
+    assert_eq!(listed.pins[0].hidden, vec![a]);
+
+    // Shown again in a, by name or as the only pin.
+    let ch = pins(
+        &c,
+        api::PinsRequest {
+            window: Some(a),
+            ..api::PinsRequest::default()
+        },
+        true,
+    )
+    .await;
+    let pane = ch.pane.expect("shown");
+    let t = until(&c, "back in a", |t| pinned(t, a, "meter").len() == 1).await;
+    assert_eq!(pinned(&t, a, "meter")[0].id, pane);
+
+    // Hidden in b through the API: closed there, and not added back.
+    let ch = pins(
+        &c,
+        api::PinsRequest {
+            name: Some("meter".into()),
+            window: Some(b),
+            ..api::PinsRequest::default()
+        },
+        false,
+    )
+    .await;
+    assert_eq!(ch.pane, None);
+    stays(&c, "hidden in b", |t| pinned(t, b, "meter").is_empty()).await;
+
+    // An unknown pin is refused with its name.
+    let err = c
+        .call(Request::PinsShow(api::PinsRequest {
+            name: Some("nope".into()),
+            window: Some(a),
+            ..api::PinsRequest::default()
+        }))
+        .await
+        .expect_err("unknown pin");
+    assert!(err.to_string().contains("nope"), "{err}");
+
+    // Removing the pin closes its panes everywhere.
+    s.settings(BASE);
+    until(&c, "every meter closed", |t| {
+        t.panes.iter().all(|p| p.pin.is_none())
+    })
+    .await;
+}

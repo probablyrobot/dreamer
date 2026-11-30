@@ -3727,6 +3727,10 @@
           "repeated": false,
           "type": "u32"
         },
+        "pin": {
+          "repeated": false,
+          "type": "string"
+        },
         "title": {
           "repeated": false,
           "type": "string"
@@ -3786,6 +3790,82 @@
         "more": {
           "repeated": false,
           "type": "bool"
+        }
+      }
+    },
+    "PinChange": {
+      "fields": {
+        "name": {
+          "repeated": false,
+          "type": "string"
+        },
+        "pane": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "window": {
+          "repeated": false,
+          "type": "u32"
+        }
+      }
+    },
+    "PinInfo": {
+      "fields": {
+        "hidden": {
+          "repeated": true,
+          "type": "u32"
+        },
+        "name": {
+          "repeated": false,
+          "type": "string"
+        },
+        "panes": {
+          "repeated": true,
+          "type": "u32"
+        },
+        "side": {
+          "repeated": false,
+          "type": "string"
+        },
+        "size": {
+          "repeated": false,
+          "type": "string"
+        },
+        "what": {
+          "repeated": false,
+          "type": "string"
+        },
+        "windows": {
+          "repeated": true,
+          "type": "u32"
+        }
+      }
+    },
+    "PinList": {
+      "fields": {
+        "pins": {
+          "repeated": true,
+          "type": "PinInfo"
+        }
+      }
+    },
+    "PinsRequest": {
+      "fields": {
+        "endpoint": {
+          "repeated": false,
+          "type": "string"
+        },
+        "name": {
+          "repeated": false,
+          "type": "string"
+        },
+        "pane": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "window": {
+          "repeated": false,
+          "type": "u32"
         }
       }
     },
@@ -5846,6 +5926,9 @@
     "messages.request": "MessageRequest",
     "messages.subscribe": "MessageSubscribe",
     "messages.unsubscribe": "Unsubscribe",
+    "pins.hide": "PinsRequest",
+    "pins.list": "PinsRequest",
+    "pins.show": "PinsRequest",
     "processes.list": "ProcessQuery",
     "scripts.list": "Empty",
     "scripts.load": "ScriptLoad",
@@ -6137,5 +6220,5 @@
       }
     }
   },
-  "version": "1.67"
+  "version": "1.68"
 }

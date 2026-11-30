@@ -34,6 +34,8 @@ pub struct Settings {
     pub render: RenderSettings,
     pub env: EnvSettings,
     pub tmux: TmuxSettings,
+    /// Panes added across a side of every new window (`pinned:`).
+    pub pinned: Vec<crate::pins::Pin>,
 }
 
 /// Which tmux server Dreamer drives (`tmux:`), and what a server it
@@ -665,6 +667,7 @@ impl Default for Settings {
             render: RenderSettings::default(),
             env: EnvSettings::default(),
             tmux: TmuxSettings::default(),
+            pinned: Vec::new(),
         }
     }
 }
@@ -702,6 +705,7 @@ struct File {
     env: EnvFile,
     #[serde(default)]
     tmux: TmuxFile,
+    pinned: Option<serde_norway::Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1637,6 +1641,9 @@ pub fn parse_settings(text: &str, origin: Option<&Path>) -> Result<Settings, Con
         s.env.autosave = a;
     }
     s.tmux = parse_tmux(&file.tmux).map_err(|(at, m)| error(origin, &at, m))?;
+    if let Some(v) = &file.pinned {
+        s.pinned = crate::pins::parse(v).map_err(|(at, m)| error(origin, &at, m))?;
+    }
     if let Some(f) = file.render.frames {
         s.render.frames = f;
     }

@@ -17,6 +17,8 @@ The file is the one place to configure Dreamer, and changes apply live.
   - the font, chrome, appearance, window decorations, links, clipboard,
     fallback, and Dreamer Web settings apply in every window;
   - the tier budgets apply to the daemon's panes;
+  - pinned panes are added to new windows, and a removed pin's panes
+    close;
   - the memory provider applies to the next memory call.
   - the downloads folder applies to the next download in a web pane.
 - **Refusing.** A file that does not read changes nothing. Dreamer keeps
@@ -70,6 +72,10 @@ tiers:
 drawer:
   side: bottom                           # bottom (default), right, or left
   size: 35                               # default; percent of the window, 10 to 90
+pinned:                                  # panes added to every new window
+  - run: btop                            # or exec: [...], shell: ..., web: URL
+    side: bottom                         # left, right (default), top, or bottom
+    size: 8                              # cells (fixed), or 25% (default; a share)
 memory:
   provider: sqlite                       # default; or files, or kosmonaut
 window:
@@ -324,6 +330,67 @@ drawer:
   side: bottom     # bottom (default), right, or left; always the whole window's width or height
   size: 35         # percent of the window's height (bottom) or width (sides), 10 to 90; `35%` also reads
 ```
+
+## Pinned panes
+
+`pinned:` lists panes the daemon adds across a side of every tmux window
+created from then on: a usage meter at the bottom, notes at the side, a
+dashboard page. Each pinned pane is a real tmux pane, so plain tmux
+clients see it too.
+
+```yaml
+pinned:
+  - run: btop          # your shell, with this typed into it
+    side: bottom       # left, right (default), top, or bottom
+    size: 8            # rows here (columns at a side): a fixed size
+  - exec: [tail, -F, /var/log/system.log]   # this program, no shell
+    side: right
+    size: 30%          # a share of the window (the default is 25%)
+    name: syslog       # optional; made from the program or page otherwise
+    windows:
+      except: [scratch]                     # window names left out
+  - web: http://localhost:6006/             # a web pane showing this page
+    side: right
+    existing: true     # also add it to windows already open
+```
+
+Each pin has exactly one of:
+
+| Key | The pane runs |
+| --- | --- |
+| `run` | Your shell, with this one-line command typed into it. The shell stays when the command ends. |
+| `exec` | This program as the pane's process: a list of arguments, no shell. |
+| `shell` | This command with `/bin/sh -c`. The pane closes when it ends. |
+| `web` | A [web pane](desktop.md#web-panes) showing this page. |
+
+| Key | Meaning |
+| --- | --- |
+| `side` | `left`, `right` (default), `top`, or `bottom`. The pane spans the window's whole height (left, right) or width (top, bottom). |
+| `size` | `30%`: a share of the window's width (sides) or height (top, bottom), 5% to 80%. `34`: columns or rows, 1 to 500. Default `25%`. |
+| `name` | Letters, digits, `-` and `_`, unique among the pins. Default: the program's name or the page's host. |
+| `windows.except` | Window names that get no pin. |
+| `existing` | `true` also adds it to windows that were open when the pin came into force. Default `false`: open windows are left as they are. |
+
+- **Where it goes.** Every window of every session on the tmux server
+  Dreamer drives, except Dreamer's own holding sessions. A new pin is
+  added to windows created after it came into force; the first window of
+  a tmux server Dreamer started itself counts as new. Focus stays where
+  it was.
+- **Closing it hides it in that window.** Close a pinned pane (`exit`,
+  `kill-pane`, or the program ending) and it stays closed in that window;
+  other windows keep theirs. `dream pin show NAME` adds it back to the
+  current window, and `dream pin hide NAME` closes it there.
+- **Too small.** A window whose other panes would keep fewer than 20
+  columns (sides) or 5 rows (top, bottom) gets no pin until it is big
+  enough.
+- **Live.** A change to `pinned:` applies at once: a new pin goes to new
+  windows (and open ones with `existing: true`); removing a pin closes its
+  panes in every window.
+- **What it costs.** A pinned pane is a tmux pane: plain tmux clients
+  show it, pane navigation visits it, and zooming another pane hides it.
+  A `select-layout` preset rearranges it with the other panes.
+
+`dream pin list` shows the pins and the windows they are in.
 
 ## Window decorations
 

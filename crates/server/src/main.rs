@@ -35,6 +35,7 @@ mod leases;
 mod log;
 mod memories;
 mod messages;
+mod pins;
 mod query;
 mod screen;
 mod scripts;
@@ -340,6 +341,12 @@ fn run(args: Args) -> Result<ExitCode, String> {
                     mirror::TerminalDefaults::default()
                 }
             }),
+            pins: std::sync::Mutex::new(
+                settings
+                    .as_ref()
+                    .map(|s| s.pinned.clone())
+                    .unwrap_or_default(),
+            ),
             tiers: tokio::sync::Mutex::new(config_watch::tiers(
                 &settings.as_ref().map(|s| s.tiers).unwrap_or_default(),
             )),
