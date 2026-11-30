@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 73 }
+version: { major: 1, minor: 74 }
 package: dreamer.v1
 
 types:
@@ -2147,12 +2147,14 @@ types:
   - message: PinInfo
     fields:
       - { n: 1, name: name, type: string }
-      - { n: 2, name: what, type: string, doc: "What the pane shows, as configured: `run: btop`, `exec: tail -F f`, `shell: ...`, `web: URL`." }
+      - { n: 2, name: what, type: string, doc: "What the pane shows, as configured: `run: btop`, `exec: tail -F f`, `shell: ...`, `web: URL`, `app: NAME`." }
       - { n: 3, name: side, type: string, doc: "left, right, top, or bottom." }
       - { n: 4, name: size, type: string, doc: "`25%` or a number of cells." }
       - { n: 5, name: panes, type: u32, repeated: true, doc: "Its panes now, one per window it is in." }
       - { n: 6, name: windows, type: u32, repeated: true, doc: "The windows those panes are in, in the same order." }
       - { n: 7, name: hidden, type: u32, repeated: true, doc: "Windows it was added to and then closed in; it is not added there again until shown." }
+      - { n: 8, name: problem, type: string, optional: true, doc: "Why a pinned app (`app:`) adds no panes: not installed, a window app, or its check failed. Since API 1.74." }
+      - { n: 9, name: instance, type: string, optional: true, doc: "The app instance a pinned app runs, while it runs. Since API 1.74." }
 
   - message: PinList
     fields:

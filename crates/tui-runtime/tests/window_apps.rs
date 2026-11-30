@@ -717,3 +717,164 @@ fn a_workspace_runs_a_pane_app_and_a_window_app_and_a_missing_one_stops_it_first
     let sessions = tmux(&s, &["list-sessions", "-F", "#{session_name}"]);
     assert!(!sessions.lines().any(|l| l == "ws2"), "{sessions}");
 }
+
+/// A count, shown by every pane of a pinned app; Enter on its button
+/// counts. Plain JavaScript, which runs as written.
+const COUNTER: &str = "schema_version = 2\nid = \"test.counter\"\nversion = \"0.1.0\"\ntitle = \"Counter\"\n\n[script]\nsource = \"app.js\"\n";
+const COUNTER_JS: &str = r#"import { app, ui } from "dreamer";
+
+app({
+  state: { n: 0 },
+  view: (s) => ui.button({ key: "add", label: "count " + s.n, onPress: (ctx) => ({ n: ctx.state.n + 1 }) }),
+});
+"#;
+
+/// Each pane of pin `name`, with its window and view tag.
+fn pin_panes(s: &Setup, name: &str) -> Vec<(String, String, String)> {
+    tmux(
+        s,
+        &[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{window_id} #{pane_id} #{@dreamer_pin} #{@dreamer_view}",
+        ],
+    )
+    .lines()
+    .filter_map(|l| {
+        let f: Vec<&str> = l.split(' ').collect();
+        (f.len() == 4 && f[2] == name).then(|| (f[0].to_owned(), f[1].to_owned(), f[3].to_owned()))
+    })
+    .collect()
+}
+
+#[test]
+fn a_pinned_app_runs_once_with_a_view_pane_in_each_new_window() {
+    let s = setup();
+    let dir = s.root.join("counter");
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("app.toml"), COUNTER).expect("manifest");
+    std::fs::write(dir.join("app.js"), COUNTER_JS).expect("app.js");
+    let out = dream(
+        &s,
+        &[
+            "app",
+            "install",
+            &dir.display().to_string(),
+            "--name",
+            "counter",
+        ],
+    );
+    assert!(out.status.success(), "{}", said_by(&out));
+    let settings = s.root.join("config/dreamer.yaml");
+    std::fs::write(
+        &settings,
+        "pinned:\n  - app: counter\n    name: count\n    size: 30%\n  - app: nope\n    name: gone\n",
+    )
+    .expect("settings");
+    // `config check` reports the app that is not installed.
+    let out = dream(&s, &["config", "check"]);
+    let text = said_by(&out);
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains("✓ pinned `count`") && text.contains("app `nope` is not installed"),
+        "{text}"
+    );
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        let pins = async || match c.call(Request::PinsList(api::PinsRequest::default())).await {
+            Ok(Response::PinsList(l)) => l.pins,
+            other => panic!("pins: {other:?}"),
+        };
+        until("the pins in force", async || {
+            (pins().await.len() == 2).then_some(())
+        })
+        .await;
+
+        // Two new windows: each gets a view pane of the one instance.
+        for _ in 0..2 {
+            tmux(&s, &["new-window", "-d"]);
+        }
+        let panes = until("a view pane in each new window", async || {
+            let p = pin_panes(&s, "count");
+            (p.len() == 2 && p[0].0 != p[1].0).then_some(p)
+        })
+        .await;
+        assert!(panes.iter().all(|(_, _, v)| v == "pin.count/"), "{panes:?}");
+        let running: Vec<api::AppInstance> = instances(&c)
+            .await
+            .into_iter()
+            .filter(|i| i.app_id == "test.counter")
+            .collect();
+        assert_eq!(running.len(), 1, "{running:?}");
+        assert_eq!(running[0].instance, "pin.count");
+
+        // A change made through one pane is the instance's, so every pane
+        // shows it.
+        until("the instance drawn", async || {
+            tree(&c, "pin.count", "").await.map(drop)
+        })
+        .await;
+        c.call(Request::AppsInput(api::AppInput {
+            instance: "pin.count".into(),
+            key: "Enter".into(),
+            ..api::AppInput::default()
+        }))
+        .await
+        .expect("input");
+        until("the count in the view", async || {
+            let (f, _) = tree(&c, "pin.count", "").await?;
+            match &f.root.find("add")?.kind {
+                view_tree::Kind::Button { label } if label == "count 1" => Some(()),
+                _ => None,
+            }
+        })
+        .await;
+
+        // The app that is not installed has no panes, and says why.
+        let listed = pins().await;
+        let gone = listed.iter().find(|p| p.name == "gone").expect("gone");
+        assert!(gone.panes.is_empty(), "{gone:?}");
+        assert!(
+            gone.problem
+                .as_deref()
+                .is_some_and(|p| p.contains("not installed")),
+            "{gone:?}"
+        );
+        let count = listed.iter().find(|p| p.name == "count").expect("count");
+        assert_eq!(count.instance.as_deref(), Some("pin.count"));
+
+        // Closing one pane leaves the other, and the instance.
+        tmux(&s, &["kill-pane", "-t", &panes[0].1]);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(pin_panes(&s, "count").len(), 1);
+        assert!(
+            instances(&c)
+                .await
+                .iter()
+                .any(|i| i.instance == "pin.count")
+        );
+
+        // Removing the pin closes its panes and stops the instance.
+        std::fs::write(&settings, "font:\n  size: 13\n").expect("settings");
+        until(
+            "the pin's panes closed and its instance stopped",
+            async || {
+                let gone = pin_panes(&s, "count").is_empty()
+                    && !instances(&c)
+                        .await
+                        .iter()
+                        .any(|i| i.instance == "pin.count");
+                gone.then_some(())
+            },
+        )
+        .await;
+    });
+}

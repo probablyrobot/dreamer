@@ -32,6 +32,10 @@ pub enum PinWhat {
     Run(String),
     /// A web pane showing this page (`web:`).
     Web(String),
+    /// A view pane of installed app `app` (`app:`), showing its view
+    /// `view` (`main` unless `view:` says). The daemon runs one instance
+    /// of the app for the pin.
+    App { app: String, view: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -79,6 +83,8 @@ struct PinFile {
     shell: Option<String>,
     run: Option<String>,
     web: Option<String>,
+    app: Option<String>,
+    view: Option<String>,
     side: Option<PinSide>,
     size: Option<serde_norway::Value>,
     windows: Option<WindowsFile>,
@@ -111,6 +117,7 @@ fn derived_name(what: &PinWhat) -> String {
             .nth(1)
             .and_then(|r| r.split(['/', ':', '?', '#']).next())
             .unwrap_or("web"),
+        PinWhat::App { app, .. } => app.as_str(),
     };
     let base = base.rsplit('/').next().unwrap_or(base);
     let name: String = base
@@ -186,18 +193,40 @@ pub fn parse(v: &serde_norway::Value) -> Result<Vec<Pin>, (String, String)> {
             }
             whats.push(PinWhat::Web(url));
         }
+        match (f.app, f.view) {
+            (Some(app), view) => {
+                let ok = |n: &str| {
+                    !n.is_empty()
+                        && !n.starts_with('.')
+                        && n.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+                };
+                if !ok(&app) {
+                    return Err((at("app"), format!("`{app}` is not an installed app's name")));
+                }
+                let view = view.unwrap_or_else(|| "main".to_owned());
+                if !valid_name(&view) {
+                    return Err((at("view"), format!("`{view}` is not a view name")));
+                }
+                whats.push(PinWhat::App { app, view });
+            }
+            (None, Some(_)) => {
+                return Err((at("view"), "`view` goes with `app`".into()));
+            }
+            (None, None) => {}
+        }
         let what = match whats.len() {
             1 => whats.remove(0),
             0 => {
                 return Err((
                     format!("pinned[{i}]"),
-                    "give one of `exec`, `shell`, `run`, or `web`".into(),
+                    "give one of `exec`, `shell`, `run`, `web`, or `app`".into(),
                 ));
             }
             _ => {
                 return Err((
                     format!("pinned[{i}]"),
-                    "give only one of `exec`, `shell`, `run`, and `web`".into(),
+                    "give only one of `exec`, `shell`, `run`, `web`, and `app`".into(),
                 ));
             }
         };
@@ -247,6 +276,35 @@ mod tests {
 
     fn pins(yaml: &str) -> Result<Vec<Pin>, (String, String)> {
         parse(&serde_norway::from_str(yaml).expect("yaml"))
+    }
+
+    #[test]
+    fn an_app_pin_shows_its_main_view_unless_it_names_one() {
+        let p = pins("- app: notes\n- app: notes\n  view: list\n").expect("valid");
+        assert_eq!(
+            p[0].what,
+            PinWhat::App {
+                app: "notes".into(),
+                view: "main".into()
+            }
+        );
+        assert_eq!(p[0].name, "notes");
+        assert_eq!(p[1].name, "notes-2");
+        assert!(matches!(&p[1].what, PinWhat::App { view, .. } if view == "list"));
+        assert_eq!(
+            pins("- run: top\n  view: x\n").expect_err("view alone").0,
+            "pinned[0].view"
+        );
+        assert_eq!(
+            pins("- app: .x\n").expect_err("bad name").0,
+            "pinned[0].app"
+        );
+        assert!(
+            pins("- app: a\n  run: top\n")
+                .expect_err("two")
+                .1
+                .contains("only one")
+        );
     }
 
     #[test]
