@@ -91,13 +91,15 @@ pub fn load(path: &str) -> Result<Manifest, String> {
 /// The manifest at `path`, and its text.
 pub(crate) fn load_with_text(path: &str) -> Result<(Manifest, String), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let m = Manifest::parse(&text).map_err(|errors| {
+    let mut m = Manifest::parse(&text).map_err(|errors| {
         errors
             .iter()
             .map(|e| format!("{path}: {e}"))
             .collect::<Vec<_>>()
             .join("\n")
     })?;
+    // Opened as a window app: its terminals by role.
+    m.resolve_roles(&crate::roles());
     Ok((m, text))
 }
 

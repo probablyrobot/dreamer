@@ -88,4 +88,10 @@ pub struct NodeSpec {
     /// Keep the pane open after its process exits.
     #[serde(default)]
     pub keep: bool,
+
+    // Window apps (`window.yaml`) only.
+    /// One of the app's views, instead of a terminal.
+    pub view: Option<String>,
+    /// The terminal's function, by which the app finds it.
+    pub role: Option<String>,
 }

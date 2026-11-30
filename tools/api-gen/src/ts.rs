@@ -377,7 +377,7 @@ pub fn dts(s: &Schema, ui: &Ui) -> String {
     );
     o.push_str(
         "/** Start the app; called once. */\n\
-         declare var app: <S extends object = {}, D = any>(spec: Dreamer.App<S, D>) => void;\n\
+         declare var app: {\n  <S extends object = {}, D = any>(spec: Dreamer.App<S, D>): void;\n  /** A window app's terminals by role, as its window.yaml declared them (`{ train: \"%12\" }`); empty when it was not opened as one. */\n  panes(): Record<string, string>;\n};\n\
          declare var ui: Dreamer.Ui;\n\
          declare var dreamer: Dreamer.Api;\n\
          declare function setTimeout(fn: (...args: any[]) => unknown, ms?: number, ...args: any[]): number;\n\

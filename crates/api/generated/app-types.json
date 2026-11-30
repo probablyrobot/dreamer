@@ -952,6 +952,10 @@
           "repeated": false,
           "type": "u32"
         },
+        "roles": {
+          "repeated": true,
+          "type": "AppRole"
+        },
         "started_unix_ms": {
           "repeated": false,
           "type": "u64"
@@ -963,6 +967,10 @@
         "views": {
           "repeated": true,
           "type": "string"
+        },
+        "window": {
+          "repeated": false,
+          "type": "u32"
         }
       }
     },
@@ -979,6 +987,18 @@
         "instances": {
           "repeated": true,
           "type": "AppInstance"
+        }
+      }
+    },
+    "AppRole": {
+      "fields": {
+        "pane": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "role": {
+          "repeated": false,
+          "type": "string"
         }
       }
     },
@@ -1149,6 +1169,26 @@
           "type": "u32"
         },
         "wait_ms": {
+          "repeated": false,
+          "type": "u32"
+        }
+      }
+    },
+    "AppWindowOpened": {
+      "fields": {
+        "existing": {
+          "repeated": false,
+          "type": "bool"
+        },
+        "instance": {
+          "repeated": false,
+          "type": "string"
+        },
+        "panes": {
+          "repeated": true,
+          "type": "u32"
+        },
+        "window": {
           "repeated": false,
           "type": "u32"
         }
@@ -3789,6 +3829,34 @@
         }
       }
     },
+    "OpenWindowApp": {
+      "fields": {
+        "app_id": {
+          "repeated": false,
+          "type": "string"
+        },
+        "argv": {
+          "repeated": true,
+          "type": "string"
+        },
+        "cwd": {
+          "repeated": false,
+          "type": "string"
+        },
+        "grant": {
+          "repeated": false,
+          "type": "Grant"
+        },
+        "layout": {
+          "repeated": false,
+          "type": "string"
+        },
+        "session": {
+          "repeated": false,
+          "type": "u32"
+        }
+      }
+    },
     "Pane": {
       "fields": {
         "active": {
@@ -6001,6 +6069,7 @@
     "apps.instances": "Empty",
     "apps.launch": "LaunchApp",
     "apps.open_view": "AppViewOpen",
+    "apps.open_window": "OpenWindowApp",
     "apps.publish": "AppViewPublish",
     "apps.publish_tree": "AppTreePublish",
     "apps.register": "RegisterApp",
@@ -6364,5 +6433,5 @@
       }
     }
   },
-  "version": "1.71"
+  "version": "1.72"
 }

@@ -198,8 +198,30 @@ pub async fn apply_adopted(conn: &Connection, plan: &Plan) -> Result<AppliedWork
     let session = parse_id(s, '$', TmuxSessionId)?;
     let window = parse_id(win, '@', TmuxWindowId)?;
     let pane = parse_id(pane, '%', TmuxPaneId)?;
-    let first = build_window(conn, plan, &plan.windows[0], pane).await?;
+    let first = build_window(conn, &plan.env, &plan.windows[0], pane).await?;
     create_rest(conn, plan, session, vec![(window, first)]).await
+}
+
+/// Add window `w` to `session` in the background, with `env` for every
+/// pane. The panes come back in creation order (`PaneRef` order), so a
+/// caller can find a pane the plan named.
+pub async fn add_window(
+    conn: &Connection,
+    session: TmuxSessionId,
+    w: &WindowPlan,
+    env: &[(String, String)],
+) -> Result<(TmuxWindowId, Vec<TmuxPaneId>), ApplyError> {
+    let mut cmd = TmuxCommand::new("new-window")
+        .flag("-d")
+        .opt("-t", format!("{session}:"))
+        .flag("-P")
+        .opt_format("-F", "#{session_id} #{window_id} #{pane_id}");
+    if let Some(name) = &w.name {
+        cmd = cmd.opt_literal_for_format("-n", name);
+    }
+    let (_, window, pane) = created(conn, with_process(cmd, &w.panes[0], env)).await?;
+    let ids = build_ids(conn, env, w, pane).await?;
+    Ok((window, ids.into_values().collect()))
 }
 
 /// Create the plan's session and everything in it.
@@ -222,7 +244,7 @@ pub async fn apply(conn: &Connection, plan: &Plan) -> Result<AppliedWorkspace, A
         cmd = cmd.opt_literal_for_format("-n", name);
     }
     let (session, window, pane) = created(conn, with_process(cmd, &w.panes[0], &plan.env)).await?;
-    let first = build_window(conn, plan, w, pane).await?;
+    let first = build_window(conn, &plan.env, w, pane).await?;
     create_rest(conn, plan, session, vec![(window, first)]).await
 }
 
@@ -261,7 +283,7 @@ async fn create_rest(
             cmd = cmd.opt_literal_for_format("-n", name);
         }
         let (_, window, pane) = created(conn, with_process(cmd, &w.panes[0], &plan.env)).await?;
-        let panes = build_window(conn, plan, w, pane).await?;
+        let panes = build_window(conn, &plan.env, w, pane).await?;
         windows.push((window, panes));
     }
     let focus = plan.focus_window.unwrap_or(0);
@@ -270,12 +292,24 @@ async fn create_rest(
     Ok(AppliedWorkspace { session, windows })
 }
 
+/// Build window `w` from its first pane; its panes in file order.
 async fn build_window(
     conn: &Connection,
-    plan: &Plan,
+    env: &[(String, String)],
     w: &WindowPlan,
     first: TmuxPaneId,
 ) -> Result<Vec<TmuxPaneId>, ApplyError> {
+    let ids = build_ids(conn, env, w, first).await?;
+    Ok(w.declared.iter().map(|r| ids[r]).collect())
+}
+
+/// Build window `w` from its first pane; its panes by `PaneRef`.
+async fn build_ids(
+    conn: &Connection,
+    env: &[(String, String)],
+    w: &WindowPlan,
+    first: TmuxPaneId,
+) -> Result<BTreeMap<PaneRef, TmuxPaneId>, ApplyError> {
     let mut ids: BTreeMap<PaneRef, TmuxPaneId> = BTreeMap::new();
     ids.insert(PaneRef(0), first);
     for step in &w.splits {
@@ -296,7 +330,7 @@ async fn build_window(
             None => cmd,
         };
         let reply = conn
-            .execute(with_process(cmd, &w.panes[step.new.0], &plan.env))
+            .execute(with_process(cmd, &w.panes[step.new.0], env))
             .await?;
         ids.insert(step.new, parse_id(&first_line(&reply[0]), '%', TmuxPaneId)?);
     }
@@ -326,7 +360,7 @@ async fn build_window(
                     .flag("-k")
                     .opt("-t", &id)
                     .opt("-c", pane.cwd.to_string_lossy());
-                for (k, v) in merged_env(&plan.env, &pane.env) {
+                for (k, v) in merged_env(env, &pane.env) {
                     respawn = respawn.opt("-e", format!("{k}={v}"));
                 }
                 for a in drained(process) {
@@ -361,5 +395,5 @@ async fn build_window(
     if !after.is_empty() {
         conn.execute(after).await?;
     }
-    Ok(w.declared.iter().map(|r| ids[r]).collect())
+    Ok(ids)
 }

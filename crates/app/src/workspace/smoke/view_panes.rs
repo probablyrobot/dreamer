@@ -20,18 +20,19 @@ version = "0.1.0"
 title = "Counter"
 
 [script]
-source = "app.ts"
+source = "app.js"
 "#;
 
 /// A count in two views: the main one says it, `pad` has the button that
-/// counts.
-const APP_TS: &str = r#"import { app, ui } from "dreamer";
+/// counts. Plain JavaScript, which runs as written (TypeScript would need
+/// `dream app check` to build it first).
+const APP_JS: &str = r#"import { app, ui } from "dreamer";
 
 app({
   state: { n: 0 },
-  view: (s: { n: number }) => ui.text({ key: "said", text: "main sees " + s.n }),
+  view: (s) => ui.text({ key: "said", text: "main sees " + s.n }),
   views: {
-    pad: (s: { n: number }) =>
+    pad: (s) =>
       ui.button({ key: "add", label: "count " + s.n, onPress: (ctx) => ({ n: ctx.state.n + 1 }) }),
   },
 });
@@ -87,7 +88,7 @@ pub(super) async fn run(
     let manifest = dir.join("app.toml");
     if let Err(e) = std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(&manifest, MANIFEST))
-        .and_then(|()| std::fs::write(dir.join("app.ts"), APP_TS))
+        .and_then(|()| std::fs::write(dir.join("app.js"), APP_JS))
     {
         fail(&format!("could not write the app package: {e}"));
     }

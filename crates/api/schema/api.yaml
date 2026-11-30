@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 71 }
+version: { major: 1, minor: 72 }
 package: dreamer.v1
 
 types:
@@ -1094,6 +1094,37 @@ types:
       - { n: 6, name: views, type: string, repeated: true, doc: "The named views it has published (its main view is not listed)." }
       - { n: 7, name: problem, type: string, optional: true, doc: "Why it last stopped." }
       - { n: 8, name: started_unix_ms, type: u64 }
+      - { n: 9, name: window, type: u32, optional: true, doc: "For a window app's instance (apps.open_window), the tmux window it was opened in. Since API 1.72." }
+      - { n: 10, name: roles, type: AppRole, repeated: true, doc: "For a window app's instance, its terminals by role. Since API 1.72." }
+
+  - message: AppRole
+    doc: "A terminal of a window app, named by its function (`role:` in window.yaml). Since API 1.72."
+    fields:
+      - { n: 1, name: role, type: string }
+      - { n: 2, name: pane, type: u32 }
+
+  - message: OpenWindowApp
+    doc: >-
+      Open a window app: start an instance of it (as apps.start does) and a
+      tmux window laid out by its `window.yaml`, whose view panes show the
+      instance's views and whose terminals it reads by role. Its grant's
+      panes are the terminals the window declares. With `single: true` in
+      the layout and an instance of the app already showing a window, that
+      window is selected instead. Since API 1.72.
+    fields:
+      - { n: 1, name: app_id, type: string }
+      - { n: 2, name: grant, type: Grant, doc: "What the app may do, but for panes: those are the window's terminals." }
+      - { n: 3, name: argv, type: string, repeated: true, doc: "The instance's program and arguments (dreamer-termapp --instance MANIFEST); never a shell string." }
+      - { n: 4, name: cwd, type: string, optional: true, doc: "Where the instance and the window's terminals start; the user's home when absent." }
+      - { n: 5, name: layout, type: string, doc: "The text of the package's window.yaml." }
+      - { n: 6, name: session, type: u32, optional: true, doc: "The session to open it in; the first session when absent." }
+
+  - message: AppWindowOpened
+    fields:
+      - { n: 1, name: instance, type: string }
+      - { n: 2, name: window, type: u32 }
+      - { n: 3, name: panes, type: u32, repeated: true, doc: "The window's panes, in the order the layout declares them." }
+      - { n: 4, name: existing, type: bool, doc: "An open window was selected (`single: true`); nothing was started." }
 
   - message: AppViewOpen
     doc: "Show a view of an app instance in a new view pane: a split beside `beside`, or a new window of `session`. Since API 1.71."
@@ -2610,6 +2641,7 @@ methods:
   - { method: apps.start, params: StartApp, result: AppInstance, mutation: true, doc: "Start an app instance the daemon runs and supervises, with no pane (owner only)." }
   - { method: apps.instances, params: Empty, result: AppInstances, doc: "The app instances the daemon runs." }
   - { method: apps.open_view, params: AppViewOpen, result: AppViewOpened, mutation: true, doc: "Show a view of an app instance in a new view pane (owner only). The pane's program draws the view as text; desktops draw it natively; input made in either reaches the instance." }
+  - { method: apps.open_window, params: OpenWindowApp, result: AppWindowOpened, mutation: true, doc: "Open a window app: an instance and a window laid out by its window.yaml (owner only). Since API 1.72." }
   - { method: apps.stop, params: AppInstanceRef, result: Empty, mutation: true, doc: "Stop an app instance; its trees are gone with it (owner only)." }
   - { method: apps.register, params: RegisterApp, result: Registration, mutation: true, doc: "Trade a launch ticket for the app's narrow grant on this connection." }
   - { method: terminal.list, params: TopologyParams, result: TerminalList, doc: "Every pane in scope with its session, window, command, directory, title, size, tier, and activity." }

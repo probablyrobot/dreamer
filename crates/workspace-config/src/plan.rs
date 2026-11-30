@@ -56,7 +56,7 @@ pub struct SplitStep {
     pub size: Option<SizeArg>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WindowPlan {
     pub name: Option<String>,
     /// Panes in creation order; `panes[0]` is created with the window.
@@ -67,6 +67,10 @@ pub struct WindowPlan {
     /// tmux layout preset to apply after creation.
     pub arrange: Option<Arrange>,
     pub focus_pane: Option<PaneRef>,
+    /// In a window app: the panes that show one of its views, by name.
+    pub views: BTreeMap<PaneRef, String>,
+    /// In a window app: the terminals named by their function.
+    pub roles: BTreeMap<PaneRef, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +105,9 @@ pub struct Plan {
 
 struct Ctx {
     errors: Vec<ConfigError>,
+    /// Planning a window app's `window.yaml`, whose panes may be views
+    /// and have roles.
+    window_app: bool,
 }
 
 impl Ctx {
@@ -163,7 +170,10 @@ pub(crate) fn build(
     default_name: &str,
     base: &Path,
 ) -> Result<Plan, Vec<ConfigError>> {
-    let mut ctx = Ctx { errors: Vec::new() };
+    let mut ctx = Ctx {
+        errors: Vec::new(),
+        window_app: false,
+    };
     if file.version != 1 {
         ctx.err(
             "version",
@@ -212,6 +222,46 @@ pub(crate) fn build(
     }
 }
 
+/// A window app's window (`window.yaml`), planned with its panes in
+/// `base`.
+pub(crate) fn window_app(w: &WindowSpec, base: &Path) -> Result<WindowPlan, Vec<ConfigError>> {
+    let mut ctx = Ctx {
+        errors: Vec::new(),
+        window_app: true,
+    };
+    let plan = window(&mut ctx, "", w, base, &BTreeMap::new());
+    if plan.views.is_empty() && ctx.errors.is_empty() {
+        ctx.err(
+            "layout",
+            "a window app shows at least one of its views (`view: NAME`)",
+        );
+    }
+    let mut roles: Vec<&String> = plan.roles.values().collect();
+    roles.sort();
+    for pair in roles.windows(2) {
+        if pair[0] == pair[1] {
+            ctx.err(
+                "layout",
+                format!("two terminals have the role `{}`", pair[0]),
+            );
+        }
+    }
+    if ctx.errors.is_empty() {
+        Ok(plan)
+    } else {
+        Err(ctx.errors)
+    }
+}
+
+/// A view or role name: letters, digits, `-` and `_`, starting with a
+/// letter, at most 40.
+fn valid_name(n: &str) -> bool {
+    n.len() <= 40
+        && n.starts_with(|c: char| c.is_ascii_alphabetic())
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 fn window(
     ctx: &mut Ctx,
     at: &str,
@@ -249,6 +299,8 @@ fn window(
         splits: Vec::new(),
         arrange,
         focus_pane: None,
+        views: BTreeMap::new(),
+        roles: BTreeMap::new(),
     };
     let root_node = match (&w.layout, &w.panes) {
         (Some(layout), None) => {
@@ -314,6 +366,8 @@ fn empty_node() -> NodeSpec {
         title: None,
         focus: false,
         keep: false,
+        view: None,
+        role: None,
     }
 }
 
@@ -346,9 +400,11 @@ fn node(
             || !n.env.is_empty()
             || n.title.is_some()
             || n.focus
-            || n.keep;
+            || n.keep
+            || n.view.is_some()
+            || n.role.is_some();
         if has_pane_fields {
-            ctx.err(at, "a split cannot also have pane fields (exec, shell, run, cwd, env, title, focus, keep)");
+            ctx.err(at, "a split cannot also have pane fields (exec, shell, run, cwd, env, title, focus, keep, view, role)");
         }
         let Some(direction) = n.split else {
             ctx.err(
@@ -366,6 +422,39 @@ fn node(
         return;
     }
 
+    if !ctx.window_app && (n.view.is_some() || n.role.is_some()) {
+        ctx.err(at, "`view` and `role` are for a window app's window.yaml");
+    }
+    if let Some(v) = &n.view {
+        let terminal = n.exec.is_some()
+            || n.shell.is_some()
+            || n.run.is_some()
+            || n.cwd.is_some()
+            || !n.env.is_empty()
+            || n.keep
+            || n.role.is_some();
+        if terminal {
+            ctx.err(
+                at,
+                "a view pane has no terminal fields (exec, shell, run, cwd, env, keep, role)",
+            );
+        }
+        if !valid_name(v) {
+            ctx.err(format!("{at}.view"), format!("`{v}` is not a view name"));
+        }
+        plan.views.insert(slot, v.clone());
+    }
+    if let Some(r) = &n.role {
+        if !valid_name(r) {
+            ctx.err(
+                format!("{at}.role"),
+                format!(
+                    "`{r}` is not a role name (letters, digits, - and _, starting with a letter)"
+                ),
+            );
+        }
+        plan.roles.insert(slot, r.clone());
+    }
     let starts = [n.exec.is_some(), n.shell.is_some(), n.run.is_some()]
         .iter()
         .filter(|b| **b)

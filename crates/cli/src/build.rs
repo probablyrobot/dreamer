@@ -40,7 +40,8 @@ pub const USAGE: &str = "usage:
   dream app sync [--quiet]                unpack each installed package whose folder is missing or edited
   dream app launch NAME [--session $N | --beside %N] [--request]
                                           run it in a new tmux window (or beside a pane) with the grant it declares;
-                                          --request prints the apps.launch parameters instead
+                                          --request prints the apps.launch parameters instead;
+                                          a window app (window.yaml) opens its window, or selects it with single: true
   dream app start NAME [--json]           run an installed package as an app instance the daemon supervises, with no pane
   dream app ps [--json]                   the app instances the daemon runs
   dream app stop INSTANCE                 stop one
@@ -804,6 +805,15 @@ pub fn launch(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
             other => return Err(format!("unknown option {other}\n{USAGE}")),
         }
     }
+    let window = apps()?.join(name).join(workspace_config::window_app::FILE);
+    if window.is_file() {
+        if beside.is_some() || request {
+            return Err(format!(
+                "{name} is a window app: it opens a window of its own (no --beside or --request)"
+            ));
+        }
+        return launch_window(d, name, &window, session_id);
+    }
     let mut r = launch_request(name)?;
     r.split = beside;
     if request {
@@ -833,6 +843,57 @@ pub fn launch(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
             "launched {} in pane %{} (launch {})",
             r.app_id, l.pane, l.launch_id
         );
+        Ok(())
+    })
+}
+
+/// `dream app launch NAME` for a window app: its instance and the window
+/// its `window.yaml` lays out, whose terminals start here.
+fn launch_window(
+    d: &DaemonArgs,
+    name: &str,
+    window: &Path,
+    session: Option<u32>,
+) -> Result<(), String> {
+    let launch = launch_request(name)?;
+    let layout =
+        std::fs::read_to_string(window).map_err(|e| format!("{}: {e}", window.display()))?;
+    let mut argv = launch.argv.clone();
+    argv.insert(1, "--instance".into());
+    let r = api::OpenWindowApp {
+        app_id: launch.app_id.clone(),
+        grant: launch.grant.clone(),
+        argv,
+        cwd: std::env::current_dir()
+            .ok()
+            .map(|p| p.display().to_string()),
+        layout,
+        session,
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let c = crate::remote::session(d).await?;
+        let api::Response::AppsOpenWindow(w) = c
+            .call(api::Request::AppsOpenWindow(r))
+            .await
+            .map_err(crate::daemon::explain)?
+        else {
+            return Err("unexpected reply".into());
+        };
+        if w.existing {
+            println!(
+                "selected the window @{} of {} ({})",
+                w.window, launch.app_id, w.instance
+            );
+        } else {
+            println!(
+                "opened {} in window @{} as instance {}",
+                launch.app_id, w.window, w.instance
+            );
+        }
         Ok(())
     })
 }

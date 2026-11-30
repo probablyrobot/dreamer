@@ -30,6 +30,10 @@ pub const PINS_FROM: &str = "@dreamer_pins_from";
 /// every pin.
 pub const FRESH: &str = "@dreamer_fresh";
 
+/// `@dreamer_pins` of a window that gets no pins: a window app whose
+/// `window.yaml` says `pinned: false`.
+pub const NO_PINS: &str = "-";
+
 /// The other panes keep at least this many columns (left, right) or rows
 /// (top, bottom); a smaller window gets no pin until it grows.
 const MIN_COLS: u32 = 20;
@@ -402,7 +406,7 @@ pub async fn apply(
     }
 
     for (w, info) in &inv.windows {
-        if !pinnable(inv, *w) {
+        if !pinnable(inv, *w) || info.pins.trim() == NO_PINS {
             continue;
         }
         let listed = parse_entries(&info.pins);

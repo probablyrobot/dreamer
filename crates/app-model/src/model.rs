@@ -782,8 +782,17 @@ impl App {
             Node::new(
                 key,
                 Kind::Terminal {
-                    pane: spec.pane.unwrap_or_default(),
-                    refused: String::new(),
+                    pane: spec
+                        .pane
+                        .as_ref()
+                        .and_then(crate::manifest::PaneArg::pane)
+                        .unwrap_or_default(),
+                    refused: spec
+                        .pane
+                        .as_ref()
+                        .and_then(crate::manifest::PaneArg::role)
+                        .map(|r| format!("this window has no terminal with the role `{r}`"))
+                        .unwrap_or_default(),
                 },
             )
         } else if spec.kind == NodeType::Image {

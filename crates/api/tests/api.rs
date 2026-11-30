@@ -263,6 +263,12 @@ impl Service for Fixed {
     async fn apps_open_view(&self, _: api::AppViewOpen) -> Result<api::AppViewOpened, RpcError> {
         Ok(api::AppViewOpened::default())
     }
+    async fn apps_open_window(
+        &self,
+        _: api::OpenWindowApp,
+    ) -> Result<api::AppWindowOpened, RpcError> {
+        Ok(api::AppWindowOpened::default())
+    }
     async fn apps_stop(&self, _: api::AppInstanceRef) -> Result<api::Empty, RpcError> {
         Ok(api::Empty {})
     }

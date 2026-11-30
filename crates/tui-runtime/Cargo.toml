@@ -23,6 +23,7 @@ tokio = { version = "1.54.1", features = ["rt", "sync", "time", "macros"] }
 api.workspace = true
 client = { package = "dreamer-client", path = "../client" }
 platform.workspace = true
+workspace-config.workspace = true
 
 [dev-dependencies]
 tmux-backend = { package = "dreamer-tmux-backend", path = "../tmux-backend" }

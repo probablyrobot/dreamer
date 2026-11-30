@@ -99,6 +99,24 @@ pub struct AppInfo {
     pub id: String,
     pub version: String,
     pub title: String,
+    /// Opened as a window app: the terminals its window declared, by role
+    /// (`role:` in `window.yaml`), as tmux names them (`%12`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub panes: std::collections::BTreeMap<String, String>,
+}
+
+/// The variable a window app's instance finds its terminals in:
+/// `role=N` pairs separated by spaces (`train=12 log=14`).
+pub const ROLES_ENV: &str = "DREAMER_APP_ROLES";
+
+/// The roles in `ROLES_ENV`'s format.
+pub fn parse_roles(text: &str) -> std::collections::BTreeMap<String, u32> {
+    text.split_whitespace()
+        .filter_map(|pair| {
+            let (role, pane) = pair.split_once('=')?;
+            Some((role.to_owned(), pane.trim_start_matches('%').parse().ok()?))
+        })
+        .collect()
 }
 
 /// What the app sends the host.

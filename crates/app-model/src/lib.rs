@@ -23,3 +23,11 @@ pub use process::{
     script_js,
 };
 pub use run::{Endpoint, Input, Session, check_module, load, preview, replay, run, run_with};
+
+/// The terminals of the window this app was opened in as a window app, by
+/// role (`DREAMER_APP_ROLES`, set by the daemon); empty otherwise.
+pub fn roles() -> std::collections::BTreeMap<String, u32> {
+    std::env::var(app_protocol::ROLES_ENV)
+        .map(|t| app_protocol::parse_roles(&t))
+        .unwrap_or_default()
+}

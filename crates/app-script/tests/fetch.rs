@@ -138,6 +138,7 @@ impl Host {
             id: "test.fetch".into(),
             version: "0.1.0".into(),
             title: "Fetch".into(),
+            panes: Default::default(),
         };
         let engine = app_script::engine_with(limits);
         engine(EngineStart {

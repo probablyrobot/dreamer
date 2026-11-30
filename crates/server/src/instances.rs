@@ -35,6 +35,10 @@ struct Info {
     started_unix_ms: u64,
     /// Started again after a delay.
     restarting: bool,
+    /// A window app's instance: the window it was opened in.
+    window: Option<u32>,
+    /// A window app's terminals, by role.
+    roles: Vec<(String, u32)>,
 }
 
 #[derive(Debug)]
@@ -78,7 +82,14 @@ impl Instances {
         if p.app_id.is_empty() || p.argv.is_empty() {
             return Err(invalid("an app instance needs an id and a program"));
         }
-        let mut running = self
+        let instance = self.fresh_name(&p.app_id)?;
+        self.start_as(state, instance, p, None)
+    }
+
+    /// A name for a new instance of `app_id`, if the daemon may run one
+    /// more.
+    fn fresh_name(&self, app_id: &str) -> Result<String, RpcError> {
+        let running = self
             .running
             .lock()
             .map_err(|_| RpcError::new(code::INTERNAL, "instances poisoned"))?;
@@ -87,10 +98,32 @@ impl Instances {
                 "the daemon runs at most {MAX_INSTANCES} app instances"
             )));
         }
-        let mut instance = format!("{}-{}", p.app_id, suffix());
+        let mut instance = format!("{app_id}-{}", suffix());
         while running.contains_key(&instance) {
-            instance = format!("{}-{}", p.app_id, suffix());
+            instance = format!("{app_id}-{}", suffix());
         }
+        Ok(instance)
+    }
+
+    /// Start instance `instance`; for a window app, with its window and
+    /// its terminals by role.
+    fn start_as(
+        &self,
+        state: &Arc<crate::service::State>,
+        instance: String,
+        p: api::StartApp,
+        window: Option<(u32, Vec<(String, u32)>)>,
+    ) -> Result<api::AppInstance, RpcError> {
+        let mut running = self
+            .running
+            .lock()
+            .map_err(|_| RpcError::new(code::INTERNAL, "instances poisoned"))?;
+        if running.contains_key(&instance) || running.len() >= MAX_INSTANCES {
+            return Err(invalid(format!(
+                "the daemon runs at most {MAX_INSTANCES} app instances"
+            )));
+        }
+        let (window, roles) = window.map_or((None, Vec::new()), |(w, r)| (Some(w), r));
         let info = Arc::new(Mutex::new(Info {
             app_id: p.app_id.clone(),
             program: p.argv[0].clone(),
@@ -99,6 +132,8 @@ impl Instances {
             problem: None,
             started_unix_ms: now_ms(),
             restarting: false,
+            window,
+            roles,
         }));
         let (stop, stopped) = tokio::sync::watch::channel(false);
         running.insert(
@@ -133,6 +168,238 @@ impl Instances {
         state.apps.forget(instance);
         log::info(format!("apps: instance {instance} stopped"));
         Ok(())
+    }
+
+    /// `apps.open_window`: a window app's window laid out by its
+    /// `window.yaml`, and the instance whose views it shows. The window
+    /// is made first, so the instance starts with its terminals in its
+    /// grant and knows them by role.
+    pub async fn open_window(
+        &self,
+        state: &Arc<crate::service::State>,
+        p: api::OpenWindowApp,
+    ) -> Result<api::AppWindowOpened, RpcError> {
+        if p.app_id.is_empty() || p.argv.is_empty() {
+            return Err(invalid("a window app needs an id and a program"));
+        }
+        let base = p
+            .cwd
+            .as_deref()
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+            .unwrap_or_else(|| std::path::PathBuf::from("/"));
+        let app =
+            workspace_config::window_app::parse(&p.layout, None, &base, None).map_err(|es| {
+                invalid(
+                    es.iter()
+                        .map(|e| format!("window.yaml: {e}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            })?;
+        if app.single
+            && let Some(open) = self.open_window_of(state, &p.app_id).await
+        {
+            return Ok(open);
+        }
+        let instance = self.fresh_name(&p.app_id)?;
+        // Each view pane's program, with its ticket.
+        let mut plan = app.plan.clone();
+        let mut holders: Vec<(String, workspace_config::PaneRef, String)> = Vec::new();
+        for (slot, view) in app.views() {
+            let wire = if view == app_protocol::MAIN_VIEW {
+                String::new()
+            } else {
+                view.to_owned()
+            };
+            let argv = vec![
+                p.argv[0].clone(),
+                "--view".to_owned(),
+                instance.clone(),
+                view.to_owned(),
+            ];
+            let (id, env) = match state
+                .apps
+                .prepare_holder(&instance, &wire, argv.clone())
+                .await
+            {
+                Ok(h) => h,
+                Err(e) => {
+                    for (id, _, _) in holders {
+                        state.apps.abandon(&id).await;
+                    }
+                    return Err(e);
+                }
+            };
+            let pane = &mut plan.panes[slot.0];
+            pane.start = workspace_config::Start::Exec(argv);
+            pane.env.extend(env);
+            pane.keep = false;
+            holders.push((id, slot, wire));
+        }
+        if plan.name.is_none() {
+            plan.name = Some(p.app_id.clone());
+        }
+        let made = async {
+            let mut guard = state.endpoint().await?;
+            let ep = guard
+                .as_mut()
+                .ok_or_else(|| RpcError::new(code::UNAVAILABLE, "endpoint not connected"))?;
+            let inv = ep.tracker.inventory();
+            let session = p.session.map(domain::TmuxSessionId).or_else(|| {
+                inv.sessions
+                    .iter()
+                    .find(|(_, s)| !s.name.starts_with("_dreamer_"))
+                    .map(|(id, _)| *id)
+            });
+            let session = session.ok_or_else(|| invalid("tmux has no session for the window"))?;
+            let (window, panes) =
+                tmux_backend::workspace::add_window(&ep.conn, session, &plan, &[])
+                    .await
+                    .map_err(|e| RpcError::new(code::INVALID_PARAMS, e.to_string()))?;
+            // Tagged before the window is shown, so no desktop draws a
+            // view pane as a terminal first.
+            for (_, slot, wire) in &holders {
+                let _ = tmux_backend::ops::set_pane_option(
+                    &ep.conn,
+                    panes[slot.0],
+                    tmux_backend::ops::VIEW,
+                    &format!("{instance}/{wire}"),
+                )
+                .await;
+            }
+            if !app.pinned {
+                let _ = tmux_backend::ops::set_window_option(
+                    &ep.conn,
+                    window,
+                    tmux_backend::ops::WINDOW_PINS,
+                    crate::pins::NO_PINS,
+                )
+                .await;
+            }
+            let _ = tmux_backend::ops::select_window(&ep.conn, window).await;
+            let _ = ep.tracker.refresh().await;
+            crate::service::publish_topology(state, ep);
+            Ok::<_, RpcError>((window, panes))
+        }
+        .await;
+        let (window, panes) = match made {
+            Ok(m) => m,
+            Err(e) => {
+                for (id, _, _) in holders {
+                    state.apps.abandon(&id).await;
+                }
+                return Err(e);
+            }
+        };
+        for (id, slot, _) in &holders {
+            state.apps.launched(id, panes[slot.0].0).await;
+        }
+        let roles: Vec<(String, u32)> = app
+            .roles()
+            .map(|(slot, role)| (role.to_owned(), panes[slot.0].0))
+            .collect();
+        let grant = api::Grant {
+            panes: roles.iter().map(|(_, pane)| *pane).collect(),
+            all_panes: false,
+            ..p.grant.unwrap_or_default()
+        };
+        self.start_as(
+            state,
+            instance.clone(),
+            api::StartApp {
+                app_id: p.app_id.clone(),
+                grant: Some(grant),
+                argv: p.argv,
+                cwd: p.cwd,
+            },
+            Some((window.0, roles)),
+        )?;
+        log::info(format!(
+            "apps: window app {} opened in window @{} as {instance}",
+            p.app_id, window.0
+        ));
+        Ok(api::AppWindowOpened {
+            instance,
+            window: window.0,
+            panes: plan.declared.iter().map(|r| panes[r.0].0).collect(),
+            existing: false,
+        })
+    }
+
+    /// An open window of app `app_id`'s window instances, selected.
+    async fn open_window_of(
+        &self,
+        state: &Arc<crate::service::State>,
+        app_id: &str,
+    ) -> Option<api::AppWindowOpened> {
+        let candidates: Vec<String> = {
+            let running = self.running.lock().ok()?;
+            let mut c: Vec<(u64, String)> = running
+                .iter()
+                .filter_map(|(name, s)| {
+                    let i = s.info.lock().ok()?;
+                    (i.app_id == app_id && i.window.is_some())
+                        .then(|| (i.started_unix_ms, name.clone()))
+                })
+                .collect();
+            c.sort();
+            c.into_iter().map(|(_, n)| n).collect()
+        };
+        let mut guard = state.endpoint().await.ok()?;
+        let ep = guard.as_mut()?;
+        let inv = ep.tracker.inventory();
+        for instance in candidates {
+            let prefix = format!("{instance}/");
+            let shown = inv
+                .panes
+                .iter()
+                .find(|(_, p)| p.view.as_deref().is_some_and(|v| v.starts_with(&prefix)));
+            if let Some((_, pane)) = shown {
+                let window = pane.window;
+                let panes = inv
+                    .panes
+                    .iter()
+                    .filter(|(_, p)| p.window == window)
+                    .map(|(id, _)| id.0)
+                    .collect();
+                let _ = tmux_backend::ops::select_window(&ep.conn, window).await;
+                return Some(api::AppWindowOpened {
+                    instance,
+                    window: window.0,
+                    panes,
+                    existing: true,
+                });
+            }
+        }
+        None
+    }
+
+    /// Stop each window app's instance whose last view pane closed; its
+    /// terminals stay as ordinary panes.
+    pub fn reap(&self, state: &crate::service::State, inv: &tmux_backend::Inventory) {
+        let shown: std::collections::HashSet<&str> = inv
+            .panes
+            .values()
+            .filter_map(|p| p.view.as_deref()?.split_once('/').map(|(i, _)| i))
+            .collect();
+        let gone: Vec<String> = self
+            .running
+            .lock()
+            .map(|r| {
+                r.iter()
+                    .filter(|(name, s)| {
+                        s.info.lock().is_ok_and(|i| i.window.is_some())
+                            && !shown.contains(name.as_str())
+                    })
+                    .map(|(name, _)| name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for name in gone {
+            log::info(format!("apps: the last view pane of {name} closed"));
+            let _ = self.stop(state, &name);
+        }
     }
 
     /// `apps.open_view`: a view pane showing `p.view` of `p.instance`, a
@@ -293,6 +560,15 @@ impl Instances {
             views,
             problem: info.problem,
             started_unix_ms: info.started_unix_ms,
+            window: info.window,
+            roles: info
+                .roles
+                .iter()
+                .map(|(role, pane)| api::AppRole {
+                    role: role.clone(),
+                    pane: *pane,
+                })
+                .collect(),
         })
     }
 
@@ -332,9 +608,20 @@ async fn supervise(
         let problem = match st.apps.prepare_instance(&instance, &p).await {
             Err(e) => Some(e.message),
             Ok((launch, env)) => {
+                let roles = info
+                    .lock()
+                    .map(|i| {
+                        i.roles
+                            .iter()
+                            .map(|(role, pane)| format!("{role}={pane}"))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .unwrap_or_default();
                 let mut cmd = tokio::process::Command::new(&p.argv[0]);
                 cmd.args(&p.argv[1..])
                     .envs(env)
+                    .env(app_protocol::ROLES_ENV, roles)
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(log_file(&instance))
