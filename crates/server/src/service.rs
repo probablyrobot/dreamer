@@ -201,6 +201,8 @@ pub struct State {
     /// The pinned panes configured (`pinned:`), changed live by the
     /// configuration.
     pub pins: std::sync::Mutex<Vec<workspace_config::pins::Pin>>,
+    /// The pinned apps' checks (`app:` pins).
+    pub pinned_apps: crate::pinned_apps::PinnedApps,
     /// When view subscriptions switch between the stream and screen
     /// frames (`render.frames_*`), changed live by the configuration.
     pub frames: crate::feeds::Shared,

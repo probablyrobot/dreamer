@@ -107,7 +107,22 @@ impl Instances {
 
     /// Start instance `instance`; for a window app, with its window and
     /// its terminals by role.
-    fn start_as(
+    /// The app instance `instance` runs, while it runs.
+    pub fn app_of(&self, instance: &str) -> Option<String> {
+        let running = self.running.lock().ok()?;
+        let s = running.get(instance)?;
+        s.info.lock().ok().map(|i| i.app_id.clone())
+    }
+
+    /// The instances running now, by name.
+    pub fn names(&self) -> Vec<String> {
+        self.running
+            .lock()
+            .map(|r| r.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn start_as(
         &self,
         state: &Arc<crate::service::State>,
         instance: String,

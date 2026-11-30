@@ -147,7 +147,7 @@ async fn sync_apps() {
 
 /// Read the configuration again and apply what changed; keep what is in
 /// force if it does not read.
-async fn apply(state: &State) {
+async fn apply(state: &Arc<State>) {
     let settings = match workspace_config::load_settings() {
         Ok(s) => s,
         Err(e) => {

@@ -444,6 +444,19 @@ fn config_check() -> Result<(), String> {
         }
     }
     if let Ok(s) = workspace_config::load_settings() {
+        // Pinned apps: installed pane apps that pass their check.
+        for pin in &s.pinned {
+            let workspace_config::pins::PinWhat::App { app, .. } = &pin.what else {
+                continue;
+            };
+            match pinned_app_problem(app) {
+                Some(why) => {
+                    bad += 1;
+                    println!("✗ pinned `{}` (app {app})\n  {why}", pin.name);
+                }
+                None => println!("✓ pinned `{}` (app {app})", pin.name),
+            }
+        }
         harness::print_check(&s.agents);
     }
     if bad > 0 {
@@ -452,6 +465,25 @@ fn config_check() -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Why installed app `app` cannot be pinned, if it cannot.
+fn pinned_app_problem(app: &str) -> Option<String> {
+    let dir = match build::apps() {
+        Ok(d) => d.join(app),
+        Err(e) => return Some(e),
+    };
+    if !dir.join("app.toml").is_file() {
+        return Some(format!(
+            "app `{app}` is not installed (see `dream app list`)"
+        ));
+    }
+    if dir.join(workspace_config::window_app::FILE).is_file() {
+        return Some(format!("`{app}` is a window app; it cannot be pinned"));
+    }
+    build::checked(&dir.join("app.toml"))
+        .and_then(|v| build::ok_or_error(&v))
+        .err()
 }
 
 /// `dream config schema [--json]`: every key of dreamer.yaml with its kind,

@@ -353,6 +353,8 @@ pinned:
   - web: http://localhost:6006/             # a web pane showing this page
     side: right
     existing: true     # also add it to windows already open
+  - app: notifications # an installed app, one instance for every window
+    side: left
 ```
 
 Each pin has exactly one of:
@@ -363,12 +365,13 @@ Each pin has exactly one of:
 | `exec` | This program as the pane's process: a list of arguments, no shell. |
 | `shell` | This command with `/bin/sh -c`. The pane closes when it ends. |
 | `web` | A [web pane](desktop.md#web-panes) showing this page. |
+| `app` | An installed pane app, by its installed name: a [view pane](termapp.md#view-panes) of one instance of it. `view: NAME` picks the view (default `main`). |
 
 | Key | Meaning |
 | --- | --- |
 | `side` | `left`, `right` (default), `top`, or `bottom`. The pane spans the window's whole height (left, right) or width (top, bottom). |
 | `size` | `30%`: a share of the window's width (sides) or height (top, bottom), 5% to 80%. `34`: columns or rows, 1 to 500. Default `25%`. |
-| `name` | Letters, digits, `-` and `_`, unique among the pins. Default: the program's name or the page's host. |
+| `name` | Letters, digits, `-` and `_`, unique among the pins. Default: the program's name, the page's host, or the app's name. |
 | `windows.except` | Window names that get no pin. |
 | `existing` | `true` also adds it to windows that were open when the pin came into force. Default `false`: open windows are left as they are. |
 
@@ -396,6 +399,16 @@ Each pin has exactly one of:
   show it, pane navigation visits it, and zooming another pane hides it.
   A `select-layout` preset rearranges it with the other panes, and it is
   then left where the preset put it.
+
+- **Pinned apps.** The daemon runs one instance of a pinned app (it shows
+  as `pin.NAME` in `dream app ps`), started with the pin's first pane;
+  every window's pane shows a view of that one instance, so what you do in
+  one shows in all. The app gets the grant its package declares, as with
+  `dream app launch`. Closing its pane in every window leaves the
+  instance running while the pin is configured; removing the pin closes
+  its panes and stops the instance. An app that is not installed, is a
+  window app, or fails its check gets no panes: `dream pin list` and
+  `dream config check` say why.
 
 A window app's window gets the pins like any other window, unless its
 `window.yaml` says `pinned: false`.

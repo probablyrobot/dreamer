@@ -1397,6 +1397,12 @@ pub fn pin(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                     let hidden: Vec<String> = p.hidden.iter().map(|w| format!("@{w}")).collect();
                     println!("    closed in {}", hidden.join(", "));
                 }
+                if let Some(instance) = &p.instance {
+                    println!("    instance {instance}");
+                }
+                if let Some(why) = &p.problem {
+                    println!("    not added: {why}");
+                }
             }
             return Ok(());
         }

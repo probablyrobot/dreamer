@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 73;
+pub const PROTOCOL_MINOR: u32 = 74;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -5647,7 +5647,7 @@ pub struct PinsRequest {
 pub struct PinInfo {
     #[prost(string, tag = "1")]
     pub name: String,
-    /// What the pane shows, as configured: `run: btop`, `exec: tail -F f`, `shell: ...`, `web: URL`.
+    /// What the pane shows, as configured: `run: btop`, `exec: tail -F f`, `shell: ...`, `web: URL`, `app: NAME`.
     #[prost(string, tag = "2")]
     pub what: String,
     /// left, right, top, or bottom.
@@ -5665,6 +5665,14 @@ pub struct PinInfo {
     /// Windows it was added to and then closed in; it is not added there again until shown.
     #[prost(uint32, repeated, tag = "7")]
     pub hidden: Vec<u32>,
+    /// Why a pinned app (`app:`) adds no panes: not installed, a window app, or its check failed. Since API 1.74.
+    #[prost(string, optional, tag = "8")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// The app instance a pinned app runs, while it runs. Since API 1.74.
+    #[prost(string, optional, tag = "9")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]

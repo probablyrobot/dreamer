@@ -36,6 +36,7 @@ mod leases;
 mod log;
 mod memories;
 mod messages;
+mod pinned_apps;
 mod pins;
 mod query;
 mod screen;
@@ -342,6 +343,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
                     mirror::TerminalDefaults::default()
                 }
             }),
+            pinned_apps: crate::pinned_apps::PinnedApps::default(),
             pins: std::sync::Mutex::new(
                 settings
                     .as_ref()

@@ -20,6 +20,7 @@ use tmux_backend::{CommandError, Connection, Inventory};
 use workspace_config::pins::{Pin, PinSide, PinSize, PinWhat};
 
 use crate::log;
+use crate::pinned_apps;
 
 /// A global user option: `name=N` per pin, N the newest window id when the
 /// pin came into force (`-1`: every window is new).
@@ -233,6 +234,8 @@ fn launch(pin: &Pin) -> (Launch, Option<String>) {
         PinWhat::Shell(c) => (vec!["/bin/sh".into(), "-c".into(), c.clone()], None),
         PinWhat::Run(c) => (Vec::new(), Some(c.clone()).filter(|c| !c.is_empty())),
         PinWhat::Web(url) => (crate::web::placeholder(url, ""), None),
+        // A view pane: made in `add_view`.
+        PinWhat::App { .. } => (Vec::new(), None),
     };
     (
         Launch {
@@ -247,6 +250,7 @@ fn launch(pin: &Pin) -> (Launch, Option<String>) {
 /// Add `pin` across its side of window `w`, tagged, and list it on the
 /// window. Focus stays where it was.
 async fn add(
+    state: &std::sync::Arc<crate::service::State>,
     conn: &Connection,
     inv: &Inventory,
     w: TmuxWindowId,
@@ -255,6 +259,9 @@ async fn add(
     let Some(target) = anchor(inv, w) else {
         return Ok(None);
     };
+    if let PinWhat::App { app, view } = &pin.what {
+        return add_view(state, conn, target, pin, app, view).await;
+    }
     let (l, typed) = launch(pin);
     let pane = ops::split_full(conn, target, side(pin.side), Some(size(pin.size)), &l).await?;
     ops::set_pane_option(conn, pane, ops::PIN, &pin.name).await?;
@@ -265,6 +272,95 @@ async fn add(
         ops::send_keys(conn, pane, &["-l".into(), c]).await?;
         ops::send_keys(conn, pane, &["Enter".into()]).await?;
     }
+    Ok(Some(pane))
+}
+
+/// Add pinned app `app`'s pane beside `target`: a view pane showing
+/// `view` of the pin's instance, started now when it is not running. An
+/// app that cannot run adds nothing (`pins.list` says why).
+async fn add_view(
+    state: &std::sync::Arc<crate::service::State>,
+    conn: &Connection,
+    target: TmuxPaneId,
+    pin: &Pin,
+    app: &str,
+    view: &str,
+) -> Result<Option<TmuxPaneId>, CommandError> {
+    let Ok(ready) = state.pinned_apps.ready(app).await else {
+        return Ok(None);
+    };
+    let instance = pinned_apps::instance_name(&pin.name);
+    let running = state.instances.app_of(&instance);
+    if running.as_ref().is_some_and(|id| *id != ready.app_id) {
+        // The pin names another app now.
+        let _ = state.instances.stop(state, &instance);
+    }
+    if running.as_ref() != Some(&ready.app_id) {
+        let started = state.instances.start_as(
+            state,
+            instance.clone(),
+            api::StartApp {
+                app_id: ready.app_id.clone(),
+                grant: Some(ready.grant.clone()),
+                argv: vec![
+                    ready.termapp.display().to_string(),
+                    "--instance".to_owned(),
+                    ready.manifest.display().to_string(),
+                ],
+                cwd: None,
+            },
+            None,
+        );
+        if let Err(e) = started {
+            log::warn(format!(
+                "pins: `{}` could not start: {}",
+                pin.name, e.message
+            ));
+            return Ok(None);
+        }
+        log::info(format!(
+            "pins: `{}` runs {} as {instance}",
+            pin.name, ready.app_id
+        ));
+    }
+    let wire = if view == app_protocol::MAIN_VIEW {
+        ""
+    } else {
+        view
+    };
+    let argv = vec![
+        ready.termapp.display().to_string(),
+        "--view".to_owned(),
+        instance.clone(),
+        view.to_owned(),
+    ];
+    let (id, env) = match state
+        .apps
+        .prepare_holder(&instance, wire, argv.clone())
+        .await
+    {
+        Ok(h) => h,
+        Err(e) => {
+            log::warn(format!("pins: `{}`: {}", pin.name, e.message));
+            return Ok(None);
+        }
+    };
+    let l = Launch {
+        argv,
+        env,
+        background: true,
+        ..Launch::default()
+    };
+    let pane = match ops::split_full(conn, target, side(pin.side), Some(size(pin.size)), &l).await {
+        Ok(p) => p,
+        Err(e) => {
+            state.apps.abandon(&id).await;
+            return Err(e);
+        }
+    };
+    ops::set_pane_option(conn, pane, ops::PIN, &pin.name).await?;
+    ops::set_pane_option(conn, pane, ops::VIEW, &format!("{instance}/{wire}")).await?;
+    state.apps.launched(&id, pane.0).await;
     Ok(Some(pane))
 }
 
@@ -356,6 +452,7 @@ async fn keep_size(
 /// to the windows that should have them. Returns whether tmux changed, so
 /// the caller reads the inventory again.
 pub async fn apply(
+    state: &std::sync::Arc<crate::service::State>,
     conn: &Connection,
     inv: &Inventory,
     pins: &[Pin],
@@ -432,7 +529,7 @@ pub async fn apply(
             if !(new || pin.existing) || !fits(pin, cols, rows) {
                 continue;
             }
-            if let Some(pane) = add(conn, inv, *w, pin).await? {
+            if let Some(pane) = add(state, conn, inv, *w, pin).await? {
                 log::info(format!(
                     "pins: added `{}` to window @{} as pane %{}",
                     pin.name, w.0, pane.0
@@ -455,9 +552,25 @@ pub async fn apply(
 /// Apply the configured pins to the endpoint's tmux server, and read the
 /// inventory again when that changed it. A failure is logged; the next
 /// change to tmux tries again.
-pub async fn sync(state: &crate::service::State, ep: &mut workspace_host::Endpoint, first: bool) {
+pub async fn sync(
+    state: &std::sync::Arc<crate::service::State>,
+    ep: &mut workspace_host::Endpoint,
+    first: bool,
+) {
     let pins = state.pins.lock().map(|p| p.clone()).unwrap_or_default();
-    match apply(&ep.conn, ep.tracker.inventory(), &pins, first).await {
+    // A pinned app's instance ends with its pin; hiding its panes leaves
+    // it running while the pin is configured.
+    for name in state.instances.names() {
+        if pinned_apps::is_pin_instance(&name)
+            && !pins.iter().any(|p| {
+                matches!(p.what, PinWhat::App { .. }) && pinned_apps::instance_name(&p.name) == name
+            })
+        {
+            log::info(format!("pins: {name} stopped with its pin"));
+            let _ = state.instances.stop(state, &name);
+        }
+    }
+    match apply(state, &ep.conn, ep.tracker.inventory(), &pins, first).await {
         Ok(true) => {
             if let Err(e) = ep.tracker.refresh().await {
                 log::warn(format!("pins: re-reading tmux: {e}"));
@@ -470,6 +583,7 @@ pub async fn sync(state: &crate::service::State, ep: &mut workspace_host::Endpoi
 
 /// Add `pin` to window `w` now, whatever its record says (`pins.show`).
 pub async fn show(
+    state: &std::sync::Arc<crate::service::State>,
     conn: &Connection,
     inv: &Inventory,
     w: TmuxWindowId,
@@ -482,7 +596,7 @@ pub async fn show(
     {
         return Ok(Some(*pane));
     }
-    let pane = add(conn, inv, w, pin).await?;
+    let pane = add(state, conn, inv, w, pin).await?;
     if pane.is_some() {
         let listed = inv
             .windows
@@ -531,6 +645,8 @@ fn describe(pin: &Pin) -> (String, String, String) {
         PinWhat::Shell(c) => format!("shell: {c}"),
         PinWhat::Run(c) => format!("run: {c}"),
         PinWhat::Web(url) => format!("web: {url}"),
+        PinWhat::App { app, view } if view == app_protocol::MAIN_VIEW => format!("app: {app}"),
+        PinWhat::App { app, view } => format!("app: {app}, view: {view}"),
     };
     let side = match pin.side {
         PinSide::Left => "left",
@@ -580,6 +696,16 @@ pub async fn list(
                     })
                     .map(|(w, _)| w.0)
                     .collect();
+                let (problem, instance) = match &pin.what {
+                    PinWhat::App { app, .. } => {
+                        let instance = pinned_apps::instance_name(&pin.name);
+                        (
+                            state.pinned_apps.problem(app),
+                            state.instances.app_of(&instance).map(|_| instance),
+                        )
+                    }
+                    _ => (None, None),
+                };
                 api::PinInfo {
                     name: pin.name.clone(),
                     what,
@@ -588,6 +714,8 @@ pub async fn list(
                     panes,
                     windows,
                     hidden,
+                    problem,
+                    instance,
                 }
             })
             .collect(),
@@ -642,7 +770,9 @@ pub async fn change(
     let pane = if show_it {
         let (cols, rows) = window_size(inv, window);
         if fits(&pin, cols, rows) {
-            show(&ep.conn, inv, window, &pin).await.map_err(refused)?
+            show(state, &ep.conn, inv, window, &pin)
+                .await
+                .map_err(refused)?
         } else {
             None
         }
