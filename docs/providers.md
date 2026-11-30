@@ -40,7 +40,7 @@ Providers are separate from the agent you chat with. That is a harness
   [`dream mcp`](mcp.md), scoped by the grant you give it. Claude Code gets
   only that server (`--strict-mcp-config`) and no built-in tools
   (`--tools ""`): it cannot run shell commands or edit files on its own.
-  A delegated task ([agents.md](agents.md#delegation-to-claude-code-and-codex))
+  A delegated task ([agents.md](pi.md#delegation-to-claude-code-and-codex))
   also gets the read-only `Read`, `Grep`, and `Glob`. Codex runs with
   `--sandbox read-only`. Its Dreamer tools are approved in advance
   (`default_tools_approval_mode`), since the grant already narrows them,

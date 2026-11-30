@@ -460,7 +460,7 @@ can recall and remember but not forget, whichever way it calls.
 
 ## Agents
 
-Every harness uses memory the same way ([agents.md](agents.md#memory)):
+Every harness uses memory the same way ([agents.md](pi.md#memory)):
 
 - **Tools.** `memory_recall`, `memory_remember`, and `memory_forget`, as
   pi tools in Dreamer's pi extension and as MCP tools in `dream mcp`
@@ -470,7 +470,7 @@ Every harness uses memory the same way ([agents.md](agents.md#memory)):
 - **Context.** The project is the session's working directory; the
   session scope is the agent session's id.
 - **In the chat.** pi's `/memory` lists, recalls, shows, edits, and
-  forgets memories ([agents.md](agents.md#memory)).
+  forgets memories ([agents.md](pi.md#memory)).
 
 ### The index in the first prompt
 

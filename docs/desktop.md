@@ -211,7 +211,7 @@ Enter.
   was shown, or when the key moved focus from it to the shown drawer.
   Hiding focuses it again; it stays recorded while the drawer is hidden,
   until the next show. `drawer.status` reports it as `from_pane`, and pi's
-  `@pane` attaches its text ([agents.md](agents.md#pane-context-and-send-to-pane)).
+  `@pane` attaches its text ([agents.md](pi.md#pane-context-and-send-to-pane)).
 - The daemon does the moving (`drawer.toggle`); the window follows the
   topology. `dream drawer` does the same from a shell
   ([cli.md](cli.md#harness-drawer)), for a tmux key of your own. Dreamer
@@ -784,7 +784,7 @@ the page, through Chromium's DevTools protocol, and answers:
 
 MCP has these as `web_read`, `web_click`, `web_type`, and
 `web_screenshot` ([mcp.md](mcp.md#page-tools)), and so does Dreamer's pi
-extension ([agents.md](agents.md#dreamers-tools-inside-pi)).
+extension ([agents.md](pi.md#dreamers-tools-inside-pi)).
 
 ### Dreamer Web
 
