@@ -56,6 +56,7 @@ fn main() -> ExitCode {
                 let n = m.needs();
                 let out = serde_json::json!({
                     "ok": true,
+                    "views": known_views(&m),
                     "id": m.id,
                     "version": m.version,
                     "title": m.title,
@@ -210,17 +211,23 @@ fn checked(path: &str) -> Result<Manifest, String> {
 /// every view it shows is one the app has. A script or process app's
 /// views are known only once it runs; a view pane says when one is
 /// missing.
+/// The app's view names, with `main`, when they are known before it runs
+/// (a manifest app's); a script or process app names its own.
+fn known_views(m: &Manifest) -> Option<Vec<String>> {
+    (!m.is_script() && !m.draws_own_view()).then(|| {
+        std::iter::once(app_protocol::MAIN_VIEW.to_owned())
+            .chain(m.views.keys().cloned())
+            .collect()
+    })
+}
+
 fn check_window(dir: &std::path::Path, m: &Manifest) -> Result<(), String> {
     let path = dir.join(workspace_config::window_app::FILE);
     if !path.is_file() {
         return Ok(());
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let views: Option<Vec<String>> = (!m.is_script() && !m.draws_own_view()).then(|| {
-        std::iter::once(app_protocol::MAIN_VIEW.to_owned())
-            .chain(m.views.keys().cloned())
-            .collect()
-    });
+    let views = known_views(m);
     workspace_config::window_app::parse(&text, Some(&path), dir, views.as_deref())
         .map(|_| ())
         .map_err(|errors| {

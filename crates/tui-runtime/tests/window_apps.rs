@@ -104,7 +104,7 @@ fn setup() -> Setup {
     ));
     let _ = std::fs::remove_dir_all(&root);
     private(&root);
-    for d in ["rt", "st", "config", "data"] {
+    for d in ["rt", "st", "config", "data", "home"] {
         private(&root.join(d));
     }
     let tmux = TmuxServer::start(160, 40, "/bin/sh").expect("tmux");
@@ -446,4 +446,145 @@ fn check_refuses_a_window_whose_view_the_app_does_not_have_with_the_line() {
         assert!(!out.status.success(), "{window}");
         assert!(text.contains(said), "{window}: {text}");
     }
+}
+
+/// `dream` on the test's daemon and private directories.
+fn dream(s: &Setup, args: &[&str]) -> std::process::Output {
+    Command::new(beside("dream", "dreamer-cli"))
+        .args(args)
+        .env("HOME", s.root.join("home"))
+        .env("DREAMER_RUNTIME_DIR", s.root.join("rt"))
+        .env("DREAMER_STATE_DIR", s.root.join("st"))
+        .env("DREAMER_CONFIG_DIR", s.root.join("config"))
+        .env("DREAMER_DATA_DIR", s.root.join("data"))
+        .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+        .env("EDITOR", "true")
+        .env_remove("VISUAL")
+        .output()
+        .expect("dream")
+}
+
+fn said_by(out: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// The window `dream app launch` reported, and its panes as
+/// `(left, title)`, sorted.
+fn launched(s: &Setup, out: &std::process::Output) -> (String, Vec<(u32, String)>) {
+    let text = said_by(out);
+    assert!(out.status.success(), "{text}");
+    let window = text
+        .split_whitespace()
+        .find(|w| w.starts_with('@'))
+        .unwrap_or_else(|| panic!("no window in {text}"))
+        .to_owned();
+    (window.clone(), layout_of(s, &window))
+}
+
+fn layout_of(s: &Setup, window: &str) -> Vec<(u32, String)> {
+    let listed = tmux(
+        s,
+        &[
+            "list-panes",
+            "-t",
+            window,
+            "-F",
+            "#{pane_left} #{pane_title}",
+        ],
+    );
+    let mut panes: Vec<(u32, String)> = listed
+        .lines()
+        .filter_map(|l| {
+            let (left, title) = l.split_once(' ')?;
+            Some((left.parse().ok()?, title.to_owned()))
+        })
+        .collect();
+    panes.sort();
+    panes
+}
+
+/// Where the `training` terminal is: at the left edge or not.
+fn train_left(panes: &[(u32, String)]) -> bool {
+    panes.iter().any(|(left, t)| *left == 0 && t == "training")
+}
+
+const MINE: &str = r#"name: tuning
+layout:
+  split: horizontal
+  panes:
+    - role: train
+      title: training
+      run: "echo TRAIN-READY"
+      size: 40%
+    - split: vertical
+      panes:
+        - view: main
+        - view: log
+"#;
+
+#[test]
+fn a_layout_changed_by_hand_opens_new_windows_and_a_bad_one_leaves_the_packages() {
+    let s = setup();
+    let dir = s.root.join("tuning");
+    package(&dir, MANIFEST, Some(APP_TS), WINDOW);
+    let out = dream(
+        &s,
+        &[
+            "app",
+            "install",
+            &dir.display().to_string(),
+            "--name",
+            "tuning",
+        ],
+    );
+    assert!(out.status.success(), "{}", said_by(&out));
+    let mine = s.root.join("config/windows/test.window.yaml");
+
+    // The package's layout: the terminal is on the right.
+    let shown = said_by(&dream(&s, &["app", "window", "show", "tuning"]));
+    assert!(shown.contains("the package's layout"), "{shown}");
+    let (_, theirs) = launched(&s, &dream(&s, &["app", "launch", "tuning"]));
+    assert!(!train_left(&theirs), "{theirs:?}");
+
+    // `edit` starts from the package's layout (the editor here changes
+    // nothing); the user's layout moves the terminal to the left.
+    let out = dream(&s, &["app", "window", "edit", "tuning"]);
+    assert!(out.status.success(), "{}", said_by(&out));
+    assert_eq!(std::fs::read_to_string(&mine).expect("copied"), WINDOW);
+    std::fs::write(&mine, MINE).expect("mine");
+    let shown = said_by(&dream(&s, &["app", "window", "show", "tuning", "--json"]));
+    assert!(shown.contains("\"source\":\"user\""), "{shown}");
+    let (first, ours) = launched(&s, &dream(&s, &["app", "launch", "tuning"]));
+    assert!(train_left(&ours), "{ours:?}");
+
+    // A layout that does not validate is reported with its file and line,
+    // by `config check` and at launch, and the package's opens.
+    std::fs::write(&mine, "panes:\n  - view: main\n  - roll: x\n").expect("bad");
+    let out = dream(&s, &["config", "check"]);
+    let text = said_by(&out);
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains("test.window.yaml") && text.contains("line 3"),
+        "{text}"
+    );
+    let out = dream(&s, &["app", "launch", "tuning"]);
+    let text = said_by(&out);
+    assert!(text.contains("test.window.yaml:3"), "{text}");
+    let (_, fallback) = launched(&s, &out);
+    assert!(!train_left(&fallback), "{fallback:?}");
+
+    // An open window is tmux's: changing the layout left it as it was.
+    assert_eq!(layout_of(&s, &first), ours);
+
+    // `reset` brings the package's layout back.
+    let out = dream(&s, &["app", "window", "reset", "tuning"]);
+    assert!(out.status.success() && !mine.exists(), "{}", said_by(&out));
+    let shown = said_by(&dream(&s, &["app", "window", "show", "tuning"]));
+    assert!(shown.contains("the package's layout"), "{shown}");
+    let out = dream(&s, &["config", "check"]);
+    assert!(out.status.success(), "{}", said_by(&out));
 }

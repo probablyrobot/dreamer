@@ -505,3 +505,27 @@ fn an_app_install_saves_only_itself_and_never_fails_because_of_git() {
     assert!(out.status.success(), "the install does not fail: {err}");
     assert!(err.contains("the environment was not saved"), "{err}");
 }
+
+#[test]
+fn a_window_layout_changed_by_hand_is_saved_with_the_environment() {
+    let e = Env::new("windows");
+    e.ok(&["env", "init"]);
+    e.write(
+        "windows/local.tune.yaml",
+        "panes:\n  - view: main\n  - role: train\n",
+    );
+    let status = e.ok(&["env", "status"]);
+    assert!(status.contains("windows/local.tune.yaml"), "{status}");
+    let saved = e.ok(&["env", "save"]);
+    assert!(saved.contains("app local.tune"), "{saved}");
+    let files = e.git(&e.config(), &["show", "--name-only", "--format=", "HEAD"]);
+    assert_eq!(files.trim(), "windows/local.tune.yaml");
+
+    // One that does not validate is not saved.
+    e.write(
+        "windows/local.tune.yaml",
+        "panes:\n  - view: main\n  - roll: x\n",
+    );
+    let refused = e.fails(&["env", "save"]);
+    assert!(refused.contains("local.tune.yaml"), "{refused}");
+}

@@ -36,8 +36,9 @@ Two commands help with edits:
   meaning, an example, and whether it applies live. `--json` gives the
   same as data.
 - `dream config check` validates every file in the directory
-  (`dreamer.yaml` and the theme it names, every theme file, and
-  `hosts.yaml`) with the same parsers Dreamer uses. It exits 1 on any
+  (`dreamer.yaml` and the theme it names, every theme file,
+  `hosts.yaml`, and the window app layouts in `windows/`) with the same
+  parsers Dreamer uses. It exits 1 on any
   problem, naming the file, the key or line, and what is wrong.
 
 Agents can make these changes for you. `dream skills install` gives Claude

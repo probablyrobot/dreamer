@@ -48,7 +48,8 @@ impl Kind {
             "dreamer.yaml" => Kind::Settings,
             "themes" => Kind::Themes,
             "workspaces" => Kind::Workspaces,
-            "apps" | "packages" => Kind::Apps,
+            // A window app's layout changed by hand is the app's.
+            "apps" | "packages" | "windows" => Kind::Apps,
             "extensions.yaml" => Kind::Extensions,
             ENV_FILE | ".gitignore" => Kind::Environment,
             _ => Kind::Other,
@@ -1047,6 +1048,7 @@ mod tests {
         assert_eq!(Kind::of("dreamer.yaml"), Kind::Settings);
         assert_eq!(Kind::of("themes/nord.toml"), Kind::Themes);
         assert_eq!(Kind::of("workspaces/dev.yaml"), Kind::Workspaces);
+        assert_eq!(Kind::of("windows/local.tune.yaml"), Kind::Apps);
         assert_eq!(Kind::of("apps/local.panes/app.ts"), Kind::Apps);
         assert_eq!(Kind::of("extensions.yaml"), Kind::Extensions);
         assert_eq!(Kind::of("env.toml"), Kind::Environment);
