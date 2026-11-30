@@ -56,7 +56,110 @@ fn format_from(from: &BTreeMap<String, i64>) -> String {
 
 /// The pin names a window lists.
 pub fn added(window_pins: &str) -> Vec<&str> {
-    window_pins.split_whitespace().collect()
+    window_pins
+        .split_whitespace()
+        .filter_map(|t| t.split('/').next())
+        .collect()
+}
+
+/// What a window remembers about one of its pins (`@dreamer_pins`): only
+/// that it was added (`name`), the size the daemon last gave it and the
+/// window's width or height then (`name/SET/EXTENT`), or that the user
+/// sized or moved it (`name/user`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub size: Sizing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sizing {
+    /// Added; no size recorded yet.
+    Added,
+    /// The daemon set it to `set` cells in a window `extent` wide (left,
+    /// right) or high (top, bottom).
+    Set { set: u32, extent: u32 },
+    /// The user changed its size or place: left alone.
+    User,
+}
+
+pub fn parse_entries(text: &str) -> Vec<Entry> {
+    text.split_whitespace()
+        .map(|t| {
+            let mut parts = t.split('/');
+            let name = parts.next().unwrap_or_default().to_owned();
+            let size = match (parts.next(), parts.next()) {
+                (Some("user"), None) => Sizing::User,
+                (Some(s), Some(e)) => match (s.parse(), e.parse()) {
+                    (Ok(set), Ok(extent)) => Sizing::Set { set, extent },
+                    _ => Sizing::Added,
+                },
+                _ => Sizing::Added,
+            };
+            Entry { name, size }
+        })
+        .collect()
+}
+
+pub fn format_entries(entries: &[Entry]) -> String {
+    entries
+        .iter()
+        .map(|e| match e.size {
+            Sizing::Added => e.name.clone(),
+            Sizing::Set { set, extent } => format!("{}/{set}/{extent}", e.name),
+            Sizing::User => format!("{}/user", e.name),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What to do about a pin's size in a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resize {
+    Keep,
+    /// Give it this many cells, and record it.
+    To(u32),
+    /// Record that the user changed it.
+    User,
+    /// Record the size it has now.
+    Record(u32),
+}
+
+/// The decision for a pin `actual` cells wide (or high) in a window
+/// `extent` cells wide (or high), wanting `desired`, at its side or not.
+pub fn decide(state: Sizing, actual: u32, extent: u32, desired: u32, at_side: bool) -> Resize {
+    match state {
+        Sizing::User => Resize::Keep,
+        _ if !at_side => Resize::User,
+        Sizing::Added if actual == desired => Resize::Record(actual),
+        Sizing::Added => Resize::To(desired),
+        Sizing::Set { set, extent: was } if was == extent => {
+            if actual != set {
+                Resize::User
+            } else if desired != set {
+                // The configured size changed.
+                Resize::To(desired)
+            } else {
+                Resize::Keep
+            }
+        }
+        // The window's size changed: the configured size again.
+        Sizing::Set { .. } if actual == desired => Resize::Record(actual),
+        Sizing::Set { .. } => Resize::To(desired),
+    }
+}
+
+/// `entries` with `name` listed as just added, unless it is already.
+fn with_added(mut entries: Vec<Entry>, name: &str, reset: bool) -> Vec<Entry> {
+    match entries.iter_mut().find(|e| e.name == name) {
+        Some(e) if reset => e.size = Sizing::Added,
+        Some(_) => {}
+        None => entries.push(Entry {
+            name: name.to_owned(),
+            size: Sizing::Added,
+        }),
+    }
+    entries
 }
 
 fn side(s: PinSide) -> Side {
@@ -161,8 +264,87 @@ async fn add(
     Ok(Some(pane))
 }
 
-async fn list_on(conn: &Connection, w: TmuxWindowId, names: &[&str]) -> Result<(), CommandError> {
-    ops::set_window_option(conn, w, ops::WINDOW_PINS, &names.join(" ")).await
+async fn list_on(
+    conn: &Connection,
+    w: TmuxWindowId,
+    entries: &[Entry],
+) -> Result<(), CommandError> {
+    ops::set_window_option(conn, w, ops::WINDOW_PINS, &format_entries(entries)).await
+}
+
+/// A pane's rectangle in its window's layout.
+fn rect(inv: &Inventory, pane: TmuxPaneId) -> Option<domain::CellRect> {
+    let info = inv.panes.get(&pane)?;
+    match &inv.windows.get(&info.window)?.layout {
+        domain::WindowLayout::Tiled(node) => node
+            .panes()
+            .into_iter()
+            .find(|(p, _)| *p == pane)
+            .map(|(_, r)| r),
+        domain::WindowLayout::Unsupported { .. } => None,
+    }
+}
+
+/// Keep a pin's size in window `w`: the configured size again after the
+/// window's size changed, a new configured size, and nothing once the
+/// user sized or moved it. Returns the entry's new state when it changed.
+async fn keep_size(
+    conn: &Connection,
+    inv: &Inventory,
+    w: TmuxWindowId,
+    pin: &Pin,
+    state: Sizing,
+) -> Result<Option<Sizing>, CommandError> {
+    if state == Sizing::User || inv.windows.get(&w).is_none_or(|i| i.zoomed) {
+        return Ok(None);
+    }
+    let Some((pane, _)) = inv
+        .panes
+        .iter()
+        .find(|(_, p)| p.window == w && p.pin.as_deref() == Some(pin.name.as_str()))
+    else {
+        return Ok(None);
+    };
+    let (Some(r), (cols, rows)) = (rect(inv, *pane), window_size(inv, w)) else {
+        return Ok(None);
+    };
+    let (x, y, width, height) = (
+        u32::from(r.x),
+        u32::from(r.y),
+        u32::from(r.cols),
+        u32::from(r.rows),
+    );
+    let at_side = match pin.side {
+        PinSide::Left => x == 0,
+        PinSide::Right => x + width == cols,
+        PinSide::Top => y == 0,
+        PinSide::Bottom => y + height == rows,
+    };
+    let (actual, extent) = if pin.side.vertical() {
+        (width, cols)
+    } else {
+        (height, rows)
+    };
+    // In a window too small for it, the pin keeps what tmux gave it.
+    let desired = if fits(pin, cols, rows) {
+        pin.size.cells(extent)
+    } else {
+        actual
+    };
+    Ok(match decide(state, actual, extent, desired, at_side) {
+        Resize::Keep => None,
+        Resize::User => Some(Sizing::User),
+        Resize::Record(n) => Some(Sizing::Set { set: n, extent }),
+        Resize::To(n) => {
+            let (c, r) = if pin.side.vertical() {
+                (Some(n), None)
+            } else {
+                (None, Some(n))
+            };
+            ops::resize_pane(conn, *pane, c, r).await?;
+            Some(Sizing::Set { set: n, extent })
+        }
+    })
 }
 
 /// Bring tmux in line with the configured pins: record when new pins came
@@ -207,16 +389,23 @@ pub async fn apply(conn: &Connection, inv: &Inventory, pins: &[Pin]) -> Result<b
         if !pinnable(inv, *w) {
             continue;
         }
-        let listed = added(&info.pins);
-        let mut names: Vec<&str> = listed
+        let listed = parse_entries(&info.pins);
+        let mut entries: Vec<Entry> = listed
             .iter()
-            .copied()
-            .filter(|n| pins.iter().any(|p| p.name == *n))
+            .filter(|e| pins.iter().any(|p| p.name == e.name))
+            .cloned()
             .collect();
-        let mut dirty = names.len() != listed.len();
+        let mut dirty = entries.len() != listed.len();
         let (cols, rows) = window_size(inv, *w);
         for pin in pins {
-            if names.contains(&pin.name.as_str()) || pin.except.contains(&info.name) {
+            if let Some(i) = entries.iter().position(|e| e.name == pin.name) {
+                if let Some(next) = keep_size(conn, inv, *w, pin, entries[i].size).await? {
+                    entries[i].size = next;
+                    dirty = true;
+                }
+                continue;
+            }
+            if pin.except.contains(&info.name) {
                 continue;
             }
             let new = i64::from(w.0) > from.get(&pin.name).copied().unwrap_or(i64::MAX);
@@ -228,13 +417,15 @@ pub async fn apply(conn: &Connection, inv: &Inventory, pins: &[Pin]) -> Result<b
                     "pins: added `{}` to window @{} as pane %{}",
                     pin.name, w.0, pane.0
                 ));
-                names.push(&pin.name);
+                entries.push(Entry {
+                    name: pin.name.clone(),
+                    size: Sizing::Added,
+                });
                 dirty = true;
-                changed = true;
             }
         }
         if dirty {
-            list_on(conn, *w, &names).await?;
+            list_on(conn, *w, &entries).await?;
             changed = true;
         }
     }
@@ -278,11 +469,8 @@ pub async fn show(
             .get(&w)
             .map(|i| i.pins.clone())
             .unwrap_or_default();
-        let mut names = added(&listed);
-        if !names.contains(&pin.name.as_str()) {
-            names.push(&pin.name);
-        }
-        list_on(conn, w, &names).await?;
+        let entries = with_added(parse_entries(&listed), &pin.name, true);
+        list_on(conn, w, &entries).await?;
     }
     Ok(pane)
 }
@@ -307,10 +495,9 @@ pub async fn hide(
         .get(&w)
         .map(|i| i.pins.clone())
         .unwrap_or_default();
-    let mut names = added(&listed);
-    if !names.contains(&name) && inv.windows.contains_key(&w) {
-        names.push(name);
-        list_on(conn, w, &names).await?;
+    let entries = parse_entries(&listed);
+    if !entries.iter().any(|e| e.name == name) && inv.windows.contains_key(&w) {
+        list_on(conn, w, &with_added(entries, name, false)).await?;
     }
     for p in &panes {
         ops::kill_pane(conn, *p).await?;
@@ -459,6 +646,45 @@ pub async fn change(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_remembers_each_pin_and_how_it_was_sized() {
+        let text = "side/34/200 board/user notes junk/x/y";
+        let e = parse_entries(text);
+        assert_eq!(
+            e.iter().map(|e| e.size).collect::<Vec<_>>(),
+            vec![
+                Sizing::Set {
+                    set: 34,
+                    extent: 200
+                },
+                Sizing::User,
+                Sizing::Added,
+                Sizing::Added
+            ]
+        );
+        assert_eq!(added(text), vec!["side", "board", "notes", "junk"]);
+        assert_eq!(format_entries(&e[..3]), "side/34/200 board/user notes");
+    }
+
+    #[test]
+    fn a_size_comes_back_after_the_window_changes_and_never_against_the_user() {
+        let set = |set, extent| Sizing::Set { set, extent };
+        // Just added: record what it got, or put the configured size.
+        assert_eq!(decide(Sizing::Added, 25, 100, 25, true), Resize::Record(25));
+        assert_eq!(decide(Sizing::Added, 20, 100, 25, true), Resize::To(25));
+        // The window shrank and tmux took it from the pin: back to size.
+        assert_eq!(decide(set(34, 200), 8, 120, 34, true), Resize::To(34));
+        assert_eq!(decide(set(50, 200), 8, 120, 30, true), Resize::To(30));
+        // Same window size, another pane size: the user resized it.
+        assert_eq!(decide(set(34, 200), 50, 200, 34, true), Resize::User);
+        assert_eq!(decide(Sizing::User, 8, 120, 34, true), Resize::Keep);
+        // Moved away from its side: left alone from then on.
+        assert_eq!(decide(set(34, 200), 34, 200, 34, false), Resize::User);
+        // A new configured size, on a pin the user did not touch.
+        assert_eq!(decide(set(34, 200), 34, 200, 40, true), Resize::To(40));
+        assert_eq!(decide(set(34, 200), 34, 200, 34, true), Resize::Keep);
+    }
 
     #[test]
     fn the_record_round_trips_and_ignores_what_it_cannot_read() {
