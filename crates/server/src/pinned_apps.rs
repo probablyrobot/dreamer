@@ -54,9 +54,14 @@ impl PinnedApps {
     /// Installed app `name`, checked; again only when its manifest
     /// changed.
     pub async fn ready(&self, name: &str) -> Result<Ready, String> {
-        let dir = workspace_config::config_dir()
-            .map(|d| d.join("apps").join(name))
-            .ok_or("cannot determine the configuration directory")?;
+        // An installed app, or one that ships with Dreamer. A name
+        // nothing has is reported by the check below.
+        let dir = match workspace_config::builtin::app_folder(name) {
+            Some(d) => d,
+            None => workspace_config::config_dir()
+                .map(|d| d.join("apps").join(name))
+                .ok_or("cannot determine the configuration directory")?,
+        };
         let manifest = dir.join("app.toml");
         let stamp = std::fs::metadata(&manifest).and_then(|m| m.modified()).ok();
         if let Ok(c) = self.checked.lock()

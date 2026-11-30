@@ -409,6 +409,9 @@ Each pin has exactly one of:
   A `select-layout` preset rearranges it with the other panes, and it is
   then left where the preset put it.
 
+- **Apps that ship with Dreamer** can be pinned by name with no install,
+  for example `app: dreamer.notifications`
+  ([agents.md](agents.md#notifications)).
 - **Pinned apps.** The daemon runs one instance of a pinned app (it shows
   as `pin.NAME` in `dream app ps`), started with the pin's first pane;
   every window's pane shows a view of that one instance, so what you do in

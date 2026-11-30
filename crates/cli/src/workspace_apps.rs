@@ -93,7 +93,9 @@ pub fn find(plan: &Plan, file: &Path) -> Result<Apps, String> {
             }
         }
         for (slot, name) in &w.apps {
-            let dir = apps_dir.join(name);
+            // An installed app, or one that ships with Dreamer.
+            let dir =
+                workspace_config::builtin::app_folder(name).unwrap_or_else(|| apps_dir.join(name));
             if !dir.join("app.toml").is_file() {
                 errors.push(format!(
                     "{}: app `{name}` is not installed (see `dream app list`)",

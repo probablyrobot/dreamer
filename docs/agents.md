@@ -246,6 +246,50 @@ for.
 - `drawer.toggle` is for the user's own clients only: an app or agent
   grant cannot call it.
 
+## Notifications
+
+Agents working in several panes need a way to get your attention.
+Dreamer collects what they tell you in one list:
+
+| Kind | When |
+| --- | --- |
+| `notification` | The agent said something to you |
+| `permission` | It is waiting for your permission |
+| `turn_end` | It finished its turn and is waiting for you |
+| `ended` | Its run ended |
+| `stale` | It stopped reporting without ending |
+
+Each one names the harness, its session, the pane it runs in when it
+runs in one, and one line of text.
+
+**Where they come from.** Claude Code reports through its hooks: run
+`dream agents hooks --write ~/.claude/settings.json` once
+([processes.md](processes.md#instrumented-runs-claude-code-hooks)).
+[Agent sessions](agent-sessions.md) report by themselves: a request for
+approval, and the end of each turn.
+
+**Seeing them.** Dreamer ships an app for it, `dreamer.notifications`.
+Pin it and every window has the list at its side:
+
+```yaml
+# dreamer.yaml
+pinned:
+  - app: dreamer.notifications
+    side: right
+    size: 30%
+```
+
+Newest first. Enter goes to the pane of the selected one; `c` clears the
+list. It also runs in a pane of its own: `dream app launch
+dreamer.notifications`.
+
+**For your own tools.** `agents.notifications` returns the last 100,
+newest first (pass the `latest` you were given as `after` to get only
+newer ones), and `agents.clear_notifications` forgets them. Every new one
+is also an `agents.notification` [event](events.md), with its id, kind,
+and pane, so a client can follow them without polling. Notifications are
+kept in memory: a restarted daemon starts with none.
+
 ## Skills
 
 Dreamer ships short guides, called skills, that teach an agent how to

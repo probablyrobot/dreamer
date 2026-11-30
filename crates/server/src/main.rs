@@ -36,6 +36,7 @@ mod leases;
 mod log;
 mod memories;
 mod messages;
+mod notifications;
 mod pinned_apps;
 mod pins;
 mod query;
@@ -305,6 +306,14 @@ fn run(args: Args) -> Result<ExitCode, String> {
         platform::owner_only(&rpc_socket)?;
         let (started, started_unix_ms) = service::started_now();
         let events = Arc::new(events::Events::default());
+        let notes = Arc::new(notifications::Notifications::new(events.clone()));
+        let sessions = Arc::new(sessions::Sessions::load());
+        sessions.notify_through(notes.clone());
+        // What the configuration directory looked like before the settings
+        // were read: the watcher starts from this, so a change saved while
+        // the daemon starts is still applied.
+        let config_seen =
+            workspace_config::config_dir().map(|d| workspace_config::check::stamp(&d));
         let settings = workspace_config::load_settings();
         let state = Arc::new(State {
             identity: Identity {
@@ -376,7 +385,8 @@ fn run(args: Args) -> Result<ExitCode, String> {
             ),
             decorations: decorations::Decorations::default(),
             agents: agents::Agents::default(),
-            sessions: Arc::new(sessions::Sessions::load()),
+            notes,
+            sessions,
             apps: apps::Apps::default(),
             instances: instances::Instances::default(),
             captures: captures::Captures::default(),
@@ -400,8 +410,22 @@ fn run(args: Args) -> Result<ExitCode, String> {
         extensions::start_all(&state).await;
         collectors::start_all(&state).await;
         tokio::spawn(jobs::watch(state.clone()));
-        tokio::spawn(config_watch::run(state.clone()));
+        tokio::spawn(config_watch::run(state.clone(), config_seen));
         tokio::spawn(tiers::run(state.clone()));
+        // A harness whose reports stopped before it ended: the user is
+        // told once.
+        {
+            let s = state.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(agents::Agents::stale_check_every()).await;
+                    for (provider, session) in s.agents.newly_stale() {
+                        s.notes
+                            .push(&provider, &session, None, notifications::kind::STALE, None);
+                    }
+                }
+            });
+        }
         // Instances the last daemon ran come back now, not on the first
         // request that needs tmux: connecting restores them.
         if !state.record.is_empty() {

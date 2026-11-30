@@ -280,6 +280,19 @@ windows:
 `dream workspace up training` checks that every app is installed before
 it creates anything.
 
+## Apps that ship with Dreamer
+
+Some apps come with Dreamer and need no install. Use them by name, like
+any installed app:
+
+| App | What it is |
+| --- | --- |
+| `dreamer.notifications` | What your agents tell you, newest first: notifications, requests for permission, finished turns ([agents.md](agents.md#notifications)). Made to be pinned. |
+
+They live with Dreamer's own files, not in your configuration, so they
+update with Dreamer. An app you install under the same name takes its
+place.
+
 ## Charts
 
 A chart draws numbers over time or over steps: one line per series, with

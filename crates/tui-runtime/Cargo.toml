@@ -27,6 +27,7 @@ workspace-config.workspace = true
 
 [dev-dependencies]
 tmux-backend = { package = "dreamer-tmux-backend", path = "../tmux-backend" }
+prost = "0.14.5"
 
 [lints]
 workspace = true

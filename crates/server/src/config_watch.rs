@@ -40,12 +40,17 @@ fn same(a: &mirror::TerminalDefaults, b: &mirror::TerminalDefaults) -> bool {
     a.scheme == b.scheme && a.cursor == b.cursor && a.blink == b.blink
 }
 
-/// Watch the configuration directory for the daemon's life.
-pub async fn run(state: Arc<State>) {
+/// What [`workspace_config::check::stamp`] gives: the configuration
+/// files with their sizes and times.
+pub type Stamp = Vec<(std::path::PathBuf, u64, Option<std::time::SystemTime>)>;
+
+/// Watch the configuration directory for the daemon's life. `seen` is how
+/// the directory looked when the settings in force were read.
+pub async fn run(state: Arc<State>, seen: Option<Stamp>) {
     let Some(dir) = workspace_config::config_dir() else {
         return;
     };
-    let mut seen = workspace_config::check::stamp(&dir);
+    let mut seen = seen.unwrap_or_else(|| workspace_config::check::stamp(&dir));
     let mut packages = stamp_packages(&dir);
     let conf = state.endpoint_config.config_file.clone();
     let stamp_conf = |f: &Option<std::path::PathBuf>| {

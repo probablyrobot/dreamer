@@ -36,6 +36,8 @@ pub struct Session {
     pub state: &'static str,
     pub last_unix_ms: u64,
     pub cwd: Option<String>,
+    /// The user was told this session went stale; a new report clears it.
+    pub stale_told: bool,
 }
 
 /// The state a report puts a session in; `None` keeps the current one.
@@ -113,12 +115,14 @@ impl Agents {
             state: "active",
             last_unix_ms: 0,
             cwd: None,
+            stale_told: false,
         });
         s.run = s.run.or(run);
         if let Some(st) = state_of(&e.event, e.detail.as_deref()) {
             s.state = st;
         }
         s.last_unix_ms = now_ms();
+        s.stale_told = false;
         if e.cwd.is_some() {
             s.cwd = e.cwd;
         }
@@ -127,6 +131,32 @@ impl Agents {
             let cutoff = now_ms().saturating_sub(24 * 3600 * 1000);
             sessions.retain(|_, s| s.last_unix_ms > cutoff);
         }
+    }
+
+    /// Sessions that went stale since the last call: their reports stopped
+    /// before they ended. Each is returned once, as (provider, session).
+    pub fn newly_stale(&self) -> Vec<(String, String)> {
+        let Ok(mut sessions) = self.sessions.lock() else {
+            return Vec::new();
+        };
+        let limit = stale_after().as_millis() as u64;
+        let now = now_ms();
+        sessions
+            .values_mut()
+            .filter(|s| {
+                s.state != "ended" && !s.stale_told && now.saturating_sub(s.last_unix_ms) > limit
+            })
+            .map(|s| {
+                s.stale_told = true;
+                (s.provider.clone(), s.session_id.clone())
+            })
+            .collect()
+    }
+
+    /// How often to look for stale sessions: a quarter of what makes one
+    /// stale, at least a second.
+    pub fn stale_check_every() -> Duration {
+        (stale_after() / 4).max(Duration::from_secs(1))
     }
 
     /// The session reporting for the run (pid, start), with its state as

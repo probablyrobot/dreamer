@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 76 }
+version: { major: 1, minor: 77 }
 package: dreamer.v1
 
 types:
@@ -1848,6 +1848,34 @@ types:
       - { n: 4, name: cwd, type: string, optional: true }
       - { n: 5, name: detail, type: string, optional: true, doc: "The notification type, or why a session ended." }
       - { n: 6, name: hook_pid, type: u32, doc: "The reporting hook process; its ancestry finds the run. It is never the run itself." }
+      - { n: 7, name: message, type: string, optional: true, doc: "What the harness says to the user with this report (a notification's text), if anything. Since API 1.77." }
+
+  - message: AgentNotification
+    doc: >-
+      Something a harness tells the user: a notification, a request for
+      permission, a finished turn, or an ended or stale run.
+    fields:
+      - { n: 1, name: id, type: u64, doc: "Counts up from 1 while the daemon runs." }
+      - { n: 2, name: time_unix_ms, type: u64 }
+      - { n: 3, name: harness, type: string, doc: "claude, pi, codex, opencode, or the configured harness's name." }
+      - { n: 4, name: session, type: string, doc: "The harness's session, or the agent session's id." }
+      - { n: 5, name: pane, type: u32, optional: true, doc: "The pane the harness runs in, when it runs in one." }
+      - { n: 6, name: kind, type: string, doc: "notification, permission, turn_end, ended, or stale." }
+      - { n: 7, name: text, type: string, doc: "One line: what the harness said, or what the kind means." }
+      - { n: 8, name: summary, type: string, doc: "The harness, its pane, and the text on one line (`claude %3: May I run make?`), for a list." }
+
+  - message: AgentNotificationQuery
+    fields:
+      - { n: 1, name: after, type: u64, optional: true, doc: "Only notifications with an id above this." }
+
+  - message: AgentNotificationList
+    fields:
+      - { n: 1, name: notifications, type: AgentNotification, repeated: true, doc: "Newest first; the daemon keeps the last 100." }
+      - { n: 2, name: latest, type: u64, doc: "The newest id given out so far; pass it as `after` next time." }
+
+  - message: AgentNotificationClear
+    fields:
+      - { n: 1, name: through, type: u64, optional: true, doc: "Forget those up to this id; all of them when absent." }
 
   - message: AgentRunList
     fields:
@@ -2670,6 +2698,8 @@ methods:
   - { method: jobs.artifacts, params: JobRef, result: JobArtifacts, doc: "The files the job left in its artifacts directory." }
   - { method: processes.list, params: ProcessQuery, result: ProcessList, doc: "The user's processes on this host, with their panes and agent runs, by evidence." }
   - { method: agents.event, params: AgentEvent, result: Empty, mutation: true, doc: "A provider hook's report about its session (sent by dream hook)." }
+  - { method: agents.notifications, params: AgentNotificationQuery, result: AgentNotificationList, doc: "What harnesses told the user lately, newest first; each new one is also an agents.notification event." }
+  - { method: agents.clear_notifications, params: AgentNotificationClear, result: Empty, mutation: true, doc: "Forget the kept notifications." }
   - { method: agents.runs, params: AgentRunQuery, result: AgentRunList, doc: "Agent runs (Claude Code, Codex) here and on connected hosts, from the process registry." }
   - { method: taps.subscribe, params: TapSubscribe, result: TapSubscription, doc: "Follow panes at one level; `taps.data` events follow. A tap never slows the panes it reads: one that falls behind gets a gap." }
   - { method: taps.unsubscribe, params: Unsubscribe, result: Empty }
