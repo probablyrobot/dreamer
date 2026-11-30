@@ -297,13 +297,13 @@ state. `dream hook claude` is the hook itself. See
 and `dream agents rollback` show, install or update, and roll back the pi
 that Dreamer installs in its data directory. Each takes `--harness pi`,
 the only harness Dreamer installs. See
-[agents.md](agents.md#pi-installed-by-dreamer).
+[agents.md](pi.md).
 
 `dream agents pi [ARGS...]` starts pi the way Dreamer runs it: with
 Dreamer's pi profile, checked first and restored to its last loading
 version if it no longer loads. `dream agents profile
 init|status|log|diff|revert|commit|check` show and manage that profile
-and its history. See [agents.md](agents.md#dreamers-pi-profile).
+and its history. See [agents.md](pi.md#dreamers-pi-profile).
 
 `dream agents providers [--json]` shows whether Claude Code and Codex are
 ready to run on your own login. `dream agents ask [--provider P]
@@ -312,7 +312,7 @@ ready to run on your own login. `dream agents ask [--provider P]
 them with Dreamer's tools. See [providers.md](providers.md).
 
 `dream agents sessions` works with agent sessions in the daemon (see
-[agents.md](agents.md#sessions)):
+[agents.md](agent-sessions.md)):
 
 | Command | What it does |
 | --- | --- |
@@ -327,7 +327,7 @@ them with Dreamer's tools. See [providers.md](providers.md).
 [--json] [--result FILE] -- PROMPT` hands one task to Claude Code or Codex,
 headless on its own login, and prints its answer (with `--json`, the
 result as JSON). It is what pi's `claude_code` and `codex` tools run. See
-[agents.md](agents.md#delegation-to-claude-code-and-codex).
+[agents.md](pi.md#delegation-to-claude-code-and-codex).
 
 ## Jobs
 

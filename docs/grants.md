@@ -70,7 +70,7 @@ authority (for example `dream mcp --pane %3`), never gain it.
 | `apps.publish`, `apps.publish_tree` | A registered app host's own connection, whatever its grant lists; it publishes for its own pane only |
 | `filters.install`, `filters.list`, `filters.pause`, `filters.resume`, `filters.remove` | The owner grant, or `filters.manage` plus content read; see [Filters an app installs](filters.md#filters-an-app-installs) |
 | `messages.*` | Only the method; messages never reach a pane (see [messages.md](messages.md)) |
-| `agent.sessions.*` | Only the method. A new session's grant must be within the caller's, and a caller other than the owner sees only the sessions it created (see [agents.md](agents.md#grants)) |
+| `agent.sessions.*` | Only the method. A new session's grant must be within the caller's, and a caller other than the owner sees only the sessions it created (see [agents.md](agent-sessions.md#grants)) |
 | `events.subscribe` | Only the method; it then delivers only events about panes in scope, and events about no pane only with `all_panes` (see [events.md](events.md)) |
 
 Panes the connection created itself (a split, a new window, a job, a
@@ -270,7 +270,7 @@ only by one grant entry, `web.inspect`:
   it is given with `dream mcp --web-inspect`,
   `DREAMER_AGENT_WEB_INSPECT=1` for Dreamer's pi extension, or in the
   grant an agent session is created with
-  ([agents.md](agents.md#grants)). An app holds it only when its
+  ([agents.md](agent-sessions.md#grants)). An app holds it only when its
   manifest's `capabilities` list `web.inspect`, so a page's bridge is
   refused these methods otherwise.
 - **Panes and levels.** The pane must be in scope. Reading and taking an

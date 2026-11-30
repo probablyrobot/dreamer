@@ -1,4 +1,9 @@
-# Pane apps (`dreamer-termapp`)
+# Apps: the reference
+
+This is the reference for apps: the manifest, every component, the
+script API, packages, and how apps run. New to apps? Read
+[Apps](apps.md) first; it explains what they are and builds one step by
+step.
 
 A pane app is a small program with a user interface that runs as a tmux
 pane's own program: a table of panes, a dashboard of test failures, a
@@ -31,11 +36,15 @@ Contents:
   [web pages](#web-pages-and-web-apps),
   [agent sessions](#agent-sessions-transcript-and-composer),
   [bound streams](#bound-streams), [the tree on the wire](#the-tree-on-the-wire)
+- [More than one pane](#more-than-one-pane): [named views](#named-views),
+  [app instances](#app-instances), [view panes](#view-panes),
+  [window apps](#window-apps), [after a restart](#after-a-restart)
 - [Process apps](#process-apps)
 - [Script apps](#script-apps-appts): [the app](#the-app),
   [globals](#dreamer-ui-and-the-other-globals), [`fetch`](#fetch),
   [types and checking](#types-and-dream-app-check),
   [keys and focus](#keys-and-focus), [limits](#limits-and-failure)
+- [Packages](#packages) and [the local registry](#the-local-registry)
 - [Modules](#modules), [forms](#forms), [reloading](#reloading)
 - [Connection](#connection) and [app panes](#app-panes)
 - [Agentic panes](#agentic-panes): [filter panes](#filter-panes),
@@ -106,8 +115,8 @@ dream app run panes --method tmux.topology --method actions.submit --all-panes \
 
 Building an app takes these steps, each a `dream app` command
 ([cli.md](cli.md#apps)). An agent can do all of them: `dream skills install`
-gives Claude Code and Codex the `dreamer-apps` skill, which walks through
-them. `DIR` is the package directory, or its `app.toml`.
+gives Claude Code, Codex, and opencode the `dreamer-apps` skill, which
+walks through them. `DIR` is the package directory, or its `app.toml`.
 
 1. **Start:** `dream app new NAME --template T` writes a working package
    ([below](#starting-from-a-template)). Or write the package directory
@@ -734,7 +743,7 @@ none of the above, and the node shows why.
 ### Agent sessions: `transcript` and `composer`
 
 A `transcript` shows an agent session's conversation
-([agents.md](agents.md#sessions)), and a `composer` writes prompts to it.
+([agents.md](agent-sessions.md)), and a `composer` writes prompts to it.
 Both are bound to the session: its events go from the daemon straight to
 each renderer, which follows the session itself
 ([bound streams](#bound-streams)). The app's own code never sees a token.
@@ -894,6 +903,15 @@ the path from the root:
 Renderers keep what they hold per key (scroll positions, the selection
 last scrolled to) across changes, so an update never resets them.
 
+## More than one pane
+
+An app can be shown in several panes at once, fill a window of its own,
+or sit pinned in every window. All three rest on the same two ideas: the
+app has several named **views**, and the daemon runs it once as an
+**instance** that panes show. [Apps](apps.md#the-ways-an-app-is-shown)
+introduces them; this section is the detail. Pinned apps are configured
+in [settings.md](settings.md#pinned-panes).
+
 ### Named views
 
 An app can draw more than one view from the same state: a run list, a
@@ -971,7 +989,9 @@ dream app stop local.monitor-3fa2c1
 - **Trees by instance.** `apps.tree` with `instance` (and `view`) reads
   an instance's views, as `pane` does a pane app's.
 - **Stopping** (`dream app stop`, `apps.stop`) ends the program and
-  drops its trees. Instances end with the daemon.
+  drops its trees. An instance that still has a view pane comes back
+  after a daemon restart ([After a restart](#after-a-restart)); one with
+  none is not started again.
 
 At most 64 instances run at a time.
 
@@ -1008,8 +1028,9 @@ dream app view local.monitor-3fa2c1 --session '$0'   # main view, new window
   close them as any pane.
 - **Closing it** leaves the instance and its other panes running. Keys
   in a view pane never quit the app.
-- With the daemon away, it shows the last view, marked stale. A daemon
-  that restarted cannot take its ticket again: open the view again.
+- With the daemon away, it shows the last view, marked stale. When the
+  daemon is back, the pane takes its place again by itself
+  ([After a restart](#after-a-restart)).
 
 ### Window apps
 

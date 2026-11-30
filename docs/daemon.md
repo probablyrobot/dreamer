@@ -126,7 +126,7 @@ The **state directory** is `DREAMER_STATE_DIR`, then
 `$XDG_STATE_HOME/dreamer`, then `~/.local/state/dreamer`.
 
 The **data directory**, where Dreamer installs pi
-([agents.md](agents.md#pi-installed-by-dreamer)) and Dreamer Web
+([agents.md](pi.md)) and Dreamer Web
 ([desktop.md](desktop.md#dreamer-web)), is `DREAMER_DATA_DIR`,
 then `$XDG_DATA_HOME/dreamer`, then `~/.local/share/dreamer`.
 

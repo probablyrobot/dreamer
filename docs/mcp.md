@@ -6,7 +6,7 @@ Dreamer's tools:
 reading and searching panes, running commands, changing the layout,
 collectors, memory, apps, and the browser.
 
-An [agent session](agents.md#sessions) that Dreamer starts gets this
+An [agent session](agent-sessions.md) that Dreamer starts gets this
 server by itself. Register it yourself for a Claude Code, Codex, or
 opencode that you start, in a pane or in the [harness drawer](agents.md#the-harness-drawer).
 
@@ -162,7 +162,7 @@ They need `all_panes` unless `from` lists only panes in scope
 ([collectors.md](collectors.md#grants)). MCP has no way to wake an agent
 when a row arrives; an agent asks with `collector_query` and `after` (the
 last row id it saw). Dreamer's pi extension does wake its agent
-([agents.md](agents.md#dreamers-tools-inside-pi)).
+([agents.md](pi.md#dreamers-tools-inside-pi)).
 
 ## App tools
 

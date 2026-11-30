@@ -129,10 +129,12 @@ version: 1
 name: training
 windows:
   - name: shell
-    panes:
-      - run: ""
-      - app: gpu-usage          # a pane app, beside the shell
-        size: 30%
+    layout:
+      split: horizontal
+      panes:
+        - run: ""
+        - app: gpu-usage        # a pane app, beside the shell
+          size: 30%
   - app: fine-tune            # a window app: its own layout
     name: tune
 ```

@@ -49,7 +49,8 @@ uninstall.
   [Filters](docs/filters.md), [collectors](docs/collectors.md)
 - **Apps in panes.** A small manifest or a TypeScript file becomes a table,
   a form, a chart, or a chat in a pane, drawn natively in the desktop and
-  as a TUI everywhere else. [Pane apps](docs/termapp.md)
+  as a TUI everywhere else. An app can also fill a whole window, or sit
+  pinned at the side of every window. [Apps](docs/apps.md)
 - **Web pages in panes** on macOS, through a Chromium component installed
   on demand. [Web panes](docs/desktop.md#web-panes)
 - **Remote hosts over SSH.** The same panes, agents, and tools on another
@@ -67,12 +68,17 @@ terminal pane (right).
 ```sh
 open -a Dreamer            # macOS; on Linux run `dreamer`
 dream ls                   # sessions, windows, and panes
-dream themes               # color schemes; set one in dreamer.yaml
+dream agents update        # install pi; then Cmd-J (Ctrl-Shift-J) opens the agent drawer
 dream skills install       # teach Claude Code, Codex, and opencode to configure Dreamer
 ```
 
-Settings live in `~/.config/dreamer/dreamer.yaml` and apply as you save.
-[Settings](docs/settings.md) lists every key.
+Split a pane with Cmd-D (Ctrl-Shift-O), and find every command in the
+palette, Cmd-Shift-P (Ctrl-Shift-P). Settings live in
+`~/.config/dreamer/dreamer.yaml` and apply as you save.
+
+[Getting started](docs/getting-started.md) is a ten-minute tour, and
+[How Dreamer works](docs/overview.md) explains the parts: tmux, the
+daemon, apps, and agents.
 
 ## Documentation
 
@@ -81,18 +87,20 @@ people want:
 
 | To | Read |
 | --- | --- |
+| Understand the parts and the vocabulary | [How Dreamer works](docs/overview.md) |
+| Take a ten-minute tour | [Getting started](docs/getting-started.md) |
 | Install, update, uninstall | [Installing Dreamer](docs/install.md) |
 | Learn the window, keys, and palette | [The desktop app](docs/desktop.md) |
 | Change fonts, themes, and behavior | [Settings](docs/settings.md) |
 | Describe a session in a file | [Workspaces](docs/workspaces.md) |
 | Run and connect agents | [Agents](docs/agents.md), [MCP](docs/mcp.md) |
 | Work on another machine | [Remote hosts](docs/remote.md) |
-| Build an app for a pane | [Pane apps](docs/termapp.md) |
+| Build an app for a pane or a window | [Apps](docs/apps.md) |
 | Write an extension in Rust | [Extensions](docs/extensions.md) |
 
 ## Status
 
-Dreamer is at version 0.15 and changes quickly. macOS on Apple Silicon is
+Dreamer is at version 0.16 and changes quickly. macOS on Apple Silicon is
 the most used platform. Linux packages are built and checked for every
 release; on x86-64 they include web panes, with Chromium added by
 `dream web install`. Linux on ARM64 has no web panes yet.

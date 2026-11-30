@@ -9,14 +9,22 @@ Dreamer is four programs:
 | `dream` | The command line. Everything the desktop does, without a window. |
 | `dreamer-termapp` | The runtime for apps that live in panes. |
 
-New here? Read [Installing Dreamer](install.md), then
-[the desktop app](desktop.md).
+New here? Read these in order:
+
+1. [Installing Dreamer](install.md)
+2. [Getting started](getting-started.md): a ten-minute tour
+3. [How Dreamer works](overview.md): the parts, and the words these pages
+   use
+4. [The desktop app](desktop.md), then [Apps](apps.md) or
+   [Agents](agents.md), whichever you came for
 
 ## Using Dreamer
 
 | Page | What it covers |
 | --- | --- |
 | [Installing Dreamer](install.md) | Install, update, uninstall, packages for each system |
+| [Getting started](getting-started.md) | The first ten minutes: panes, the command line, an agent, a first app |
+| [How Dreamer works](overview.md) | tmux, the daemon, the desktop, apps, agents, permissions, and a glossary |
 | [The desktop app](desktop.md) | Panes, tabs, windows, keys, the palette, find, web panes |
 | [Settings](settings.md) | Every key in `dreamer.yaml`: fonts, themes, links, clipboard |
 | [Input](input.md) | Keys, mouse, selection, copy and paste, scrolling |
@@ -30,7 +38,9 @@ New here? Read [Installing Dreamer](install.md), then
 
 | Page | What it covers |
 | --- | --- |
-| [Agents](agents.md) | Run pi, Claude Code, Codex, opencode, or an ACP agent in a pane |
+| [Agents](agents.md) | The three ways to work with an agent; choosing one, logins, what it may do |
+| [pi](pi.md) | The agent Dreamer installs: its login, profile, and tools |
+| [Agent sessions](agent-sessions.md) | Conversations the daemon runs for apps and scripts |
 | [MCP](mcp.md) | Let an agent read and drive your panes through `dream mcp` |
 | [Grants](grants.md) | What a connection may do, and how approvals work |
 | [Memory](memory.md) | Facts kept across agent sessions |
@@ -45,7 +55,8 @@ New here? Read [Installing Dreamer](install.md), then
 | [Collectors](collectors.md) | Turn terminal output into rows you can query |
 | [Scripts](scripts.md) | Small sandboxed Luau programs inside the daemon |
 | [Jobs](jobs.md) | Long-running programs in their own tmux windows |
-| [Pane apps](termapp.md) | Apps in panes: manifests, TypeScript, components |
+| [Apps](apps.md) | What apps are, and a walk from a first app to window apps and pinned apps |
+| [Apps: the reference](termapp.md) | The manifest, every component, the script API, views and instances, packages |
 | [The app process protocol](app-protocol.md) | Apps that draw their own view, and the Rust SDK |
 | [Extensions](extensions.md) | Programs the daemon supervises, in Rust or any language |
 
