@@ -50,6 +50,8 @@ enum PaneView {
     App {
         view: Entity<crate::panel::AppPanel>,
         instance: String,
+        /// For a view pane, the instance's view it shows.
+        shows: Option<String>,
     },
     Web {
         view: Entity<crate::web::WebPane>,
@@ -81,11 +83,14 @@ impl PaneView {
         }
     }
 
-    /// The app instance drawn; `None` for a terminal.
-    fn app(&self) -> Option<&str> {
+    /// The app instance drawn, and the view of it for a view pane; `None`
+    /// for a terminal.
+    fn app(&self) -> Option<(&str, Option<&str>)> {
         match self {
             PaneView::Terminal(_) | PaneView::Web { .. } => None,
-            PaneView::App { instance, .. } => Some(instance),
+            PaneView::App {
+                instance, shows, ..
+            } => Some((instance, shows.as_deref())),
         }
     }
 
@@ -115,18 +120,16 @@ impl PaneView {
 }
 
 /// The app a pane's view draws instead of its terminal: the registered app
-/// whose host is the pane's program, for a pane of the local daemon (whose
-/// `apps.view` serves it). `None` draws the terminal.
-fn app_drawn<'a>(p: &'a api::Pane, via: &replica::Via) -> Option<&'a str> {
+/// whose host is the pane's program, or for a view pane the instance and
+/// the view it shows, for a pane of the local daemon (whose `apps.view`
+/// and `apps.tree` serve it). `None` draws the terminal.
+fn app_drawn<'a>(p: &'a api::Pane, via: &replica::Via) -> Option<(&'a str, Option<&'a str>)> {
     if *via != replica::Via::Local {
         return None;
     }
-    // A view pane's program draws its view as text until desktops draw
-    // view panes natively.
     p.app
         .as_ref()
-        .filter(|a| !a.view_pane)
-        .map(|a| a.instance.as_str())
+        .map(|a| (a.instance.as_str(), a.view_pane.then_some(a.view.as_str())))
 }
 
 /// The web page a pane's view draws instead of its terminal: its
@@ -1883,12 +1886,25 @@ impl Workspace {
             });
             return Some(PaneView::Web { view, url });
         }
-        if let Some(instance) = app_drawn(p, &self.via) {
-            let (instance, socket) = (instance.to_owned(), self.socket.clone());
+        if let Some((instance, shows)) = app_drawn(p, &self.via) {
+            let (instance, shows) = (instance.to_owned(), shows.map(str::to_owned));
+            let socket = self.socket.clone();
             let ws = cx.entity().downgrade();
-            let view =
-                cx.new(|cx| crate::panel::AppPanel::follow(pane, instance.clone(), socket, ws, cx));
-            return Some(PaneView::App { view, instance });
+            let view = cx.new(|cx| {
+                crate::panel::AppPanel::follow(
+                    pane,
+                    instance.clone(),
+                    shows.clone(),
+                    socket,
+                    ws,
+                    cx,
+                )
+            });
+            return Some(PaneView::App {
+                view,
+                instance,
+                shows,
+            });
         }
         let feed = Feed::start_frames(
             self.socket.clone(),
@@ -2158,11 +2174,14 @@ impl Workspace {
             .and_then(|f| self.panes.get(&f))
             .map(|p| match p {
                 PaneView::Terminal(s) => s.read(cx).wanted_title(),
-                PaneView::App { view, instance } => view
-                    .read(cx)
-                    .shown
-                    .as_ref()
-                    .map_or_else(|| instance.clone(), |a| a.manifest.title.clone()),
+                PaneView::App {
+                    view,
+                    instance,
+                    shows,
+                } => view.read(cx).title().unwrap_or_else(|| match shows {
+                    Some(v) => format!("{instance}/{v}"),
+                    None => instance.clone(),
+                }),
                 PaneView::Web { url, .. } => url.chars().take(80).collect(),
             })
             .unwrap_or_else(|| "Dreamer".into());
@@ -3622,6 +3641,7 @@ mod smoke {
     //! having printed `READY-%<pane id>`.
 
     pub(super) mod clipboard;
+    mod view_panes;
     #[cfg(feature = "web")]
     pub(super) mod web;
 
@@ -5276,9 +5296,19 @@ mod tests {
             live: false,
             ..api::PaneApp::default()
         });
-        assert_eq!(app_drawn(&p, &local), Some("local.x-1"));
+        assert_eq!(app_drawn(&p, &local), Some(("local.x-1", None)));
         // A host's panes: its own daemon serves their views, not this one.
         assert_eq!(app_drawn(&p, &replica::Via::Host("h".into())), None);
+        // A view pane: the instance's view it shows, so another view of
+        // the same instance is another drawing.
+        p.app = Some(api::PaneApp {
+            instance: "board".into(),
+            app_id: "local.x".into(),
+            live: true,
+            view: "chart".into(),
+            view_pane: true,
+        });
+        assert_eq!(app_drawn(&p, &local), Some(("board", Some("chart"))));
     }
 
     #[test]

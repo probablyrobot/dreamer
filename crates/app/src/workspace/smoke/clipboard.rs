@@ -39,7 +39,7 @@ const PALETTE: &str = if cfg!(target_os = "macos") {
 /// the middle (columns 0-4, 6-10, 12-18).
 const WORDS: &str = "ALPHA BRAVO CHARLIE";
 
-fn press(any: AnyWindowHandle, cx: &mut AsyncApp, keys: &[&'static str]) {
+pub(super) fn press(any: AnyWindowHandle, cx: &mut AsyncApp, keys: &[&'static str]) {
     for k in keys {
         let _ = cx.update_window(any, |_, window, cx| {
             if let Ok(ks) = gpui::Keystroke::parse(k) {
@@ -49,7 +49,7 @@ fn press(any: AnyWindowHandle, cx: &mut AsyncApp, keys: &[&'static str]) {
     }
 }
 
-fn dispatch(any: AnyWindowHandle, cx: &mut AsyncApp, events: Vec<PlatformInput>) {
+pub(super) fn dispatch(any: AnyWindowHandle, cx: &mut AsyncApp, events: Vec<PlatformInput>) {
     for ev in events {
         let _ = cx.update_window(any, move |_, window, cx| {
             window.dispatch_event(ev, cx);
@@ -57,7 +57,7 @@ fn dispatch(any: AnyWindowHandle, cx: &mut AsyncApp, events: Vec<PlatformInput>)
     }
 }
 
-fn down(at: gpui::Point<gpui::Pixels>, button: MouseButton, n: usize) -> PlatformInput {
+pub(super) fn down(at: gpui::Point<gpui::Pixels>, button: MouseButton, n: usize) -> PlatformInput {
     PlatformInput::MouseDown(MouseDownEvent {
         button,
         position: at,
@@ -67,7 +67,7 @@ fn down(at: gpui::Point<gpui::Pixels>, button: MouseButton, n: usize) -> Platfor
     })
 }
 
-fn up(at: gpui::Point<gpui::Pixels>, button: MouseButton, n: usize) -> PlatformInput {
+pub(super) fn up(at: gpui::Point<gpui::Pixels>, button: MouseButton, n: usize) -> PlatformInput {
     PlatformInput::MouseUp(MouseUpEvent {
         button,
         position: at,
@@ -84,7 +84,7 @@ fn drag_to(at: gpui::Point<gpui::Pixels>) -> PlatformInput {
     })
 }
 
-async fn pause(cx: &mut AsyncApp, ms: u64) {
+pub(super) async fn pause(cx: &mut AsyncApp, ms: u64) {
     cx.background_executor()
         .timer(Duration::from_millis(ms))
         .await;
@@ -244,6 +244,7 @@ pub(in crate::workspace) async fn run(
     tmux_sync(any, ws, &daemon, cx).await;
     drawer(any, ws, cx).await;
     app_pane(any, ws, &daemon, cx).await;
+    super::view_panes::run(any, ws, &daemon, cx).await;
     println!("smoke: web pane: not applicable (Dreamer has no web panes yet)");
     std::process::exit(0);
 }
