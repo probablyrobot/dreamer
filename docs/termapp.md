@@ -35,6 +35,7 @@ Contents:
   [terminals and images](#terminal-and-image-components),
   [web pages](#web-pages-and-web-apps),
   [agent sessions](#agent-sessions-transcript-and-composer),
+  [line charts](#line-charts),
   [bound streams](#bound-streams), [the tree on the wire](#the-tree-on-the-wire)
 - [More than one pane](#more-than-one-pane): [named views](#named-views),
   [app instances](#app-instances), [view panes](#view-panes),
@@ -382,7 +383,7 @@ params = { action = { kind = { rename_window = { window = "${selected.window}", 
   row (a log follows its newest row); `text` shows one value; `gauge`
   shows one numeric `field` (0 to 1, or a percentage) as a bar with an
   optional `label` field; `chart` draws a numeric `field` across the rows
-  as a sparkline; `form` is described below. The status line shows the
+  as a sparkline, or, in a tree manifest, a [line chart](#line-charts); `form` is described below. The status line shows the
   connection, the keys, and the last outcome.
 - **Commands** call a `method`, or a module `handler`, when their key is
   pressed. Their `params` may use `${selected.<field>}` and, in a form,
@@ -514,6 +515,60 @@ steps over a table or list go to the node under the pointer, which
 takes the focus; Copy takes the focused node's selected row, form
 field, input's text, or select's option
 ([desktop.md](desktop.md#input-in-app-views)).
+
+### Line charts
+
+A `chart` with `values` is a sparkline. With `series` it is a line chart:
+one line per series, an x and a y axis with ticks, and a legend. The
+desktop draws it in the theme's colours; a terminal draws it in braille
+cells with the same axes.
+
+```ts
+ui.chart({
+  key: "loss",
+  series: [
+    { name: "train", points: [[0, 2.1], [1, 1.8], [2, 1.6]] },   // [x, y]
+    { name: "eval", values: [2.3, 2.0, 1.9] },                   // y alone, over 0, 1, 2
+  ],
+  x: "step",          // or "time": x is milliseconds since 1970
+  xLabel: "step",
+  yLabel: "loss",
+  yMin: 0,            // the data's own range where not given
+  legend: true,       // by default when a series is named, or there are several
+  limit: 500,         // points kept per series
+})
+```
+
+| Field | Means |
+| --- | --- |
+| `series` | The lines: each a `name` and `points` (`[x, y]` pairs, or `{x, y}`), oldest first; or `values`, the y values alone. At most 8 are drawn. |
+| `x` | `step` (the default): x is a count. `time`: x is a time in milliseconds, and the axis says how long before the newest point each tick was (`-10m`, `-5m`, `now`). |
+| `xLabel`, `yLabel` | The axes' names. |
+| `yMin`, `yMax` | The y range. An end you leave out is the data's own, widened to a round number so the ticks are round too. |
+| `legend` | Whether the series are named beside the chart. |
+| `limit` | The points a series keeps: 500 unless given, 5000 at most. A longer series keeps its newest half as it is and thins the older half evenly, so the newest point is always drawn. |
+
+In a tree manifest, a chart node reads its points from the rows of its
+`source`, one point per row, so rows added to the source redraw it with
+no code:
+
+```toml
+[nodes.loss]
+type = "chart"
+source = "steps"        # any data source, a collector included
+x = "step"              # the field with x; the row's place in its series when left out
+y = "loss"              # the field with y: this makes it a line chart
+series = "run"          # the field that names the row's series; one series when left out
+axis = "step"           # or "time"
+x_label = "step"
+y_label = "loss"
+# y_min, y_max, legend, limit: as above
+```
+
+A process app sends the same fields as the script API names them
+(`xLabel`, `yMin`, and so on). `examples/apps/charts` in the source tree
+is a chart of two series of 500 points; `dream app preview
+examples/apps/charts --text` draws it in a terminal.
 
 ### Text, input, and status components
 
@@ -871,7 +926,7 @@ its content, an optional `bind` ([bound streams](#bound-streams)), and
 | `item` | `cells`: one per column, or one |
 | `text` | `text` |
 | `gauge` | `ratio` (0 to 1) and `label` |
-| `chart` | `values` |
+| `chart` | `values` (a sparkline), or `series` with `x`, `xLabel`, `yLabel`, `yMin`, `yMax`, `legend`, and `limit` (a [line chart](#line-charts)) |
 | `form` | `fields` (`label`, `value`, `toggle`, `required`) and `focus`, the field being edited |
 | `markdown`, `diff` | `text` |
 | `code` | `text` and `language` |
@@ -1310,7 +1365,8 @@ system, no processes, and no way to load other code.
     (`tone`), which also take `(text, fields)`;
   - data: `table` (`columns`, `rows`, `rowKey`, `selected`), `list`
     (`rows`, `field`, `rowKey`, `selected`), `log` (`lines`), `gauge`
-    and `progress` (`ratio`, `label`), `chart` (`values`), and `status`
+    and `progress` (`ratio`, `label`), `chart` (`values`, or `series` and the rest of a
+    [line chart](#line-charts)), and `status`
     (`items`). A row's key is its `rowKey` field (`id` by default), else
     its place; a table's cells are the row's `columns` fields as text;
   - controls: `button` (`label`), `input` (`label`, `value`,

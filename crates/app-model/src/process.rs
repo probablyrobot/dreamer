@@ -478,10 +478,14 @@ fn take_line(line: &str, running: &mut Running, view: &mut Option<Frame>) -> Sai
     }
     match msg {
         AppMessage::Hello { .. } => Said::Broken("a second hello".into()),
-        AppMessage::View { tree, view: named } => {
+        AppMessage::View {
+            mut tree,
+            view: named,
+        } => {
             if let Err(e) = tree.check() {
                 return Said::Broken(format!("a bad tree: {e}"));
             }
+            tree.bound_charts();
             match named.filter(|n| n != app_protocol::MAIN_VIEW) {
                 None => {
                     *view = Some(tree);

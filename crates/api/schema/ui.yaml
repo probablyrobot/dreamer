@@ -18,6 +18,9 @@ types:
   Direction: { values: [row, column] }
   StatusItem:
     fields: { text: string, tone: Tone }
+  ChartAxis: { values: [step, time] }
+  ChartSeries:
+    fields: { name: string, points: "number[][]", values: "number[]" }
 
 # Every builder's props take these too.
 common:
@@ -82,8 +85,23 @@ components:
   - name: chart
     form: content
     first: values
-    doc: Values, as a sparkline.
-    props: { values: "number[]" }
+    doc: >-
+      `values` as a sparkline, or `series` as a line chart with axes, ticks
+      and a legend. A series is a name and its points, each `[x, y]` (or
+      `values`, y alone). `x` says what x is, a `step` or a `time` in
+      milliseconds; the y range is the data's own unless `yMin` and `yMax`
+      give it; a series keeps `limit` points (500 unless given) and thins
+      older ones.
+    props:
+      values: "number[]"
+      series: "ChartSeries[]"
+      x: ChartAxis
+      xLabel: string
+      yLabel: string
+      yMin: number
+      yMax: number
+      legend: boolean
+      limit: number
   - name: status
     form: content
     first: items

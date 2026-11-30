@@ -162,7 +162,7 @@ position stay with it.
 | Kind | Builders and their fields |
 | --- | --- |
 | Layout | `column`, `row`, `scroll`, `tabs` (`active`), `split` (`sizes`, `direction`): `children`, or `(children, fields)` |
-| Data | `table` (`columns`, `rows`, `rowKey`, `selected`, `onSelect`, `onEnter`), `list` (`rows`, `field`, `rowKey`, `selected`, `onSelect`, `onEnter`), `log` (`lines`), `gauge` (`ratio`, `label`), `chart` (`values`) |
+| Data | `table` (`columns`, `rows`, `rowKey`, `selected`, `onSelect`, `onEnter`), `list` (`rows`, `field`, `rowKey`, `selected`, `onSelect`, `onEnter`), `log` (`lines`), `gauge` (`ratio`, `label`), `chart` (`values` for a sparkline; or `series` for a line chart with axes, with `x`, `xLabel`, `yLabel`, `yMin`, `yMax`, `legend`, `limit`) |
 | Text | `text`, `markdown`, `code` (`language`), `diff`, `badge` (`tone`): `text`, or `(text, fields)` |
 | Input | `button` (`label`, `onPress`), `input` (`label`, `value`, `placeholder`, `onChange`, `onEnter`, `onSubmit`), `select` (`label`, `options`, `value` or `selected`, `onChange`), `toggle` (`label`, `on`, `onChange`) |
 | Status | `progress` (`ratio`, `label`), `status` (`items`: `{ text, tone }`), and `ui.screen(node, { status, focus, title })` for the status line |

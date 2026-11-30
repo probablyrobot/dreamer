@@ -1,0 +1,15 @@
+# A line chart with two series of 500 points, beside a sparkline: the
+# gate draws it natively in both skins, and `dream app preview
+# examples/apps/charts --text` draws it in a terminal.
+schema_version = 2
+id = "dreamer.charts"
+version = "0.1.0"
+title = "Charts"
+
+[package]
+description = "A line chart with axes and a legend, and a sparkline"
+license = "Apache-2.0"
+repository = "https://github.com/probablyrobot/dreamer"
+
+[script]
+source = "app.ts"

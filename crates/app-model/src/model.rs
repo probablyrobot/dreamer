@@ -914,11 +914,60 @@ impl App {
                 node.kind = Kind::Gauge { ratio, label };
             }
             ViewKind::Chart => {
+                let c = &v.chart;
+                let num = |r: &Value, p: &Option<String>| {
+                    p.as_deref()
+                        .and_then(|p| field(r, p))
+                        .and_then(Value::as_f64)
+                };
+                // With `y`: a point per row, in the series its row names.
+                let mut series: Vec<view_tree::chart::Series> = Vec::new();
+                if c.y.is_some() {
+                    for r in rows {
+                        let Some(y) = num(r, &c.y) else { continue };
+                        let name = c
+                            .series
+                            .as_deref()
+                            .and_then(|p| field(r, p))
+                            .map(text)
+                            .unwrap_or_default();
+                        let at = match series.iter().position(|s| s.name == name) {
+                            Some(i) => i,
+                            None => {
+                                series.push(view_tree::chart::Series {
+                                    name,
+                                    points: Vec::new(),
+                                });
+                                series.len() - 1
+                            }
+                        };
+                        let x = num(r, &c.x).unwrap_or(series[at].points.len() as f64);
+                        series[at].points.push([x, y]);
+                    }
+                    let limit = c
+                        .limit
+                        .map_or(view_tree::chart::DEFAULT_LIMIT, |l| l as usize);
+                    series.truncate(view_tree::chart::MAX_SERIES);
+                    for s in &mut series {
+                        s.points = view_tree::chart::thin(&s.points, limit);
+                    }
+                }
                 node.kind = Kind::Chart {
-                    values: rows
-                        .iter()
-                        .map(|r| number(r).unwrap_or(0.0).max(0.0))
-                        .collect(),
+                    values: if c.y.is_some() {
+                        Vec::new()
+                    } else {
+                        rows.iter()
+                            .map(|r| number(r).unwrap_or(0.0).max(0.0))
+                            .collect()
+                    },
+                    series,
+                    x: c.axis,
+                    x_label: c.x_label.clone().unwrap_or_default(),
+                    y_label: c.y_label.clone().unwrap_or_default(),
+                    y_min: c.y_min,
+                    y_max: c.y_max,
+                    legend: c.legend,
+                    limit: c.limit,
                 };
             }
             ViewKind::Form => {
