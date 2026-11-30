@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 72;
+pub const PROTOCOL_MINOR: u32 = 73;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3416,6 +3416,10 @@ pub struct LaunchApp {
     #[prost(uint32, optional, tag = "8")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub split: Option<u32>,
+    /// Run the app in this existing pane instead, in place of its program, keeping the pane's place in its window (a workspace's `app:` pane). Not with `split`. Since API 1.73.
+    #[prost(uint32, optional, tag = "9")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub into: Option<u32>,
 }
 
 /// Start an app instance: its logic run once by the daemon, with no pane (`dreamer-termapp --instance MANIFEST`), supervised and started again when it stops. It registers with a single-use ticket as a launched app does, and publishes a tree per view (apps.tree with `instance`). Since API 1.70.
@@ -3505,6 +3509,14 @@ pub struct OpenWindowApp {
     #[prost(uint32, optional, tag = "6")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<u32>,
+    /// A window whose place the app's window takes: it is opened right after it, and that window is closed (a workspace's `app:` window). Since API 1.73.
+    #[prost(uint32, optional, tag = "7")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replace: Option<u32>,
+    /// The window's name, in place of the layout's. Since API 1.73.
+    #[prost(string, optional, tag = "8")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]

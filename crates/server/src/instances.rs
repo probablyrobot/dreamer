@@ -200,6 +200,13 @@ impl Instances {
         if app.single
             && let Some(open) = self.open_window_of(state, &p.app_id).await
         {
+            // The window whose place it would have taken is not needed.
+            if let Some(old) = p.replace
+                && let Ok(mut guard) = state.endpoint().await
+                && let Some(ep) = guard.as_mut()
+            {
+                let _ = tmux_backend::ops::kill_window(&ep.conn, domain::TmuxWindowId(old)).await;
+            }
             return Ok(open);
         }
         let instance = self.fresh_name(&p.app_id)?;
@@ -237,6 +244,9 @@ impl Instances {
             pane.keep = false;
             holders.push((id, slot, wire));
         }
+        if let Some(name) = &p.name {
+            plan.name = Some(name.clone());
+        }
         if plan.name.is_none() {
             plan.name = Some(p.app_id.clone());
         }
@@ -253,8 +263,9 @@ impl Instances {
                     .map(|(id, _)| *id)
             });
             let session = session.ok_or_else(|| invalid("tmux has no session for the window"))?;
+            let after = p.replace.map(domain::TmuxWindowId);
             let (window, panes) =
-                tmux_backend::workspace::add_window(&ep.conn, session, &plan, &[])
+                tmux_backend::workspace::add_window(&ep.conn, session, after, &plan, &[])
                     .await
                     .map_err(|e| RpcError::new(code::INVALID_PARAMS, e.to_string()))?;
             // Tagged before the window is shown, so no desktop draws a
@@ -276,6 +287,10 @@ impl Instances {
                     crate::pins::NO_PINS,
                 )
                 .await;
+            }
+            // The window whose place it took (a workspace's placeholder).
+            if let Some(old) = after {
+                let _ = tmux_backend::ops::kill_window(&ep.conn, old).await;
             }
             let _ = tmux_backend::ops::select_window(&ep.conn, window).await;
             let _ = ep.tracker.refresh().await;

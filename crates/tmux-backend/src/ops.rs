@@ -254,6 +254,35 @@ pub async fn set_pane_title(
     .map(drop)
 }
 
+/// Run `launch`'s program in pane `target` in place of the pane's own
+/// (`respawn-pane -k`), with its directory and environment; the pane
+/// keeps its place in its window.
+pub async fn respawn_launch(
+    conn: &Connection,
+    target: TmuxPaneId,
+    launch: &Launch,
+) -> Result<(), CommandError> {
+    let mut cmd = TmuxCommand::new("respawn-pane")
+        .flag("-k")
+        .opt("-t", pane(target));
+    if let Some(cwd) = &launch.cwd {
+        cmd = cmd.opt("-c", cwd.clone());
+    }
+    for (k, v) in &launch.env {
+        cmd = cmd.opt("-e", format!("{k}={v}"));
+    }
+    // One argument would go through `sh -c`; wrapping it keeps argv exact.
+    let argv: Vec<String> = match launch.argv.as_slice() {
+        [] => Vec::new(),
+        [one] => vec!["/usr/bin/env".into(), one.clone()],
+        many => many.to_vec(),
+    };
+    for a in argv {
+        cmd = cmd.arg(a);
+    }
+    conn.execute(cmd).await.map(drop)
+}
+
 /// Run `argv` (exactly, at least two words) in a pane in place of its
 /// program (`respawn-pane -k`).
 pub async fn respawn_pane(

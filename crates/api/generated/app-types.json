@@ -3123,6 +3123,10 @@
           "repeated": false,
           "type": "Grant"
         },
+        "into": {
+          "repeated": false,
+          "type": "u32"
+        },
         "name": {
           "repeated": false,
           "type": "string"
@@ -3850,6 +3854,14 @@
         "layout": {
           "repeated": false,
           "type": "string"
+        },
+        "name": {
+          "repeated": false,
+          "type": "string"
+        },
+        "replace": {
+          "repeated": false,
+          "type": "u32"
         },
         "session": {
           "repeated": false,
@@ -6433,5 +6445,5 @@
       }
     }
   },
-  "version": "1.72"
+  "version": "1.73"
 }

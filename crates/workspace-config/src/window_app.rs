@@ -171,7 +171,7 @@ impl WindowApp {
 }
 
 /// The line `key: value` is on, for an error about it.
-fn line_of(text: &str, key: &str, value: &str) -> Option<usize> {
+pub fn line_of(text: &str, key: &str, value: &str) -> Option<usize> {
     text.lines()
         .position(|l| {
             let l = l.trim_start().trim_start_matches("- ").trim();
@@ -214,6 +214,7 @@ pub fn parse(
         layout: file.layout,
         panes: file.panes,
         arrange: file.arrange,
+        app: None,
     };
     let mut errors = Vec::new();
     let planned = plan::window_app(&spec, base);
@@ -345,6 +346,49 @@ mod tests {
             "{checked:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_panes_and_app_windows_are_checked_where_they_are() {
+        let plan = |text: &str| {
+            let ws = crate::parse(text, None).expect("parses");
+            crate::plan::build(&ws, "w", Path::new("/tmp"))
+        };
+        let ok = plan("version: 1\nwindows:\n  - panes:\n      - run: top\n      - app: pad\n  - app: tune\n    name: t\n")
+            .expect("valid");
+        assert_eq!(ok.windows[0].apps.values().collect::<Vec<_>>(), ["pad"]);
+        assert_eq!(ok.windows[1].app.as_deref(), Some("tune"));
+        let why = |text: &str| {
+            plan(text)
+                .expect_err(text)
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert!(
+            why("version: 1\nwindows:\n  - panes:\n      - {app: pad, run: top}\n")
+                .contains("no `exec`, `shell`, `run`")
+        );
+        assert!(
+            why("version: 1\nwindows:\n  - app: tune\n    panes:\n      - run: top\n")
+                .contains("only `name` and `focus`")
+        );
+        assert!(
+            why("version: 1\nwindows:\n  - panes:\n      - app: .hidden\n")
+                .contains("not an app name")
+        );
+        let e = parse(
+            "panes:\n  - view: runs\n  - app: pad\n",
+            None,
+            Path::new("/"),
+            None,
+        )
+        .expect_err("app in window.yaml");
+        assert!(
+            e.iter().any(|e| e.message.contains("for a workspace file")),
+            "{e:?}"
+        );
     }
 
     #[test]

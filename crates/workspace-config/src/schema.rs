@@ -39,6 +39,9 @@ pub struct WindowSpec {
     pub panes: Option<Vec<NodeSpec>>,
     /// A tmux layout preset applied after the panes exist.
     pub arrange: Option<String>,
+    /// An installed window app: the window is the app's, laid out by its
+    /// own layout (`name` may rename it).
+    pub app: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -94,4 +97,8 @@ pub struct NodeSpec {
     pub view: Option<String>,
     /// The terminal's function, by which the app finds it.
     pub role: Option<String>,
+
+    // Workspace files only.
+    /// An installed pane app, run in this pane.
+    pub app: Option<String>,
 }

@@ -89,6 +89,7 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                 cwd: None,
                 ttl_ms,
                 split: None,
+                into: None,
             }),
         )
         .await?

@@ -89,6 +89,7 @@ A complete example is in `crates/workspace-config/examples/dreamer-dev.yaml`.
 | `layout` | A split tree (see below). |
 | `panes` | A flat list of panes, stacked and then arranged by `arrange`. |
 | `arrange` | `tiled`, `even-horizontal`, `even-vertical`, `main-horizontal`, or `main-vertical`. Only with `panes`. |
+| `app` | An installed [window app](termapp.md#window-apps), by its installed name: the window is the app's, laid out by its own layout (yours in `windows/`, else the package's). Only `name` (which renames the window) and `focus` go with it. |
 
 Use either `layout` or `panes`. With neither, the window has one shell.
 
@@ -113,9 +114,40 @@ Use either `layout` or `panes`. With neither, the window has one shell.
 | `focus` | Select this pane in its window (at most one per window). |
 | `keep` | Keep the pane open after its process exits, to read its output. |
 | `size` | The pane's share of its split. |
+| `app` | An installed pane app, by its installed name, run in this pane with the grant it declares. Not with `exec`, `shell`, `run`, or `keep`. |
 
 Use at most one of `exec`, `shell`, and `run`; with none, the pane is your
 default shell.
+
+### Apps
+
+A workspace can open apps: `app: NAME` on a pane runs a pane app there, and
+on a window opens a window app in its place.
+
+```yaml
+version: 1
+name: training
+windows:
+  - name: shell
+    panes:
+      - run: ""
+      - app: gpu-usage          # a pane app, beside the shell
+        size: 30%
+  - app: fine-tune            # a window app: its own layout
+    name: tune
+```
+
+- **Checked first.** `dream workspace check` and `up` check that each app
+  is installed, as a pane app on a pane and as a window app on a window;
+  one that is not stops `up` with the file and line before anything is
+  created. `check` prints the grant each app gets.
+- **Exactly that grant.** `up` launches each app with the grant its
+  package declares, as `dream app launch` does: a pane app in its own pane
+  (its place in the layout kept), a window app's window where the file
+  puts it, in file order.
+- **The daemon launches them**, on the tmux server it drives: `up` reaches
+  it (starting it if needed) before it creates the session. With `-L`,
+  the daemon must drive that server.
 
 ### Sizes
 
@@ -131,7 +163,7 @@ line and column:
 
 ```text
 ~/.config/dreamer/workspaces/broken.yaml:3:5: windows[0]: unknown field `lyout`,
-expected one of `name`, `root`, `env`, `focus`, `layout`, `panes`, `arrange`
+expected one of `name`, `root`, `env`, `focus`, `layout`, `panes`, `arrange`, `app`
 ```
 
 Unknown keys are always errors, so a typo never silently does nothing.

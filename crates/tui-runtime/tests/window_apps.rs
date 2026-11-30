@@ -174,7 +174,7 @@ fn open(dir: &Path, window: &str) -> Request {
         ],
         cwd: Some(dir.display().to_string()),
         layout: window.into(),
-        session: None,
+        ..api::OpenWindowApp::default()
     })
 }
 
@@ -587,4 +587,133 @@ fn a_layout_changed_by_hand_opens_new_windows_and_a_bad_one_leaves_the_packages(
     assert!(shown.contains("the package's layout"), "{shown}");
     let out = dream(&s, &["config", "check"]);
     assert!(out.status.success(), "{}", said_by(&out));
+}
+
+/// A pane app with nothing to read: one button.
+const PAD: &str = "schema_version = 2\nid = \"test.pad\"\nversion = \"0.1.0\"\ntitle = \"Pad\"\n\
+     root = \"main\"\n\n[nodes.main]\ntype = \"button\"\nlabel = \"PAD\"\n";
+
+#[test]
+fn a_workspace_runs_a_pane_app_and_a_window_app_and_a_missing_one_stops_it_first() {
+    let s = setup();
+    let tuning = s.root.join("tuning");
+    package(&tuning, MANIFEST, Some(APP_TS), WINDOW);
+    let pad = s.root.join("pad");
+    std::fs::create_dir_all(&pad).expect("pad");
+    std::fs::write(pad.join("app.toml"), PAD).expect("pad manifest");
+    for (dir, name) in [(&tuning, "tuning"), (&pad, "pad")] {
+        let out = dream(
+            &s,
+            &["app", "install", &dir.display().to_string(), "--name", name],
+        );
+        assert!(out.status.success(), "{}", said_by(&out));
+    }
+    let file = s.root.join("ws.yaml");
+    std::fs::write(
+        &file,
+        "version: 1\nname: ws\nwindows:\n  - name: shell\n    panes:\n      - run: \"\"\n      - app: pad\n        title: pad\n  - app: tuning\n    name: tune\n",
+    )
+    .expect("workspace");
+    let file = file.display().to_string();
+
+    // `check` lists each app's grant.
+    let out = dream(&s, &["workspace", "check", &file]);
+    let text = said_by(&out);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("app pad (test.pad); grant:"), "{text}");
+    assert!(
+        text.contains("window app tuning (test.window); grant: terminal.read"),
+        "{text}"
+    );
+
+    // `up` makes the session with the pane app in its pane and the window
+    // app's window in its place.
+    let up = |file: &str| {
+        dream(
+            &s,
+            &[
+                "workspace",
+                "up",
+                file,
+                "-L",
+                s.tmux.socket(),
+                "--tmux",
+                &tmux_program().display().to_string(),
+            ],
+        )
+    };
+    let out = up(&file);
+    let text = said_by(&out);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("launched pad in pane %"), "{text}");
+    let windows = tmux(&s, &["list-windows", "-t", "=ws", "-F", "#{window_name}"]);
+    assert_eq!(
+        windows.lines().collect::<Vec<_>>(),
+        ["shell", "tune"],
+        "{windows}"
+    );
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        // The pad registered in the pane titled `pad`, which kept its
+        // place beside the shell.
+        let pad_pane: u32 = tmux(
+            &s,
+            &[
+                "list-panes",
+                "-t",
+                "=ws:shell",
+                "-F",
+                "#{pane_title} #{pane_id}",
+            ],
+        )
+        .lines()
+        .find_map(|l| l.strip_prefix("pad %")?.trim().parse().ok())
+        .expect("the pad's pane");
+        until("the pad registered in its pane", async || {
+            let Ok(Response::TmuxTopology(t)) = c
+                .call(Request::TmuxTopology(api::TopologyParams::default()))
+                .await
+            else {
+                return None;
+            };
+            t.panes
+                .iter()
+                .find(|p| p.id == pad_pane)
+                .and_then(|p| p.app.as_ref())
+                .filter(|a| a.app_id == "test.pad")
+                .map(drop)
+        })
+        .await;
+        let listed = instances(&c).await;
+        assert!(
+            listed
+                .iter()
+                .any(|i| i.app_id == "test.window" && i.window.is_some()),
+            "{listed:?}"
+        );
+    });
+
+    // An app that is not installed stops `up` before anything is made.
+    let missing = s.root.join("missing.yaml");
+    std::fs::write(
+        &missing,
+        "version: 1\nname: ws2\nwindows:\n  - panes:\n      - run: \"\"\n      - app: nope\n",
+    )
+    .expect("workspace");
+    let out = up(&missing.display().to_string());
+    let text = said_by(&out);
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains("missing.yaml:6: app `nope` is not installed"),
+        "{text}"
+    );
+    let sessions = tmux(&s, &["list-sessions", "-F", "#{session_name}"]);
+    assert!(!sessions.lines().any(|l| l == "ws2"), "{sessions}");
 }

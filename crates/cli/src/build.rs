@@ -815,13 +815,7 @@ pub fn launch(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                 "{name} is a window app: it opens a window of its own (no --beside or --request)"
             ));
         }
-        let layout = layout_in_force(name, &window)?;
-        if let Some(why) = &layout.refused {
-            eprintln!(
-                "dream: {why}\ndream: your layout does not validate; the package's opens instead"
-            );
-        }
-        return launch_window(d, name, &layout.text, session_id);
+        return launch_window(d, name, session_id);
     }
     let mut r = launch_request(name)?;
     r.split = beside;
@@ -858,26 +852,45 @@ pub fn launch(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
 
 /// `dream app launch NAME` for a window app: its instance and the window
 /// its `window.yaml` lays out, whose terminals start here.
-fn launch_window(
-    d: &DaemonArgs,
+/// The `apps.open_window` request for installed window app `name`, with
+/// the layout in force (a layout of the user's that does not validate is
+/// reported on stderr, and the package's is used); its terminals start
+/// in `cwd`.
+pub(crate) fn window_request(
     name: &str,
-    layout: &str,
+    cwd: Option<String>,
     session: Option<u32>,
-) -> Result<(), String> {
+) -> Result<api::OpenWindowApp, String> {
+    let package = apps()?.join(name).join(workspace_config::window_app::FILE);
+    let layout = layout_in_force(name, &package)?;
+    if let Some(why) = &layout.refused {
+        eprintln!(
+            "dream: {why}\ndream: your layout does not validate; the package's opens instead"
+        );
+    }
     let launch = launch_request(name)?;
-    let layout = layout.to_owned();
     let mut argv = launch.argv.clone();
     argv.insert(1, "--instance".into());
-    let r = api::OpenWindowApp {
-        app_id: launch.app_id.clone(),
-        grant: launch.grant.clone(),
+    Ok(api::OpenWindowApp {
+        app_id: launch.app_id,
+        grant: launch.grant,
         argv,
-        cwd: std::env::current_dir()
+        cwd,
+        layout: layout.text,
+        session,
+        ..api::OpenWindowApp::default()
+    })
+}
+
+fn launch_window(d: &DaemonArgs, name: &str, session: Option<u32>) -> Result<(), String> {
+    let r = window_request(
+        name,
+        std::env::current_dir()
             .ok()
             .map(|p| p.display().to_string()),
-        layout,
         session,
-    };
+    )?;
+    let app_id = r.app_id.clone();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -893,13 +906,13 @@ fn launch_window(
         };
         if w.existing {
             println!(
-                "selected the window @{} of {} ({})",
-                w.window, launch.app_id, w.instance
+                "selected the window @{} of {app_id} ({})",
+                w.window, w.instance
             );
         } else {
             println!(
-                "opened {} in window @{} as instance {}",
-                launch.app_id, w.window, w.instance
+                "opened {app_id} in window @{} as instance {}",
+                w.window, w.instance
             );
         }
         Ok(())

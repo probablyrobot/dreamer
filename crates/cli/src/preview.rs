@@ -197,6 +197,7 @@ async fn launch(c: &client::Client, pkg: &Package, session_id: Option<u32>) -> R
             cwd: Some(pkg.dir.display().to_string()),
             ttl_ms: None,
             split: None,
+            into: None,
         }),
     )
     .await?

@@ -203,17 +203,22 @@ pub async fn apply_adopted(conn: &Connection, plan: &Plan) -> Result<AppliedWork
 }
 
 /// Add window `w` to `session` in the background, with `env` for every
-/// pane. The panes come back in creation order (`PaneRef` order), so a
-/// caller can find a pane the plan named.
+/// pane: at the end, or right after window `after`. The panes come back
+/// in creation order (`PaneRef` order), so a caller can find a pane the
+/// plan named.
 pub async fn add_window(
     conn: &Connection,
     session: TmuxSessionId,
+    after: Option<TmuxWindowId>,
     w: &WindowPlan,
     env: &[(String, String)],
 ) -> Result<(TmuxWindowId, Vec<TmuxPaneId>), ApplyError> {
-    let mut cmd = TmuxCommand::new("new-window")
-        .flag("-d")
-        .opt("-t", format!("{session}:"))
+    let cmd = TmuxCommand::new("new-window").flag("-d");
+    let cmd = match after {
+        Some(w) => cmd.flag("-a").opt("-t", format!("{w}")),
+        None => cmd.opt("-t", format!("{session}:")),
+    };
+    let mut cmd = cmd
         .flag("-P")
         .opt_format("-F", "#{session_id} #{window_id} #{pane_id}");
     if let Some(name) = &w.name {
