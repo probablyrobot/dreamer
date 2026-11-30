@@ -41,6 +41,9 @@ pub const USAGE: &str = "usage:
   dream app launch NAME [--session $N | --beside %N] [--request]
                                           run it in a new tmux window (or beside a pane) with the grant it declares;
                                           --request prints the apps.launch parameters instead
+  dream app start NAME [--json]           run an installed package as an app instance the daemon supervises, with no pane
+  dream app ps [--json]                   the app instances the daemon runs
+  dream app stop INSTANCE                 stop one
   dream app run APP_ID [--method M]... [--all-panes] [--session $N] -- PROGRAM [ARGS...]";
 
 /// `dreamer-termapp` beside this program, else on `PATH`.
@@ -828,6 +831,122 @@ pub fn launch(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
             "launched {} in pane %{} (launch {})",
             r.app_id, l.pane, l.launch_id
         );
+        Ok(())
+    })
+}
+
+/// `dream app start NAME [--json]`: the installed package `NAME` as an app
+/// instance, its logic run by the daemon with no pane.
+pub fn start(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
+    let (name, json) = match args {
+        [n] if !n.starts_with('-') => (n, false),
+        [n, j] if j == "--json" => (n, true),
+        _ => return Err(USAGE.into()),
+    };
+    let launch = launch_request(name)?;
+    let mut argv = launch.argv.clone();
+    argv.insert(1, "--instance".into());
+    let r = api::StartApp {
+        app_id: launch.app_id.clone(),
+        grant: launch.grant.clone(),
+        argv,
+        cwd: None,
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let c = crate::remote::session(d).await?;
+        let api::Response::AppsStart(i) = c
+            .call(api::Request::AppsStart(r))
+            .await
+            .map_err(crate::daemon::explain)?
+        else {
+            return Err("unexpected reply".into());
+        };
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&i).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!("started {} as instance {}", i.app_id, i.instance);
+        }
+        Ok(())
+    })
+}
+
+/// `dream app ps [--json]`.
+pub fn ps(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
+    let json = match args {
+        [] => false,
+        [j] if j == "--json" => true,
+        _ => return Err(USAGE.into()),
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let c = crate::remote::session(d).await?;
+        let api::Response::AppsInstances(l) = c
+            .call(api::Request::AppsInstances(api::Empty {}))
+            .await
+            .map_err(crate::daemon::explain)?
+        else {
+            return Err("unexpected reply".into());
+        };
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&l).map_err(|e| e.to_string())?
+            );
+            return Ok(());
+        }
+        if l.instances.is_empty() {
+            println!("no app instances");
+        }
+        for i in &l.instances {
+            let views = if i.views.is_empty() {
+                "main".to_owned()
+            } else {
+                format!("main, {}", i.views.join(", "))
+            };
+            let pid = i.pid.map(|p| format!(", process {p}")).unwrap_or_default();
+            let restarts = match i.restarts {
+                0 => String::new(),
+                n => format!(", started again {n}x"),
+            };
+            println!(
+                "{}  {}  {}{pid}{restarts}  views: {views}",
+                i.instance, i.app_id, i.state
+            );
+            if let Some(p) = &i.problem {
+                println!("    last stop: {p}");
+            }
+        }
+        Ok(())
+    })
+}
+
+/// `dream app stop INSTANCE`.
+pub fn stop(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
+    let [instance] = args else {
+        return Err(USAGE.into());
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let c = crate::remote::session(d).await?;
+        c.call(api::Request::AppsStop(api::AppInstanceRef {
+            instance: instance.clone(),
+        }))
+        .await
+        .map_err(crate::daemon::explain)?;
+        println!("stopped {instance}");
         Ok(())
     })
 }

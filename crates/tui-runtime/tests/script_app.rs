@@ -168,6 +168,7 @@ async fn tree_until(
                 seq: mirror.seq,
                 wait_ms: Some(500),
                 view: String::new(),
+                instance: String::new(),
             }))
             .await;
         // The pane is known once its host registered.
@@ -597,6 +598,7 @@ async fn view_until(
                 seq: mirror.seq,
                 wait_ms: Some(0),
                 view: view.into(),
+                instance: String::new(),
             }))
             .await;
         if let Ok(Response::AppsTree(t)) = answer {
@@ -696,6 +698,7 @@ fn a_named_view_is_kept_by_the_daemon_apart_from_the_main_one() {
                 seq: 0,
                 wait_ms: Some(0),
                 view: "nope".into(),
+                instance: String::new(),
             }))
             .await
             .expect_err("no such view");

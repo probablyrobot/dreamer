@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 69;
+pub const PROTOCOL_MINOR: u32 = 70;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3408,6 +3408,66 @@ pub struct LaunchApp {
     pub split: Option<u32>,
 }
 
+/// Start an app instance: its logic run once by the daemon, with no pane (`dreamer-termapp --instance MANIFEST`), supervised and started again when it stops. It registers with a single-use ticket as a launched app does, and publishes a tree per view (apps.tree with `instance`). Since API 1.70.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StartApp {
+    #[prost(string, tag = "1")]
+    pub app_id: String,
+    /// What the app may do; with no panes and not all_panes, no pane at all.
+    #[prost(message, optional, tag = "2")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Grant>,
+    /// Exact program and arguments; never a shell string.
+    #[prost(string, repeated, tag = "3")]
+    pub argv: Vec<String>,
+    #[prost(string, optional, tag = "4")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppInstance {
+    #[prost(string, tag = "1")]
+    pub instance: String,
+    #[prost(string, tag = "2")]
+    pub app_id: String,
+    /// starting (not registered yet), live, restarting (stopped; started again after a delay), or stopped.
+    #[prost(string, tag = "3")]
+    pub state: String,
+    /// The program's process while it runs.
+    #[prost(uint32, optional, tag = "4")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// How many times it was started again.
+    #[prost(uint32, tag = "5")]
+    pub restarts: u32,
+    /// The named views it has published (its main view is not listed).
+    #[prost(string, repeated, tag = "6")]
+    pub views: Vec<String>,
+    /// Why it last stopped.
+    #[prost(string, optional, tag = "7")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    #[prost(uint64, tag = "8")]
+    pub started_unix_ms: u64,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppInstances {
+    #[prost(message, repeated, tag = "1")]
+    pub instances: Vec<AppInstance>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppInstanceRef {
+    #[prost(string, tag = "1")]
+    pub instance: String,
+}
+
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LaunchedApp {
@@ -3521,6 +3581,9 @@ pub struct AppTreeQuery {
     /// The view: empty for the app's main view, else a named one. Since API 1.69.
     #[prost(string, tag = "5")]
     pub view: String,
+    /// An app instance (apps.start) instead of a pane; `pane` is then ignored. Since API 1.70.
+    #[prost(string, tag = "6")]
+    pub instance: String,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -6314,6 +6377,9 @@ pub mod method {
     pub const AGENTS_RUNS: &str = "agents.runs";
     pub const TAPS_SUBSCRIBE: &str = "taps.subscribe";
     pub const TAPS_UNSUBSCRIBE: &str = "taps.unsubscribe";
+    pub const APPS_START: &str = "apps.start";
+    pub const APPS_INSTANCES: &str = "apps.instances";
+    pub const APPS_STOP: &str = "apps.stop";
     pub const APPS_REGISTER: &str = "apps.register";
     pub const TERMINAL_LIST: &str = "terminal.list";
     pub const TERMINAL_WATCH: &str = "terminal.watch";
@@ -6908,6 +6974,27 @@ pub const METHODS: &[MethodInfo] = &[
         doc: "",
     },
     MethodInfo {
+        name: "apps.start",
+        params: "StartApp",
+        result: "AppInstance",
+        mutation: true,
+        doc: "Start an app instance the daemon runs and supervises, with no pane (owner only).",
+    },
+    MethodInfo {
+        name: "apps.instances",
+        params: "Empty",
+        result: "AppInstances",
+        mutation: false,
+        doc: "The app instances the daemon runs.",
+    },
+    MethodInfo {
+        name: "apps.stop",
+        params: "AppInstanceRef",
+        result: "Empty",
+        mutation: true,
+        doc: "Stop an app instance; its trees are gone with it (owner only).",
+    },
+    MethodInfo {
         name: "apps.register",
         params: "RegisterApp",
         result: "Registration",
@@ -7331,6 +7418,9 @@ pub enum Request {
     AgentsRuns(AgentRunQuery),
     TapsSubscribe(TapSubscribe),
     TapsUnsubscribe(Unsubscribe),
+    AppsStart(StartApp),
+    AppsInstances(Empty),
+    AppsStop(AppInstanceRef),
     AppsRegister(RegisterApp),
     TerminalList(TopologyParams),
     TerminalWatch(TerminalWatch),
@@ -7461,6 +7551,9 @@ impl Request {
             Self::AgentsRuns(_) => "agents.runs",
             Self::TapsSubscribe(_) => "taps.subscribe",
             Self::TapsUnsubscribe(_) => "taps.unsubscribe",
+            Self::AppsStart(_) => "apps.start",
+            Self::AppsInstances(_) => "apps.instances",
+            Self::AppsStop(_) => "apps.stop",
             Self::AppsRegister(_) => "apps.register",
             Self::TerminalList(_) => "terminal.list",
             Self::TerminalWatch(_) => "terminal.watch",
@@ -7592,6 +7685,9 @@ impl Request {
             Self::AgentsRuns(v) => ::prost::Message::encode_to_vec(v),
             Self::TapsSubscribe(v) => ::prost::Message::encode_to_vec(v),
             Self::TapsUnsubscribe(v) => ::prost::Message::encode_to_vec(v),
+            Self::AppsStart(v) => ::prost::Message::encode_to_vec(v),
+            Self::AppsInstances(v) => ::prost::Message::encode_to_vec(v),
+            Self::AppsStop(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsRegister(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalList(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalWatch(v) => ::prost::Message::encode_to_vec(v),
@@ -7734,6 +7830,9 @@ impl Request {
             "agents.runs" => Ok(Self::AgentsRuns(::prost::Message::decode(bytes)?)),
             "taps.subscribe" => Ok(Self::TapsSubscribe(::prost::Message::decode(bytes)?)),
             "taps.unsubscribe" => Ok(Self::TapsUnsubscribe(::prost::Message::decode(bytes)?)),
+            "apps.start" => Ok(Self::AppsStart(::prost::Message::decode(bytes)?)),
+            "apps.instances" => Ok(Self::AppsInstances(::prost::Message::decode(bytes)?)),
+            "apps.stop" => Ok(Self::AppsStop(::prost::Message::decode(bytes)?)),
             "apps.register" => Ok(Self::AppsRegister(::prost::Message::decode(bytes)?)),
             "terminal.list" => Ok(Self::TerminalList(::prost::Message::decode(bytes)?)),
             "terminal.watch" => Ok(Self::TerminalWatch(::prost::Message::decode(bytes)?)),
@@ -7877,6 +7976,9 @@ impl Request {
             Self::AgentsRuns(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TapsSubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TapsUnsubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AppsStart(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AppsInstances(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AppsStop(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsRegister(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalWatch(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -8015,6 +8117,9 @@ impl Request {
             "agents.runs" => Ok(Self::AgentsRuns(serde_json::from_value(value)?)),
             "taps.subscribe" => Ok(Self::TapsSubscribe(serde_json::from_value(value)?)),
             "taps.unsubscribe" => Ok(Self::TapsUnsubscribe(serde_json::from_value(value)?)),
+            "apps.start" => Ok(Self::AppsStart(serde_json::from_value(value)?)),
+            "apps.instances" => Ok(Self::AppsInstances(serde_json::from_value(value)?)),
+            "apps.stop" => Ok(Self::AppsStop(serde_json::from_value(value)?)),
             "apps.register" => Ok(Self::AppsRegister(serde_json::from_value(value)?)),
             "terminal.list" => Ok(Self::TerminalList(serde_json::from_value(value)?)),
             "terminal.watch" => Ok(Self::TerminalWatch(serde_json::from_value(value)?)),
@@ -8158,6 +8263,9 @@ pub enum Response {
     AgentsRuns(AgentRunList),
     TapsSubscribe(TapSubscription),
     TapsUnsubscribe(Empty),
+    AppsStart(AppInstance),
+    AppsInstances(AppInstances),
+    AppsStop(Empty),
     AppsRegister(Registration),
     TerminalList(TerminalList),
     TerminalWatch(WatchResult),
@@ -8288,6 +8396,9 @@ impl Response {
             Self::AgentsRuns(_) => "agents.runs",
             Self::TapsSubscribe(_) => "taps.subscribe",
             Self::TapsUnsubscribe(_) => "taps.unsubscribe",
+            Self::AppsStart(_) => "apps.start",
+            Self::AppsInstances(_) => "apps.instances",
+            Self::AppsStop(_) => "apps.stop",
             Self::AppsRegister(_) => "apps.register",
             Self::TerminalList(_) => "terminal.list",
             Self::TerminalWatch(_) => "terminal.watch",
@@ -8419,6 +8530,9 @@ impl Response {
             Self::AgentsRuns(v) => ::prost::Message::encode_to_vec(v),
             Self::TapsSubscribe(v) => ::prost::Message::encode_to_vec(v),
             Self::TapsUnsubscribe(v) => ::prost::Message::encode_to_vec(v),
+            Self::AppsStart(v) => ::prost::Message::encode_to_vec(v),
+            Self::AppsInstances(v) => ::prost::Message::encode_to_vec(v),
+            Self::AppsStop(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsRegister(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalList(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalWatch(v) => ::prost::Message::encode_to_vec(v),
@@ -8561,6 +8675,9 @@ impl Response {
             "agents.runs" => Ok(Self::AgentsRuns(::prost::Message::decode(bytes)?)),
             "taps.subscribe" => Ok(Self::TapsSubscribe(::prost::Message::decode(bytes)?)),
             "taps.unsubscribe" => Ok(Self::TapsUnsubscribe(::prost::Message::decode(bytes)?)),
+            "apps.start" => Ok(Self::AppsStart(::prost::Message::decode(bytes)?)),
+            "apps.instances" => Ok(Self::AppsInstances(::prost::Message::decode(bytes)?)),
+            "apps.stop" => Ok(Self::AppsStop(::prost::Message::decode(bytes)?)),
             "apps.register" => Ok(Self::AppsRegister(::prost::Message::decode(bytes)?)),
             "terminal.list" => Ok(Self::TerminalList(::prost::Message::decode(bytes)?)),
             "terminal.watch" => Ok(Self::TerminalWatch(::prost::Message::decode(bytes)?)),
@@ -8704,6 +8821,9 @@ impl Response {
             Self::AgentsRuns(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TapsSubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TapsUnsubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AppsStart(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AppsInstances(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AppsStop(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsRegister(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalWatch(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -8842,6 +8962,9 @@ impl Response {
             "agents.runs" => Ok(Self::AgentsRuns(serde_json::from_value(value)?)),
             "taps.subscribe" => Ok(Self::TapsSubscribe(serde_json::from_value(value)?)),
             "taps.unsubscribe" => Ok(Self::TapsUnsubscribe(serde_json::from_value(value)?)),
+            "apps.start" => Ok(Self::AppsStart(serde_json::from_value(value)?)),
+            "apps.instances" => Ok(Self::AppsInstances(serde_json::from_value(value)?)),
+            "apps.stop" => Ok(Self::AppsStop(serde_json::from_value(value)?)),
             "apps.register" => Ok(Self::AppsRegister(serde_json::from_value(value)?)),
             "terminal.list" => Ok(Self::TerminalList(serde_json::from_value(value)?)),
             "terminal.watch" => Ok(Self::TerminalWatch(serde_json::from_value(value)?)),
@@ -9278,6 +9401,21 @@ pub trait Service: Sync {
         &self,
         params: Unsubscribe,
     ) -> impl ::core::future::Future<Output = Result<Empty, RpcError>> + Send;
+    /// Start an app instance the daemon runs and supervises, with no pane (owner only).
+    fn apps_start(
+        &self,
+        params: StartApp,
+    ) -> impl ::core::future::Future<Output = Result<AppInstance, RpcError>> + Send;
+    /// The app instances the daemon runs.
+    fn apps_instances(
+        &self,
+        params: Empty,
+    ) -> impl ::core::future::Future<Output = Result<AppInstances, RpcError>> + Send;
+    /// Stop an app instance; its trees are gone with it (owner only).
+    fn apps_stop(
+        &self,
+        params: AppInstanceRef,
+    ) -> impl ::core::future::Future<Output = Result<Empty, RpcError>> + Send;
     /// Trade a launch ticket for the app's narrow grant on this connection.
     fn apps_register(
         &self,
@@ -9697,6 +9835,9 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
             .taps_unsubscribe(p)
             .await
             .map(Response::TapsUnsubscribe),
+        Request::AppsStart(p) => service.apps_start(p).await.map(Response::AppsStart),
+        Request::AppsInstances(p) => service.apps_instances(p).await.map(Response::AppsInstances),
+        Request::AppsStop(p) => service.apps_stop(p).await.map(Response::AppsStop),
         Request::AppsRegister(p) => service.apps_register(p).await.map(Response::AppsRegister),
         Request::TerminalList(p) => service.terminal_list(p).await.map(Response::TerminalList),
         Request::TerminalWatch(p) => service.terminal_watch(p).await.map(Response::TerminalWatch),

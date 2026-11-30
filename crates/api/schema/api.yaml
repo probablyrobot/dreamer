@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 69 }
+version: { major: 1, minor: 70 }
 package: dreamer.v1
 
 types:
@@ -1068,6 +1068,38 @@ types:
       - { n: 7, name: ttl_ms, type: u32, optional: true, doc: "How long the ticket is valid; default 60000." }
       - { n: 8, name: split, type: u32, optional: true, doc: "Open the app in a pane split from this one, side by side, instead of a new window of `session`." }
 
+  - message: StartApp
+    doc: >-
+      Start an app instance: its logic run once by the daemon, with no pane
+      (`dreamer-termapp --instance MANIFEST`), supervised and started again
+      when it stops. It registers with a single-use ticket as a launched app
+      does, and publishes a tree per view (apps.tree with `instance`). Since
+      API 1.70.
+    fields:
+      - { n: 1, name: app_id, type: string }
+      - { n: 2, name: grant, type: Grant, doc: "What the app may do; with no panes and not all_panes, no pane at all." }
+      - { n: 3, name: argv, type: string, repeated: true, doc: Exact program and arguments; never a shell string. }
+      - { n: 4, name: cwd, type: string, optional: true }
+
+  - message: AppInstance
+    fields:
+      - { n: 1, name: instance, type: string }
+      - { n: 2, name: app_id, type: string }
+      - { n: 3, name: state, type: string, doc: "starting (not registered yet), live, restarting (stopped; started again after a delay), or stopped." }
+      - { n: 4, name: pid, type: u32, optional: true, doc: "The program's process while it runs." }
+      - { n: 5, name: restarts, type: u32, doc: "How many times it was started again." }
+      - { n: 6, name: views, type: string, repeated: true, doc: "The named views it has published (its main view is not listed)." }
+      - { n: 7, name: problem, type: string, optional: true, doc: "Why it last stopped." }
+      - { n: 8, name: started_unix_ms, type: u64 }
+
+  - message: AppInstances
+    fields:
+      - { n: 1, name: instances, type: AppInstance, repeated: true }
+
+  - message: AppInstanceRef
+    fields:
+      - { n: 1, name: instance, type: string }
+
   - message: LaunchedApp
     fields:
       - { n: 1, name: launch_id, type: string }
@@ -1120,6 +1152,7 @@ types:
       - { n: 3, name: seq, type: u64, doc: "The tree version the caller holds; 0 for none. The answer brings it to the newest." }
       - { n: 4, name: wait_ms, type: u32, optional: true, doc: "How long to wait for a newer revision; default 20000, at most 60000." }
       - { n: 5, name: view, type: string, doc: "The view: empty for the app's main view, else a named one. Since API 1.69." }
+      - { n: 6, name: instance, type: string, doc: "An app instance (apps.start) instead of a pane; `pane` is then ignored. Since API 1.70." }
 
   - message: AppTree
     fields:
@@ -2557,6 +2590,9 @@ methods:
   - { method: agents.runs, params: AgentRunQuery, result: AgentRunList, doc: "Agent runs (Claude Code, Codex) here and on connected hosts, from the process registry." }
   - { method: taps.subscribe, params: TapSubscribe, result: TapSubscription, doc: "Follow panes at one level; `taps.data` events follow. A tap never slows the panes it reads: one that falls behind gets a gap." }
   - { method: taps.unsubscribe, params: Unsubscribe, result: Empty }
+  - { method: apps.start, params: StartApp, result: AppInstance, mutation: true, doc: "Start an app instance the daemon runs and supervises, with no pane (owner only)." }
+  - { method: apps.instances, params: Empty, result: AppInstances, doc: "The app instances the daemon runs." }
+  - { method: apps.stop, params: AppInstanceRef, result: Empty, mutation: true, doc: "Stop an app instance; its trees are gone with it (owner only)." }
   - { method: apps.register, params: RegisterApp, result: Registration, mutation: true, doc: "Trade a launch ticket for the app's narrow grant on this connection." }
   - { method: terminal.list, params: TopologyParams, result: TerminalList, doc: "Every pane in scope with its session, window, command, directory, title, size, tier, and activity." }
   - { method: terminal.watch, params: TerminalWatch, result: WatchResult, doc: "Wait until a pattern appears in a pane, it goes quiet, or its program ends; bounded by a timeout." }

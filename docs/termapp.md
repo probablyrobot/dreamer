@@ -945,6 +945,36 @@ host publishes every view to the daemon, which keeps each one apart
 `views`). `dream app check` checks every view, and
 `dream app preview DIR --text --view NAME` draws one.
 
+### App instances
+
+A window or pinned app runs its logic once, as an **instance**, and each
+of its panes shows one of its views. The daemon starts the instance
+itself, with no pane: `dreamer-termapp --instance MANIFEST` runs the app
+host with no terminal.
+
+```sh
+dream app start local.monitor       # started as local.monitor-3fa2c1
+dream app ps                        # local.monitor-3fa2c1  local.monitor  live, process 4211  views: main, charts
+dream app stop local.monitor-3fa2c1
+```
+
+- **Registered like a pane app.** The daemon gives the program a
+  single-use ticket, as `apps.launch` does, and the program registers
+  with it. Registration checks that the process is the one the daemon
+  started (or its child) instead of a pane's. The grant is the one the
+  app declares; with no panes and not `all_panes`, it has no pane.
+- **Supervised.** A program that stops is started again, with a new
+  ticket, after half a second, then a delay that doubles with each quick
+  stop up to 30 seconds. Its trees stay meanwhile, marked not live.
+  `dream app ps` shows how often it was started again and why it last
+  stopped. Its errors go to `<state dir>/apps/<instance>.log`.
+- **Trees by instance.** `apps.tree` with `instance` (and `view`) reads
+  an instance's views, as `pane` does a pane app's.
+- **Stopping** (`dream app stop`, `apps.stop`) ends the program and
+  drops its trees. Instances end with the daemon.
+
+At most 64 instances run at a time.
+
 ## Process apps
 
 A process app's own program draws its view tree, in any language. The

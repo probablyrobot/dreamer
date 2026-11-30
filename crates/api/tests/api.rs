@@ -254,6 +254,15 @@ impl Service for Fixed {
     async fn drawer_status(&self, _: api::DrawerRequest) -> Result<api::DrawerStatus, RpcError> {
         Ok(api::DrawerStatus::default())
     }
+    async fn apps_start(&self, _: api::StartApp) -> Result<api::AppInstance, RpcError> {
+        Ok(api::AppInstance::default())
+    }
+    async fn apps_instances(&self, _: api::Empty) -> Result<api::AppInstances, RpcError> {
+        Ok(api::AppInstances::default())
+    }
+    async fn apps_stop(&self, _: api::AppInstanceRef) -> Result<api::Empty, RpcError> {
+        Ok(api::Empty {})
+    }
     async fn pins_list(&self, _: api::PinsRequest) -> Result<api::PinList, RpcError> {
         Ok(api::PinList::default())
     }

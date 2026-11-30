@@ -2188,6 +2188,7 @@ fn fake_desktop(socket: PathBuf) -> std::thread::JoinHandle<(api::AppCaptureRequ
                     seq: 0,
                     wait_ms: Some(1_000),
                     view: String::new(),
+                    instance: String::new(),
                 }))
                 .await
             {
@@ -3707,6 +3708,7 @@ fn a_preview_pane_follows_saves_and_an_image_needs_a_desktop() {
                 seq: 0,
                 wait_ms: Some(0),
                 view: String::new(),
+                instance: String::new(),
             }))
             .await
             .expect("tree")

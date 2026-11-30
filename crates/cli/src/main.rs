@@ -219,6 +219,15 @@ fn main() -> ExitCode {
         ["app", "launch", rest @ ..] => {
             daemon::split_daemon_args(rest).and_then(|(d, extra)| build::launch(&d, &extra))
         }
+        ["app", "start", rest @ ..] => {
+            daemon::split_daemon_args(rest).and_then(|(d, extra)| build::start(&d, &extra))
+        }
+        ["app", "ps", rest @ ..] => {
+            daemon::split_daemon_args(rest).and_then(|(d, extra)| build::ps(&d, &extra))
+        }
+        ["app", "stop", rest @ ..] => {
+            daemon::split_daemon_args(rest).and_then(|(d, extra)| build::stop(&d, &extra))
+        }
         ["app"] => Err(build::USAGE.into()),
         ["app", "run", rest @ ..] => {
             daemon::split_daemon_args(rest).and_then(|(d, extra)| app::run(&d, &extra))
