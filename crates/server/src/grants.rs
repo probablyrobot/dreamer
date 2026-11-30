@@ -96,6 +96,8 @@ fn targets(r: &Request) -> Targets {
         | Request::DaemonSetDiagnostics(_)
         | Request::TmuxPrefixKey(_)
         | Request::DrawerToggle(_)
+        | Request::PinsShow(_)
+        | Request::PinsHide(_)
         | Request::DaemonShutdown(_)
         | Request::HostsConnect(_)
         | Request::HostsDisconnect(_)

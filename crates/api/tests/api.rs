@@ -254,6 +254,15 @@ impl Service for Fixed {
     async fn drawer_status(&self, _: api::DrawerRequest) -> Result<api::DrawerStatus, RpcError> {
         Ok(api::DrawerStatus::default())
     }
+    async fn pins_list(&self, _: api::PinsRequest) -> Result<api::PinList, RpcError> {
+        Ok(api::PinList::default())
+    }
+    async fn pins_show(&self, _: api::PinsRequest) -> Result<api::PinChange, RpcError> {
+        Ok(api::PinChange::default())
+    }
+    async fn pins_hide(&self, _: api::PinsRequest) -> Result<api::PinChange, RpcError> {
+        Ok(api::PinChange::default())
+    }
     async fn events_subscribe(
         &self,
         _: api::EventSubscribe,

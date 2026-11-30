@@ -43,7 +43,7 @@ const TITLE_MAX: usize = 200;
 /// What the placeholder pane runs: on a cleared screen, the page's title
 /// when it has one, the address (at most 200 characters of it), and how to
 /// see the page, then nothing until it is closed.
-fn placeholder(url: &str, title: &str) -> Vec<String> {
+pub(crate) fn placeholder(url: &str, title: &str) -> Vec<String> {
     vec![
         "/bin/sh".into(),
         "-c".into(),

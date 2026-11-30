@@ -685,6 +685,38 @@ pub async fn window_option(
     Ok(r.first().map(first_line).unwrap_or_default())
 }
 
+/// Set a global user option (`@name`) of the tmux server; an empty value
+/// unsets it.
+pub async fn set_global_option(
+    conn: &Connection,
+    name: &'static str,
+    value: &str,
+) -> Result<(), CommandError> {
+    debug_assert!(name.starts_with('@'));
+    let cmd = TmuxCommand::new("set-option").flag("-g");
+    let cmd = if value.is_empty() {
+        cmd.flag("-u").arg(name)
+    } else {
+        cmd.arg(name).arg(value.to_owned())
+    };
+    conn.execute(cmd).await.map(drop)
+}
+
+/// A global user option (`@name`) of the tmux server; empty when unset.
+pub async fn global_option(conn: &Connection, name: &'static str) -> Result<String, CommandError> {
+    debug_assert!(name.starts_with('@'));
+    let r = conn
+        .execute(
+            TmuxCommand::new("show-options")
+                .flag("-g")
+                .flag("-v")
+                .flag("-q")
+                .arg(name),
+        )
+        .await?;
+    Ok(r.first().map(first_line).unwrap_or_default())
+}
+
 /// Keep a session when no client is attached to it, whatever the global
 /// `destroy-unattached` is (set on that session only).
 pub async fn keep_unattached(conn: &Connection, target: TmuxSessionId) -> Result<(), CommandError> {
