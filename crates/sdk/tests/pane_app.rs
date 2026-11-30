@@ -113,6 +113,7 @@ async fn tree_until(
                 after: *after,
                 seq: mirror.seq,
                 wait_ms: Some(300),
+                view: String::new(),
             }))
             .await
         {

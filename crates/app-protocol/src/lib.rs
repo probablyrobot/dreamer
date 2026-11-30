@@ -22,6 +22,25 @@ use serde_json::Value;
 /// different versions do not talk.
 pub const PROTOCOL: u32 = 1;
 
+/// The view an app has without naming one: a single `[view]`, a tree's
+/// `root`, a script app's `view`.
+pub const MAIN_VIEW: &str = "main";
+
+/// Whether `name` may name a view: letters, digits, `-` and `_`, at most
+/// 40, starting with a letter.
+pub fn valid_view_name(name: &str) -> bool {
+    name.len() <= 40
+        && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The view a message names; `None` is the main view.
+pub fn view_name(view: Option<&str>) -> &str {
+    view.unwrap_or(MAIN_VIEW)
+}
+
 /// The longest line either side accepts, in bytes (a large tree).
 pub const MAX_LINE: usize = 16 * 1024 * 1024;
 
@@ -40,8 +59,12 @@ pub enum HostMessage {
         /// Whether the host is connected to the daemon now.
         live: bool,
     },
-    /// Input for the app.
-    Event { event: Event },
+    /// Input for the app, made in its main view or the named one.
+    Event {
+        event: Event,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
     /// The answer to the app's call `id`: its `result`, or an `error`.
     Result {
         id: u64,
@@ -61,7 +84,11 @@ pub enum HostMessage {
         reason: Option<String>,
     },
     /// The last patch did not apply: send the whole tree next.
-    Resync { reason: String },
+    Resync {
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
     /// Stop: the user quit. The host closes the app's input next.
     Quit,
 }
@@ -85,10 +112,20 @@ pub enum AppMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
-    /// The whole view tree.
-    View { tree: view_tree::Frame },
-    /// Changes to the last tree the host holds, in order.
-    Patch { ops: Vec<view_tree::Op> },
+    /// The whole view tree of a view: the app's main view, or the named
+    /// one (an app can have several views; see `docs/termapp.md`, named
+    /// views).
+    View {
+        tree: view_tree::Frame,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// Changes to the last tree the host holds for a view, in order.
+    Patch {
+        ops: Vec<view_tree::Op>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
     /// Call an API method under the app's grant. `id` is the app's, and
     /// comes back with the answer.
     Call {
@@ -157,6 +194,20 @@ pub fn line<T: Serialize>(message: &T) -> String {
 }
 
 #[cfg(test)]
+mod view_names {
+    #[test]
+    fn a_view_is_named_like_an_identifier() {
+        for ok in ["main", "charts", "run-list", "log_2"] {
+            assert!(super::valid_view_name(ok), "{ok}");
+        }
+        for bad in ["", "2x", "-a", "two words", "a/b", &"x".repeat(41)] {
+            assert!(!super::valid_view_name(bad), "{bad}");
+        }
+        assert_eq!(super::view_name(None), "main");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -186,10 +237,14 @@ mod tests {
             r#"{"type":"view","tree":{"title":"T","status":"","root":{"key":"m","type":"text","text":"hi"}}}"#,
         )
         .expect("view");
-        assert!(matches!(view, AppMessage::View { .. }));
+        assert!(matches!(view, AppMessage::View { view: None, .. }));
+        let named: AppMessage =
+            serde_json::from_str(r#"{"type":"patch","ops":[],"view":"charts"}"#).expect("patch");
+        assert!(matches!(named, AppMessage::Patch { view: Some(v), .. } if v == "charts"));
         assert_eq!(
             line(&HostMessage::Event {
-                event: Event::Key { key: "q".into() }
+                event: Event::Key { key: "q".into() },
+                view: None,
             }),
             "{\"type\":\"event\",\"event\":{\"kind\":\"key\",\"key\":\"q\"}}\n"
         );

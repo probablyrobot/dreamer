@@ -148,6 +148,7 @@ async fn tree_until(
                 after: *after,
                 seq: mirror.seq,
                 wait_ms: Some(500),
+                view: String::new(),
             }))
             .await;
         if let Ok(Response::AppsTree(t)) = answer {

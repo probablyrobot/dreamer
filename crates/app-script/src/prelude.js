@@ -19,6 +19,8 @@
   let loadSeq = 0;
   let refresh = 0;
   let handlers = new Map();
+  // The named views drawn with the last frame, until taken.
+  let drawnViews = null;
 
   const internal = (e) =>
     typeof InternalError === "function" && e instanceof InternalError;
@@ -474,6 +476,21 @@
     if (!s || typeof s.view !== "function") {
       throw new TypeError("app() needs an object with a view(state, data) function");
     }
+    if (s.views !== undefined) {
+      if (!s.views || typeof s.views !== "object") {
+        throw new TypeError("app(): `views` is an object of view functions by name");
+      }
+      for (const [name, f] of Object.entries(s.views)) {
+        if (!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(name) || name === "main") {
+          throw new TypeError(
+            "app(): `" + name + "` is not a view name (letters, digits, - and _, not main)",
+          );
+        }
+        if (typeof f !== "function") {
+          throw new TypeError("app(): view `" + name + "` is not a function");
+        }
+      }
+    }
     spec = s;
     state = Object.assign({}, s.state || {});
     if (fixture !== null) {
@@ -600,39 +617,62 @@
     key(name) {
       if (spec && typeof spec.onKey === "function") invoke(spec.onKey, [name]);
     },
-    // The frame as JSON, or null when nothing changed.
+    // The frame as JSON, or null when nothing changed. The named views
+    // are drawn with it, for `renderViews`.
     render() {
       if (!dirty) return null;
       dirty = false;
       handlers = new Map();
-      let frame;
-      if (!spec) {
-        frame = { root: { key: "app", type: "text", text: "" } };
-      } else if (!loaded) {
-        frame = {
-          root: {
-            key: "loading",
-            type: "text",
-            text: error ? "" : live ? "loading…" : "waiting for the daemon…",
-          },
-        };
-      } else {
-        const v = spec.view(state, data, ctx);
-        frame = v && v.screen === true ? v : { root: v };
+      const draw = (view) => {
+        let frame;
+        if (!spec) {
+          frame = { root: { key: "app", type: "text", text: "" } };
+        } else if (!loaded) {
+          frame = {
+            root: {
+              key: "loading",
+              type: "text",
+              text: error ? "" : live ? "loading…" : "waiting for the daemon…",
+            },
+          };
+        } else {
+          const v = view(state, data, ctx);
+          frame = v && v.screen === true ? v : { root: v };
+        }
+        const root = wire(frame.root, "root");
+        if (!root) throw new TypeError("view: returned no node");
+        const status = error
+          ? "error: " + error
+          : frame.status === undefined || frame.status === null
+            ? ""
+            : String(frame.status);
+        return JSON.stringify({
+          title: frame.title === undefined ? info.title : String(frame.title),
+          status,
+          focus: frame.focus === undefined || frame.focus === null ? undefined : String(frame.focus),
+          root,
+        });
+      };
+      const main = draw(spec ? spec.view : null);
+      drawnViews = null;
+      if (spec && spec.views) {
+        drawnViews = {};
+        for (const [name, f] of Object.entries(spec.views)) {
+          drawnViews[name] = draw(f);
+        }
       }
-      const root = wire(frame.root, "root");
-      if (!root) throw new TypeError("view: returned no node");
-      const status = error
-        ? "error: " + error
-        : frame.status === undefined || frame.status === null
-          ? ""
-          : String(frame.status);
-      return JSON.stringify({
-        title: frame.title === undefined ? info.title : String(frame.title),
-        status,
-        focus: frame.focus === undefined || frame.focus === null ? undefined : String(frame.focus),
-        root,
-      });
+      return main;
+    },
+    // Draw again (a named view's tree is to be sent whole).
+    touch() {
+      dirty = true;
+    },
+    // The named views drawn with the last frame, as JSON of frames by
+    // name; null when there are none new.
+    renderViews() {
+      const v = drawnViews;
+      drawnViews = null;
+      return v ? JSON.stringify(v) : null;
     },
   };
 })

@@ -14,6 +14,7 @@ struct Host {
     to_app: mpsc::Sender<String>,
     from_app: mpsc::UnboundedReceiver<EngineOut>,
     view: Option<Frame>,
+    views: std::collections::BTreeMap<String, Frame>,
     calls: Vec<(u64, String, serde_json::Value)>,
 }
 
@@ -44,6 +45,7 @@ impl Host {
             to_app,
             from_app,
             view: None,
+            views: std::collections::BTreeMap::new(),
             calls: Vec::new(),
         };
         host.send(&HostMessage::Hello {
@@ -64,6 +66,7 @@ impl Host {
     fn key(&self, k: &str) {
         self.send(&HostMessage::Event {
             event: Event::Key { key: k.into() },
+            view: None,
         });
     }
 
@@ -80,9 +83,22 @@ impl Host {
             match o {
                 Some(EngineOut::Line(l)) => match serde_json::from_str(&l).expect("a message") {
                     AppMessage::Hello { protocol, .. } => assert_eq!(protocol, PROTOCOL),
-                    AppMessage::View { tree } => self.view = Some(tree),
-                    AppMessage::Patch { ops } => {
+                    AppMessage::View { tree, view: None } => self.view = Some(tree),
+                    AppMessage::View {
+                        tree,
+                        view: Some(name),
+                    } => {
+                        self.views.insert(name, tree);
+                    }
+                    AppMessage::Patch { ops, view: None } => {
                         let v = self.view.as_mut().expect("a view before a patch");
+                        view_tree::apply(v, &ops).expect("the patch applies");
+                    }
+                    AppMessage::Patch {
+                        ops,
+                        view: Some(name),
+                    } => {
+                        let v = self.views.get_mut(&name).expect("a view before a patch");
                         view_tree::apply(v, &ops).expect("the patch applies");
                     }
                     AppMessage::Call { id, method, params } => {
@@ -404,5 +420,71 @@ app({
     match bad.until("failed", |_| false).await {
         Some(EngineOut::Failed(why)) => assert!(why.contains("needs `pane`"), "{why}"),
         other => panic!("{other:?}"),
+    }
+}
+
+const VIEWS: &str = r#"
+app({
+  state: { n: 0 },
+  view: (s) => ui.column({ key: "main", children: [
+    ui.text({ key: "count", text: String(s.n) }),
+    ui.button({ key: "add", label: "Add", onPress: (ctx) => ({ n: ctx.state.n + 1 }) }),
+  ]}),
+  views: {
+    charts: (s) => ui.text({ key: "big", text: "n is " + s.n }),
+    log: (s) => ui.screen(ui.text({ key: "line", text: "log " + s.n }), { title: "Log" }),
+  },
+});
+"#;
+
+fn view_text(h: &Host, view: &str, key: &str) -> Option<String> {
+    let n = h.views.get(view)?.root.find(key)?;
+    n.kind.text().map(str::to_owned)
+}
+
+#[tokio::test]
+async fn named_views_are_sent_as_their_own_trees_and_follow_the_state() {
+    let mut h = Host::start(VIEWS, &[], Limits::default());
+    h.until("drew every view", |h| {
+        h.text("count").as_deref() == Some("0")
+            && view_text(h, "charts", "big").as_deref() == Some("n is 0")
+            && view_text(h, "log", "line").as_deref() == Some("log 0")
+    })
+    .await;
+    assert_eq!(h.views["log"].title, "Log");
+    assert!(
+        h.view.as_ref().and_then(|v| v.root.find("big")).is_none(),
+        "views stay apart"
+    );
+    // A change of state reaches every view, the named ones as patches.
+    h.key("Tab");
+    h.key("Enter");
+    h.until("every view followed", |h| {
+        h.text("count").as_deref() == Some("1")
+            && view_text(h, "charts", "big").as_deref() == Some("n is 1")
+            && view_text(h, "log", "line").as_deref() == Some("log 1")
+    })
+    .await;
+}
+
+#[test]
+fn a_view_that_cannot_be_named_is_refused() {
+    for bad in [
+        r#"app({ view: () => ui.text({ key: "a", text: "" }), views: { main: () => ui.text({ key: "b", text: "" }) } });"#,
+        r#"app({ view: () => ui.text({ key: "a", text: "" }), views: { "two words": () => ui.text({ key: "b", text: "" }) } });"#,
+        r#"app({ view: () => ui.text({ key: "a", text: "" }), views: { x: 3 } });"#,
+    ] {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("rt");
+        rt.block_on(async {
+            let mut h = Host::start(bad, &[], Limits::default());
+            let end = h.until("failed", |_| false).await;
+            assert!(
+                matches!(&end, Some(EngineOut::Failed(why)) if why.contains("view")),
+                "{bad}: {end:?}"
+            );
+        });
     }
 }

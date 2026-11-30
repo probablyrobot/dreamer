@@ -1925,6 +1925,7 @@ version = "0.15.2"
 dependencies = [
  "app-model",
  "dreamer-api",
+ "dreamer-app-protocol",
  "dreamer-client",
  "dreamer-domain",
  "dreamer-matcher",

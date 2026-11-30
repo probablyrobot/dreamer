@@ -369,6 +369,8 @@ pub fn dts(s: &Schema, ui: &Ui) -> String {
          load?(ctx: Ctx<S, D>): D | Promise<D>;\n    \
          /** Reload every this many milliseconds, at least 200. */\n    refresh?: number;\n    \
          view(state: S, data: D, ctx: Ctx<S, D>): Child | Screen;\n    \
+         /** Named views besides the main one, drawn from the same state: shown in view panes of a window or pinned app. Names are letters, digits, `-` and `_`, not `main`. */\n    \
+         views?: { [name: string]: (state: S, data: D, ctx: Ctx<S, D>) => Child | Screen };\n    \
          /** A key no component took. */\n    onKey?(key: string, ctx: Ctx<S, D>): Patch;\n    \
          /** An event from a subscription the app made (see `Events`). */\n    \
          onEvent?(topic: string, payload: any, ctx: Ctx<S, D>): Patch;\n  }\n}\n\n",

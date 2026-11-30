@@ -259,10 +259,17 @@ where
         frame.check().map_err(Error::Tree)?;
         match out.next(&frame) {
             Some(view_tree::Update::Full { frame, .. }) => {
-                send(&mut output, &AppMessage::View { tree: frame }).await?;
+                send(
+                    &mut output,
+                    &AppMessage::View {
+                        tree: frame,
+                        view: None,
+                    },
+                )
+                .await?;
             }
             Some(view_tree::Update::Patch { ops, .. }) => {
-                send(&mut output, &AppMessage::Patch { ops }).await?;
+                send(&mut output, &AppMessage::Patch { ops, view: None }).await?;
             }
             None => {}
         }
@@ -278,7 +285,7 @@ where
                 serde_json::from_str(&line).map_err(|e| Error::Protocol(format!("{e}: {line}")))?;
             msg = match m {
                 HostMessage::Hello { .. } => None,
-                HostMessage::Event { event } => Some(Msg::Event(event)),
+                HostMessage::Event { event, .. } => Some(Msg::Event(event)),
                 HostMessage::Result { id, result, error } => {
                     cx.tags.remove(&id).map(|(tag, method)| Msg::Reply {
                         tag,

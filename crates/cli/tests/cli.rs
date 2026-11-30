@@ -2187,6 +2187,7 @@ fn fake_desktop(socket: PathBuf) -> std::thread::JoinHandle<(api::AppCaptureRequ
                     after: 0,
                     seq: 0,
                     wait_ms: Some(1_000),
+                    view: String::new(),
                 }))
                 .await
             {
@@ -3705,6 +3706,7 @@ fn a_preview_pane_follows_saves_and_an_image_needs_a_desktop() {
                 after: 0,
                 seq: 0,
                 wait_ms: Some(0),
+                view: String::new(),
             }))
             .await
             .expect("tree")
@@ -3789,5 +3791,102 @@ fn skills_install_writes_where_each_agent_looks_opencode_under_its_config_dir() 
     for dir in [".claude/skills", ".codex/skills", ".config/opencode/skills"] {
         assert_eq!(names(&home.join(dir)), opencode, "{dir}");
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn app_preview_draws_a_named_view_of_a_tree_app_and_of_a_script_app() {
+    let root = PathBuf::from(format!("/tmp/drm-cli-views-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dream = |args: &[&str]| {
+        Command::new(DREAM)
+            .args(args)
+            .env("DREAMER_RUNTIME_DIR", root.join("rt"))
+            .env("DREAMER_STATE_DIR", root.join("st"))
+            .env("DREAMER_CONFIG_DIR", root.join("config"))
+            .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+            .output()
+            .expect("dream")
+    };
+    let text = |o: &std::process::Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+    };
+
+    // A tree manifest: its main view and a named one.
+    let tree = root.join("tree");
+    std::fs::create_dir_all(&tree).expect("package");
+    let manifest = "schema_version = 2\nid = \"local.tree\"\nversion = \"0.1.0\"\ntitle = \"Tree\"\n\
+         root = \"main\"\n\n[views]\ncharts = \"big\"\n\n\
+         [nodes.main]\ntype = \"button\"\nlabel = \"MAIN VIEW\"\n\n\
+         [nodes.big]\ntype = \"button\"\nlabel = \"CHARTS VIEW\"\n";
+    std::fs::write(tree.join("app.toml"), manifest).expect("manifest");
+    let path = tree.display().to_string();
+    let out = dream(&["app", "check", &path]);
+    assert!(out.status.success(), "{}", text(&out));
+    let out = dream(&["app", "preview", &path, "--text"]);
+    assert!(
+        text(&out).contains("MAIN VIEW") && !text(&out).contains("CHARTS"),
+        "{}",
+        text(&out)
+    );
+    let out = dream(&["app", "preview", &path, "--text", "--view", "charts"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("CHARTS VIEW") && !text(&out).contains("MAIN"),
+        "{}",
+        text(&out)
+    );
+    let out = dream(&["app", "preview", &path, "--text", "--view", "nope"]);
+    assert!(!out.status.success());
+    assert!(
+        text(&out).contains("no view `nope`") && text(&out).contains("charts"),
+        "{}",
+        text(&out)
+    );
+
+    // A view that is not a view: refused by check, with the key.
+    for (bad, said) in [
+        ("[views]\nmain = \"big\"\n", "views.main"),
+        (
+            "[views]\ncharts = \"gone\"\n",
+            "views.charts: no node `gone`",
+        ),
+        ("[views]\n\"two words\" = \"big\"\n", "views.two words"),
+    ] {
+        std::fs::write(
+            tree.join("app.toml"),
+            manifest.replace("[views]\ncharts = \"big\"\n", bad),
+        )
+        .expect("manifest");
+        let out = dream(&["app", "check", &path]);
+        assert!(!out.status.success(), "{bad}");
+        assert!(text(&out).contains(said), "{bad}: {}", text(&out));
+    }
+
+    // A script app's named view.
+    let script = root.join("script");
+    std::fs::create_dir_all(&script).expect("package");
+    std::fs::write(
+        script.join("app.toml"),
+        "schema_version = 2\nid = \"local.script\"\nversion = \"0.1.0\"\ntitle = \"Script\"\n\n\
+         [script]\nsource = \"app.js\"\n",
+    )
+    .expect("manifest");
+    std::fs::write(
+        script.join("app.js"),
+        "app({\n  view: () => ui.text({ key: \"m\", text: \"SCRIPT MAIN\" }),\n  \
+         views: { log: () => ui.text({ key: \"l\", text: \"SCRIPT LOG\" }) },\n});\n",
+    )
+    .expect("app.js");
+    let path = script.display().to_string();
+    let out = dream(&["app", "preview", &path, "--text", "--view", "log"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("SCRIPT LOG"), "{}", text(&out));
+    let out = dream(&["app", "preview", &path, "--text"]);
+    assert!(text(&out).contains("SCRIPT MAIN"), "{}", text(&out));
     let _ = std::fs::remove_dir_all(&root);
 }

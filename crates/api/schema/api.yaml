@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 68 }
+version: { major: 1, minor: 69 }
 package: dreamer.v1
 
 types:
@@ -1111,6 +1111,7 @@ types:
       - { n: 1, name: seq, type: u64, doc: "This version; a patch's is one more than the version it changes." }
       - { n: 2, name: tree, type: string, doc: "The whole tree as JSON (a frame: title, status, focus, root); empty with a patch." }
       - { n: 3, name: patch, type: string, doc: "The changes from version seq - 1 as a JSON list of keyed ops; empty with a tree." }
+      - { n: 4, name: view, type: string, doc: "The app's view this tree is: empty for its main view, else a named view (docs/termapp.md, named views). Each view has its own versions. Since API 1.69." }
 
   - message: AppTreeQuery
     fields:
@@ -1118,6 +1119,7 @@ types:
       - { n: 2, name: after, type: u64, doc: "Wait for a revision newer than this one; 0 answers at once." }
       - { n: 3, name: seq, type: u64, doc: "The tree version the caller holds; 0 for none. The answer brings it to the newest." }
       - { n: 4, name: wait_ms, type: u32, optional: true, doc: "How long to wait for a newer revision; default 20000, at most 60000." }
+      - { n: 5, name: view, type: string, doc: "The view: empty for the app's main view, else a named one. Since API 1.69." }
 
   - message: AppTree
     fields:
@@ -1129,6 +1131,8 @@ types:
       - { n: 6, name: seq, type: u64, doc: "The tree version the caller holds after applying this answer; 0 before the host's first tree." }
       - { n: 7, name: tree, type: string, doc: "The whole tree as JSON, when the caller's version is unknown or too old for patches; else empty." }
       - { n: 8, name: patches, type: string, repeated: true, doc: "The changes from the caller's version, one JSON list of ops per version, in order." }
+      - { n: 9, name: view, type: string, doc: "The view this is, as asked. Since API 1.69." }
+      - { n: 10, name: views, type: string, repeated: true, doc: "Every named view the host has published, in name order; the main view is not listed. Since API 1.69." }
 
   - message: AppCapture
     doc: "Ask the user's desktop for an image of an app pane as the desktop draws it natively (dream app preview --png)."
