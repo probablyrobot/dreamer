@@ -52,14 +52,26 @@ struct Pending {
     path: PathBuf,
     expires_unix_ms: u64,
     pane: Option<u32>,
+    /// An instance's launch (`apps.start`): its id, and the process the
+    /// daemon started for it, once it runs.
+    instance: Option<String>,
+    pid: Option<u32>,
+}
+
+/// What an app host hosts: a pane (a pane app), or an instance the daemon
+/// runs with no pane (`apps.start`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Host {
+    Pane(u32),
+    Instance(String),
 }
 
 #[derive(Debug, Default)]
 pub struct Apps {
     pending: Mutex<HashMap<String, Pending>>,
-    /// App hosts by pane, and a counter that grows with every change to
-    /// them (the revisions `apps.view` waits on).
-    hosted: std::sync::Mutex<HashMap<u32, Hosted>>,
+    /// App hosts by pane or instance, and a counter that grows with every
+    /// change to them (the revisions `apps.view` waits on).
+    hosted: std::sync::Mutex<HashMap<Host, Hosted>>,
     changed: tokio::sync::watch::Sender<u64>,
 }
 
@@ -211,6 +223,8 @@ impl Apps {
                 path: path.clone(),
                 expires_unix_ms: expires,
                 pane: None,
+                instance: None,
+                pid: None,
             },
         );
         let env = vec![
@@ -226,6 +240,33 @@ impl Apps {
             ),
         ];
         Ok((id, env, expires))
+    }
+
+    /// Prepare the launch of instance `instance`'s program: as
+    /// [`Apps::prepare`], with no pane; [`Apps::spawned`] gives its process.
+    pub async fn prepare_instance(
+        &self,
+        instance: &str,
+        p: &api::StartApp,
+    ) -> Result<(String, Vec<(String, String)>), RpcError> {
+        let launch = api::LaunchApp {
+            app_id: p.app_id.clone(),
+            grant: p.grant.clone(),
+            argv: p.argv.clone(),
+            ..api::LaunchApp::default()
+        };
+        let (id, env, _) = self.prepare(&launch).await?;
+        if let Some(pending) = self.pending.lock().await.get_mut(&id) {
+            pending.instance = Some(instance.to_owned());
+        }
+        Ok((id, env))
+    }
+
+    /// The instance launch `id` runs as process `pid`.
+    pub async fn spawned(&self, id: &str, pid: u32) {
+        if let Some(p) = self.pending.lock().await.get_mut(id) {
+            p.pid = Some(pid);
+        }
     }
 
     /// The launch's pane is known: registration can check against it.
@@ -244,13 +285,14 @@ impl Apps {
 
     /// Check a registration from the process `peer` and use up the ticket.
     /// `pane_pid` finds the pane's process. The returned grant is the app's
-    /// from now on.
+    /// from now on; the flag says the registration is an instance's (its
+    /// `pane` means nothing).
     pub async fn register<F, Fut>(
         &self,
         r: &api::RegisterApp,
         peer: Option<u32>,
         pane_pid: F,
-    ) -> Result<api::Registration, RpcError>
+    ) -> Result<(api::Registration, bool), RpcError>
     where
         F: FnOnce(u32) -> Fut,
         Fut: std::future::Future<Output = Option<u32>>,
@@ -259,14 +301,19 @@ impl Apps {
         // can register before `new-window` has answered.
         let deadline = tokio::time::Instant::now() + PANE_WAIT;
         loop {
-            let pane = self.pending.lock().await.get(&r.launch_id).map(|p| p.pane);
-            match pane {
+            let known = self
+                .pending
+                .lock()
+                .await
+                .get(&r.launch_id)
+                .map(|p| p.pane.is_some() || p.pid.is_some());
+            match known {
                 None => return Err(forbidden("no such launch, or its ticket was already used")),
-                Some(Some(_)) => break,
-                Some(None) if tokio::time::Instant::now() < deadline => {
+                Some(true) => break,
+                Some(false) if tokio::time::Instant::now() < deadline => {
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
-                Some(None) => break,
+                Some(false) => break,
             }
         }
         // One attempt per ticket: whatever happens next, it is used up.
@@ -288,11 +335,40 @@ impl Apps {
             ));
             return Err(forbidden("wrong launch ticket"));
         }
-        let Some(pane) = p.pane else {
-            return Err(forbidden("the launch has no pane"));
-        };
         let Some(peer) = peer else {
             return Err(forbidden("the connecting process cannot be identified"));
+        };
+        // An instance: the process the daemon started for it, or one of
+        // its children.
+        if let Some(instance) = p.instance {
+            let Some(root) = p.pid else {
+                return Err(forbidden("the instance's program has not started"));
+            };
+            if !descends_from(peer, root) {
+                log::warn(format!(
+                    "apps: launch {} refused: process {peer} is not instance {instance}'s",
+                    r.launch_id
+                ));
+                return Err(forbidden(
+                    "the registering process is not the instance's program",
+                ));
+            }
+            log::info(format!(
+                "apps: `{}` registered as instance {instance}",
+                p.app_id
+            ));
+            return Ok((
+                api::Registration {
+                    instance,
+                    app_id: p.app_id,
+                    pane: 0,
+                    grant: Some(p.grant),
+                },
+                true,
+            ));
+        }
+        let Some(pane) = p.pane else {
+            return Err(forbidden("the launch has no pane"));
         };
         let Some(root) = pane_pid(pane).await else {
             return Err(forbidden("the launch's pane is gone"));
@@ -315,12 +391,15 @@ impl Apps {
             "apps: `{}` registered from pane %{pane} as {instance}",
             p.app_id
         ));
-        Ok(api::Registration {
-            instance,
-            app_id: p.app_id,
-            pane,
-            grant: Some(grant),
-        })
+        Ok((
+            api::Registration {
+                instance,
+                app_id: p.app_id,
+                pane,
+                grant: Some(grant),
+            },
+            false,
+        ))
     }
 }
 
@@ -342,7 +421,7 @@ impl Apps {
     /// on connection `conn`. Returns what `apps.input` sends it.
     pub fn host(
         &self,
-        pane: u32,
+        key: Host,
         instance: &str,
         app_id: &str,
         grant: &api::Grant,
@@ -352,7 +431,7 @@ impl Apps {
         if let Ok(mut h) = self.hosted.lock() {
             let revision = self.bump();
             h.insert(
-                pane,
+                key,
                 Hosted {
                     instance: instance.to_owned(),
                     app_id: app_id.to_owned(),
@@ -442,20 +521,26 @@ impl Apps {
             .hosted
             .lock()
             .map_err(|_| RpcError::new(code::INTERNAL, "app registry poisoned"))?;
-        let e = h.get(&q.pane).ok_or_else(|| {
+        let key = if q.instance.is_empty() {
+            Host::Pane(q.pane)
+        } else {
+            Host::Instance(q.instance.clone())
+        };
+        let e = h.get(&key).ok_or_else(|| {
             RpcError::new(
                 code::NOT_FOUND,
-                format!("pane %{} runs no registered app", q.pane),
+                if q.instance.is_empty() {
+                    format!("pane %{} runs no registered app", q.pane)
+                } else {
+                    format!("no app instance `{}`", q.instance)
+                },
             )
         })?;
         let kept = if q.view.is_empty() || q.view == app_protocol::MAIN_VIEW {
             &e.tree
         } else {
             e.views.get(&q.view).ok_or_else(|| {
-                RpcError::new(
-                    code::NOT_FOUND,
-                    format!("the app in pane %{} has no view `{}`", q.pane, q.view),
-                )
+                RpcError::new(code::NOT_FOUND, format!("the app has no view `{}`", q.view))
             })?
         };
         let since = kept.since(q.seq);
@@ -501,7 +586,7 @@ impl Apps {
             .hosted
             .lock()
             .map_err(|_| RpcError::new(code::INTERNAL, "app registry poisoned"))?;
-        h.get(&pane)
+        h.get(&Host::Pane(pane))
             .map(|e| (e.instance.clone(), e.grant.clone()))
             .ok_or_else(|| {
                 RpcError::new(
@@ -518,7 +603,7 @@ impl Apps {
             .hosted
             .lock()
             .map_err(|_| RpcError::new(code::INTERNAL, "app registry poisoned"))?;
-        match h.get(&pane) {
+        match h.get(&Host::Pane(pane)) {
             Some(e) if e.live => Ok(AppCaller {
                 instance: e.instance.clone(),
                 app_id: e.app_id.clone(),
@@ -534,6 +619,22 @@ impl Apps {
                 format!("pane %{pane} runs no registered app"),
             )),
         }
+    }
+
+    /// Instance `instance` was stopped: its trees go.
+    pub fn forget(&self, instance: &str) {
+        if let Ok(mut h) = self.hosted.lock()
+            && h.remove(&Host::Instance(instance.to_owned())).is_some()
+        {
+            self.bump();
+        }
+    }
+
+    /// Whether instance `instance`'s host is connected, and its named views.
+    pub fn instance_state(&self, instance: &str) -> Option<(bool, Vec<String>)> {
+        let h = self.hosted.lock().ok()?;
+        h.get(&Host::Instance(instance.to_owned()))
+            .map(|e| (e.live, e.views.keys().cloned().collect()))
     }
 
     /// Connection `conn` closed: the panes it hosted keep their last view,
@@ -561,9 +662,13 @@ impl Apps {
         let Ok(mut h) = self.hosted.lock() else {
             return;
         };
-        h.retain(|pane, e| e.live || t.panes.iter().any(|p| p.id == *pane));
+        h.retain(|key, e| match key {
+            Host::Pane(pane) => e.live || t.panes.iter().any(|p| p.id == *pane),
+            // Kept until the instance is stopped (`forget`).
+            Host::Instance(_) => true,
+        });
         for p in &mut t.panes {
-            p.app = h.get(&p.id).map(|e| api::PaneApp {
+            p.app = h.get(&Host::Pane(p.id)).map(|e| api::PaneApp {
                 instance: e.instance.clone(),
                 app_id: e.app_id.clone(),
                 live: e.live,
@@ -576,7 +681,7 @@ impl Apps {
             .hosted
             .lock()
             .map_err(|_| RpcError::new(code::INTERNAL, "app registry poisoned"))?;
-        let e = h.get(&pane).ok_or_else(|| {
+        let e = h.get(&Host::Pane(pane)).ok_or_else(|| {
             RpcError::new(
                 code::NOT_FOUND,
                 format!("pane %{pane} runs no registered app"),
@@ -621,7 +726,7 @@ impl Apps {
             .lock()
             .map_err(|_| RpcError::new(code::INTERNAL, "app registry poisoned"))?;
         let sent = h
-            .get(&i.pane)
+            .get(&Host::Pane(i.pane))
             .and_then(|e| e.keys.as_ref())
             .is_some_and(|k| k.send(i.clone()).is_ok());
         if sent {
@@ -694,7 +799,13 @@ mod tests {
     #[tokio::test]
     async fn an_app_pane_keeps_its_last_view_when_its_host_stops() {
         let apps = Apps::default();
-        let mut keys = apps.host(7, "local.x-1", "local.x", &api::Grant::default(), 3);
+        let mut keys = apps.host(
+            Host::Pane(7),
+            "local.x-1",
+            "local.x",
+            &api::Grant::default(),
+            3,
+        );
         let mut t = topology(&[7, 8]);
         apps.annotate(&mut t);
         assert_eq!(t.panes[0].app.as_ref().map(|a| a.live), Some(true));
@@ -803,7 +914,13 @@ mod tests {
     #[tokio::test]
     async fn a_reader_gets_the_tree_then_only_what_changed() {
         let apps = Apps::default();
-        let _keys = apps.host(7, "local.x-1", "local.x", &api::Grant::default(), 3);
+        let _keys = apps.host(
+            Host::Pane(7),
+            "local.x-1",
+            "local.x",
+            &api::Grant::default(),
+            3,
+        );
         let frame = |cmd: &str| {
             let mut root = view_tree::Node::new(
                 "panes",
@@ -852,6 +969,7 @@ mod tests {
             seq,
             wait_ms: Some(50),
             view: String::new(),
+            instance: String::new(),
         };
         let first = apps.tree(&q(0, 0)).await.expect("tree");
         assert_eq!(first.seq, 1);

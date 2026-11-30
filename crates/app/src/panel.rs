@@ -1070,6 +1070,7 @@ async fn follow_pane(
                     seq,
                     wait_ms: None,
                     view: String::new(),
+                    instance: String::new(),
                 }))
                 .await
             })

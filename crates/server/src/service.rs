@@ -210,6 +210,8 @@ pub struct State {
     pub hosts: crate::hosts::Hosts,
     /// Pane app launches waiting for registration.
     pub apps: crate::apps::Apps,
+    /// App instances the daemon runs and supervises (`apps.start`).
+    pub instances: crate::instances::Instances,
     /// Desktops that make images of app panes, and the requests for them.
     pub captures: crate::captures::Captures,
     /// The event log `events.subscribe` follows.
@@ -2018,6 +2020,19 @@ impl api::Service for DaemonService {
     async fn pins_hide(&self, p: api::PinsRequest) -> Result<api::PinChange, RpcError> {
         self.check_endpoint(p.endpoint.as_deref())?;
         crate::pins::change(&self.0, p, false).await
+    }
+
+    async fn apps_start(&self, p: api::StartApp) -> Result<api::AppInstance, RpcError> {
+        self.0.instances.start(&self.0, p)
+    }
+
+    async fn apps_instances(&self, _: api::Empty) -> Result<api::AppInstances, RpcError> {
+        Ok(self.0.instances.list(&self.0))
+    }
+
+    async fn apps_stop(&self, p: api::AppInstanceRef) -> Result<api::Empty, RpcError> {
+        self.0.instances.stop(&self.0, &p.instance)?;
+        Ok(api::Empty {})
     }
 
     async fn web_open(&self, p: api::WebOpen) -> Result<api::WebOpened, RpcError> {

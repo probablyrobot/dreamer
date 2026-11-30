@@ -98,6 +98,8 @@ fn targets(r: &Request) -> Targets {
         | Request::DrawerToggle(_)
         | Request::PinsShow(_)
         | Request::PinsHide(_)
+        | Request::AppsStart(_)
+        | Request::AppsStop(_)
         | Request::DaemonShutdown(_)
         | Request::HostsConnect(_)
         | Request::HostsDisconnect(_)

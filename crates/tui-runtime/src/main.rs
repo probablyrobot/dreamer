@@ -92,6 +92,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        ["--instance", path] => match instance(PathBuf::from(path)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("dreamer-termapp: {e}");
+                ExitCode::FAILURE
+            }
+        },
         ["--check", path] => match checked(path) {
             Ok(m) => {
                 let mut refused = m.identity();
@@ -515,6 +522,41 @@ fn run(path: PathBuf, own_view: bool, preview: Option<app_model::Preview>) -> Re
     ));
     drop(screen);
     result
+}
+
+/// Run the package as an app instance (`apps.start`): its logic with no
+/// terminal, registered with the daemon's ticket, publishing a tree per
+/// view for the panes that show them. Runs until it is killed.
+fn instance(path: PathBuf) -> Result<(), String> {
+    let manifest = checked(&path.display().to_string())?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    // Input comes from the daemon only; this end is never sent on.
+    let (_keep, mut inputs) = tokio::sync::mpsc::unbounded_channel();
+    let state = view::ViewState::default();
+    let streams = state.streams.clone();
+    if manifest.draws_own_view() {
+        let mut publish = |_: &view_tree::Frame, _: &app_model::embeds::Embeds| Ok(());
+        return rt.block_on(app_model::run_process_with(
+            path,
+            app_model::Endpoint::pane_app(),
+            Some(app_script::engine()),
+            None,
+            &mut inputs,
+            &mut publish,
+            &streams,
+        ));
+    }
+    let mut publish = |_: &app_model::App| Ok(());
+    rt.block_on(app_model::run_with(
+        path,
+        app_model::Endpoint::pane_app(),
+        &mut inputs,
+        &mut publish,
+        &streams,
+    ))
 }
 
 fn key_name(k: &KeyEvent) -> Option<String> {

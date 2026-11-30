@@ -55,6 +55,7 @@ authority (for example `dream mcp --pane %3`), never gain it.
 | Metadata and the caller's own state (`tmux.topology`, `tmux.watch`, `terminal.list`, `daemon.version`, `actions.get`, `terminal.unsubscribe`, …) | Only the method |
 | `approvals.list`, `approvals.answer` | The owner grant: an agent never answers its own approvals |
 | `drawer.toggle` | The owner grant: it starts the user's harness with the user's authority. `drawer.status` needs only the method |
+| `apps.start`, `apps.stop` | The owner grant: an instance runs a program the daemon starts. `apps.instances` needs only the method |
 | `pins.show`, `pins.hide` | The owner grant: pins run the user's configured programs in any window. `pins.list` needs only the method |
 | `extensions.restart`, `scripts.load`, `scripts.reload`, `scripts.stop` | The owner grant: no app, extension, script, or filter, whatever its grant lists |
 | `apps.launch` | The owner grant, or an agent's grant at `own` or `elsewhere` for an app grant within its own ([below](#agents-and-apps)); with `split`, that pane in scope, else `all_panes` |

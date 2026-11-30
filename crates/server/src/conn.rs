@@ -1100,24 +1100,31 @@ async fn register(state: &Arc<State>, conn: &Conn, req: &wire::Request) -> wire:
             .ok()
     };
     match state.apps.register(&p, conn.peer_pid, pane_pid).await {
-        Ok(r) => {
+        Ok((r, headless)) => {
             if let (Ok(mut g), Some(narrow)) = (conn.grant.lock(), r.grant.clone()) {
                 *g = crate::grants::Grant(narrow);
             }
-            state.events.app(&p.launch_id, r.pane);
+            if !headless {
+                state.events.app(&p.launch_id, r.pane);
+            }
             if let Ok(mut me) = conn.identity.lock() {
                 *me = Some(crate::messages::Identity {
                     instance: r.instance.clone(),
                     app_id: Some(r.app_id.clone()),
-                    pane: Some(r.pane),
+                    pane: (!headless).then_some(r.pane),
                 });
             }
-            // The pane is an app pane now: keys for it come here, and
-            // watchers see it marked.
+            // The pane is an app pane now (or the instance is hosted):
+            // keys for it come here, and watchers see it marked.
             let granted = r.grant.clone().unwrap_or_default();
+            let key = if headless {
+                crate::apps::Host::Instance(r.instance.clone())
+            } else {
+                crate::apps::Host::Pane(r.pane)
+            };
             let mut keys = state
                 .apps
-                .host(r.pane, &r.instance, &r.app_id, &granted, conn.id);
+                .host(key, &r.instance, &r.app_id, &granted, conn.id);
             let (to, pane) = (conn.clone(), r.pane);
             tokio::spawn(async move {
                 while let Some(mut input) = keys.recv().await {

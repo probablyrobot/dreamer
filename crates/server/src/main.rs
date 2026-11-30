@@ -29,6 +29,7 @@ mod forward;
 mod grants;
 mod hosts;
 mod install;
+mod instances;
 mod jobs;
 mod jsonrpc;
 mod leases;
@@ -371,6 +372,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
             agents: agents::Agents::default(),
             sessions: Arc::new(sessions::Sessions::load()),
             apps: apps::Apps::default(),
+            instances: instances::Instances::default(),
             captures: captures::Captures::default(),
             // Epochs must never repeat across daemon restarts: a client
             // resuming with an old epoch must not replay a new mirror.
@@ -437,6 +439,12 @@ async fn serve(listener: UnixListener, rpc: UnixListener, state: Arc<State>) -> 
             _ = int.recv() => { log::info("SIGINT"); break }
             _ = hup.recv() => log::info("SIGHUP ignored"),
         }
+    }
+    // App instances end with the daemon; their programs are killed as
+    // their supervisors see the stop (and again as the runtime drops them).
+    if !state.instances.list(&state).instances.is_empty() {
+        state.instances.stop_all(&state);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
     Ok(())
 }

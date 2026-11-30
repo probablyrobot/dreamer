@@ -263,6 +263,7 @@ async fn published(c: &client::Client, pane: u32) -> Result<u64, String> {
                 seq: 0,
                 wait_ms: Some(1_000),
                 view: String::new(),
+                instance: String::new(),
             }))
             .await;
         match answer {

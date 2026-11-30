@@ -922,6 +922,58 @@
         }
       }
     },
+    "AppInstance": {
+      "fields": {
+        "app_id": {
+          "repeated": false,
+          "type": "string"
+        },
+        "instance": {
+          "repeated": false,
+          "type": "string"
+        },
+        "pid": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "problem": {
+          "repeated": false,
+          "type": "string"
+        },
+        "restarts": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "started_unix_ms": {
+          "repeated": false,
+          "type": "u64"
+        },
+        "state": {
+          "repeated": false,
+          "type": "string"
+        },
+        "views": {
+          "repeated": true,
+          "type": "string"
+        }
+      }
+    },
+    "AppInstanceRef": {
+      "fields": {
+        "instance": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "AppInstances": {
+      "fields": {
+        "instances": {
+          "repeated": true,
+          "type": "AppInstance"
+        }
+      }
+    },
     "AppTree": {
       "fields": {
         "app_id": {
@@ -991,6 +1043,10 @@
         "after": {
           "repeated": false,
           "type": "u64"
+        },
+        "instance": {
+          "repeated": false,
+          "type": "string"
         },
         "pane": {
           "repeated": false,
@@ -4725,6 +4781,26 @@
         }
       }
     },
+    "StartApp": {
+      "fields": {
+        "app_id": {
+          "repeated": false,
+          "type": "string"
+        },
+        "argv": {
+          "repeated": true,
+          "type": "string"
+        },
+        "cwd": {
+          "repeated": false,
+          "type": "string"
+        },
+        "grant": {
+          "repeated": false,
+          "type": "Grant"
+        }
+      }
+    },
     "SubmitAction": {
       "fields": {
         "action": {
@@ -5874,10 +5950,13 @@
     "apps.capture_done": "AppCaptureDone",
     "apps.capture_wait": "AppCaptureWait",
     "apps.input": "AppInput",
+    "apps.instances": "Empty",
     "apps.launch": "LaunchApp",
     "apps.publish": "AppViewPublish",
     "apps.publish_tree": "AppTreePublish",
     "apps.register": "RegisterApp",
+    "apps.start": "StartApp",
+    "apps.stop": "AppInstanceRef",
     "apps.tree": "AppTreeQuery",
     "apps.view": "AppViewQuery",
     "clipboard.list_tmux_buffers": "TmuxBufferListParams",
@@ -6236,5 +6315,5 @@
       }
     }
   },
-  "version": "1.69"
+  "version": "1.70"
 }

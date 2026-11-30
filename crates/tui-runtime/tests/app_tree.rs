@@ -128,6 +128,7 @@ async fn tree_until(
                 seq: mirror.seq,
                 wait_ms: Some(500),
                 view: String::new(),
+                instance: String::new(),
             }),
         )
         .await
@@ -201,6 +202,7 @@ fn a_tree_app_reaches_the_desktop_as_patches_and_the_terminal_as_a_tui() {
                     seq: 0,
                     wait_ms: Some(0),
                     view: String::new(),
+                    instance: String::new(),
                 }))
                 .await
             {

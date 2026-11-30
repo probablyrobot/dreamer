@@ -154,6 +154,7 @@ async fn bound_session(c: &client::Client, pane: u32) -> String {
                 seq: mirror.seq,
                 wait_ms: Some(500),
                 view: String::new(),
+                instance: String::new(),
             }),
         )
         .await
