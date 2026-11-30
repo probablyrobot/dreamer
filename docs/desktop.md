@@ -50,6 +50,8 @@ Keys are written macOS first, then Linux. Every command is also in the
 | Change the theme | "Theme…" in the palette |
 | Change the font and other settings | Cmd-, or "Settings…" in the palette opens `dreamer.yaml` ([settings.md](settings.md)) |
 | Open a web page in a pane | "Open a web page…" in the palette ([Web panes](#web-panes)) |
+| Pin an app or a program to every new tab | "Pin an app…" or "Pin a program…" in the palette ([Pinned panes](settings.md#pinned-panes)); "Hide pinned pane…" and "Show pinned pane…" for this tab |
+| Open a window app, or an app's view | "Open window app…" (its installed name), "Show view…" (`INSTANCE [VIEW]`) in the palette ([Window apps](termapp.md#window-apps)) |
 
 tmux's own prefix keys work too ([input.md](input.md#tmuxs-prefix-and-copy-mode)).
 

@@ -42,6 +42,8 @@ pub(crate) struct Live {
     pub tmux_server: workspace_config::TmuxServerChoice,
     /// The system's title bar and window buttons, or none.
     pub decorations: workspace_config::Decorations,
+    /// The next-pane command visits pinned panes too.
+    pub pinned_in_navigation: bool,
     /// Dreamer Web: whether it is offered, and where it downloads from.
     pub web: workspace_config::WebSettings,
     /// `web.downloads.folder` as written, if set.
@@ -123,6 +125,7 @@ pub(crate) fn apply(cx: &mut App, settings: &Settings, themes: Vec<&'static Sche
         fallback: settings.fallback.launch.clone(),
         tmux_server: settings.tmux.server.clone(),
         decorations,
+        pinned_in_navigation: settings.window.pinned_in_navigation,
         web: settings.web.clone(),
         downloads: settings.web.downloads.folder.clone(),
         scheme: settings.scheme(),

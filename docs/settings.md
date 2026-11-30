@@ -81,6 +81,7 @@ memory:
   provider: sqlite                       # default; or files, or kosmonaut
 window:
   decorations: full                      # full (default) or none
+  pinned_in_navigation: false            # next pane skips pinned panes
 render:
   frames: on                             # off, on (default), or always
   frames_above: 512KiB                   # to frames above this a second
@@ -395,6 +396,14 @@ Each pin has exactly one of:
 - **Live.** A change to `pinned:` applies at once: a new pin goes to new
   windows (and open ones with `existing: true`); removing a pin closes its
   panes in every window.
+- **In the desktop.** A pinned pane is drawn quietly: no focus border,
+  and its name with "hide" only while the pointer is over it. The
+  palette's "Focus next pane" skips pinned panes unless
+  `window.pinned_in_navigation: true`. The palette pins an app or a
+  program ("Pin an app…", "Pin a program…"), which adds it to `pinned:`
+  here (and saves the environment when `env.autosave` is on), and shows
+  or hides a pin in the current tab ("Show pinned pane…", "Hide pinned
+  pane…").
 - **What it costs.** A pinned pane is a tmux pane: plain tmux clients
   show it, pane navigation visits it, and zooming another pane hides it.
   A `select-layout` preset rearranges it with the other panes, and it is

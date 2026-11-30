@@ -237,6 +237,8 @@ pub struct DownloadSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WindowSettings {
     pub decorations: Decorations,
+    /// The desktop's next-pane command visits pinned panes too.
+    pub pinned_in_navigation: bool,
 }
 
 /// Whether a window has the system's title bar and buttons (close, zoom,
@@ -754,6 +756,7 @@ struct DownloadsFile {
 #[serde(deny_unknown_fields)]
 struct WindowFile {
     decorations: Option<Decorations>,
+    pinned_in_navigation: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1630,6 +1633,9 @@ pub fn parse_settings(text: &str, origin: Option<&Path>) -> Result<Settings, Con
     s.memory = parse_memory(&file.memory).map_err(|(at, m)| error(origin, &at, m))?;
     if let Some(d) = file.window.decorations {
         s.window.decorations = d;
+    }
+    if let Some(n) = file.window.pinned_in_navigation {
+        s.window.pinned_in_navigation = n;
     }
     if let Some(c) = file.web.component {
         s.web.component = c;

@@ -33,6 +33,18 @@ pub(crate) enum Command {
     OpenPanel,
     ClosePanel,
     OpenWebPage,
+    /// Pin an installed pane app to every new window (`pinned:`).
+    PinApp,
+    /// Pin a command, typed into a shell, to every new window.
+    PinProgram,
+    /// Show a pin's pane in this window again.
+    ShowPin,
+    /// Close a pin's pane in this window.
+    HidePin,
+    /// Open an installed window app's window.
+    OpenWindowApp,
+    /// Show an app instance's view in a pane beside this one.
+    ShowView,
     /// Add Dreamer Web, the Chromium component web panes need.
     AddWeb,
     Theme,
@@ -56,7 +68,7 @@ pub(crate) enum Command {
     Contributed(u16),
 }
 
-pub(crate) const ALL: [Command; 42] = [
+pub(crate) const ALL: [Command; 48] = [
     Command::SplitRight,
     Command::SplitDown,
     Command::NewWindow,
@@ -83,6 +95,12 @@ pub(crate) const ALL: [Command; 42] = [
     Command::OpenPanel,
     Command::ClosePanel,
     Command::OpenWebPage,
+    Command::PinApp,
+    Command::PinProgram,
+    Command::ShowPin,
+    Command::HidePin,
+    Command::OpenWindowApp,
+    Command::ShowView,
     Command::AddWeb,
     Command::Theme,
     Command::NewOsWindow,
@@ -130,6 +148,12 @@ impl Command {
             Command::OpenPanel => "Open an app package as a panel… (its manifest's path)",
             Command::ClosePanel => "Close the app panel",
             Command::OpenWebPage => "Open a web page… (its URL, in a pane beside this one)",
+            Command::PinApp => "Pin an app… (its installed name; in every new window)",
+            Command::PinProgram => "Pin a program… (a command; in every new window)",
+            Command::ShowPin => "Show pinned pane… (by pin name, in this tab)",
+            Command::HidePin => "Hide pinned pane… (by pin name, in this tab)",
+            Command::OpenWindowApp => "Open window app… (its installed name)",
+            Command::ShowView => "Show view… (INSTANCE [VIEW], beside this pane)",
             Command::AddWeb => "Add Dreamer Web (Chromium for web panes, about 150 MB)",
             Command::Theme => "Theme… (colors of the terminals and the window)",
             Command::NewOsWindow => "New Dreamer window (on a new session)",
@@ -195,6 +219,12 @@ impl Command {
                 | Command::RemoveHost
                 | Command::OpenPanel
                 | Command::OpenWebPage
+                | Command::PinApp
+                | Command::PinProgram
+                | Command::ShowPin
+                | Command::HidePin
+                | Command::OpenWindowApp
+                | Command::ShowView
         )
     }
 }
