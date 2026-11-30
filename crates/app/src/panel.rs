@@ -1826,8 +1826,6 @@ fn line_chart(
     )
     .flex_1()
     .h(px(CHART_HEIGHT));
-    // Its own height, whatever shares the column: a squeezed chart would
-    // draw its ticks over what is below it.
     div()
         .flex_none()
         .flex()
@@ -2299,8 +2297,8 @@ fn node(
 }
 
 /// Takes the height it needs in a column, not a share of what is left:
-/// text, gauges, controls, badges, progress and status lines, and rows or
-/// columns of only those.
+/// text, gauges, controls, badges, progress and status lines, line
+/// charts, and rows or columns of only those.
 fn fixed_height(n: &Node) -> bool {
     match &n.kind {
         Kind::Text { .. }
@@ -2314,6 +2312,8 @@ fn fixed_height(n: &Node) -> bool {
         | Kind::Status { .. }
         | Kind::Composer { .. }
         | Kind::Image { .. } => true,
+        // A line chart is as tall as its plot, ticks, and legend.
+        Kind::Chart { series, .. } => !series.is_empty(),
         Kind::Row | Kind::Column => !n.children.is_empty() && n.children.iter().all(fixed_height),
         _ => false,
     }
