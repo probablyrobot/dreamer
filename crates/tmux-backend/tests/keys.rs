@@ -56,6 +56,10 @@ async fn the_users_prefix_and_mode_keys_are_read_and_left_alone() {
             prefix2: "F12".into(),
             mode_keys: "vi".into(),
             mode_style: "bg=red,fg=white".into(),
+            // The keys of tmux's default table that ask first.
+            asking: ["$", "&", "'", ",", ".", "/", ":", "T", "f", "x"]
+                .map(String::from)
+                .to_vec(),
         }
     );
     // Following a change: read again.
@@ -105,7 +109,7 @@ async fn a_key_after_a_custom_prefix_runs_the_users_binding_on_that_pane() {
         .parse()
         .expect("pane id");
     let conn = connect(&server).await;
-    let out = ops::prefix_key(&config(&server), TmuxPaneId(other), "x")
+    let out = ops::prefix_key(&config(&server), TmuxPaneId(other), "x", None)
         .await
         .expect("prefix key");
     assert_eq!(out.mode_cancelled, None);
@@ -115,7 +119,7 @@ async fn a_key_after_a_custom_prefix_runs_the_users_binding_on_that_pane() {
     assert!(w.contains(&"other:mine".to_owned()), "{w:?}");
     assert!(!w.contains(&"main:mine".to_owned()), "{w:?}");
     // A default binding (prefix c) works the same way.
-    ops::prefix_key(&config(&server), TmuxPaneId(other), "c")
+    ops::prefix_key(&config(&server), TmuxPaneId(other), "c", None)
         .await
         .expect("prefix c");
     assert_eq!(
@@ -147,7 +151,7 @@ async fn a_binding_that_opens_a_tmux_mode_is_cancelled_and_named() {
         .parse()
         .expect("pane id");
     // prefix PageUp is `copy-mode -u` in tmux's defaults.
-    let out = ops::prefix_key(&config(&server), TmuxPaneId(pane), "PPage")
+    let out = ops::prefix_key(&config(&server), TmuxPaneId(pane), "PPage", None)
         .await
         .expect("prefix key");
     assert_eq!(out.mode_cancelled.as_deref(), Some("copy-mode"));
@@ -170,4 +174,187 @@ async fn paste_buffers_are_listed_newest_first() {
     let got = ops::list_buffers(&conn).await.expect("list");
     let samples: Vec<(&str, u64)> = got.iter().map(|b| (b.sample.as_str(), b.size)).collect();
     assert_eq!(samples, vec![("second one", 10), ("first", 5)]);
+}
+
+fn pane_of(server: &TmuxServer, target: &str) -> u32 {
+    server
+        .run_checked(&["display-message", "-p", "-t", target, "#{pane_id}"])
+        .expect("pane")
+        .trim()
+        .trim_start_matches('%')
+        .parse()
+        .expect("pane id")
+}
+
+fn panes(server: &TmuxServer) -> usize {
+    server
+        .run_checked(&["list-panes", "-a", "-F", "#{pane_id}"])
+        .expect("panes")
+        .lines()
+        .count()
+}
+
+fn clients(server: &TmuxServer) -> usize {
+    server
+        .run_checked(&["list-clients", "-F", "#{client_name}"])
+        .expect("clients")
+        .lines()
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_binding_that_asks_returns_its_question_and_tmux_runs_it_with_the_answer() {
+    use tmux_backend::ops::PromptKind;
+    let server = TmuxServer::start(80, 24, "sh").expect("tmux");
+    let cfg = config(&server);
+    let pane = TmuxPaneId(pane_of(&server, "main:"));
+    server
+        .run_checked(&["rename-window", "-t", "main:", "first"])
+        .expect("name");
+    let key = |k: &'static str, answer: Option<&'static str>| {
+        let cfg = cfg.clone();
+        async move { ops::prefix_key(&cfg, pane, k, answer).await }
+    };
+
+    // prefix , asks for a name, starting from the window's. Nothing is
+    // typed until there is an answer.
+    let q = key(",", None)
+        .await
+        .expect("prefix ,")
+        .prompt
+        .expect("asks");
+    assert_eq!(q.kind, PromptKind::Text);
+    assert_eq!(
+        (q.label.as_str(), q.initial.as_str()),
+        ("(rename-window) ", "first")
+    );
+    assert_eq!(windows(&server), ["main:first"]);
+    // The answer replaces the prompt's own text, whatever characters it has.
+    let out = key(",", Some("logs \"1\"; #x %% -n"))
+        .await
+        .expect("answered");
+    assert_eq!(out.prompt, None);
+    assert_eq!(windows(&server), ["main:logs \"1\"; #x %% -n"]);
+
+    // prefix : runs a command; tmux's words about it come back.
+    key(":", Some("rename-window typed"))
+        .await
+        .expect("prefix :");
+    assert_eq!(windows(&server), ["main:typed"]);
+    let out = key(":", Some("display-message 'said so'"))
+        .await
+        .expect("said");
+    assert_eq!(out.message.as_deref(), Some("said so"));
+    let out = key(":", Some("no-such-command")).await.expect("refused");
+    assert!(
+        out.message
+            .as_deref()
+            .is_some_and(|m| m.contains("no-such-command")),
+        "{out:?}"
+    );
+
+    // prefix x asks before it kills the pane; only y does it.
+    server
+        .run_checked(&["split-window", "-d", "-t", "main:", "sh"])
+        .expect("split");
+    let q = key("x", None)
+        .await
+        .expect("prefix x")
+        .prompt
+        .expect("asks");
+    assert_eq!(q.kind, PromptKind::Confirm);
+    assert!(
+        q.label.starts_with("kill-pane ") && q.label.ends_with("(y/n)"),
+        "{q:?}"
+    );
+    assert!(!q.label.contains('#'), "{q:?}");
+    assert_eq!(panes(&server), 2);
+    key("x", Some("n")).await.expect("declined");
+    assert_eq!(panes(&server), 2);
+    key("x", Some("y")).await.expect("confirmed");
+    assert_eq!(panes(&server), 1);
+
+    // prefix / asks for one key and describes it.
+    let pane = TmuxPaneId(pane_of(&server, "main:"));
+    let q = ops::prefix_key(&cfg, pane, "/", None)
+        .await
+        .expect("prefix /")
+        .prompt
+        .expect("asks");
+    assert_eq!(q.kind, PromptKind::Key);
+    let out = ops::prefix_key(&cfg, pane, "/", Some("c"))
+        .await
+        .expect("described");
+    assert!(out.message.is_some(), "{out:?}");
+
+    // A menu is tmux's own drawing: the key is not typed, and says why.
+    let out = ops::prefix_key(&cfg, pane, "<", None).await.expect("menu");
+    assert_eq!(out.unsupported.as_deref(), Some("a tmux menu"));
+    // So is a floating pane (tmux 3.8, prefix *): none was made.
+    let out = ops::prefix_key(&cfg, pane, "*", None).await.expect("float");
+    assert_eq!(out.unsupported.as_deref(), Some("a floating pane"));
+    assert_eq!(panes(&server), 1);
+
+    // Every short-lived client is gone.
+    assert_eq!(clients(&server), 0);
+}
+
+/// Every key of tmux's default prefix table, through `prefix_key` with
+/// no answer: none fails or leaves tmux waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_default_prefix_key_fails_or_waits() {
+    let server = TmuxServer::start(80, 24, "sh").expect("tmux");
+    let cfg = config(&server);
+    for _ in 0..3 {
+        server
+            .run_checked(&["new-window", "-d", "-t", "main:", "sh"])
+            .expect("window");
+        server
+            .run_checked(&["split-window", "-d", "-t", "main:", "sh"])
+            .expect("split");
+    }
+    let keys: Vec<String> = server
+        .run_checked(&["list-keys", "-T", "prefix"])
+        .expect("keys")
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace().skip_while(|w| *w != "prefix");
+            w.nth(1).map(|k| match k.strip_prefix('\\') {
+                Some(rest) if !rest.is_empty() => rest.to_owned(),
+                _ => k.to_owned(),
+            })
+        })
+        .collect();
+    assert!(keys.len() > 60, "{keys:?}");
+    let (mut asked, mut unsupported, mut modes) = (Vec::new(), Vec::new(), Vec::new());
+    for k in &keys {
+        let pane = TmuxPaneId(pane_of(&server, "main:"));
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            ops::prefix_key(&cfg, pane, k, None),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("prefix {k} never answered"))
+        .unwrap_or_else(|e| panic!("prefix {k}: {e}"));
+        if out.prompt.is_some() {
+            asked.push(k.as_str());
+        }
+        if out.unsupported.is_some() {
+            unsupported.push(k.as_str());
+        }
+        if out.mode_cancelled.is_some() {
+            modes.push(k.as_str());
+        }
+    }
+    println!("prefix keys: {} in all", keys.len());
+    println!("  ask first: {asked:?}");
+    println!("  not drawn: {unsupported:?}");
+    for k in ["<", ">", "*", "Tab", "BTab", "@"] {
+        assert!(unsupported.contains(&k), "prefix {k}: {unsupported:?}");
+    }
+    println!("  open a tmux mode, closed again: {modes:?}");
+    for k in [":", ",", "$", ".", "'", "/", "f", "&", "x"] {
+        assert!(asked.contains(&k), "prefix {k} should ask: {asked:?}");
+    }
+    assert_eq!(clients(&server), 0);
 }

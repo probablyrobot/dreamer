@@ -728,7 +728,7 @@ impl AppPanel {
         cx.spawn(async move |_, _| {
             // A mode tmux opens (copy mode, a chooser) is closed by the
             // daemon: an app pane has no terminal to show it in.
-            let _ = b.prefix_key(pane, name).await;
+            let _ = b.prefix_key(pane, name, None).await;
         })
         .detach();
         true

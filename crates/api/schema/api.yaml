@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 77 }
+version: { major: 1, minor: 78 }
 package: dreamer.v1
 
 types:
@@ -1321,16 +1321,28 @@ types:
       - { n: 2, name: prefix2, type: string, doc: "A tmux key name, or None." }
       - { n: 3, name: mode_keys, type: string, doc: "vi or emacs." }
       - { n: 4, name: mode_style, type: string, doc: "As tmux reports it, for example bg=yellow,fg=black." }
+      - { n: 5, name: asking, type: string, repeated: true, doc: "The keys of tmux's prefix table whose bindings ask a question first (command-prompt, confirm-before), as tmux names them. See tmux.prefix_key." }
 
   - message: PrefixKey
     fields:
       - { n: 1, name: endpoint, type: string, optional: true, doc: Endpoint name; the default endpoint when absent. }
       - { n: 2, name: pane, type: u32, doc: The pane the key is typed on. }
       - { n: 3, name: key, type: string, doc: "One tmux key name (c, C-o, M-Up, PPage), typed after the prefix." }
+      - { n: 4, name: answer, type: string, optional: true, doc: "The answer to the binding's question (see PrefixKeyResult.prompt): the text, one tmux key name for a key prompt, or y to confirm. With it the key is typed and tmux's prompt is answered." }
+
+  - message: PrefixPrompt
+    doc: "The question a prefix binding asks before it runs (tmux's command-prompt or confirm-before), for the client to ask in tmux's place."
+    fields:
+      - { n: 1, name: kind, type: string, doc: "text (a line of text), key (one key press), or confirm (y runs the binding; anything else does not)." }
+      - { n: 2, name: label, type: string, doc: "The prompt's text, with tmux's formats expanded for the pane." }
+      - { n: 3, name: initial, type: string, doc: "The text a text prompt starts with." }
 
   - message: PrefixKeyResult
     fields:
       - { n: 1, name: mode_cancelled, type: string, optional: true, doc: "A mode the binding opened on the pane (copy-mode, tree-mode, ...), which was cancelled: tmux draws modes only for ordinary clients." }
+      - { n: 2, name: prompt, type: PrefixPrompt, doc: "The binding asks this first, and no answer was given: the key was not typed. Ask, then call again with the answer." }
+      - { n: 3, name: unsupported, type: string, optional: true, doc: "The binding makes something Dreamer does not draw (a tmux menu or popup, a floating pane): the key was not typed. What it is, for a notice, such as: a tmux menu." }
+      - { n: 4, name: message, type: string, optional: true, doc: "What tmux said while the binding ran: a display-message, or why a command typed at the prompt was refused." }
 
   - message: DaemonEvent
     doc: "One entry of the daemon's event log: metadata only, never terminal content."
@@ -2636,7 +2648,7 @@ methods:
   - { method: clipboard.write_tmux_buffer, params: TmuxBufferWrite, result: Empty, mutation: true, doc: "Make text tmux's newest paste buffer, for tmux's own paste and other tmux clients. Not reported back as a clipboard.tmux_buffer event." }
   - { method: clipboard.list_tmux_buffers, params: TmuxBufferListParams, result: TmuxBufferList, doc: "tmux's paste buffers, newest first, without their text." }
   - { method: tmux.key_options, params: KeyOptionsParams, result: KeyOptions, doc: "tmux's prefix, prefix2, mode-keys, and mode-style." }
-  - { method: tmux.prefix_key, params: PrefixKey, result: PrefixKeyResult, mutation: true, doc: "Type tmux's prefix and then a key on a pane, as a person at an ordinary client would, so tmux's own prefix bindings run there." }
+  - { method: tmux.prefix_key, params: PrefixKey, result: PrefixKeyResult, mutation: true, doc: "Type tmux's prefix and then a key on a pane, as a person at an ordinary client would, so tmux's own prefix bindings run there. A binding that asks a question first returns the question instead; call again with the answer." }
   - { method: tmux.watch, params: TopologyParams, result: TopologyUpdate, doc: "The current topology; afterwards `tmux.topology` events follow every change." }
   - { method: actions.submit, params: SubmitAction, result: ActionRecord, mutation: true, doc: "Run a typed action and report its observed outcome." }
   - { method: leases.acquire, params: LeaseAcquire, result: Lease, mutation: true, doc: "Hold a pane's interaction lease, so automated input to it is accepted until a person types there." }

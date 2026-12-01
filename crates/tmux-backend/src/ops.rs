@@ -2,6 +2,8 @@
 //! sessions by id and pass exact argument vectors; command strings are
 //! built only here, through the single encoder.
 
+use std::time::Duration;
+
 use domain::{TmuxPaneId, TmuxSessionId, TmuxWindowId};
 
 use crate::command::{Batch, TmuxCommand};
@@ -791,6 +793,9 @@ pub struct KeyOptions {
     pub mode_keys: String,
     /// `mode-style`, as tmux reports it (`bg=yellow,fg=black`).
     pub mode_style: String,
+    /// The keys of the prefix table whose bindings ask a question first
+    /// (`command-prompt`, `confirm-before`), as tmux names them.
+    pub asking: Vec<String>,
 }
 
 fn show_global(name: &'static str, window: bool) -> TmuxCommand {
@@ -807,15 +812,28 @@ pub async fn key_options(conn: &Connection) -> Result<KeyOptions, CommandError> 
                 .push(show_global("prefix", false))
                 .push(show_global("prefix2", false))
                 .push(show_global("mode-keys", true))
-                .push(show_global("mode-style", true)),
+                .push(show_global("mode-style", true))
+                .push(TmuxCommand::new("list-keys").opt("-T", "prefix")),
         )
         .await?;
     let line = |i: usize| r.get(i).map(first_line).unwrap_or_default();
+    let asking = r
+        .get(4)
+        .into_iter()
+        .flat_map(|r| r.body.iter())
+        .filter_map(|l| {
+            let l = String::from_utf8_lossy(l);
+            matches!(binding(&l), Binding::Asks(_))
+                .then(|| bound_key(&l))
+                .flatten()
+        })
+        .collect();
     Ok(KeyOptions {
         prefix: line(0),
         prefix2: line(1),
         mode_keys: line(2),
         mode_style: line(3),
+        asking,
     })
 }
 
@@ -874,7 +892,237 @@ pub struct PrefixOutcome {
     /// and that was cancelled again: tmux draws modes only for ordinary
     /// clients, so a Dreamer view would not show it.
     pub mode_cancelled: Option<String>,
+    /// The binding asks a question first, and no answer was given: the
+    /// key was not typed. Ask, then call again with the answer.
+    pub prompt: Option<Prompt>,
+    /// The binding makes something Dreamer does not draw (a tmux menu or
+    /// popup, a floating pane): the key was not typed. What it is, for a
+    /// notice ("a tmux menu").
+    pub unsupported: Option<String>,
+    /// What tmux said while the binding ran (a `display-message`, or why
+    /// a command typed at the prompt was refused).
+    pub message: Option<String>,
 }
+
+/// What a binding asks before it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptKind {
+    /// A line of text (`command-prompt`).
+    Text,
+    /// One key press (`command-prompt -1` or `-k`).
+    Key,
+    /// Yes or no (`confirm-before`).
+    Confirm,
+}
+
+/// The question of a prefix binding: tmux's own prompt, for Dreamer to
+/// ask in its place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prompt {
+    pub kind: PromptKind,
+    /// The prompt's text, formats expanded for the pane.
+    pub label: String,
+    /// The text the prompt starts with, formats expanded for the pane.
+    pub initial: String,
+}
+
+/// What a prefix binding does, as far as typing its key goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Binding {
+    /// Runs at once.
+    Plain,
+    /// Asks first. The label and the initial text are as bound: formats
+    /// not yet expanded.
+    Asks(Prompt),
+    /// Draws what only an ordinary client shows, or what Dreamer does not
+    /// lay out: what that is ("a tmux menu").
+    Unsupported(String),
+}
+
+/// Split a line of tmux command syntax, as `list-keys` prints it, into
+/// its words: double quotes (with `\` escapes), single quotes, `{ ... }`
+/// (one word, the braces dropped), and `\` before a character.
+fn words(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut has = false;
+    let mut it = line.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            ' ' | '\t' => {
+                if has {
+                    out.push(std::mem::take(&mut cur));
+                    has = false;
+                }
+            }
+            '\\' => {
+                if let Some(n) = it.next() {
+                    cur.push(n);
+                    has = true;
+                }
+            }
+            '"' => {
+                has = true;
+                while let Some(n) = it.next() {
+                    match n {
+                        '"' => break,
+                        '\\' => cur.extend(it.next()),
+                        n => cur.push(n),
+                    }
+                }
+            }
+            '\'' => {
+                has = true;
+                for n in it.by_ref() {
+                    if n == '\'' {
+                        break;
+                    }
+                    cur.push(n);
+                }
+            }
+            '{' if !has => {
+                let mut depth = 1;
+                for n in it.by_ref() {
+                    match n {
+                        '{' => depth += 1,
+                        '}' => depth -= 1,
+                        _ => {}
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                    cur.push(n);
+                }
+                out.push(cur.trim().to_owned());
+                cur = String::new();
+            }
+            c => {
+                cur.push(c);
+                has = true;
+            }
+        }
+    }
+    if has {
+        out.push(cur);
+    }
+    out
+}
+
+/// A command's flags and what follows them: the flags seen, the values
+/// of those in `valued`, and the remaining words.
+fn flags<'a>(words: &'a [String], valued: &str) -> (String, Vec<(char, &'a str)>, &'a [String]) {
+    let mut seen = String::new();
+    let mut values = Vec::new();
+    let mut i = 0;
+    while let Some(w) = words.get(i) {
+        let Some(cluster) = w.strip_prefix('-').filter(|c| !c.is_empty()) else {
+            break;
+        };
+        i += 1;
+        if cluster == "-" {
+            break;
+        }
+        for (at, f) in cluster.char_indices() {
+            seen.push(f);
+            if valued.contains(f) {
+                // The value is the rest of the word, or the next word.
+                let rest = &cluster[at + f.len_utf8()..];
+                if !rest.is_empty() {
+                    values.push((f, rest));
+                } else if let Some(v) = words.get(i) {
+                    values.push((f, v.as_str()));
+                    i += 1;
+                }
+                break;
+            }
+        }
+    }
+    (seen, values, &words[i.min(words.len())..])
+}
+
+/// The key of a line of `list-keys`, and the command bound to it:
+/// `bind-key [-r] [-N note] -T prefix KEY command ...`.
+fn bound(line: &str) -> Option<(String, Vec<String>)> {
+    let all = words(line);
+    let rest = all.strip_prefix(&["bind-key".to_owned()])?;
+    let (_, _, rest) = flags(rest, "NT");
+    let (key, command) = rest.split_first()?;
+    Some((key.clone(), command.to_vec()))
+}
+
+/// The key a line of `list-keys` binds.
+fn bound_key(line: &str) -> Option<String> {
+    bound(line).map(|(key, _)| key)
+}
+
+/// What the binding printed by `list-keys -T prefix KEY` does.
+fn binding(line: &str) -> Binding {
+    let Some((_, command)) = bound(line) else {
+        return Binding::Plain;
+    };
+    let Some((name, args)) = command.split_first() else {
+        return Binding::Plain;
+    };
+    let value = |values: &[(char, &str)], f: char| {
+        values
+            .iter()
+            .find(|(v, _)| *v == f)
+            .map(|(_, t)| (*t).to_owned())
+    };
+    match name.as_str() {
+        "command-prompt" => {
+            let (seen, values, template) = flags(args, "IptT");
+            let label = value(&values, 'p');
+            let initial = value(&values, 'I').unwrap_or_default();
+            // tmux asks one question per comma-separated prompt.
+            if label.as_deref().is_some_and(|l| l.contains(',')) || initial.contains(',') {
+                return Binding::Unsupported("a prompt with several questions".into());
+            }
+            let label = label.map(|l| format!("{l} ")).unwrap_or_else(|| {
+                match template.first().and_then(|t| t.split_whitespace().next()) {
+                    Some(first) => format!("({first}) "),
+                    None => ":".to_owned(),
+                }
+            });
+            Binding::Asks(Prompt {
+                kind: if seen.contains('1') || seen.contains('k') {
+                    PromptKind::Key
+                } else {
+                    PromptKind::Text
+                },
+                label,
+                initial,
+            })
+        }
+        "confirm-before" | "confirm" => {
+            let (_, values, command) = flags(args, "cpt");
+            Binding::Asks(Prompt {
+                kind: PromptKind::Confirm,
+                label: value(&values, 'p')
+                    .unwrap_or_else(|| format!("Confirm '{}'? (y/n)", command.join(" "))),
+                initial: String::new(),
+            })
+        }
+        "display-menu" | "menu" => Binding::Unsupported("a tmux menu".into()),
+        "display-popup" | "popup" => Binding::Unsupported("a tmux popup".into()),
+        // tmux 3.8's floating panes: a window that has one is not laid
+        // out by Dreamer, so making one from a key would hide the window.
+        "new-pane" => Binding::Unsupported("a floating pane".into()),
+        "if-shell" | "if"
+            if args.iter().any(|a| {
+                let a = a.trim_start();
+                a.starts_with("new-pane") || a.starts_with("break-pane -W")
+            }) =>
+        {
+            Binding::Unsupported("a floating pane".into())
+        }
+        _ => Binding::Plain,
+    }
+}
+
+/// How long a binding may take before it is taken to be waiting for
+/// something only a person at an ordinary client could give it.
+const BINDING_WAIT: Duration = Duration::from_secs(3);
 
 /// Type the prefix and then `key` (a tmux key name) as a person at a
 /// client looking at pane `target` would, so tmux looks both up in its
@@ -883,30 +1131,98 @@ pub struct PrefixOutcome {
 /// The typing is done by a short-lived control client of its own,
 /// attached to the pane (which makes it the active pane, as focusing it
 /// in Dreamer does) with `ignore-size,no-output`. A binding that acts on
-/// its client (`detach-client`, a prompt, a menu) therefore touches only
-/// that client, never the daemon's. The prefix is the server's `prefix`,
-/// or `prefix2` when `prefix` is `None`; neither is changed.
+/// its client (`detach-client`, a prompt) therefore touches only that
+/// client, never the daemon's. The prefix is the server's `prefix`, or
+/// `prefix2` when `prefix` is `None`; neither is changed.
+///
+/// A binding that asks first (`command-prompt`, `confirm-before`) is not
+/// typed without an `answer`: its question comes back in
+/// [`PrefixOutcome::prompt`], for the caller to ask. With an `answer`
+/// (the text, a key name for a one-key prompt, `y` to confirm) the key is
+/// typed, tmux opens its prompt on the short-lived client, and the
+/// answer is typed into that prompt from a second such client, so tmux
+/// itself fills the binding's template and runs it.
 pub async fn prefix_key(
     config: &crate::ConnectionConfig,
     target: TmuxPaneId,
     key: &str,
+    answer: Option<&str>,
 ) -> Result<PrefixOutcome, String> {
     let mut config = config.clone();
     config.session = pane(target);
     config.new_session_args = None;
     config.attach_flags = Some("ignore-size,no-output".into());
-    let (conn, mut events) = Connection::spawn(config)
+    // The second client, when there is one, reports nothing.
+    let mut holder = config.clone();
+    holder.report_unrequested = true;
+    let (conn, events) = Connection::spawn(holder)
         .await
         .map_err(|e| format!("cannot attach a client to %{}: {e}", target.0))?;
-    // Notifications must keep flowing for responses to arrive.
-    let drain = tokio::spawn(async move { while events.recv().await.is_some() {} });
-    let result = type_prefix_key(&conn, key).await;
+    // Notifications must keep flowing for responses to arrive; what tmux
+    // says to this client is kept.
+    let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let listen = tokio::spawn(listen(events, said.clone()));
+    let result = type_prefix_key(&conn, &config, key, answer).await;
     drop(conn);
-    drain.abort();
-    result
+    // The client's end is the last thing said: wait for it, briefly.
+    let _ = tokio::time::timeout(Duration::from_millis(500), listen).await;
+    let message = said
+        .lock()
+        .ok()
+        .map(|s| s.join("\n"))
+        .filter(|m| !m.is_empty());
+    result.map(|mut out| {
+        out.message = message;
+        out
+    })
 }
 
-async fn type_prefix_key(conn: &Connection, key: &str) -> Result<PrefixOutcome, String> {
+/// Keep what tmux says to a client while a binding runs on it: the
+/// binding's output and messages (`%message` lines), and a line of plain
+/// text, which is how a control client is told that a command typed at
+/// its prompt was refused (the connection ends on it).
+async fn listen(
+    mut events: tokio::sync::mpsc::Receiver<crate::ConnEvent>,
+    said: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+) {
+    use tmux_protocol::Notification;
+    while let Some(e) = events.recv().await {
+        let text = match e {
+            crate::ConnEvent::Notification(Notification::Unknown { name, rest })
+                if name == "message" =>
+            {
+                Some(String::from_utf8_lossy(&rest).trim().to_owned())
+            }
+            crate::ConnEvent::Unrequested(r) => Some(
+                r.body
+                    .iter()
+                    .map(|l| {
+                        let l = String::from_utf8_lossy(l);
+                        l.strip_prefix("%message ").unwrap_or(&l).to_owned()
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            crate::ConnEvent::Closed { error: Some(e) } => e
+                .strip_prefix("unexpected line outside a response: `")
+                .and_then(|t| t.strip_suffix('`'))
+                .map(str::to_owned),
+            _ => None,
+        };
+        if let Some(t) = text.filter(|t| !t.is_empty())
+            && let Ok(mut s) = said.lock()
+        {
+            s.push(t);
+        }
+    }
+}
+
+async fn type_prefix_key(
+    conn: &Connection,
+    config: &crate::ConnectionConfig,
+    key: &str,
+    answer: Option<&str>,
+) -> Result<PrefixOutcome, String> {
     let r = conn
         .execute(
             Batch::new()
@@ -920,6 +1236,63 @@ async fn type_prefix_key(conn: &Connection, key: &str) -> Result<PrefixOutcome, 
         .map(first_line)
         .find(|p| !p.is_empty() && p != "None")
         .ok_or("tmux has no prefix key (prefix and prefix2 are None)")?;
+    // What the key is bound to. A key with no binding is an error here,
+    // and does nothing when typed.
+    let bound = conn
+        .execute(
+            TmuxCommand::new("list-keys")
+                .opt("-T", "prefix")
+                .arg(key.to_owned()),
+        )
+        .await
+        .ok()
+        .and_then(|r| r.first().map(first_line))
+        .map_or(Binding::Plain, |line| binding(&line));
+    let asked = match bound {
+        Binding::Unsupported(name) => {
+            return Ok(PrefixOutcome {
+                unsupported: Some(name),
+                ..PrefixOutcome::default()
+            });
+        }
+        Binding::Asks(mut prompt) => {
+            let Some(answer) = answer else {
+                for text in [&mut prompt.label, &mut prompt.initial] {
+                    if text.contains('#') {
+                        let r = conn
+                            .execute(
+                                TmuxCommand::new("display-message")
+                                    .flag("-p")
+                                    .format(text.clone()),
+                            )
+                            .await
+                            .map_err(|e| failure_message(&e))?;
+                        *text = r.first().map(first_line).unwrap_or_default();
+                    }
+                }
+                return Ok(PrefixOutcome {
+                    prompt: Some(prompt),
+                    ..PrefixOutcome::default()
+                });
+            };
+            Some((prompt.kind, answer))
+        }
+        Binding::Plain => None,
+    };
+    let me = match asked {
+        Some(_) => {
+            let r = conn
+                .execute(
+                    TmuxCommand::new("display-message")
+                        .flag("-p")
+                        .format("#{client_name}"),
+                )
+                .await
+                .map_err(|e| failure_message(&e))?;
+            r.first().map(first_line).unwrap_or_default()
+        }
+        None => String::new(),
+    };
     conn.execute(
         TmuxCommand::new("send-keys")
             .flag("-K")
@@ -928,20 +1301,61 @@ async fn type_prefix_key(conn: &Connection, key: &str) -> Result<PrefixOutcome, 
     )
     .await
     .map_err(|e| failure_message(&e))?;
+    if let Some((kind, answer)) = asked {
+        // tmux's prompt is open on this client, and this client's
+        // commands wait behind it: the answer is typed by another.
+        let (other, mut events) = Connection::spawn(config.clone())
+            .await
+            .map_err(|e| format!("cannot attach a second client: {e}"))?;
+        let drain = tokio::spawn(async move { while events.recv().await.is_some() {} });
+        let to = |c: TmuxCommand| c.flag("-K").opt("-c", me.clone());
+        let keys = match kind {
+            PromptKind::Text => {
+                // The prompt starts with the binding's own text; what was
+                // asked for replaces it.
+                let b = Batch::new().push(to(TmuxCommand::new("send-keys")).arg("C-u"));
+                let b = if answer.is_empty() {
+                    b
+                } else {
+                    b.push(
+                        to(TmuxCommand::new("send-keys"))
+                            .flag("-l")
+                            .arg(answer.to_owned()),
+                    )
+                };
+                b.push(to(TmuxCommand::new("send-keys")).arg("Enter"))
+            }
+            PromptKind::Key | PromptKind::Confirm => {
+                Batch::new().push(to(TmuxCommand::new("send-keys")).arg(answer.to_owned()))
+            }
+        };
+        let typed = other.execute(keys).await;
+        drop(other);
+        drain.abort();
+        typed.map_err(|e| failure_message(&e))?;
+    }
     // The binding was queued on this client after send-keys answered, so
     // this runs once it is done. A binding that detached the client ends
     // the connection instead.
-    let state = match conn
-        .execute(
+    let state = match tokio::time::timeout(
+        BINDING_WAIT,
+        conn.execute(
             TmuxCommand::new("display-message")
                 .flag("-p")
                 .format("#{pane_id} #{pane_in_mode} #{pane_mode}"),
-        )
-        .await
+        ),
+    )
+    .await
     {
-        Ok(r) => r.first().map(first_line).unwrap_or_default(),
-        Err(CommandError::Closed) => return Ok(PrefixOutcome::default()),
-        Err(e) => return Err(failure_message(&e)),
+        Ok(Ok(r)) => r.first().map(first_line).unwrap_or_default(),
+        Ok(Err(CommandError::Closed)) => return Ok(PrefixOutcome::default()),
+        Ok(Err(e)) => return Err(failure_message(&e)),
+        Err(_) => {
+            return Err(
+                "the key's binding is waiting for something only a tmux client shows (a prompt or a menu)"
+                    .into(),
+            );
+        }
     };
     let mut parts = state.split(' ');
     let (Some(pane_id), Some("1"), mode) = (parts.next(), parts.next(), parts.next()) else {
@@ -960,7 +1374,103 @@ async fn type_prefix_key(conn: &Connection, key: &str) -> Result<PrefixOutcome, 
                 .unwrap_or("a mode")
                 .to_owned(),
         ),
+        ..PrefixOutcome::default()
     })
+}
+
+#[cfg(test)]
+mod prefix_tests {
+    use super::{Binding, Prompt, PromptKind, binding, words};
+
+    #[test]
+    fn a_binding_line_is_split_as_tmux_writes_it() {
+        assert_eq!(
+            words(r##"bind-key -T prefix \$ command-prompt -I "#S" { rename-session "%%" }"##),
+            [
+                "bind-key",
+                "-T",
+                "prefix",
+                "$",
+                "command-prompt",
+                "-I",
+                "#S",
+                r##"rename-session "%%""##
+            ]
+        );
+        assert_eq!(
+            words(r##"a "b \"c\" d" 'e "f' g\ h"##),
+            ["a", r##"b "c" d"##, r##"e "f"##, "g h"]
+        );
+    }
+
+    #[test]
+    fn tmux_default_prompt_bindings_are_recognized() {
+        let asks = |kind, label: &str, initial: &str| {
+            Binding::Asks(Prompt {
+                kind,
+                label: label.into(),
+                initial: initial.into(),
+            })
+        };
+        for (line, want) in [
+            (
+                r##"bind-key    -T prefix ,       command-prompt -I "#W" { rename-window "%%" }"##,
+                asks(PromptKind::Text, "(rename-window) ", "#W"),
+            ),
+            (
+                "bind-key    -T prefix :       command-prompt",
+                asks(PromptKind::Text, ":", ""),
+            ),
+            (
+                r##"bind-key    -T prefix \'      command-prompt -p index { select-window -t ":%%" }"##,
+                asks(PromptKind::Text, "index ", ""),
+            ),
+            (
+                r##"bind-key    -T prefix /       command-prompt -k -p key { list-keys -1N "%%" }"##,
+                asks(PromptKind::Key, "key ", ""),
+            ),
+            (
+                r##"bind-key    -T prefix x       confirm-before -p "kill-pane #P? (y/n)" kill-pane"##,
+                asks(PromptKind::Confirm, "kill-pane #P? (y/n)", ""),
+            ),
+            (
+                "bind-key    -T prefix X       confirm-before kill-server",
+                asks(PromptKind::Confirm, "Confirm 'kill-server'? (y/n)", ""),
+            ),
+            (
+                r##"bind-key    -T prefix <       display-menu -T "#[align=centre]x" -x W -y W Swap l { swap-window }"##,
+                Binding::Unsupported("a tmux menu".into()),
+            ),
+            (
+                "bind-key    -T prefix *       new-pane",
+                Binding::Unsupported("a floating pane".into()),
+            ),
+            (
+                r##"bind-key    -T prefix Tab     new-pane -E -X 0 -Y 0 -x "75%" -y "30%" \; move-pane -P bottom-centre"##,
+                Binding::Unsupported("a floating pane".into()),
+            ),
+            (
+                r##"bind-key    -T prefix @       if-shell -F "#{pane_floating_flag}" { join-pane } { break-pane -W }"##,
+                Binding::Unsupported("a floating pane".into()),
+            ),
+            (
+                r##"bind-key    -T prefix M-Up    if-shell -F "#{?floating_pane_flag}" { resize-pane -D -5 } { resize-pane -U 5 }"##,
+                Binding::Plain,
+            ),
+            (
+                r##"bind-key    -T prefix M       command-prompt -p "a,b" { x "%1" "%2" }"##,
+                Binding::Unsupported("a prompt with several questions".into()),
+            ),
+            ("bind-key    -T prefix c       new-window", Binding::Plain),
+            (
+                "bind-key -r -T prefix M-Up    resize-pane -U 5",
+                Binding::Plain,
+            ),
+            ("", Binding::Plain),
+        ] {
+            assert_eq!(binding(line), want, "{line}");
+        }
+    }
 }
 
 #[cfg(test)]

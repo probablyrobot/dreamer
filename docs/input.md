@@ -129,7 +129,26 @@ tmux server's own prefix and handles the key after it:
 | `[` | Enters Dreamer's copy mode on the focused pane |
 | `]` | Pastes tmux's newest paste buffer, as a paste (bracketed when the program asked for that) |
 | `=` | Opens a list of tmux's buffers, newest first. Up and Down (or `j`, `k`) choose, Enter pastes, Escape or `q` closes |
-| Any other key | Goes to tmux, which runs its binding for it: tmux's defaults (prefix `c` makes a window) and the user's own |
+| Any other key | Goes to tmux, which runs its binding for it: tmux's defaults (prefix `c` makes a window) and your own |
+
+Some bindings need more than a key press. What happens with those:
+
+| The binding | For example | In Dreamer |
+| --- | --- | --- |
+| Asks for a line of text (`command-prompt`) | prefix `:` (a tmux command), `,` (rename the window), `$` (rename the session), `.` (move the window), `'` (go to a window), `f` (find a window), `T` (the pane's title) | The question shows at the bottom of the pane, starting from the text tmux would start from. Type, then Enter; Escape cancels. tmux runs the binding with your answer |
+| Asks for one key (`command-prompt -k`) | prefix `/` (what a key does) | The question shows; the next key answers it |
+| Asks to confirm (`confirm-before`) | prefix `x` (kill the pane), `&` (kill the window) | The question shows; `y` does it, any other key does not |
+| Opens a mode tmux draws | prefix `w` and `s` (choose a window or session), `q`, `t`, `C`, `D` | Nothing to see: the mode is closed again and a notice names it. Prefix PageUp opens Dreamer's copy mode instead |
+| Opens a menu or a popup (`display-menu`, `display-popup`) | prefix `<`, `>` | The key is not passed on, and a notice says so |
+| Makes a floating pane (tmux 3.8) | prefix `*`, Tab, Shift-Tab, `@` | The key is not passed on, and a notice says so. A window with a floating pane is one Dreamer [does not lay out](desktop.md#what-the-workspace-does-not-draw), so it would hide the window's panes |
+
+Every other key of tmux's default table works as it does in tmux: the
+windows (`c`, `n`, `p`, `l`, `0` to `9`), the panes (`"`, `%`, `o`, `;`,
+`z`, `!`, `{`, `}`, the arrows), the layouts (Space, `E`, Alt-1 to Alt-7),
+and resizing (Ctrl and Alt with the arrows). What tmux says about a
+binding, such as the answer of prefix `i` or of a command typed at
+prefix `:`, shows as a notice at the bottom of the pane; so does the
+reason a typed command was refused.
 
 - **Which prefix:** `prefix` and `prefix2`, read from tmux with
   `tmux.key_options` (with `mode-keys` and `mode-style`). They are read
@@ -142,12 +161,38 @@ tmux server's own prefix and handles the key after it:
   binding runs on that pane's session, as it would for a person at a
   terminal attached there. tmux sees that client attach and detach, so
   `client-attached` and `client-detached` hooks run. A binding that acts
-  on its client (detach, a prompt, a menu) affects only that client.
+  on its client (detach) affects only that client.
+- **How a question is asked:** the daemon reads the key's binding first
+  (`list-keys -T prefix KEY`). For one that asks, it types nothing and
+  returns the question: its kind, its text, and the text it starts with,
+  with tmux's formats filled in for the pane. The desktop asks it. With
+  the answer, the daemon types the key, tmux opens its own prompt on the
+  short-lived client, and a second such client types the answer into
+  that prompt. So tmux itself puts the answer into the binding and runs
+  it, with whatever characters the answer has. Your own
+  `command-prompt` and `confirm-before` bindings work the same way. A
+  prompt with several questions (`-p "a,b"`) is not asked: a notice
+  says so.
+- **Typing ahead:** `tmux.key_options` also lists the keys that ask
+  (`asking`), so the pane takes the keys that follow such a key at once,
+  before the question has come back from the daemon, and answers it with
+  them in order. Prefix `,` and a name typed without a pause renames
+  the window; none of it reaches the program.
+- **In an app pane,** the prefix works for keys that need nothing more.
+  A binding that asks is not asked there; use a terminal pane.
+- **A binding that never finishes** (one that waits for something only a
+  tmux client shows, which the list above does not catch) ends after
+  three seconds with a notice, and nothing else waits on it.
 - **Modes tmux would draw:** if a binding leaves the pane in a mode
   (`choose-tree`, a `view-mode` listing), the mode is cancelled again and
   a notice names it, because tmux draws modes only for ordinary clients.
   A binding that opens tmux's copy mode (prefix PageUp) opens Dreamer's
   instead.
+
+`crates/tmux-backend/tests/keys.rs` types every key of tmux's default
+prefix table this way, on a private tmux: none may fail or leave tmux
+waiting, and each of the keys above must come back as a question or as
+not drawn.
 
 ### Copy mode
 
