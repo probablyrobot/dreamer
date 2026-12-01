@@ -207,9 +207,20 @@ dream app install counter --dev
 dream app launch local.counter
 ```
 
-The terminal is yours to use as usual. The app is allowed to read the
-terminals its window declares, and nothing else, and finds each by its
-role. In `app.ts`:
+Without the capability the app still runs; the terminal's place in it
+says `refused` and why. After changing the two files, install and launch
+once more.
+
+The terminal is yours to use as usual. The app finds each of its
+window's terminals by its role, and may be given leave to read them, and
+nothing else. To show the terminal inside the app, ask for
+`terminal.read` in `app.toml`:
+
+```toml
+capabilities = ["terminal.read"]
+```
+
+and in `app.ts`:
 
 ```ts
 import { app, ui } from "dreamer";
@@ -242,21 +253,26 @@ the package's.
 
 ## 6. In every window
 
-To keep an app at the side of every window, pin it in `dreamer.yaml`:
+To keep an app at the side of every window, pin it in `dreamer.yaml`.
+A pinned app is a pane app: one with a `window.yaml` opens a window of
+its own instead and cannot be pinned. The `panes` app from step 1 will
+do:
 
 ```yaml
 pinned:
-  - app: local.counter
-    view: pad
+  - app: local.panes
     side: right
     size: 25%
 ```
 
 The daemon runs one instance for the pin and adds a pane showing it to
-each new window, so the same state is everywhere. In the desktop,
-"Pin an app…" in the palette writes this for you. A pin can also be a
-plain program (`run: btop`) or a web page (`web: http://localhost:6006/`);
-see [Pinned panes](settings.md#pinned-panes).
+each new window, so the same state is everywhere. Add `view: NAME` to
+show one of the app's named views instead of `main`. In the desktop,
+"Pin an app…" in the palette writes this for you, and `dream pin list`
+shows where each pin is, or why it added nothing. A pin can also be a
+plain program (`run: btop`) or a web page
+(`web: http://localhost:6006/`); see
+[Pinned panes](settings.md#pinned-panes).
 
 ## 7. As part of a workspace
 

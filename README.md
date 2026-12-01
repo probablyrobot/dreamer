@@ -52,7 +52,7 @@ uninstall.
   as a TUI everywhere else. An app can also fill a whole window, or sit
   pinned at the side of every window. [Apps](docs/apps.md)
 - **Web pages in panes** on macOS, through a Chromium component installed
-  on demand. [Web panes](docs/desktop.md#web-panes)
+  on demand. [Web panes](docs/web-panes.md)
 - **Remote hosts over SSH.** The same panes, agents, and tools on another
   machine, with no listener on either side. [Remote hosts](docs/remote.md)
 - **A command line for all of it.** `dream` does everything the window

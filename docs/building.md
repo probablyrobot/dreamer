@@ -54,7 +54,7 @@ deps web`, which fetches the pinned Chromium Embedded Framework; on
 Linux it builds as is (`cargo build -p dreamer-app --features web`), and
 Chromium comes at run time from the Dreamer Web component. `cargo xtask
 deps web` then `cargo xtask web bundle` builds the desktop with web panes
-and that component ([desktop.md](desktop.md#a-build-with-web-panes)).
+and that component ([desktop.md](web-panes.md#a-build-with-web-panes)).
 
 ## The layout
 
@@ -133,3 +133,44 @@ To see where time goes in a running daemon, turn on its
 archives and packages, and making a release.
 [The Linux desktop gate](linux-desktop-gate.md) covers collecting evidence
 that windows render on a real Linux display.
+
+## Where the permission model is tested
+
+[Grants](grants.md) says what each connection may do. These tests hold
+the daemon to it, each against a real tmux on a private socket:
+
+- `crates/server/tests/agent_tools.rs` checks this against a real tmux: an
+  observing agent reads and searches a pane it did not create without being
+  asked and is refused acting; at `own`, typing into another pane is
+  refused; at `elsewhere`, typing waits for an approval, is refused when
+  denied, works once allowed for the pane, and closing still asks and times
+  out as denied; a person's keystroke ends the agent's lease.
+- `crates/cli/tests/cli.rs` (over MCP) and `crates/cli/tests/pi_profile.rs`
+  (Dreamer's pi extension) check this against a real tmux: an agent at `own` (over MCP) or
+  `elsewhere` (in pi) opens an app beside a pane it created and owns the
+  new pane; over MCP at `own` it is refused beside a pane it did not
+  create, and refused an app that needs a method it lacks; at `observe`,
+  installing and launching are refused in both.
+- `crates/tui-runtime/tests/web_app.rs` checks this against a real tmux:
+  the example web app, granted `tmux.topology`, lists the panes through
+  `apps.call`; `terminal.list` and `actions.submit` are refused, as are a
+  subscription, publishing, narrowing, and `daemon.shutdown`; a pane
+  without an app is not found; a narrowed connection may not call
+  `apps.call`; and after the app quits, its calls are refused.
+- `crates/server/tests/web.rs` checks this against a real tmux: an agent
+  without `web.inspect` is refused `web.read`; with it, reading passes the
+  grant at `observe` and clicking does not, at `own` clicking in the user's
+  page is refused, and typing in its own page is routed to the desktop. With
+  no desktop the call fails at once, and a desktop that does not show the
+  pane says so to the caller. `crates/tui-runtime/tests/web_app.rs` checks
+  that a web app's bridge is refused `web.read` without it.
+- `crates/server/src/grants.rs` and `crates/server/tests/hosts.rs` check
+  that a connection with `hosts.*` and every pane, but not `web.forward`,
+  is refused both `hosts.forward` and a `web.open` of `localhost:PORT` on a
+  host.
+- `crates/cli/tests/cli.rs` launches a probe app into a real tmux pane. It
+  registers, reads its own pane, is refused another pane, `daemon.shutdown`,
+  and launching an app, and cannot register twice. An expired ticket and a
+  process outside the pane are refused. The ticket appears in no process's
+  argv, the pane, tmux's environment, options, or window names, or the
+  daemon log.

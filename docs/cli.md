@@ -110,31 +110,79 @@ See [remote.md](remote.md) for what runs where.
 
 ## Apps
 
-Building an app package ([termapp.md](termapp.md#building-an-app)):
+[Apps](apps.md) explains what these are for; the details of each step are
+in [termapp.md](termapp.md#building-an-app).
+
+**Building a package**
 
 | Command | Does |
 | --- | --- |
-| `dream app new NAME [--template table\|form\|chat\|window] [--dir DIR]` | Write a working package to start from: `app.toml`, `app.ts`, fixtures, the editor declarations, and its test's expected screens ([termapp.md](termapp.md#starting-from-a-template)) |
-| `dream app check PATH [--json]` | Validate a package (its directory or `app.toml`) and say what grant it needs; for a script app, also report type-level mistakes in its `app.ts` ([termapp.md](termapp.md#types-and-dream-app-check)) |
-| `dream app types DIR` | Write `types/dreamer.d.ts` into a package, and a `tsconfig.json` that uses it when there is none, for editors |
-| `dream app preview PATH [--text] [--size WxH]` | Draw it once from `fixtures/`, with no daemon, as text (80x24 by default) |
-| `dream app preview PATH --open [--session $N]` | Open a live preview in a new tmux window, drawn natively by the desktop; it reloads when the package changes ([termapp.md](termapp.md#live-preview)) |
-| `dream app preview PATH --png FILE` | Write the desktop's drawing of the app's preview pane as a PNG (for a web app, its page as Chromium draws it), opening a preview first when none is open; fails with `no Dreamer window is running; --png needs one` when no desktop is running. With `--level observe\|own\|elsewhere` it takes the image as an agent at that level: its connection narrows itself to the agent's grant, opens a preview pane of its own, and closes it afterwards |
-| `dream app test PATH [--update] [--size WxH]` | Replay `fixtures/events.jsonl` with no daemon and compare the screen after each event with `fixtures/expect/`; `--update` records them ([termapp.md](termapp.md#testing-an-app)) |
-| `dream app pack PATH [-o FILE] [--json]` | Check it, then write it as one file, `<id>-<version>.dreamerapp`, and print its SHA-256 (see [termapp.md](termapp.md#packages)) |
-| `dream app install PATH [--name NAME] [--dev]` | Check and preview it, record its version in the local registry, and install it: its package goes to `<config dir>/packages/`, its files to `<config dir>/apps/`; the version it replaces is kept. `PATH` is a folder or a `.dreamerapp` file. The same id and version with other files is refused; `--dev` records the next `VERSION-dev.N` instead |
-| `dream app install ID[@VERSION] [--name NAME]` | Install from the local registry: the highest version that is not yanked and that this Dreamer runs, or `VERSION` |
-| `dream app sync` | Record apps an earlier Dreamer installed, and unpack each installed package whose folder is missing or edited (an edited folder is kept as `apps/.edited-NAME/`). The daemon runs it when it starts and when a package changes |
-| `dream app rollback NAME` | Put the kept version back (and keep the one it replaces) |
+| `dream app new NAME [--template T] [--dir DIR]` | Write a working package to start from. `T` is `table` (the default), `form`, `chat`, or `window` |
+| `dream app check PATH [--json]` | Validate a package and say what grant it needs |
+| `dream app types DIR` | Write the editor declarations into a package |
+| `dream app preview PATH [--text] [--size WxH] [--view NAME]` | Draw it once from `fixtures/`, as text, with no daemon |
+| `dream app preview PATH --open [--session $N]` | Open a live preview in a new tab; it reloads as you save |
+| `dream app preview PATH --png FILE [--level L]` | Write the desktop's drawing of it as a PNG |
+| `dream app test PATH [--update] [--size WxH]` | Replay `fixtures/events.jsonl` and compare each screen with `fixtures/expect/` |
+| `dream app pack PATH [-o FILE] [--json]` | Check it, then write it as one file, `<id>-<version>.dreamerapp` |
+
+- `PATH` is the package's directory or its `app.toml`. `check` also
+  reports type mistakes in a script app's `app.ts`
+  ([termapp.md](termapp.md#types-and-dream-app-check)).
+- `--png` needs a running desktop and says so when there is none. With
+  `--level observe|own|elsewhere` the image is taken as an agent at that
+  level would take it: on a connection narrowed to that grant, in a
+  preview pane of its own.
+- `test --update` records the screens instead of comparing them
+  ([termapp.md](termapp.md#testing-an-app)).
+
+**Installing**
+
+| Command | Does |
+| --- | --- |
+| `dream app install PATH [--name NAME] [--dev]` | Check it, record its version, and install it. `PATH` is a folder or a `.dreamerapp` file |
+| `dream app install ID[@VERSION] [--name NAME]` | Install from the local registry: the newest version this Dreamer runs, or `VERSION` |
 | `dream app list` | Installed packages, which have a kept version, and which differ from their package |
-| `dream app launch NAME [--session $N \| --beside %N] [--request]` | Run an installed package in a new tmux window (or in a pane split from `%N`, side by side) with the grant it declares; `--request` prints the `apps.launch` parameters as JSON instead, for a client that launches on its own connection. A window app (a package with `window.yaml`) opens its whole window, laid out by that file, with its terminals in the current directory; `--beside` and `--request` are refused for it |
-| `dream app start NAME [--json]` | Run an installed package as an [app instance](termapp.md#app-instances): its logic run by the daemon with no pane, started again if it stops |
-| `dream app ps [--json]` | The app instances the daemon runs: state, process, restarts, and views |
-| `dream app stop INSTANCE` | Stop an instance; its trees go with it |
-| `dream app window show NAME [--json]` | The layout window app `NAME` opens with, and where it comes from: your `windows/<app id>.yaml` or the package's `window.yaml`. A layout of yours that does not validate is shown as not used, with why |
-| `dream app window edit NAME` | Copy the package's layout to `windows/<app id>.yaml` in the configuration directory (when you have none yet), open it in `$VISUAL` or `$EDITOR`, and check it. It applies to windows opened afterwards |
-| `dream app window reset NAME` | Remove your layout; the package's opens again |
-| `dream app view INSTANCE [VIEW] [--beside %N \| --session $N]` | Show an instance's view (main when left out) in a new [view pane](termapp.md#view-panes), beside the pane you are in by default |
+| `dream app rollback NAME` | Put the kept version back |
+| `dream app sync` | Unpack each installed package whose folder is missing or edited |
+
+- An install puts the package in `<config dir>/packages/` and its files
+  in `<config dir>/apps/`, and keeps the version it replaces for
+  `rollback`.
+- A version names one set of files: the same id and version with other
+  files is refused. `--dev` records the next `VERSION-dev.N` instead,
+  which is what you want while working on an app.
+- `sync` also records apps an earlier Dreamer installed, and keeps an
+  edited folder as `apps/.edited-NAME/`. The daemon runs it when it
+  starts and when a package changes
+  ([termapp.md](termapp.md#the-local-registry)).
+
+**Running**
+
+| Command | Does |
+| --- | --- |
+| `dream app launch NAME [--session $N \| --beside %N]` | Run an installed app in a new tab, or in a pane beside `%N`, with the grant it declares |
+| `dream app start NAME [--json]` | Run it as an [instance](termapp.md#app-instances): no pane, supervised by the daemon |
+| `dream app ps [--json]` | The instances running: state, process, restarts, and views |
+| `dream app view INSTANCE [VIEW] [--beside %N \| --session $N]` | Show an instance's view in a new [view pane](termapp.md#view-panes) |
+| `dream app stop INSTANCE` | Stop an instance |
+| `dream app window show NAME [--json]` | A window app's layout in force, and where it comes from |
+| `dream app window edit NAME` | Edit your own copy of the layout |
+| `dream app window reset NAME` | Remove your copy; the package's is used again |
+
+- `launch` of a window app (a package with `window.yaml`) opens its whole
+  window, with its terminals in the current directory; `--beside` is
+  refused for it. `launch --request` prints the `apps.launch` parameters
+  as JSON, for a client that launches on its own connection.
+- `view` shows the main view when `VIEW` is left out, beside the pane
+  you are in unless you say where.
+- Your layout is `windows/<app id>.yaml` in the configuration directory.
+  `edit` copies the package's there when you have none, opens it in
+  `$VISUAL` or `$EDITOR`, and checks it; it applies to windows opened
+  afterwards. A layout that does not validate is shown by `show` as not
+  used, with why ([termapp.md](termapp.md#window-apps)).
+- An app that ships with Dreamer, such as `dreamer.notifications`, is
+  launched by name with no install ([apps.md](apps.md#apps-that-ship-with-dreamer)).
 
 `dream app run APP_ID [--method METHOD]... [--all-panes | --pane %N...] [--session $N]
 [--ttl-ms N] [--name NAME] -- PROGRAM [ARGS...]` starts a program in a new
@@ -214,20 +262,20 @@ the drawer's session. `--json` prints the daemon's answer as data.
 
 `dream web open URL [--session $N|NAME | --pane %N] [--json]` opens a web
 page in a new tmux pane: a placeholder pane that Dreamer's desktop fills
-with the page ([desktop.md](desktop.md#web-panes)). With `--pane` the
+with the page ([desktop.md](web-panes.md)). With `--pane` the
 pane is split side by side; with `--session` the page gets a new window
 there; with neither, the pane the command runs in (`TMUX_PANE`) is
 split. It prints the new pane (`%N`). `http`, `https`, `file`, and `data`
 URLs and `about:blank` are accepted, and so is an address as typed into a
 browser's address bar (below); anything else is refused. Plain tmux
 clients see the placeholder's text: the address. While Dreamer's desktop
-is adding [Dreamer Web](desktop.md#dreamer-web), or offers it in the new
+is adding [Dreamer Web](web-panes.md#dreamer-web), or offers it in the new
 pane, the command waits until it is there; it fails, and the pane is
 closed, if Dreamer Web is turned off, its install fails, or the pane is
 closed first. `dream browser` does the same.
 
 `dream browser ADDRESS [--pane %N | --session $N|NAME] [--json]` opens
-the address in Dreamer's [browser](desktop.md#the-browser): a new web pane
+the address in Dreamer's [browser](web-panes.md#the-browser): a new web pane
 beside the pane the command runs in (`TMUX_PANE`), or a new window in
 `--session`. With `--pane %N` it loads the address in that web pane
 instead, keeping its back and forward history. The address is a URL, or
@@ -246,12 +294,12 @@ next starts its web panes, and the command says so.
 The desktop draws web pages with Chromium, which is not part of the
 Dreamer package: it is a separate component, Dreamer Web, about 150 MB to
 download and 330 MB installed on macOS, 160 MB and 380 MB on Linux
-([desktop.md](desktop.md#dreamer-web)). macOS on Apple Silicon and Linux
+([desktop.md](web-panes.md#dreamer-web)). macOS on Apple Silicon and Linux
 on x86-64 only so far. On macOS it is a zip, on Linux a gzipped tarball.
 
 | Command | Does |
 | --- | --- |
-| `dream web install` | Uses a copy already on this machine in place, if there is one ([desktop.md](desktop.md#dreamer-web)); otherwise downloads the Dreamer Web archive of this Dreamer's version, checks it against the `.sha256` published beside it, and installs it. It downloads from `DREAMER_WEB_URL` if set, else `web.url` in `dreamer.yaml`, else the GitHub release |
+| `dream web install` | Uses a copy already on this machine in place, if there is one ([desktop.md](web-panes.md#dreamer-web)); otherwise downloads the Dreamer Web archive of this Dreamer's version, checks it against the `.sha256` published beside it, and installs it. It downloads from `DREAMER_WEB_URL` if set, else `web.url` in `dreamer.yaml`, else the GitHub release |
 | `dream web install URL` | Downloads from `URL` (`https://`, `http://`, or `file://`): the archive's address, or a directory's that holds it; its `.sha256` must be beside it. Does not look for a copy on this machine |
 | `dream web install ARCHIVE` | Installs from an archive you already have (a release asset, or one `cargo xtask package` built). Checked against `ARCHIVE.sha256` if that file exists |
 | `dream web install DIR` | Installs from an unpacked component directory (`cargo xtask web bundle` builds one) |

@@ -323,7 +323,7 @@ libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libvulkan-dev`
 
 ## Web engine
 
-Web panes on the desktop ([desktop.md](desktop.md#web-panes)) embed
+Web panes on the desktop ([desktop.md](web-panes.md)) embed
 Chromium through the Chromium Embedded Framework (CEF). Only `dreamer`
 built with its `web` feature uses it. On macOS it links only CEF's C++
 wrapper: the framework itself is loaded at run time from the Dreamer Web

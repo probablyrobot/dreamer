@@ -159,6 +159,72 @@ repaint as a control: if the window does not paint (occluded, or the
 display asleep), the result is status 5, not a pass. The `live` step runs
 this against an isolated tmux server and private daemon directories.
 
+### Workspace check
+
+`dreamer --smoke-workspace` (and `--smoke-workspace-restore`) checks this against an isolated tmux whose
+session `main` has two windows, the first split into three panes, each
+pane printing `READY-%<id>`. The macOS gate runs it as the `workspace`
+step, and `gate linux-desktop` runs it on each backend. It checks that:
+- the workspace has two tabs and three panes, each showing its own
+  output;
+- copy mode started with the plain `tmux` command marks the pane, and the
+  attach command's target resolves (`tmux display-message`) to exactly
+  that session and window;
+- a split made with the plain `tmux` command appears;
+- installed packages (in a private `DREAMER_CONFIG_DIR`): one package's
+  palette command renames a window through its typed action, its
+  keybinding opens it as a panel, and its sidebar entry and status item
+  are there; a second package with the same id and an invalid one are
+  refused with reasons;
+- clicking a pane focuses it, and typed text reaches only that pane;
+- with a refreshing display, a filter's mark on a line of the focused
+  pane is drawn, hidden from the palette, and drawn again, while
+  `tmux capture-pane` still shows the line as written;
+- with a refreshing display, one app package runs as a pane app in a
+  tmux window and as a panel: both show the same rows, a key pressed in
+  the panel moves its selection, and the panel closes from the palette;
+- zoom shows the focused pane alone, and unzoom brings all four back;
+- tmux sizes the shown window to the workspace's area;
+- dragging the vertical divider 10 cells in 10 moves resizes the pane to
+  exactly that width, with at most 11 resize commands;
+- the palette splits, kills only after the second Enter, moves focus,
+  makes and renames a window, and switches windows (wrapping both ways);
+- with a refreshing display, the palette opens from its shortcut and
+  Escape closes it;
+- a tab click switches the tmux window and shows only its pane.
+- the palette opens the sidebar, the sidebar switches the window to a
+  second session, and the arrangement is saved;
+- New Window opens a second window on a session that did not exist
+  before, the first window keeps its session, and both windows are saved.
+
+The gate then launches the app a second time, against a new tmux server.
+A session `decoy` there now has the old id of `other`. The app must come
+back on `other`, matched by name rather than by the stale id, with the
+sidebar open, and must open every saved window (the second one's session
+is gone on the new server, so it shows the first session).
+
+Sizing, clicking, typing, and dragging need a refreshing display. With a locked screen they
+are reported as not run and the step as `not_run`.
+
+### Remote check
+
+The `remote` gate stage (macOS) and the Linux desktop gate run
+`dreamer --smoke-remote --host devbox` against a second isolated tmux and
+daemon behind a stand-in `ssh`.
+
+### Images of panes
+
+The desktop also makes images of panes for `dream app preview --png`.
+Each desktop process waits for capture requests from the local daemon
+on a connection of its own ([topology.md](topology.md#images-of-app-panes)).
+For a request, the UI thread only finds the window that shows the pane
+and the pane's rectangle in it, and waits (on a timer, never blocking)
+until the frame drawn has the view tree version asked for, up to 5 s.
+Then, on a thread of its own, it captures the window with the system's
+`screencapture -l` (macOS) and writes the pane's rectangle as a PNG at
+the display's resolution. A desktop that does not show the pane, or a
+platform other than macOS, answers why instead.
+
 ### Clipboard check
 
 `dreamer --smoke-clipboard` checks copy and paste in every kind of pane
@@ -203,7 +269,7 @@ exits with status 5 and the step is recorded as not run, never failed.
 
 When `cargo xtask deps web` has provisioned CEF, the macOS gate's `web`
 step runs clippy on the desktop with its `web` feature, builds the
-[bundle with web panes](desktop.md#a-build-with-web-panes), checks that the
+[bundle with web panes](web-panes.md#a-build-with-web-panes), checks that the
 framework and the five helper apps are in it and that a helper loads the
 framework, and then runs `dreamer --smoke-web DIR` from the bundle
 against an isolated tmux server with private daemon, desktop, and
@@ -265,7 +331,7 @@ configuration directories:
   gate never touches, so copy and paste in a page is not checked by the
   gate. Each passed input check is a `smoke: web input:` line, and the
   gate wants all five;
-- then an [app page](desktop.md#app-pages): the example web app
+- then an [app page](web-panes.md#app-pages): the example web app
   (`examples/apps/panes-web`), granted `tmux.topology`, opens beside the
   shell pane. Its page lists the panes through the bridge, and a call
   through it lists the app's own pane (`app.png`); `terminal.list`,
@@ -280,7 +346,7 @@ configuration directories:
   app has no `web.download`) with a line over the page, and nothing is
   written. Each passed check is a `smoke: web app:` line, and the gate
   wants all eight;
-- then the [browser](desktop.md#the-browser), in the plain web pane, against a
+- then the [browser](web-panes.md#the-browser), in the plain web pane, against a
   test site the gate serves on `127.0.0.1` (nothing from the internet):
   `web.navigate` loads its login, which sets a session cookie; Cmd+L,
   an address typed without a scheme, and Enter load its first page; a
@@ -300,7 +366,7 @@ configuration directories:
   login's session cookie. Each passed check is a `smoke: web browser:`
   line, and the gate wants all fourteen. The swipe and the row's buttons
   (the smoke answers through the same call they make) are not clicked;
-- then [an agent and a page](desktop.md#agents-and-pages), through the daemon on
+- then [an agent and a page](web-panes.md#agents-and-pages), through the daemon on
   connections narrowed to an agent's grant at `own`: the agent opens the
   test site's form in a window of its own; without `web.inspect`,
   `web.read` is refused; with it, `web.read` reads the form and finds its

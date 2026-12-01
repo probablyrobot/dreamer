@@ -193,7 +193,7 @@ dream web remove
 
 It is available for macOS (Apple Silicon) and Linux (x86-64). The x86-64
 Linux packages (tarball, `.deb`, `.rpm`, and Arch) are built with web
-panes; Linux on ARM64 has none yet. See [Dreamer Web](desktop.md#dreamer-web).
+panes; Linux on ARM64 has none yet. See [Dreamer Web](web-panes.md#dreamer-web).
 
 ## Set up your agents
 

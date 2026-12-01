@@ -158,13 +158,6 @@ program it runs has the user's privileges, and `hosts.call` forwards to
 another host's daemon as the owner there, so an agent's grant should not
 include `hosts.call` unless it may act there freely.
 
-`crates/server/tests/agent_tools.rs` checks this against a real tmux: an
-observing agent reads and searches a pane it did not create without being
-asked and is refused acting; at `own`, typing into another pane is
-refused; at `elsewhere`, typing waits for an approval, is refused when
-denied, works once allowed for the pane, and closing still asks and times
-out as denied; a person's keystroke ends the agent's lease.
-
 ### Agents and apps
 
 An agent at `own` or `elsewhere` may open apps for the user, such as one
@@ -188,13 +181,6 @@ it built ([mcp.md](mcp.md#app-tools)):
 Installing an app copies files and touches no pane, so the daemon does
 not see it. The app tools allow it exactly when the grant may launch
 apps; `dream app install` run by the agent's own shell is not checked.
-
-`crates/cli/tests/cli.rs` (over MCP) and `crates/cli/tests/pi_profile.rs`
-(Dreamer's pi extension) check this against a real tmux: an agent at `own` (over MCP) or
-`elsewhere` (in pi) opens an app beside a pane it created and owns the
-new pane; over MCP at `own` it is refused beside a pane it did not
-create, and refused an app that needs a method it lacks; at `observe`,
-installing and launching are refused in both.
 
 ## Launching and registering apps
 
@@ -251,18 +237,11 @@ desktop:
    publishing, narrowing a grant, messages, and agent sessions are
    refused, whatever the grant lists.
 
-`crates/tui-runtime/tests/web_app.rs` checks this against a real tmux:
-the example web app, granted `tmux.topology`, lists the panes through
-`apps.call`; `terminal.list` and `actions.submit` are refused, as are a
-subscription, publishing, narrowing, and `daemon.shutdown`; a pane
-without an app is not found; a narrowed connection may not call
-`apps.call`; and after the app quits, its calls are refused.
-
 ### Reading and driving pages
 
 `web.read`, `web.screenshot`, `web.click`, and `web.type` read and drive
 the page of a web pane, or of an app pane whose view is a page (a web
-app), in the user's desktop ([desktop.md](desktop.md#agents-and-pages)).
+app), in the user's desktop ([desktop.md](web-panes.md#agents-and-pages)).
 A page may hold whatever the user is logged in to, so they are allowed
 only by one grant entry, `web.inspect`:
 
@@ -282,14 +261,6 @@ only by one grant entry, `web.inspect`:
   panes it opened, and at `elsewhere` elsewhere after the user approves.
 - **No clipboard.** Typing inserts the text as typed; nothing reads or
   writes the clipboard.
-
-`crates/server/tests/web.rs` checks this against a real tmux: an agent
-without `web.inspect` is refused `web.read`; with it, reading passes the
-grant at `observe` and clicking does not, at `own` clicking in the user's
-page is refused, and typing in its own page is routed to the desktop. With
-no desktop the call fails at once, and a desktop that does not show the
-pane says so to the caller. `crates/tui-runtime/tests/web_app.rs` checks
-that a web app's bridge is refused `web.read` without it.
 
 ### Reaching a host's loopback
 
@@ -312,11 +283,6 @@ entry, `web.forward`:
   `hosts.forward`.
 - **Apps.** An app holds it only when its manifest's `capabilities` list
   `web.forward`. An agent session holds it only when its grant lists it.
-
-`crates/server/src/grants.rs` and `crates/server/tests/hosts.rs` check
-that a connection with `hosts.*` and every pane, but not `web.forward`,
-is refused both `hosts.forward` and a `web.open` of `localhost:PORT` on a
-host.
 
 ### `fetch` in script apps
 
@@ -365,10 +331,3 @@ Dreamer's launch, sandboxed scripts, agent sessions, and connections that
 narrowed themselves, such as `dream mcp --level`. They are not an OS
 sandbox: an app with native code, or an agent's harness, runs with the
 user's privileges.
-
-`crates/cli/tests/cli.rs` launches a probe app into a real tmux pane. It
-registers, reads its own pane, is refused another pane, `daemon.shutdown`,
-and launching an app, and cannot register twice. An expired ticket and a
-process outside the pane are refused. The ticket appears in no process's
-argv, the pane, tmux's environment, options, or window names, or the
-daemon log.
