@@ -32,6 +32,7 @@ enum Ask {
     PrefixKey {
         pane: u32,
         key: String,
+        answer: Option<String>,
         reply: tokio::sync::oneshot::Sender<Result<api::PrefixKeyResult, String>>,
     },
 }
@@ -97,11 +98,22 @@ impl TmuxBuffers {
     }
 
     /// Type tmux's prefix and then `key` (a tmux key name) on `pane`, so
-    /// tmux's own binding for it runs.
-    pub async fn prefix_key(&self, pane: u32, key: String) -> Result<api::PrefixKeyResult, String> {
+    /// tmux's own binding for it runs. A binding that asks a question
+    /// first returns the question instead; `answer` answers it.
+    pub async fn prefix_key(
+        &self,
+        pane: u32,
+        key: String,
+        answer: Option<String>,
+    ) -> Result<api::PrefixKeyResult, String> {
         let (reply, rx) = tokio::sync::oneshot::channel();
         self.asks
-            .send(Ask::PrefixKey { pane, key, reply })
+            .send(Ask::PrefixKey {
+                pane,
+                key,
+                answer,
+                reply,
+            })
             .map_err(|_| "the daemon connection is gone".to_owned())?;
         rx.await
             .unwrap_or_else(|_| Err("the daemon connection is gone".into()))
@@ -194,12 +206,18 @@ async fn follow(
                     };
                     let _ = reply.send(keys);
                 }
-                Some(Ask::PrefixKey { pane, key, reply }) => {
+                Some(Ask::PrefixKey {
+                    pane,
+                    key,
+                    answer,
+                    reply,
+                }) => {
                     let r = match c
                         .call(Request::TmuxPrefixKey(api::PrefixKey {
                             endpoint: None,
                             pane,
                             key,
+                            answer,
                         }))
                         .await
                     {

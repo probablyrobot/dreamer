@@ -93,11 +93,21 @@ async fn key_options(c: &Client) -> api::KeyOptions {
 }
 
 async fn prefix_key(c: &Client, pane: u32, key: &str) -> Result<api::PrefixKeyResult, String> {
+    answer_prefix_key(c, pane, key, None).await
+}
+
+async fn answer_prefix_key(
+    c: &Client,
+    pane: u32,
+    key: &str,
+    answer: Option<&str>,
+) -> Result<api::PrefixKeyResult, String> {
     match c
         .call(Request::TmuxPrefixKey(api::PrefixKey {
             endpoint: None,
             pane,
             key: key.into(),
+            answer: answer.map(str::to_owned),
         }))
         .await
     {
@@ -141,6 +151,29 @@ async fn a_custom_prefix_and_mode_keys_are_read_and_prefix_keys_reach_tmux() {
     assert!(s.windows().contains(&"main:mine".to_owned()));
     // The options were only read.
     assert_eq!(s.tmux(&["show-options", "-gv", "prefix"]).trim(), "C-a");
+    // A binding that asks first is not typed: its question comes back,
+    // and with the answer tmux itself runs the binding.
+    let r = prefix_key(&c, pane, ",").await.expect("prefix ,");
+    let q = r.prompt.expect("a question");
+    assert_eq!(
+        (q.kind.as_str(), q.label.as_str()),
+        ("text", "(rename-window) ")
+    );
+    // It starts from the name of the pane's window, which is unchanged.
+    let before = s.windows();
+    assert!(before.contains(&format!("main:{}", q.initial)), "{q:?}");
+    answer_prefix_key(&c, pane, ",", Some("logs \"1\"; #x"))
+        .await
+        .expect("answered");
+    let w = s.windows();
+    assert!(w.contains(&"main:logs \"1\"; #x".to_owned()), "{w:?}");
+    assert_eq!(w.len(), before.len());
+    // An answer is one line.
+    assert!(
+        answer_prefix_key(&c, pane, ",", Some("a\nkill-server"))
+            .await
+            .is_err()
+    );
     // One key name, never a command line.
     assert!(prefix_key(&c, pane, "c ; kill-server").await.is_err());
     assert!(prefix_key(&c, 9999, "c").await.is_err());

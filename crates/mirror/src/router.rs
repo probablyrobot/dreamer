@@ -480,7 +480,7 @@ impl Router {
                             Some(ConnEvent::Notification(n)) => {
                                 self.on_notification(self.primary, n).await;
                             }
-                            Some(ConnEvent::LateOutcome { .. }) => {}
+                            Some(ConnEvent::LateOutcome { .. } | ConnEvent::Unrequested(_)) => {}
                             Some(ConnEvent::Read { read, decoded }) => {
                                 self.read_at = Some((read, decoded));
                             }
@@ -1081,7 +1081,7 @@ impl Router {
         match e {
             ConnEvent::Notification(n) => self.on_notification(session, n).await,
             ConnEvent::Read { read, decoded } => self.read_at = Some((read, decoded)),
-            ConnEvent::LateOutcome { .. } => {}
+            ConnEvent::LateOutcome { .. } | ConnEvent::Unrequested(_) => {}
             // Its session was killed, or the client failed: its panes move
             // to another client, and the owner re-reads tmux.
             ConnEvent::Closed { .. } => {

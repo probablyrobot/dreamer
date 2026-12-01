@@ -836,6 +836,7 @@ impl api::Service for DaemonService {
             prefix2: o.prefix2,
             mode_keys: o.mode_keys,
             mode_style: o.mode_style,
+            asking: o.asking,
         })
     }
 
@@ -844,6 +845,15 @@ impl api::Service for DaemonService {
             return Err(RpcError::new(
                 code::INVALID_PARAMS,
                 "the key must be one tmux key name, such as c, C-o, or PPage",
+            ));
+        }
+        if p.answer
+            .as_deref()
+            .is_some_and(|a| a.len() > 1024 || a.contains(char::is_control))
+        {
+            return Err(RpcError::new(
+                code::INVALID_PARAMS,
+                "the answer must be one line of at most 1024 bytes",
             ));
         }
         self.check_endpoint(p.endpoint.as_deref())?;
@@ -870,11 +880,29 @@ impl api::Service for DaemonService {
             cfg.socket.clone(),
             String::new(),
         );
-        let out = tmux_backend::ops::prefix_key(&config, domain::TmuxPaneId(p.pane), &p.key)
-            .await
-            .map_err(unavailable)?;
+        let out = tmux_backend::ops::prefix_key(
+            &config,
+            domain::TmuxPaneId(p.pane),
+            &p.key,
+            p.answer.as_deref(),
+        )
+        .await
+        .map_err(unavailable)?;
+        use tmux_backend::ops::PromptKind;
         Ok(api::PrefixKeyResult {
             mode_cancelled: out.mode_cancelled,
+            prompt: out.prompt.map(|q| api::PrefixPrompt {
+                kind: match q.kind {
+                    PromptKind::Text => "text",
+                    PromptKind::Key => "key",
+                    PromptKind::Confirm => "confirm",
+                }
+                .to_owned(),
+                label: q.label,
+                initial: q.initial,
+            }),
+            unsupported: out.unsupported,
+            message: out.message,
         })
     }
 

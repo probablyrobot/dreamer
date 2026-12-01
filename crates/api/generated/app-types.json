@@ -3131,6 +3131,10 @@
     },
     "KeyOptions": {
       "fields": {
+        "asking": {
+          "repeated": true,
+          "type": "string"
+        },
         "mode_keys": {
           "repeated": false,
           "type": "string"
@@ -4147,6 +4151,10 @@
     },
     "PrefixKey": {
       "fields": {
+        "answer": {
+          "repeated": false,
+          "type": "string"
+        },
         "endpoint": {
           "repeated": false,
           "type": "string"
@@ -4163,7 +4171,35 @@
     },
     "PrefixKeyResult": {
       "fields": {
+        "message": {
+          "repeated": false,
+          "type": "string"
+        },
         "mode_cancelled": {
+          "repeated": false,
+          "type": "string"
+        },
+        "prompt": {
+          "repeated": false,
+          "type": "PrefixPrompt"
+        },
+        "unsupported": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "PrefixPrompt": {
+      "fields": {
+        "initial": {
+          "repeated": false,
+          "type": "string"
+        },
+        "kind": {
+          "repeated": false,
+          "type": "string"
+        },
+        "label": {
           "repeated": false,
           "type": "string"
         }
@@ -6621,5 +6657,5 @@
       }
     }
   },
-  "version": "1.77"
+  "version": "1.78"
 }

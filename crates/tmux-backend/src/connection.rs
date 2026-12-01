@@ -62,6 +62,10 @@ pub struct ConnectionConfig {
     /// Client flags given to `attach-session -f` (for example
     /// `ignore-size,no-output`).
     pub attach_flags: Option<String>,
+    /// Report what tmux prints to this client without having been asked
+    /// by it (the output of a key binding run on it) as
+    /// [`ConnEvent::Unrequested`]. Dropped otherwise.
+    pub report_unrequested: bool,
 }
 
 impl ConnectionConfig {
@@ -78,6 +82,7 @@ impl ConnectionConfig {
             env: None,
             new_session_args: None,
             attach_flags: None,
+            report_unrequested: false,
         }
     }
 }
@@ -144,6 +149,10 @@ pub enum ConnEvent {
         read: std::time::Instant,
         decoded: std::time::Instant,
     },
+    /// Output of a command this client did not send, such as a key
+    /// binding run on it (only with
+    /// [`ConnectionConfig::report_unrequested`]).
+    Unrequested(Response),
     /// The connection ended; no more events follow.
     Closed {
         error: Option<String>,
@@ -226,6 +235,7 @@ impl Connection {
             responses_tx,
             events_tx.clone(),
             state_tx.clone(),
+            config.report_unrequested,
         ));
         let (ready_tx, ready_rx) = oneshot::channel();
         tokio::spawn(scheduler(
@@ -303,6 +313,7 @@ async fn reader(
     responses: mpsc::Sender<Response>,
     events: mpsc::Sender<ConnEvent>,
     state: watch::Sender<LinkState>,
+    report_unrequested: bool,
 ) {
     let mut parser = Parser::default();
     let mut buf = vec![0u8; 64 * 1024];
@@ -334,7 +345,9 @@ async fn reader(
         }
         for event in out.drain(..) {
             let delivered = match event {
-                Event::Response(r) if attached && r.guard.flags & 1 == 0 => true,
+                Event::Response(r) if attached && r.guard.flags & 1 == 0 => {
+                    !report_unrequested || events.send(ConnEvent::Unrequested(r)).await.is_ok()
+                }
                 Event::Response(r) => {
                     attached = true;
                     responses.send(r).await.is_ok()

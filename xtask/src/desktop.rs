@@ -294,6 +294,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 .contains("smoke: tmux: a buffer set by another client reached the clipboard once")
             && stdout.contains("smoke: harness drawer:")
             && stdout.contains("smoke: app pane: the prefix and an arrow moved focus")
+            && stdout.contains("smoke: tmux: prefix , asked in the pane")
             && (backend != "x11"
                 || stdout.contains("smoke: a finished selection became the primary selection"));
         let not_run = !passed && out.status.code() == Some(5);

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 77;
+pub const PROTOCOL_MINOR: u32 = 78;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3949,6 +3949,9 @@ pub struct KeyOptions {
     /// As tmux reports it, for example bg=yellow,fg=black.
     #[prost(string, tag = "4")]
     pub mode_style: String,
+    /// The keys of tmux's prefix table whose bindings ask a question first (command-prompt, confirm-before), as tmux names them. See tmux.prefix_key.
+    #[prost(string, repeated, tag = "5")]
+    pub asking: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -3964,6 +3967,25 @@ pub struct PrefixKey {
     /// One tmux key name (c, C-o, M-Up, PPage), typed after the prefix.
     #[prost(string, tag = "3")]
     pub key: String,
+    /// The answer to the binding's question (see PrefixKeyResult.prompt): the text, one tmux key name for a key prompt, or y to confirm. With it the key is typed and tmux's prompt is answered.
+    #[prost(string, optional, tag = "4")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+}
+
+/// The question a prefix binding asks before it runs (tmux's command-prompt or confirm-before), for the client to ask in tmux's place.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrefixPrompt {
+    /// text (a line of text), key (one key press), or confirm (y runs the binding; anything else does not).
+    #[prost(string, tag = "1")]
+    pub kind: String,
+    /// The prompt's text, with tmux's formats expanded for the pane.
+    #[prost(string, tag = "2")]
+    pub label: String,
+    /// The text a text prompt starts with.
+    #[prost(string, tag = "3")]
+    pub initial: String,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -3973,6 +3995,18 @@ pub struct PrefixKeyResult {
     #[prost(string, optional, tag = "1")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode_cancelled: Option<String>,
+    /// The binding asks this first, and no answer was given: the key was not typed. Ask, then call again with the answer.
+    #[prost(message, optional, tag = "2")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<PrefixPrompt>,
+    /// The binding makes something Dreamer does not draw (a tmux menu or popup, a floating pane): the key was not typed. What it is, for a notice, such as: a tmux menu.
+    #[prost(string, optional, tag = "3")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsupported: Option<String>,
+    /// What tmux said while the binding ran: a display-message, or why a command typed at the prompt was refused.
+    #[prost(string, optional, tag = "4")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// One entry of the daemon's event log: metadata only, never terminal content.
@@ -6772,7 +6806,7 @@ pub const METHODS: &[MethodInfo] = &[
         params: "PrefixKey",
         result: "PrefixKeyResult",
         mutation: true,
-        doc: "Type tmux's prefix and then a key on a pane, as a person at an ordinary client would, so tmux's own prefix bindings run there.",
+        doc: "Type tmux's prefix and then a key on a pane, as a person at an ordinary client would, so tmux's own prefix bindings run there. A binding that asks a question first returns the question instead; call again with the answer.",
     },
     MethodInfo {
         name: "tmux.watch",
@@ -9443,7 +9477,7 @@ pub trait Service: Sync {
         &self,
         params: KeyOptionsParams,
     ) -> impl ::core::future::Future<Output = Result<KeyOptions, RpcError>> + Send;
-    /// Type tmux's prefix and then a key on a pane, as a person at an ordinary client would, so tmux's own prefix bindings run there.
+    /// Type tmux's prefix and then a key on a pane, as a person at an ordinary client would, so tmux's own prefix bindings run there. A binding that asks a question first returns the question instead; call again with the answer.
     fn tmux_prefix_key(
         &self,
         params: PrefixKey,

@@ -198,6 +198,8 @@ pub(crate) struct Shell {
     copy_rows: u64,
     /// The buffer chooser (prefix `=`).
     chooser: Option<prefix::Chooser>,
+    /// tmux's question for a prefix binding (prefix `,`, prefix `:`).
+    ask: Option<prefix::Ask>,
 }
 
 impl Shell {
@@ -238,6 +240,7 @@ impl Shell {
             copy: None,
             copy_rows: 0,
             chooser: None,
+            ask: None,
         }
     }
 
@@ -633,6 +636,19 @@ impl Shell {
         let Some(key) = tmux_keys::from_keystroke(&ev.keystroke) else {
             return false;
         };
+        if let Some(ask) = self.ask.as_mut() {
+            match ask.key(&key) {
+                prefix::Answer::Stay => {}
+                prefix::Answer::Close => self.ask = None,
+                prefix::Answer::Send(answer) => {
+                    if let Some(ask) = self.ask.take() {
+                        self.prefix_key(ask.key, Some(answer), cx);
+                    }
+                }
+            }
+            cx.notify();
+            return true;
+        }
         if let Some(ch) = self.chooser.as_mut() {
             match ch.key(&key) {
                 prefix::Choice::Stay => {}
@@ -684,30 +700,86 @@ impl Shell {
             Some('=') => return self.open_chooser(cx),
             _ => {}
         }
+        // A key known to ask takes the keys that follow at once, before
+        // the question itself is here.
+        if prefix::asks(&key) {
+            self.ask = Some(prefix::Ask::coming(key.tmux_name()));
+        }
+        self.prefix_key(key.tmux_name(), None, cx);
+    }
+
+    /// Type the prefix and then the key `name` on tmux, so its binding
+    /// runs. A binding that asks first is asked here in tmux's place
+    /// (`answer` is what was answered); tmux's own words about it show as
+    /// a notice.
+    fn prefix_key(&mut self, name: String, answer: Option<String>, cx: &mut Context<Self>) {
         let (Some(b), Some(pane)) = (
             TMUX_BUFFERS.get(),
             self.feed.as_ref().and_then(|f| f.pane()),
         ) else {
             return;
         };
-        let name = key.tmux_name();
         cx.spawn(async move |this, cx| {
-            let r = b.prefix_key(pane, name).await;
+            let r = b.prefix_key(pane, name.clone(), answer).await;
             let _ = this.update(cx, |s, cx| match r {
                 // tmux's copy mode (prefix PageUp, say) cannot be shown
                 // here; Dreamer's takes its place.
                 Ok(r) if r.mode_cancelled.as_deref() == Some("copy-mode") => s.enter_copy(cx),
                 Ok(r) => {
-                    if let Some(mode) = r.mode_cancelled {
+                    // A question that was expected and is no longer
+                    // wanted (Escape) is dropped; one that was expected
+                    // and did not come leaves nothing open.
+                    let expected = s
+                        .ask
+                        .as_ref()
+                        .is_some_and(|a| a.waiting.is_some() && a.key == name);
+                    if let Some(q) = &r.prompt {
+                        let answer = match s.ask.as_mut() {
+                            Some(a) if expected => a.arrived(q),
+                            _ => {
+                                s.ask = Some(prefix::Ask::new(name.clone(), q));
+                                prefix::Answer::Stay
+                            }
+                        };
+                        match answer {
+                            prefix::Answer::Stay => {}
+                            prefix::Answer::Close => s.ask = None,
+                            prefix::Answer::Send(answer) => {
+                                s.ask = None;
+                                s.prefix_key(name, Some(answer), cx);
+                            }
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    if expected {
+                        s.ask = None;
+                        cx.notify();
+                    }
+                    if let Some(what) = r.unsupported {
+                        s.show_notice(
+                            format!("prefix {name} makes {what}, which Dreamer does not draw"),
+                            cx,
+                        );
+                    } else if let Some(mode) = r.mode_cancelled {
                         s.show_notice(
                             format!(
                                 "tmux opened {mode}, which Dreamer does not draw; it was closed"
                             ),
                             cx,
                         );
+                    } else if let Some(m) = r.message.as_deref().map(prefix::said)
+                        && !m.is_empty()
+                    {
+                        s.show_notice(m, cx);
                     }
                 }
-                Err(e) => s.show_notice(format!("tmux key not sent: {e}"), cx),
+                Err(e) => {
+                    if s.ask.as_ref().is_some_and(|a| a.waiting.is_some()) {
+                        s.ask = None;
+                    }
+                    s.show_notice(format!("tmux key not sent: {e}"), cx)
+                }
             });
         })
         .detach();
@@ -944,6 +1016,15 @@ impl Shell {
             if let Some(text) = cm.prompt().or_else(|| cm.message().map(str::to_owned)) {
                 out.push(div().absolute().bottom_0().left_0().child(label(text)));
             }
+        }
+        if let Some(ask) = &self.ask {
+            out.push(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .child(label(ask.shown())),
+            );
         }
         if let Some(ch) = &self.chooser {
             let rows = ch.buffers.iter().enumerate().map(|(i, b)| {
@@ -1308,7 +1389,7 @@ impl EntityInputHandler for Shell {
         self.preedit = None;
         // Keys of the prefix layer, copy mode, and the chooser are never
         // typed into the program.
-        if self.prefixed || self.copy.is_some() || self.chooser.is_some() {
+        if self.prefixed || self.copy.is_some() || self.chooser.is_some() || self.ask.is_some() {
             return;
         }
         if let Some(f) = self.find.as_mut() {

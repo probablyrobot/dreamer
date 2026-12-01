@@ -51,6 +51,18 @@ pub(crate) fn is_prefix(key: &Key) -> bool {
     .unwrap_or(false)
 }
 
+/// Whether the binding of `key` after the prefix asks a question first,
+/// as last read from tmux.
+pub(crate) fn asks(key: &Key) -> bool {
+    with(|o| {
+        o.asking
+            .iter()
+            .filter_map(|name| replica::keys::parse(name))
+            .any(|k| k == *key)
+    })
+    .unwrap_or(false)
+}
+
 /// The copy-mode key table tmux's `mode-keys` names.
 pub(crate) fn table() -> Table {
     with(|o| Table::for_mode_keys(&o.mode_keys)).unwrap_or(Table::Emacs)
@@ -153,10 +165,212 @@ impl Chooser {
     }
 }
 
+/// tmux's question for a prefix binding (`command-prompt`,
+/// `confirm-before`), asked in the pane in tmux's place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ask {
+    /// The key after the prefix, as tmux names it.
+    pub key: String,
+    pub kind: AskKind,
+    pub label: String,
+    pub text: String,
+    /// The question is on its way from the daemon: keys pressed
+    /// meanwhile, answered in order once it is here.
+    pub waiting: Option<Vec<Key>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AskKind {
+    /// A line of text.
+    Text,
+    /// One key press.
+    Key,
+    /// `y` runs the binding; any other key does not.
+    Confirm,
+}
+
+/// What a key does in a question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Stay,
+    Close,
+    /// Answer with this: the text, a tmux key name, or `y`.
+    Send(String),
+}
+
+impl Ask {
+    pub(crate) fn new(key: String, q: &api::PrefixPrompt) -> Ask {
+        Ask {
+            key,
+            kind: match q.kind.as_str() {
+                "key" => AskKind::Key,
+                "confirm" => AskKind::Confirm,
+                _ => AskKind::Text,
+            },
+            label: q.label.clone(),
+            text: q.initial.clone(),
+            waiting: None,
+        }
+    }
+
+    /// A question known to be coming for `key` (see [`asks`]): keys
+    /// pressed before it arrives are kept for it.
+    pub(crate) fn coming(key: String) -> Ask {
+        Ask {
+            key,
+            kind: AskKind::Text,
+            label: String::new(),
+            text: String::new(),
+            waiting: Some(Vec::new()),
+        }
+    }
+
+    /// The question arrived: take it, and answer it with the keys pressed
+    /// meanwhile. `Send` when they already finished it.
+    pub(crate) fn arrived(&mut self, q: &api::PrefixPrompt) -> Answer {
+        let kept = self.waiting.take().unwrap_or_default();
+        *self = Ask::new(std::mem::take(&mut self.key), q);
+        for k in kept {
+            match self.key(&k) {
+                Answer::Stay => {}
+                done => return done,
+            }
+        }
+        Answer::Stay
+    }
+
+    /// The line drawn: the label, and what was typed so far.
+    pub(crate) fn shown(&self) -> String {
+        if self.waiting.is_some() {
+            return "\u{2026}".into();
+        }
+        match self.kind {
+            AskKind::Text => format!("{}{}\u{2588}", self.label, self.text),
+            AskKind::Key | AskKind::Confirm => self.label.clone(),
+        }
+    }
+
+    pub(crate) fn key(&mut self, k: &Key) -> Answer {
+        use replica::keys::Code;
+        let cancel = matches!(
+            (k.code, k.ctrl, k.alt),
+            (Code::Escape, false, false) | (Code::Char('c' | 'g'), true, false)
+        );
+        if let Some(kept) = self.waiting.as_mut() {
+            if cancel {
+                return Answer::Close;
+            }
+            kept.push(*k);
+            return Answer::Stay;
+        }
+        match self.kind {
+            _ if cancel => Answer::Close,
+            AskKind::Confirm => match k.text() {
+                Some('y' | 'Y') => Answer::Send("y".into()),
+                _ => Answer::Close,
+            },
+            AskKind::Key => Answer::Send(k.tmux_name()),
+            AskKind::Text => match (k.code, k.ctrl, k.alt) {
+                (Code::Enter, false, false) => Answer::Send(self.text.clone()),
+                (Code::Backspace, false, false) => {
+                    self.text.pop();
+                    Answer::Stay
+                }
+                (Code::Char('u'), true, false) => {
+                    self.text.clear();
+                    Answer::Stay
+                }
+                (Code::Char('w'), true, false) => {
+                    let kept = self.text.trim_end();
+                    let cut = kept.rfind(' ').map_or(0, |i| i + 1);
+                    self.text.truncate(cut);
+                    Answer::Stay
+                }
+                _ => {
+                    if let Some(c) = k.text() {
+                        self.text.push(c);
+                    }
+                    Answer::Stay
+                }
+            },
+        }
+    }
+}
+
+/// tmux's words about a binding, as one line for a notice.
+pub(crate) fn said(message: &str) -> String {
+    let line = message
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("  \u{b7}  ");
+    match line.char_indices().nth(240) {
+        Some((i, _)) => format!("{}\u{2026}", &line[..i]),
+        None => line,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use replica::keys::parse;
+
+    #[test]
+    fn a_question_takes_text_one_key_or_yes() {
+        let key = |n: &str| parse(n).expect("key");
+        let ask = |kind: &str, initial: &str| {
+            Ask::new(
+                ",".into(),
+                &api::PrefixPrompt {
+                    kind: kind.into(),
+                    label: "(rename-window) ".into(),
+                    initial: initial.into(),
+                },
+            )
+        };
+        // Text: starts from the binding's own, edited, sent with Enter.
+        let mut a = ask("text", "old name");
+        assert_eq!(a.shown(), "(rename-window) old name\u{2588}");
+        assert_eq!(a.key(&key("C-w")), Answer::Stay);
+        assert_eq!(a.text, "old ");
+        a.key(&key("C-u"));
+        for k in ["l", "o", "g", "x", "BSpace", "Space", "2"] {
+            assert_eq!(a.key(&key(k)), Answer::Stay);
+        }
+        assert_eq!(a.key(&key("Enter")), Answer::Send("log 2".into()));
+        assert_eq!(a.key(&key("Escape")), Answer::Close);
+        assert_eq!(a.key(&key("C-c")), Answer::Close);
+        // One key: its tmux name.
+        assert_eq!(ask("key", "").key(&key("C-o")), Answer::Send("C-o".into()));
+        assert_eq!(ask("key", "").key(&key("Escape")), Answer::Close);
+        // Confirm: only y.
+        assert_eq!(ask("confirm", "").key(&key("y")), Answer::Send("y".into()));
+        assert_eq!(ask("confirm", "").key(&key("n")), Answer::Close);
+        assert_eq!(ask("confirm", "").key(&key("Enter")), Answer::Close);
+        assert_eq!(ask("confirm", "").shown(), "(rename-window) ");
+        // Keys pressed before the question arrived answer it, in order.
+        let q = api::PrefixPrompt {
+            kind: "text".into(),
+            label: "(rename-window) ".into(),
+            initial: "old".into(),
+        };
+        let mut early = Ask::coming(",".into());
+        assert_eq!(early.shown(), "\u{2026}");
+        for k in ["C-u", "n", "e", "w"] {
+            assert_eq!(early.key(&key(k)), Answer::Stay);
+        }
+        assert_eq!(early.arrived(&q), Answer::Stay);
+        assert_eq!((early.key.as_str(), early.text.as_str()), (",", "new"));
+        let mut done = Ask::coming(",".into());
+        for k in ["!", "Enter", "x"] {
+            done.key(&key(k));
+        }
+        assert_eq!(done.arrived(&q), Answer::Send("old!".into()));
+        assert_eq!(Ask::coming(",".into()).key(&key("Escape")), Answer::Close);
+        // tmux's words fit a notice.
+        assert_eq!(said("0: sh\n\n1: logs\n"), "0: sh  \u{b7}  1: logs");
+        assert_eq!(said(&"x".repeat(400)).chars().count(), 241);
+    }
 
     #[test]
     fn mode_style_colors_resolve_against_the_pane_palette() {

@@ -242,6 +242,7 @@ pub(in crate::workspace) async fn run(
 
     terminal(any, ws, &daemon, cx).await;
     tmux_sync(any, ws, &daemon, cx).await;
+    prefix_prompt(any, ws, &daemon, cx).await;
     drawer(any, ws, cx).await;
     app_pane(any, ws, &daemon, cx).await;
     super::view_panes::run(any, ws, &daemon, cx).await;
@@ -474,6 +475,98 @@ async fn tmux_sync(
         ));
     }
     println!("smoke: tmux: a buffer set by another client reached the clipboard once");
+}
+
+/// A prefix key whose binding asks first (tmux's `command-prompt` and
+/// `confirm-before`) asks in the pane, and tmux runs it with the answer.
+async fn prefix_prompt(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    daemon: &[String],
+    cx: &mut AsyncApp,
+) {
+    let name = |daemon: &[String]| {
+        tmux_output(
+            daemon,
+            &["display-message", "-p", "-t", "%0", "#{window_name}"],
+        )
+        .trim()
+        .to_owned()
+    };
+    let asking = |w: &Workspace, cx: &gpui::App| {
+        w.pane_shell(0)
+            .and_then(|s| s.read(cx).ask.as_ref().map(|a| a.shown()))
+    };
+    let before = name(daemon);
+    // prefix , asks for the window's name, starting from the one it has.
+    press(any, cx, &["ctrl-b", ","]);
+    let want = format!("(rename-window) {before}\u{2588}");
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the rename prompt in the pane",
+        move |w, cx| asking(w, cx).as_deref() == Some(want.as_str()),
+    )
+    .await;
+    // Nothing reached tmux or the program yet. Escape leaves it so.
+    press(any, cx, &["escape"]);
+    wait_for(any, ws, cx, "the prompt closed by Escape", move |w, cx| {
+        asking(w, cx).is_none()
+    })
+    .await;
+    if name(daemon) != before {
+        fail("Escape in the rename prompt renamed the window");
+    }
+    press(
+        any,
+        cx,
+        &["ctrl-b", ",", "ctrl-u", "l", "o", "g", "s", "enter"],
+    );
+    let d = daemon.to_vec();
+    wait_for(any, ws, cx, "the window renamed by tmux", move |_, _| {
+        name(&d) == "logs"
+    })
+    .await;
+    // prefix : runs a tmux command, and what tmux says shows as a notice.
+    press(any, cx, &["ctrl-b", ":"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "tmux's command prompt in the pane",
+        move |w, cx| asking(w, cx).as_deref() == Some(":\u{2588}"),
+    )
+    .await;
+    let mut keys: Vec<&'static str> = "display-message"
+        .chars()
+        .map(|c| match c {
+            '-' => "-",
+            c => &*Box::leak(c.to_string().into_boxed_str()),
+        })
+        .collect();
+    keys.extend(["space", "h", "i", "enter"]);
+    press(any, cx, &keys);
+    wait_for(any, ws, cx, "tmux's message as a notice", move |w, cx| {
+        w.pane_shell(0)
+            .is_some_and(|s| s.read(cx).notice.as_deref() == Some("hi"))
+    })
+    .await;
+    // A menu is tmux's own drawing: the pane says so and nothing waits.
+    press(any, cx, &["ctrl-b", "<"]);
+    wait_for(any, ws, cx, "a notice for a menu binding", move |w, cx| {
+        w.pane_shell(0).is_some_and(|s| {
+            s.read(cx)
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("a tmux menu"))
+        })
+    })
+    .await;
+    tmux(daemon, &["rename-window", "-t", "%0", &before]);
+    println!(
+        "smoke: tmux: prefix , asked in the pane and renamed the window; prefix : ran a command and showed tmux's answer; a menu binding said why it does nothing"
+    );
 }
 
 /// The harness drawer (a shell here) copies and pastes as a terminal pane
