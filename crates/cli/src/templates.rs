@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "usage: dream app new NAME [--template table|form|chat] [--dir DIR]";
+pub const USAGE: &str = "usage: dream app new NAME [--template table|form|chat|window] [--dir DIR]";
 
 /// A template: its capabilities and its files beside `app.toml`.
 struct Template {
@@ -218,6 +218,71 @@ const CHAT_EVENTS: &str = r#"{"kind":"text","text":"hello"}
 {"kind":"key","key":"Enter"}
 "#;
 
+const WINDOW_TS: &str = r#"import { app, ui } from "dreamer";
+
+// A window app: `window.yaml` lays out one tmux window. Some of its panes
+// show this app's views (`main` and `pad` below), and one is a real
+// terminal, which the app finds by the role the layout gave it.
+//
+// In a preview or a test there is no window, so there is no terminal:
+// `app.panes()` is empty then.
+const panes = app.panes();
+
+interface State {
+  count: number;
+}
+
+app({
+  state: { count: 0 } as State,
+  // The main view: the count, above the window's `work` terminal.
+  view(s: State) {
+    return ui.column({
+      key: "main",
+      children: [
+        ui.text({ key: "said", text: `count ${s.count}` }),
+        panes.work === undefined
+          ? ui.text({ key: "none", text: "(the work terminal shows here in the app's window)" })
+          : ui.terminal({ key: "work", pane: panes.work }),
+      ],
+    });
+  },
+  // Named views share the state: pressing the button here changes what
+  // the main view says, in whichever pane shows it.
+  views: {
+    pad: (s: State) =>
+      ui.column({
+        key: "pad",
+        children: [
+          ui.button({ key: "add", label: "Add one", onPress: (ctx) => ({ count: ctx.state.count + 1 }) }),
+          ui.button({ key: "reset", label: `Reset (${s.count})`, onPress: () => ({ count: 0 }) }),
+        ],
+      }),
+  },
+});
+"#;
+
+const WINDOW_YAML: &str = r#"# The window `dream app launch` opens for this app, in the layout grammar
+# of a workspace file. A pane is one of the app's views (`view:`) or a
+# terminal, which may have a `role:` the app finds it by.
+layout:
+  split: horizontal
+  panes:
+    - view: pad
+      size: 30%
+    - split: vertical
+      panes:
+        - view: main
+        - role: work
+          title: work
+          run: ""          # your shell
+"#;
+
+const WINDOW_LOAD: &str = "{}
+";
+
+const WINDOW_EVENTS: &str = r#"{"kind":"key","key":"Enter"}
+"#;
+
 const TEMPLATES: &[Template] = &[
     Template {
         name: "table",
@@ -239,6 +304,17 @@ const TEMPLATES: &[Template] = &[
             ("fixtures/load.json", FORM_LOAD),
             ("fixtures/calls.json", ACTION_DONE),
             ("fixtures/events.jsonl", FORM_EVENTS),
+        ],
+    },
+    Template {
+        name: "window",
+        capabilities: &["terminal.read"],
+        all_panes: false,
+        files: &[
+            ("app.ts", WINDOW_TS),
+            ("window.yaml", WINDOW_YAML),
+            ("fixtures/load.json", WINDOW_LOAD),
+            ("fixtures/events.jsonl", WINDOW_EVENTS),
         ],
     },
     Template {

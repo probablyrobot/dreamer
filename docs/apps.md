@@ -337,6 +337,23 @@ before installing. Nothing an app sends can widen its own grant.
   you launch it again.
 - **Removing an app** while the daemon is down: its panes say so.
 
+## Examples to read
+
+The source tree has complete apps under `examples/apps/`:
+
+| Example | What it shows |
+| --- | --- |
+| `train-monitor` | A window app: a run list, a loss chart, and a log beside a shell. It reads `step` and `loss` from whatever the shell prints, through a [collector](collectors.md), so it works with any training script. |
+| `usage` | CPU, memory, and load as gauges with a short chart, from [`system.usage`](usage.md). Made to be pinned. |
+| `charts` | A line chart with two series, and a sparkline. |
+| `components` | Every text, input, and status component, as a manifest app. |
+| `chat` | A conversation with an agent session. |
+| `panes-web` | A web page as an app. |
+
+Install one with `dream app install examples/apps/NAME`, or start your
+own from a template: `dream app new NAME --template window` writes a
+working window app.
+
 ## Sharing an app
 
 `dream app pack counter` writes one file, `local.counter-0.1.0.dreamerapp`,

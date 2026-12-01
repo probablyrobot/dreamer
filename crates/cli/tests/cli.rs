@@ -3589,6 +3589,7 @@ fn each_template_checks_previews_and_passes_its_test_straight_after_new() {
         ("table", "cargo"),
         ("form", "Rename a window"),
         ("chat", "Type a message"),
+        ("window", "count 0"),
     ] {
         let dir = root.join(template);
         let path = dir.display().to_string();
@@ -3608,6 +3609,66 @@ fn each_template_checks_previews_and_passes_its_test_straight_after_new() {
         let tested = dream(&["app", "test", &path]);
         assert!(tested.status.success(), "{template}: {}", said(&tested));
         assert!(said(&tested).starts_with("ok: "), "{}", said(&tested));
+    }
+
+    // The window template is a window app: its layout is there and
+    // checked, and its second view is previewed by name.
+    let window = root.join("window");
+    assert!(window.join("window.yaml").is_file());
+    let path = window.display().to_string();
+    let pad = dream(&["app", "preview", &path, "--text", "--view", "pad"]);
+    assert!(
+        pad.status.success() && said(&pad).contains("Add one"),
+        "{}",
+        said(&pad)
+    );
+    std::fs::write(
+        window.join("window.yaml"),
+        "panes:\n  - view: main\n  - roll: work\n",
+    )
+    .expect("window.yaml");
+    let bad = dream(&["app", "check", &path]);
+    assert!(
+        !bad.status.success() && said(&bad).contains("window.yaml:3"),
+        "{}",
+        said(&bad)
+    );
+
+    // The examples in the source tree pass the same three, as written:
+    // copies are checked, so nothing is built into the tree.
+    let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps");
+    for (example, view, shows) in [
+        ("charts", None, "train"),
+        ("usage", None, "memory 27.0 of 36.0 GiB"),
+        ("train-monitor", Some("charts"), "run 2"),
+    ] {
+        let dir = root.join(format!("example-{example}"));
+        std::fs::create_dir_all(dir.join("fixtures/expect")).expect("dir");
+        for sub in ["", "fixtures", "fixtures/expect"] {
+            for e in std::fs::read_dir(examples.join(example).join(sub))
+                .unwrap_or_else(|e| panic!("{example}/{sub}: {e}"))
+                .flatten()
+            {
+                if e.path().is_file() {
+                    std::fs::copy(e.path(), dir.join(sub).join(e.file_name())).expect("copy");
+                }
+            }
+        }
+        let path = dir.display().to_string();
+        let checked = dream(&["app", "check", &path]);
+        assert!(checked.status.success(), "{example}: {}", said(&checked));
+        let mut args = vec!["app", "preview", &path, "--text", "--size", "80x24"];
+        if let Some(v) = view {
+            args.extend(["--view", v]);
+        }
+        let preview = dream(&args);
+        assert!(
+            preview.status.success() && said(&preview).contains(shows),
+            "{example}: {}",
+            said(&preview)
+        );
+        let tested = dream(&["app", "test", &path]);
+        assert!(tested.status.success(), "{example}: {}", said(&tested));
     }
 
     // The table's test walks to the second row and presses Enter, whose

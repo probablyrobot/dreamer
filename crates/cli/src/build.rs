@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::daemon::DaemonArgs;
 
 pub const USAGE: &str = "usage:
-  dream app new NAME [--template table|form|chat] [--dir DIR]
+  dream app new NAME [--template table|form|chat|window] [--dir DIR]
                                           a working package to start from
   dream app check PATH [--json]           validate a package (a directory or its app.toml); build and check its app.ts
   dream app types DIR                     write types/dreamer.d.ts (and a tsconfig.json) for editors

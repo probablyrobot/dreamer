@@ -78,7 +78,10 @@ fn targets(r: &Request) -> Targets {
             }
             _ => Targets::Everything,
         },
-        // Rows come from any pane a collector covers.
+        // A query that names panes returns rows from those panes only, so
+        // it needs just them. Any other may return rows from every pane a
+        // collector covers.
+        Request::CollectQuery(q) if !q.panes.is_empty() => Targets::Panes(q.panes.clone()),
         Request::CollectList(_) | Request::CollectQuery(_) | Request::CollectStop(_) => {
             Targets::Everything
         }
@@ -381,6 +384,18 @@ mod tests {
         let mut all = g.clone();
         all.0.all_panes = true;
         assert!(all.check("actions.submit", &kill_window).is_ok());
+        // A collector's rows: from named panes in scope, or every pane.
+        let g = narrow(&["collect.query"], &[3]);
+        let rows = |panes: Vec<u32>| {
+            Request::CollectQuery(api::CollectQuery {
+                name: "c".into(),
+                panes,
+                ..api::CollectQuery::default()
+            })
+        };
+        assert!(g.check("collect.query", &rows(vec![3])).is_ok());
+        assert!(g.check("collect.query", &rows(vec![3, 9])).is_err());
+        assert!(g.check("collect.query", &rows(Vec::new())).is_err());
     }
 
     #[test]

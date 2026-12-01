@@ -1290,3 +1290,170 @@ async fn pins_of(c: &client::Client) -> Vec<api::PinInfo> {
         other => panic!("pins: {other:?}"),
     }
 }
+
+/// A copy of example `name` from the source tree, installed under its id.
+fn install_example(s: &Setup, name: &str) {
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/apps")
+        .join(name);
+    let to = s.root.join(format!("example-{name}"));
+    std::fs::create_dir_all(&to).expect("dir");
+    for e in std::fs::read_dir(&from).expect("example").flatten() {
+        if e.path().is_file() {
+            std::fs::copy(e.path(), to.join(e.file_name())).expect("copy");
+        }
+    }
+    let out = dream(s, &["app", "install", &to.display().to_string()]);
+    assert!(out.status.success(), "{name}: {}", said_by(&out));
+}
+
+/// The points of each series of chart `key` in `view` of `instance`.
+async fn chart_points(
+    c: &client::Client,
+    instance: &str,
+    view: &str,
+    key: &str,
+) -> Option<Vec<usize>> {
+    let (f, _) = tree(c, instance, view).await?;
+    match &f.root.find(key)?.kind {
+        view_tree::Kind::Chart { series, .. } => {
+            Some(series.iter().map(|s| s.points.len()).collect())
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn the_train_monitor_example_charts_what_its_shell_prints() {
+    let s = setup();
+    install_example(&s, "train-monitor");
+    let out = dream(&s, &["app", "launch", "dreamer.train-monitor"]);
+    assert!(out.status.success(), "{}", said_by(&out));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        let me = until("the instance, with its training shell", async || {
+            instances(&c)
+                .await
+                .into_iter()
+                .find(|i| i.app_id == "dreamer.train-monitor" && !i.roles.is_empty())
+        })
+        .await;
+        assert_eq!(me.roles[0].role, "train");
+        let shell = format!("%{}", me.roles[0].pane);
+        // Nothing printed yet: no curve. The collector is in place once
+        // the views are live.
+        until("the views live", async || {
+            let (_, live) = tree(&c, &me.instance, "charts").await?;
+            live.then_some(())
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(
+            chart_points(&c, &me.instance, "charts", "loss").await,
+            Some(Vec::new())
+        );
+
+        // What a training loop prints, in the window's shell.
+        let print = |from: u32, to: u32| {
+            let line = format!(
+                "i={from}; while [ $i -lt {to} ]; do echo \"step $i loss 0.$((900 - i * 7))\"; i=$((i+1)); done"
+            );
+            tmux(&s, &["send-keys", "-t", &shell, "-l", &line]);
+            tmux(&s, &["send-keys", "-t", &shell, "Enter"]);
+        };
+        print(0, 20);
+        until("the first steps on the curve", async || {
+            (chart_points(&c, &me.instance, "charts", "loss").await? == [20]).then_some(())
+        })
+        .await;
+        // More steps: the curve grows, in the same run.
+        print(20, 50);
+        until("the curve grown", async || {
+            (chart_points(&c, &me.instance, "charts", "loss").await? == [50]).then_some(())
+        })
+        .await;
+        // The run list and the log show it too, in their panes' views.
+        let (runs, _) = tree(&c, &me.instance, "").await.expect("runs");
+        let row = runs.root.find("runs").expect("the table").children[0].cells().to_vec();
+        assert_eq!(row[..2], ["run 1".to_owned(), "49".to_owned()], "{row:?}");
+        let (log, _) = tree(&c, &me.instance, "log").await.expect("log");
+        let lines = &log.root.find("log").expect("the log").children;
+        assert_eq!(lines.len(), 50);
+        // A step that goes back starts another run, with its own line.
+        print(0, 5);
+        until("a second run", async || {
+            (chart_points(&c, &me.instance, "charts", "loss").await? == [50, 5]).then_some(())
+        })
+        .await;
+    });
+}
+
+#[test]
+fn the_usage_example_pinned_shows_live_values_in_two_windows() {
+    let s = setup();
+    install_example(&s, "usage");
+    std::fs::write(
+        s.root.join("config/dreamer.yaml"),
+        "pinned:\n  - app: dreamer.usage\n    name: usage\n    side: bottom\n    size: 50%\n",
+    )
+    .expect("settings");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        until("the pin in force", async || {
+            (!pins_of(&c).await.is_empty()).then_some(())
+        })
+        .await;
+        for _ in 0..2 {
+            tmux(&s, &["new-window", "-d"]);
+        }
+        let pins = until("pinned in two windows", async || {
+            let p = pin_panes(&s, "usage");
+            (p.len() == 2).then_some(p)
+        })
+        .await;
+        // Real values of this machine, in both panes.
+        for (_, pane, _) in &pins {
+            until("the gauges drawn", async || {
+                let shown = tmux(&s, &["capture-pane", "-p", "-t", pane]);
+                (shown.contains("cores") && shown.contains("GiB") && shown.contains("load "))
+                    .then_some(())
+            })
+            .await;
+        }
+        let label = async |key: &str| {
+            let (f, _) = tree(&c, "pin.usage", "").await?;
+            match &f.root.find(key)?.kind {
+                view_tree::Kind::Gauge { label, ratio } => Some((label.clone(), *ratio)),
+                _ => None,
+            }
+        };
+        let (memory, ratio) = label("memory").await.expect("the memory gauge");
+        assert!(
+            memory.starts_with("memory ") && ratio > 0.0 && ratio <= 1.0,
+            "{memory} {ratio}"
+        );
+        // Live: a sample a second, so the chart gains points.
+        let before = until("a few samples", async || {
+            let n = chart_points(&c, "pin.usage", "", "trend").await?;
+            (n.first().copied().unwrap_or(0) >= 2).then_some(n[0])
+        })
+        .await;
+        until("more samples a moment later", async || {
+            let n = chart_points(&c, "pin.usage", "", "trend").await?;
+            (n.first().copied().unwrap_or(0) >= before + 2).then_some(())
+        })
+        .await;
+    });
+}

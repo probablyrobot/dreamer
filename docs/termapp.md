@@ -176,6 +176,7 @@ lowercase letters, digits, and `-`; the app's id is `local.NAME`.
 | `table` (the default) | The panes in a table; Enter selects the pane | `tmux.topology`, `actions.submit`, `all_panes` |
 | `form` | A select, an input, and a button that rename a window | `tmux.topology`, `actions.submit`, `all_panes` |
 | `chat` | A transcript (`log`) and a composer (`input`); each message gets an answer from a function in `app.ts` to replace | `daemon.version` |
+| `window` | A [window app](#window-apps): two views and a shell it finds by role, with its `window.yaml` | `terminal.read` |
 
 There is no `web` template: `--template web` is refused. For a page,
 start from another template and add a `web` node, or write a web app
@@ -569,6 +570,8 @@ A process app sends the same fields as the script API names them
 (`xLabel`, `yMin`, and so on). `examples/apps/charts` in the source tree
 is a chart of two series of 500 points; `dream app preview
 examples/apps/charts --text` draws it in a terminal.
+`examples/apps/train-monitor` charts a loss it reads from a training
+shell, and `examples/apps/usage` charts the machine's CPU over time.
 
 ### Text, input, and status components
 
