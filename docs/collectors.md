@@ -258,9 +258,12 @@ cannot slow a pane or another client down.
 ## Grants
 
 `collect.create` with only `panes` needs those panes in the connection's
-grant; any other `from`, a preset without a `from` of its own (every
-preset reads all panes), and `collect.list`, `collect.query`, and
-`collect.stop`, need `all_panes` (see [grants.md](grants.md)).
+grant, and so does a `collect.query` that names `panes` (it returns rows
+from those panes only). Any other `from`, a preset without a `from` of
+its own (every preset reads all panes), a `collect.query` without
+`panes`, `collect.list`, and `collect.stop` need `all_panes` (see
+[grants.md](grants.md)). So an app that was given one terminal, such as
+a window app, can collect from it and read what it collected.
 
 Collectors only read, so an agent's grant at any level, `observe`
 included, may create, list, and query collectors (`dream mcp --level` and

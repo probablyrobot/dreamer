@@ -1,0 +1,21 @@
+# CPU, memory, and load of the machine, with the last two minutes of CPU
+# as a chart. Small on purpose: pin it at the bottom or side of every
+# window with
+#   pinned:
+#     - app: dreamer.usage
+#       side: bottom
+#       size: 12
+# in dreamer.yaml, after `dream app install examples/apps/usage`.
+schema_version = 2
+id = "dreamer.usage"
+version = "0.1.0"
+title = "Usage"
+capabilities = ["system.usage"]
+
+[package]
+description = "CPU, memory, and load as gauges, with a short CPU chart"
+license = "Apache-2.0"
+repository = "https://github.com/probablyrobot/dreamer"
+
+[script]
+source = "app.ts"

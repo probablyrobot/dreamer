@@ -33,3 +33,6 @@ core.[0-9]*
 # Local scratch: design captures and service logs.
 /design/
 /logs/
+
+# Built from app.ts by `dream app check`; never committed for the examples.
+examples/apps/*/build/

@@ -114,7 +114,7 @@ Building an app package ([termapp.md](termapp.md#building-an-app)):
 
 | Command | Does |
 | --- | --- |
-| `dream app new NAME [--template table\|form\|chat] [--dir DIR]` | Write a working package to start from: `app.toml`, `app.ts`, fixtures, the editor declarations, and its test's expected screens ([termapp.md](termapp.md#starting-from-a-template)) |
+| `dream app new NAME [--template table\|form\|chat\|window] [--dir DIR]` | Write a working package to start from: `app.toml`, `app.ts`, fixtures, the editor declarations, and its test's expected screens ([termapp.md](termapp.md#starting-from-a-template)) |
 | `dream app check PATH [--json]` | Validate a package (its directory or `app.toml`) and say what grant it needs; for a script app, also report type-level mistakes in its `app.ts` ([termapp.md](termapp.md#types-and-dream-app-check)) |
 | `dream app types DIR` | Write `types/dreamer.d.ts` into a package, and a `tsconfig.json` that uses it when there is none, for editors |
 | `dream app preview PATH [--text] [--size WxH]` | Draw it once from `fixtures/`, with no daemon, as text (80x24 by default) |

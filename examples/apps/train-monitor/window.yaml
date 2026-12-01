@@ -1,0 +1,18 @@
+# The window `dream app launch dreamer.train-monitor` opens: the runs on
+# the left; on the right the loss chart, the shell to train in, and the
+# log. Change it with `dream app window edit dreamer.train-monitor`.
+name: training
+layout:
+  split: horizontal
+  panes:
+    - view: main
+      size: 28%
+    - split: vertical
+      panes:
+        - view: charts
+          size: 45%
+        - role: train          # the shell the app reads step and loss from
+          title: train
+          run: ""
+        - view: log
+          size: 20%

@@ -1,0 +1,22 @@
+# A window for watching a training run: the runs, the loss curve, a log,
+# and a shell to run the training in. It reads `step` and `loss` from
+# whatever the shell prints, through a collector, so any script that
+# prints lines like `step 120 loss 0.8421` works.
+#
+#   dream app install examples/apps/train-monitor
+#   dream app launch dreamer.train-monitor
+#   # then, in the window's shell:
+#   sh fixtures/fake-train.sh          (from this folder; or your own training)
+schema_version = 2
+id = "dreamer.train-monitor"
+version = "0.1.0"
+title = "Training"
+capabilities = ["collect.create", "collect.query"]
+
+[package]
+description = "A window app: runs, a loss chart, and a log beside a training shell"
+license = "Apache-2.0"
+repository = "https://github.com/probablyrobot/dreamer"
+
+[script]
+source = "app.ts"
