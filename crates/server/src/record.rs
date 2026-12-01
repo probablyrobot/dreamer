@@ -24,6 +24,12 @@ pub struct Instance {
     pub window: Option<u32>,
     #[serde(default)]
     pub roles: Vec<(String, u32)>,
+    /// A window app's instance: the layout its window was made from, and
+    /// the package's stamp then.
+    #[serde(default)]
+    pub layout: Option<String>,
+    #[serde(default)]
+    pub stamp: Option<String>,
 }
 
 /// A recorded view pane: its pane, the process that holds it, and what it
@@ -267,7 +273,12 @@ pub async fn restore(state: &std::sync::Arc<crate::service::State>, ep: &workspa
             i.start.clone(),
             i.window.map(|w| (w, i.roles.clone())),
         ) {
-            Ok(_) => log::info(format!("apps: {name} started again after a restart")),
+            Ok(_) => {
+                state
+                    .instances
+                    .opened_from(state, name, i.layout.clone(), i.stamp.clone());
+                log::info(format!("apps: {name} started again after a restart"))
+            }
             Err(e) => {
                 log::warn(format!("apps: {name} could not start again: {}", e.message));
                 state.record.refuse(name, e.message);

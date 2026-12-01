@@ -161,7 +161,7 @@ in [termapp.md](termapp.md#building-an-app).
 
 | Command | Does |
 | --- | --- |
-| `dream app launch NAME [--session $N \| --beside %N]` | Run an installed app in a new tab, or in a pane beside `%N`, with the grant it declares |
+| `dream app launch NAME [--session $N \| --beside %N] [--new]` | Run an installed app in a new tab, or in a pane beside `%N`, with the grant it declares. A window app keeps to one window: launching it again selects that window, starts the app again in place after a new install, or replaces the window when its layout changed; `--new` opens another ([termapp.md](termapp.md#window-apps)) |
 | `dream app start NAME [--json]` | Run it as an [instance](termapp.md#app-instances): no pane, supervised by the daemon |
 | `dream app ps [--json]` | The instances running: state, process, restarts, and views |
 | `dream app view INSTANCE [VIEW] [--beside %N \| --session $N]` | Show an instance's view in a new [view pane](termapp.md#view-panes) |

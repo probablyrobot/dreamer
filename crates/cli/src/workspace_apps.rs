@@ -198,6 +198,9 @@ impl Apps {
             let r = api::OpenWindowApp {
                 session: Some(done.session.0),
                 replace: Some(placeholder.0),
+                // Each window a workspace declares is its own, whatever
+                // else shows the app.
+                another: true,
                 ..w.open.clone()
             };
             let api::Response::AppsOpenWindow(opened) = c

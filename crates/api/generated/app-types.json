@@ -1256,6 +1256,14 @@
           "repeated": true,
           "type": "u32"
         },
+        "replaced": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "restarted": {
+          "repeated": false,
+          "type": "bool"
+        },
         "window": {
           "repeated": false,
           "type": "u32"
@@ -3907,6 +3915,10 @@
     },
     "OpenWindowApp": {
       "fields": {
+        "another": {
+          "repeated": false,
+          "type": "bool"
+        },
         "app_id": {
           "repeated": false,
           "type": "string"
@@ -3938,6 +3950,10 @@
         "session": {
           "repeated": false,
           "type": "u32"
+        },
+        "stamp": {
+          "repeated": false,
+          "type": "string"
         }
       }
     },
@@ -6657,5 +6673,5 @@
       }
     }
   },
-  "version": "1.78"
+  "version": "1.79"
 }

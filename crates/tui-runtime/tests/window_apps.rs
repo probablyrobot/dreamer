@@ -385,22 +385,37 @@ fn a_window_app_opens_its_layout_reads_its_terminal_by_role_and_ends_with_its_la
         let left = tmux(&s, &["list-panes", "-a", "-F", "#{pane_id}"]);
         assert!(left.lines().any(|l| l == format!("%{train}")), "{left}");
 
-        // Launching again opens another window with another instance.
-        let Response::AppsOpenWindow(a) = c.call(open(&dir, WINDOW)).await.expect("open") else {
-            panic!("not opened");
+        // Opening it again selects the window that is open; another is
+        // opened only when asked for.
+        let again = |layout: String, another: bool| {
+            let Request::AppsOpenWindow(mut r) = open(&dir, &layout) else {
+                unreachable!()
+            };
+            r.another = another;
+            let c = &c;
+            async move {
+                match c.call(Request::AppsOpenWindow(r)).await.expect("open") {
+                    Response::AppsOpenWindow(w) => w,
+                    other => panic!("not opened: {other:?}"),
+                }
+            }
         };
-        let Response::AppsOpenWindow(b) = c.call(open(&dir, WINDOW)).await.expect("open") else {
-            panic!("not opened");
-        };
-        assert!(a.window != b.window && a.instance != b.instance && !b.existing);
-        // With `single: true`, the window open is selected instead.
+        let a = again(WINDOW.into(), false).await;
+        let b = again(WINDOW.into(), false).await;
+        assert!(!a.existing && b.existing, "{a:?} {b:?}");
+        assert!(a.window == b.window && a.instance == b.instance && !b.restarted);
+        let other = again(WINDOW.into(), true).await;
+        assert!(
+            other.window != a.window && other.instance != a.instance && !other.existing,
+            "{other:?}"
+        );
+        // With `single: true` there is one, even when another is asked
+        // for. (The layout differs from the open windows', so the first
+        // of them is replaced by it.)
         let single = format!("single: true\n{WINDOW}");
-        let Response::AppsOpenWindow(c1) = c.call(open(&dir, &single)).await.expect("open") else {
-            panic!("not opened");
-        };
-        let Response::AppsOpenWindow(c2) = c.call(open(&dir, &single)).await.expect("open") else {
-            panic!("not opened");
-        };
+        let c1 = again(single.clone(), false).await;
+        assert!(c1.replaced.is_some() && !c1.existing, "{c1:?}");
+        let c2 = again(single, true).await;
         assert!(
             c2.existing && c2.instance == c1.instance && c2.window == c1.window,
             "{c2:?}"
@@ -563,7 +578,7 @@ fn a_layout_changed_by_hand_opens_new_windows_and_a_bad_one_leaves_the_packages(
     std::fs::write(&mine, MINE).expect("mine");
     let shown = said_by(&dream(&s, &["app", "window", "show", "tuning", "--json"]));
     assert!(shown.contains("\"source\":\"user\""), "{shown}");
-    let (first, ours) = launched(&s, &dream(&s, &["app", "launch", "tuning"]));
+    let (first, ours) = launched(&s, &dream(&s, &["app", "launch", "tuning", "--new"]));
     assert!(train_left(&ours), "{ours:?}");
 
     // A layout that does not validate is reported with its file and line,
@@ -576,7 +591,7 @@ fn a_layout_changed_by_hand_opens_new_windows_and_a_bad_one_leaves_the_packages(
         text.contains("test.window.yaml") && text.contains("line 3"),
         "{text}"
     );
-    let out = dream(&s, &["app", "launch", "tuning"]);
+    let out = dream(&s, &["app", "launch", "tuning", "--new"]);
     let text = said_by(&out);
     assert!(text.contains("test.window.yaml:3"), "{text}");
     let (_, fallback) = launched(&s, &out);
@@ -592,6 +607,187 @@ fn a_layout_changed_by_hand_opens_new_windows_and_a_bad_one_leaves_the_packages(
     assert!(shown.contains("the package's layout"), "{shown}");
     let out = dream(&s, &["config", "check"]);
     assert!(out.status.success(), "{}", said_by(&out));
+}
+
+fn windows(s: &Setup) -> Vec<String> {
+    tmux(s, &["list-windows", "-a", "-F", "#{window_id}"])
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn window_instances(s: &Setup) -> Vec<api::AppInstance> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        instances(&c).await
+    })
+}
+
+/// The text of the `log` view of `instance`, once it is live and says
+/// something.
+fn log_view(s: &Setup, instance: &str) -> String {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        until("the log view", async || {
+            let (f, live) = tree(&c, instance, "log").await?;
+            match f.root.find("log").map(|n| &n.kind) {
+                Some(view_tree::Kind::Text { text }) if live => Some(text.clone()),
+                _ => None,
+            }
+        })
+        .await
+    })
+}
+
+/// Launching a window app again does not pile up windows: the open one
+/// is selected; a new install starts the app again in place, with its
+/// window, panes and terminal as they were; a changed layout takes the
+/// old window's place; and `--new` opens a second window.
+#[test]
+fn launching_a_window_app_again_keeps_to_one_window() {
+    let s = setup();
+    let dir = s.root.join("tuning");
+    package(&dir, MANIFEST, Some(APP_TS), WINDOW);
+    let install = |dev: bool| {
+        let dir = dir.display().to_string();
+        let mut args = vec!["app", "install", dir.as_str(), "--name", "tuning"];
+        if dev {
+            args.push("--dev");
+        }
+        let out = dream(&s, &args);
+        assert!(out.status.success(), "{}", said_by(&out));
+    };
+    install(false);
+    let before = windows(&s).len();
+
+    let out = dream(&s, &["app", "launch", "tuning"]);
+    let (window, panes) = launched(&s, &out);
+    assert!(
+        said_by(&out).contains("opened test.window"),
+        "{}",
+        said_by(&out)
+    );
+    assert_eq!(windows(&s).len(), before + 1);
+    let [one] = &window_instances(&s)[..] else {
+        panic!("one instance");
+    };
+    let instance = one.instance.clone();
+    assert_eq!(log_view(&s, &instance), "the log view");
+    let pane_ids = |w: &str| tmux(&s, &["list-panes", "-t", w, "-F", "#{pane_id}"]);
+    let ids = pane_ids(&window);
+    // The terminal ran its command once; a marker typed into it stays.
+    let train = one
+        .roles
+        .iter()
+        .find(|r| r.role == "train")
+        .expect("role")
+        .pane;
+    tmux(
+        &s,
+        &[
+            "send-keys",
+            "-t",
+            &format!("%{train}"),
+            "echo KEPT-$((40+2))",
+            "Enter",
+        ],
+    );
+
+    // Again, nothing changed: the same window, and nothing started.
+    let out = dream(&s, &["app", "launch", "tuning"]);
+    let text = said_by(&out);
+    assert!(
+        text.contains("selected the window") && text.contains(&window),
+        "{text}"
+    );
+    assert_eq!(windows(&s).len(), before + 1);
+    let now = window_instances(&s);
+    assert_eq!(now.len(), 1);
+    assert_eq!(
+        (now[0].instance.as_str(), now[0].pid),
+        (instance.as_str(), one.pid)
+    );
+
+    // A new install: the app starts again in place and shows its new
+    // code. The window, its panes and what its terminal ran are as before.
+    package(
+        &dir,
+        MANIFEST,
+        Some(&APP_TS.replace("the log view", "the log view, again")),
+        WINDOW,
+    );
+    install(true);
+    let out = dream(&s, &["app", "launch", "tuning"]);
+    let text = said_by(&out);
+    assert!(
+        text.contains("started test.window again") && text.contains(&window),
+        "{text}"
+    );
+    assert_eq!(log_view(&s, &instance), "the log view, again");
+    assert_eq!(windows(&s).len(), before + 1);
+    assert_eq!(pane_ids(&window), ids);
+    assert_eq!(layout_of(&s, &window), panes);
+    assert!(
+        screen(&s, train).contains("KEPT-42"),
+        "{}",
+        screen(&s, train)
+    );
+    let now = window_instances(&s);
+    assert_eq!(now.len(), 1);
+    assert_eq!(now[0].instance, instance);
+    assert_ne!(now[0].pid, one.pid);
+    assert_eq!(
+        now[0].restarts, one.restarts,
+        "started again on purpose, not a failure"
+    );
+    // And once more with nothing new: selected.
+    let text = said_by(&dream(&s, &["app", "launch", "tuning"]));
+    assert!(text.contains("selected the window"), "{text}");
+
+    // A changed layout: the new window takes the old one's place, and the
+    // old one is closed with its instance.
+    std::fs::write(s.root.join("config/windows/test.window.yaml"), MINE).unwrap_or_else(|_| {
+        std::fs::create_dir_all(s.root.join("config/windows")).expect("dir");
+        std::fs::write(s.root.join("config/windows/test.window.yaml"), MINE).expect("mine");
+    });
+    let out = dream(&s, &["app", "launch", "tuning"]);
+    let text = said_by(&out);
+    let (second, moved) = launched(&s, &out);
+    assert!(
+        text.contains(&format!("in place of window {window}")),
+        "{text}"
+    );
+    assert!(train_left(&moved) && second != window, "{moved:?}");
+    let open = windows(&s);
+    assert_eq!(open.len(), before + 1, "{open:?}");
+    assert!(
+        !open.contains(&window) && open.contains(&second),
+        "{open:?}"
+    );
+    let now = window_instances(&s);
+    assert_eq!(now.len(), 1, "{now:?}");
+    assert_ne!(now[0].instance, instance);
+
+    // `--new` opens another, with another instance.
+    let out = dream(&s, &["app", "launch", "tuning", "--new"]);
+    let (third, _) = launched(&s, &out);
+    assert!(third != second && windows(&s).len() == before + 2);
+    assert_eq!(window_instances(&s).len(), 2);
+    // A pane app has no window to keep to.
+    let out = dream(&s, &["app", "launch", "nothing-here", "--new"]);
+    assert!(!out.status.success());
 }
 
 /// A pane app with nothing to read: one button.
