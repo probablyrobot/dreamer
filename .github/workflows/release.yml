@@ -21,8 +21,12 @@ on:
       - xtask/src/fresh.rs
       - packaging/**
 
+# `id-token` and `attestations` are for the build attestations of the
+# archives (the last step).
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   linux-x86-64:
@@ -72,3 +76,18 @@ jobs:
             target/package/linux/dreamer-web-*-x86_64-unknown-linux-gnu.tar.gz.json \
             target/package/fresh-amd64.json \
             packaging/install.sh
+      # Each archive and package gets a build attestation: a signed
+      # statement, kept by GitHub, that this workflow built the file with
+      # this digest from this commit. `gh attestation verify FILE --repo
+      # OWNER/REPO` checks one. After the upload, so a failure here leaves
+      # the draft and the job can be run again.
+      - name: Attest the archives and packages
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            target/package/linux/dreamer-x86_64-unknown-linux-gnu.tar.gz
+            target/package/server/dreamer-server-*-x86_64-unknown-linux-gnu.tar.gz
+            target/package/linux/dreamer-*-x86_64-unknown-linux-gnu.deb
+            target/package/linux/dreamer-*-x86_64-unknown-linux-gnu.rpm
+            target/package/linux/dreamer-web-*-x86_64-unknown-linux-gnu.tar.gz

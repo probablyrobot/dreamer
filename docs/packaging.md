@@ -494,9 +494,13 @@ Then:
    tarball, `.deb`, `.rpm`, and server archive, runs them on fresh
    containers, builds the Linux Dreamer Web archive (checked by drawing a
    page offscreen), and drafts the release with them and `install.sh`.
+   Last, it makes a build attestation for each of those files
+   (`gh attestation verify FILE --repo OWNER/REPO` checks one).
 3. **The report.**
    - It waits for that run and takes its x86-64 archives back.
-   - It writes the build report with the run attached.
+   - It writes the build report with the run attached. The report
+     verifies each x86-64 Linux file's attestation, and lists a file
+     without one under "Not run".
    - It adds the Mac's artifacts, the fresh-check records, and the report
      to the draft.
 
@@ -515,7 +519,9 @@ again, without rebuilding or retagging.
 
 The release stays a draft until you publish it. Every archive and package
 has a `.sha256` beside it, and the license and notices are inside every
-archive.
+archive. The macOS files are signed and notarized; the x86-64 Linux files
+have build attestations; the ARM64 Linux files, built on the Mac, have
+only their checksums.
 
 A finished draft holds these files:
 

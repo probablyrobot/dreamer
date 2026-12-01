@@ -27,6 +27,19 @@ The script downloads the release, checks its SHA-256, and installs it:
 On macOS the app is signed with a Developer ID and notarized by Apple. The
 script checks the signature before it installs anything.
 
+On Linux, from 0.17.0, the x86-64 archives and packages each have a build
+attestation: a signed statement, kept by GitHub, that this repository's
+release workflow built the file from the tagged commit. The script does
+not check it. To check a file you downloaded, with the
+[GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify dreamer-x86_64-unknown-linux-gnu.tar.gz --repo probablyrobot/dreamer
+```
+
+The ARM64 Linux files are built on the development Mac, not by that
+workflow, so they have a checksum and no attestation.
+
 If `~/.local/bin` is not on your `PATH`, the script prints the line to add
 to your shell profile.
 
