@@ -251,11 +251,11 @@ async fn a_busy_pane_goes_to_frames_and_back_when_it_calms_without_flipping() {
     // Output between the thresholds: stays on the stream. Then heavy
     // output: to frames. Then between the thresholds again: stays on
     // frames. Then quiet: back to the stream.
-    s.type_line(&format!(
-        "{}; echo MID''1-DONE; seq 1 1500000; echo HEAVY''-DONE; {}; echo MID''2-DONE",
-        middling(3),
-        middling(3)
-    ));
+    //
+    // The heavy output is typed only after the first marker was seen: a
+    // switch to frames skips whatever the stream had not delivered yet,
+    // and a marker printed just before the heavy output could be in that.
+    s.type_line(&format!("{}; echo MID''1-DONE", middling(3)));
     let long = Duration::from_secs(60);
     w.until("the first middling output", long, |w| w.shows("MID1-DONE"))
         .await;
@@ -264,15 +264,12 @@ async fn a_busy_pane_goes_to_frames_and_back_when_it_calms_without_flipping() {
         "output between the thresholds switched: {:?}",
         w.switches
     );
+    s.type_line(&format!("seq 1 1500000; {}; echo MID''2-DONE", middling(3)));
     w.until("frames under heavy output", long, |w| {
         !w.switches.is_empty()
     })
     .await;
     assert!(w.switches[0].1, "{:?}", w.switches);
-    w.until("the end of the heavy output", long, |w| {
-        w.shows("HEAVY-DONE")
-    })
-    .await;
     w.until("the second middling output", long, |w| w.shows("MID2-DONE"))
         .await;
     assert_eq!(
