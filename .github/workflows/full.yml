@@ -53,7 +53,10 @@ jobs:
           key: deps-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deps/baseline.toml') }}
       - run: cargo xtask deps prepare --locked
       - name: Build the pinned tmux baseline
-        run: echo "DREAMER_TMUX=$(cargo xtask deps tmux | tail -n 1)" >> "$GITHUB_ENV"
+        run: |
+          set -o pipefail
+          tmux="$(cargo xtask deps tmux | tail -n 1)"
+          echo "DREAMER_TMUX=$tmux" >> "$GITHUB_ENV"
       # An unprivileged sshd on a loopback port with generated keys; the
       # runner's own SSH setup is not used.
       - run: cargo xtask remote-acceptance

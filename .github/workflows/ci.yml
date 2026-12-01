@@ -75,7 +75,10 @@ jobs:
       # CEF (nothing links libcef.so; Dreamer Web is loaded at run time).
       - run: cargo clippy -p dreamer-app -p web-engine -p cef-sys -p dreamer-web-component --features dreamer-app/web --all-targets --locked -- -D warnings
       - name: Build the pinned tmux baseline
-        run: echo "DREAMER_TMUX=$(cargo xtask deps tmux | tail -n 1)" >> "$GITHUB_ENV"
+        run: |
+          set -o pipefail
+          tmux="$(cargo xtask deps tmux | tail -n 1)"
+          echo "DREAMER_TMUX=$tmux" >> "$GITHUB_ENV"
       - run: cargo build --workspace --all-targets --locked
       # The benchmark harness still works: a few panes, debug binaries, on a
       # shared runner. A correctness check only; the numbers are discarded
