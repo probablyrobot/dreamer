@@ -1089,3 +1089,204 @@ fn instances_and_view_panes_come_back_after_a_restart() {
         );
     });
 }
+
+/// Run `dream hook claude` in pane `pane` with `report` on its standard
+/// input, as a harness's hook does: a child of the pane's shell.
+fn hook_in_pane(s: &Setup, pane: &str, report: &str) {
+    let file = s.root.join(format!("hook-{}.json", report.len()));
+    std::fs::write(&file, report).expect("report");
+    let line = format!(
+        "DREAMER_RUNTIME_DIR={} {} hook claude < {}",
+        s.root.join("rt").display(),
+        beside("dream", "dreamer-cli").display(),
+        file.display()
+    );
+    tmux(s, &["send-keys", "-t", pane, "-l", &line]);
+    tmux(s, &["send-keys", "-t", pane, "Enter"]);
+}
+
+#[test]
+fn harness_notifications_reach_the_event_the_list_and_the_pinned_app() {
+    let s = setup();
+    std::fs::write(
+        s.root.join("config/dreamer.yaml"),
+        "pinned:\n  - app: dreamer.notifications\n    name: notes\n    size: 40%\n",
+    )
+    .expect("settings");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let mut c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        until("the pin in force", async || match c
+            .call(Request::PinsList(api::PinsRequest::default()))
+            .await
+        {
+            Ok(Response::PinsList(l)) if !l.pins.is_empty() => Some(l),
+            _ => None,
+        })
+        .await;
+        // The app ships with Dreamer: nothing was installed.
+        assert!(!s.root.join("config/apps/dreamer.notifications").exists());
+
+        // The harness's pane, and two more windows, each with the pinned app.
+        let harness_pane = tmux(&s, &["list-panes", "-a", "-F", "#{pane_id}"])
+            .lines()
+            .next()
+            .expect("a pane")
+            .to_owned();
+        let harness: u32 = harness_pane.trim_start_matches('%').parse().expect("pane");
+        for _ in 0..2 {
+            tmux(&s, &["new-window", "-d"]);
+        }
+        let pins = until("the app pinned in two windows", async || {
+            let p = pin_panes(&s, "notes");
+            (p.len() == 2).then_some(p)
+        })
+        .await;
+        let listed = pins_of(&c).await;
+        assert!(listed[0].problem.is_none(), "{:?}", listed[0]);
+
+        // Follow the event.
+        let Ok(Response::EventsSubscribe(_)) = c
+            .call(Request::EventsSubscribe(api::EventSubscribe {
+                kinds: vec!["agents.notification".into()],
+                ..api::EventSubscribe::default()
+            }))
+            .await
+        else {
+            panic!("subscribe");
+        };
+        let mut pushed = c.pushed().expect("pushed");
+
+        // A scripted hook in the harness's pane: a notification, then a
+        // request for permission.
+        hook_in_pane(
+            &s,
+            &harness_pane,
+            r#"{"session_id":"s1","hook_event_name":"Notification","notification_type":"other","message":"The build finished"}"#,
+        );
+        let c2 = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        let notes = async |after: Option<u64>| match c2
+            .call(Request::AgentsNotifications(api::AgentNotificationQuery { after }))
+            .await
+        {
+            Ok(Response::AgentsNotifications(l)) => l,
+            other => panic!("notifications: {other:?}"),
+        };
+        until("the notification kept", async || {
+            (notes(None).await.notifications.len() == 1).then_some(())
+        })
+        .await;
+        hook_in_pane(
+            &s,
+            &harness_pane,
+            r#"{"session_id":"s1","hook_event_name":"PermissionRequest","message":"May I run make?"}"#,
+        );
+        let both = until("both kept", async || {
+            let l = notes(None).await;
+            (l.notifications.len() == 2).then_some(l)
+        })
+        .await;
+        // Newest first, each with the harness, its pane, and its words.
+        let (ask, said) = (&both.notifications[0], &both.notifications[1]);
+        assert_eq!((ask.kind.as_str(), ask.text.as_str()), ("permission", "May I run make?"));
+        assert_eq!((said.kind.as_str(), said.text.as_str()), ("notification", "The build finished"));
+        for n in [ask, said] {
+            assert_eq!((n.harness.as_str(), n.session.as_str()), ("claude", "s1"));
+            assert_eq!(n.pane, Some(harness), "{n:?}");
+        }
+
+        // The events were published, with the pane.
+        let mut events = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while events.len() < 2 {
+            match tokio::time::timeout_at(deadline, pushed.recv()).await {
+                Ok(Some(client::Pushed::Event { topic, payload, .. })) if topic == "events.batch" => {
+                    use prost::Message as _;
+                    let b = api::EventBatch::decode(payload.as_slice()).expect("batch");
+                    events.extend(b.events.into_iter().filter(|e| e.kind == "agents.notification"));
+                }
+                Ok(Some(_)) => {}
+                _ => break,
+            }
+        }
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[0].pane, Some(harness));
+        assert_eq!(events[1].state.as_deref(), Some("permission"));
+
+        // A subscriber that joins late gets the kept ones, and only what
+        // is new after that.
+        let late = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "late")
+            .await
+            .expect("connect");
+        let Ok(Response::AgentsNotifications(kept)) = late
+            .call(Request::AgentsNotifications(api::AgentNotificationQuery::default()))
+            .await
+        else {
+            panic!("late");
+        };
+        assert_eq!(kept.notifications.len(), 2);
+        assert!(notes(Some(kept.latest)).await.notifications.is_empty());
+
+        // The pinned app lists both, in each window's pane.
+        for (_, pane, _) in &pins {
+            until("the app lists both", async || {
+                let shown = tmux(&s, &["capture-pane", "-p", "-t", pane]);
+                (shown.contains(&format!("claude %{harness}: May I run make?"))
+                    && shown.contains("The build finished"))
+                .then_some(())
+            })
+            .await;
+        }
+
+        // Enter in either pane goes to the harness's pane: the newest row
+        // is selected, and it is the request for permission.
+        let window_of = |pane: &str| tmux(&s, &["display-message", "-p", "-t", pane, "#{window_id}"]);
+        let harness_window = window_of(&harness_pane);
+        for (_, pane, _) in &pins {
+            // Somewhere else first.
+            tmux(&s, &["select-pane", "-t", pane]);
+            c2.call(Request::AppsInput(api::AppInput {
+                instance: "pin.notes".into(),
+                key: "Enter".into(),
+                ..api::AppInput::default()
+            }))
+            .await
+            .expect("input");
+            until("the harness's pane selected", async || {
+                let active = tmux(
+                    &s,
+                    &["display-message", "-p", "-t", harness_window.trim(), "#{pane_id}"],
+                );
+                (active.trim() == harness_pane).then_some(())
+            })
+            .await;
+        }
+
+        // `c` clears the list.
+        c2.call(Request::AppsInput(api::AppInput {
+            instance: "pin.notes".into(),
+            key: "c".into(),
+            ..api::AppInput::default()
+        }))
+        .await
+        .expect("input");
+        until("cleared", async || {
+            notes(None).await.notifications.is_empty().then_some(())
+        })
+        .await;
+    });
+}
+
+async fn pins_of(c: &client::Client) -> Vec<api::PinInfo> {
+    match c.call(Request::PinsList(api::PinsRequest::default())).await {
+        Ok(Response::PinsList(l)) => l.pins,
+        other => panic!("pins: {other:?}"),
+    }
+}

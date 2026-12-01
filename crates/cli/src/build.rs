@@ -727,10 +727,10 @@ pub fn list() -> Result<(), String> {
 /// says where (`session`, or `split` to open it beside a pane).
 pub(crate) fn launch_request(name: &str) -> Result<api::LaunchApp, String> {
     valid_name(name)?;
-    let m = apps()?.join(name).join("app.toml");
-    if !m.is_file() {
+    // An installed app, or one that ships with Dreamer.
+    let Some(m) = workspace_config::builtin::app_folder(name).map(|d| d.join("app.toml")) else {
         return Err(format!("{name} is not installed (see `dream app list`)"));
-    }
+    };
     let v = checked(&m)?;
     ok_or_error(&v)?;
     let n = &v["needs"];

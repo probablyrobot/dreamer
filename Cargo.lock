@@ -1965,6 +1965,7 @@ dependencies = [
  "dreamer-tmux-backend",
  "dreamer-view-tree",
  "dreamer-workspace-config",
+ "prost",
  "ratatui",
  "serde_json",
  "tokio",
@@ -2034,6 +2035,7 @@ dependencies = [
 name = "dreamer-workspace-config"
 version = "0.16.0"
 dependencies = [
+ "dreamer-platform",
  "dreamer-terminal-core",
  "semver",
  "serde",

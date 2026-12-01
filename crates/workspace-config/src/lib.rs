@@ -11,6 +11,7 @@
 
 pub mod agents;
 pub mod browser;
+pub mod builtin;
 pub mod check;
 pub mod desktop_state;
 mod dirs;

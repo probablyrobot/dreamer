@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 76;
+pub const PROTOCOL_MINOR: u32 = 77;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -5039,6 +5039,69 @@ pub struct AgentEvent {
     /// The reporting hook process; its ancestry finds the run. It is never the run itself.
     #[prost(uint32, tag = "6")]
     pub hook_pid: u32,
+    /// What the harness says to the user with this report (a notification's text), if anything. Since API 1.77.
+    #[prost(string, optional, tag = "7")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Something a harness tells the user: a notification, a request for permission, a finished turn, or an ended or stale run.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentNotification {
+    /// Counts up from 1 while the daemon runs.
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(uint64, tag = "2")]
+    pub time_unix_ms: u64,
+    /// claude, pi, codex, opencode, or the configured harness's name.
+    #[prost(string, tag = "3")]
+    pub harness: String,
+    /// The harness's session, or the agent session's id.
+    #[prost(string, tag = "4")]
+    pub session: String,
+    /// The pane the harness runs in, when it runs in one.
+    #[prost(uint32, optional, tag = "5")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane: Option<u32>,
+    /// notification, permission, turn_end, ended, or stale.
+    #[prost(string, tag = "6")]
+    pub kind: String,
+    /// One line: what the harness said, or what the kind means.
+    #[prost(string, tag = "7")]
+    pub text: String,
+    /// The harness, its pane, and the text on one line (`claude %3: May I run make?`), for a list.
+    #[prost(string, tag = "8")]
+    pub summary: String,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentNotificationQuery {
+    /// Only notifications with an id above this.
+    #[prost(uint64, optional, tag = "1")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentNotificationList {
+    /// Newest first; the daemon keeps the last 100.
+    #[prost(message, repeated, tag = "1")]
+    pub notifications: Vec<AgentNotification>,
+    /// The newest id given out so far; pass it as `after` next time.
+    #[prost(uint64, tag = "2")]
+    pub latest: u64,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentNotificationClear {
+    /// Forget those up to this id; all of them when absent.
+    #[prost(uint64, optional, tag = "1")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub through: Option<u64>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -6555,6 +6618,8 @@ pub mod method {
     pub const JOBS_ARTIFACTS: &str = "jobs.artifacts";
     pub const PROCESSES_LIST: &str = "processes.list";
     pub const AGENTS_EVENT: &str = "agents.event";
+    pub const AGENTS_NOTIFICATIONS: &str = "agents.notifications";
+    pub const AGENTS_CLEAR_NOTIFICATIONS: &str = "agents.clear_notifications";
     pub const AGENTS_RUNS: &str = "agents.runs";
     pub const TAPS_SUBSCRIBE: &str = "taps.subscribe";
     pub const TAPS_UNSUBSCRIBE: &str = "taps.unsubscribe";
@@ -7137,6 +7202,20 @@ pub const METHODS: &[MethodInfo] = &[
         doc: "A provider hook's report about its session (sent by dream hook).",
     },
     MethodInfo {
+        name: "agents.notifications",
+        params: "AgentNotificationQuery",
+        result: "AgentNotificationList",
+        mutation: false,
+        doc: "What harnesses told the user lately, newest first; each new one is also an agents.notification event.",
+    },
+    MethodInfo {
+        name: "agents.clear_notifications",
+        params: "AgentNotificationClear",
+        result: "Empty",
+        mutation: true,
+        doc: "Forget the kept notifications.",
+    },
+    MethodInfo {
         name: "agents.runs",
         params: "AgentRunQuery",
         result: "AgentRunList",
@@ -7620,6 +7699,8 @@ pub enum Request {
     JobsArtifacts(JobRef),
     ProcessesList(ProcessQuery),
     AgentsEvent(AgentEvent),
+    AgentsNotifications(AgentNotificationQuery),
+    AgentsClearNotifications(AgentNotificationClear),
     AgentsRuns(AgentRunQuery),
     TapsSubscribe(TapSubscribe),
     TapsUnsubscribe(Unsubscribe),
@@ -7756,6 +7837,8 @@ impl Request {
             Self::JobsArtifacts(_) => "jobs.artifacts",
             Self::ProcessesList(_) => "processes.list",
             Self::AgentsEvent(_) => "agents.event",
+            Self::AgentsNotifications(_) => "agents.notifications",
+            Self::AgentsClearNotifications(_) => "agents.clear_notifications",
             Self::AgentsRuns(_) => "agents.runs",
             Self::TapsSubscribe(_) => "taps.subscribe",
             Self::TapsUnsubscribe(_) => "taps.unsubscribe",
@@ -7893,6 +7976,8 @@ impl Request {
             Self::JobsArtifacts(v) => ::prost::Message::encode_to_vec(v),
             Self::ProcessesList(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentsEvent(v) => ::prost::Message::encode_to_vec(v),
+            Self::AgentsNotifications(v) => ::prost::Message::encode_to_vec(v),
+            Self::AgentsClearNotifications(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentsRuns(v) => ::prost::Message::encode_to_vec(v),
             Self::TapsSubscribe(v) => ::prost::Message::encode_to_vec(v),
             Self::TapsUnsubscribe(v) => ::prost::Message::encode_to_vec(v),
@@ -8041,6 +8126,12 @@ impl Request {
             "jobs.artifacts" => Ok(Self::JobsArtifacts(::prost::Message::decode(bytes)?)),
             "processes.list" => Ok(Self::ProcessesList(::prost::Message::decode(bytes)?)),
             "agents.event" => Ok(Self::AgentsEvent(::prost::Message::decode(bytes)?)),
+            "agents.notifications" => {
+                Ok(Self::AgentsNotifications(::prost::Message::decode(bytes)?))
+            }
+            "agents.clear_notifications" => Ok(Self::AgentsClearNotifications(
+                ::prost::Message::decode(bytes)?,
+            )),
             "agents.runs" => Ok(Self::AgentsRuns(::prost::Message::decode(bytes)?)),
             "taps.subscribe" => Ok(Self::TapsSubscribe(::prost::Message::decode(bytes)?)),
             "taps.unsubscribe" => Ok(Self::TapsUnsubscribe(::prost::Message::decode(bytes)?)),
@@ -8190,6 +8281,8 @@ impl Request {
             Self::JobsArtifacts(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ProcessesList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentsEvent(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AgentsNotifications(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AgentsClearNotifications(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentsRuns(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TapsSubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TapsUnsubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -8334,6 +8427,10 @@ impl Request {
             "jobs.artifacts" => Ok(Self::JobsArtifacts(serde_json::from_value(value)?)),
             "processes.list" => Ok(Self::ProcessesList(serde_json::from_value(value)?)),
             "agents.event" => Ok(Self::AgentsEvent(serde_json::from_value(value)?)),
+            "agents.notifications" => Ok(Self::AgentsNotifications(serde_json::from_value(value)?)),
+            "agents.clear_notifications" => Ok(Self::AgentsClearNotifications(
+                serde_json::from_value(value)?,
+            )),
             "agents.runs" => Ok(Self::AgentsRuns(serde_json::from_value(value)?)),
             "taps.subscribe" => Ok(Self::TapsSubscribe(serde_json::from_value(value)?)),
             "taps.unsubscribe" => Ok(Self::TapsUnsubscribe(serde_json::from_value(value)?)),
@@ -8483,6 +8580,8 @@ pub enum Response {
     JobsArtifacts(JobArtifacts),
     ProcessesList(ProcessList),
     AgentsEvent(Empty),
+    AgentsNotifications(AgentNotificationList),
+    AgentsClearNotifications(Empty),
     AgentsRuns(AgentRunList),
     TapsSubscribe(TapSubscription),
     TapsUnsubscribe(Empty),
@@ -8619,6 +8718,8 @@ impl Response {
             Self::JobsArtifacts(_) => "jobs.artifacts",
             Self::ProcessesList(_) => "processes.list",
             Self::AgentsEvent(_) => "agents.event",
+            Self::AgentsNotifications(_) => "agents.notifications",
+            Self::AgentsClearNotifications(_) => "agents.clear_notifications",
             Self::AgentsRuns(_) => "agents.runs",
             Self::TapsSubscribe(_) => "taps.subscribe",
             Self::TapsUnsubscribe(_) => "taps.unsubscribe",
@@ -8756,6 +8857,8 @@ impl Response {
             Self::JobsArtifacts(v) => ::prost::Message::encode_to_vec(v),
             Self::ProcessesList(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentsEvent(v) => ::prost::Message::encode_to_vec(v),
+            Self::AgentsNotifications(v) => ::prost::Message::encode_to_vec(v),
+            Self::AgentsClearNotifications(v) => ::prost::Message::encode_to_vec(v),
             Self::AgentsRuns(v) => ::prost::Message::encode_to_vec(v),
             Self::TapsSubscribe(v) => ::prost::Message::encode_to_vec(v),
             Self::TapsUnsubscribe(v) => ::prost::Message::encode_to_vec(v),
@@ -8904,6 +9007,12 @@ impl Response {
             "jobs.artifacts" => Ok(Self::JobsArtifacts(::prost::Message::decode(bytes)?)),
             "processes.list" => Ok(Self::ProcessesList(::prost::Message::decode(bytes)?)),
             "agents.event" => Ok(Self::AgentsEvent(::prost::Message::decode(bytes)?)),
+            "agents.notifications" => {
+                Ok(Self::AgentsNotifications(::prost::Message::decode(bytes)?))
+            }
+            "agents.clear_notifications" => Ok(Self::AgentsClearNotifications(
+                ::prost::Message::decode(bytes)?,
+            )),
             "agents.runs" => Ok(Self::AgentsRuns(::prost::Message::decode(bytes)?)),
             "taps.subscribe" => Ok(Self::TapsSubscribe(::prost::Message::decode(bytes)?)),
             "taps.unsubscribe" => Ok(Self::TapsUnsubscribe(::prost::Message::decode(bytes)?)),
@@ -9053,6 +9162,8 @@ impl Response {
             Self::JobsArtifacts(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ProcessesList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentsEvent(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AgentsNotifications(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AgentsClearNotifications(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AgentsRuns(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TapsSubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TapsUnsubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -9197,6 +9308,10 @@ impl Response {
             "jobs.artifacts" => Ok(Self::JobsArtifacts(serde_json::from_value(value)?)),
             "processes.list" => Ok(Self::ProcessesList(serde_json::from_value(value)?)),
             "agents.event" => Ok(Self::AgentsEvent(serde_json::from_value(value)?)),
+            "agents.notifications" => Ok(Self::AgentsNotifications(serde_json::from_value(value)?)),
+            "agents.clear_notifications" => Ok(Self::AgentsClearNotifications(
+                serde_json::from_value(value)?,
+            )),
             "agents.runs" => Ok(Self::AgentsRuns(serde_json::from_value(value)?)),
             "taps.subscribe" => Ok(Self::TapsSubscribe(serde_json::from_value(value)?)),
             "taps.unsubscribe" => Ok(Self::TapsUnsubscribe(serde_json::from_value(value)?)),
@@ -9627,6 +9742,16 @@ pub trait Service: Sync {
     fn agents_event(
         &self,
         params: AgentEvent,
+    ) -> impl ::core::future::Future<Output = Result<Empty, RpcError>> + Send;
+    /// What harnesses told the user lately, newest first; each new one is also an agents.notification event.
+    fn agents_notifications(
+        &self,
+        params: AgentNotificationQuery,
+    ) -> impl ::core::future::Future<Output = Result<AgentNotificationList, RpcError>> + Send;
+    /// Forget the kept notifications.
+    fn agents_clear_notifications(
+        &self,
+        params: AgentNotificationClear,
     ) -> impl ::core::future::Future<Output = Result<Empty, RpcError>> + Send;
     /// Agent runs (Claude Code, Codex) here and on connected hosts, from the process registry.
     fn agents_runs(
@@ -10085,6 +10210,14 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
         Request::JobsArtifacts(p) => service.jobs_artifacts(p).await.map(Response::JobsArtifacts),
         Request::ProcessesList(p) => service.processes_list(p).await.map(Response::ProcessesList),
         Request::AgentsEvent(p) => service.agents_event(p).await.map(Response::AgentsEvent),
+        Request::AgentsNotifications(p) => service
+            .agents_notifications(p)
+            .await
+            .map(Response::AgentsNotifications),
+        Request::AgentsClearNotifications(p) => service
+            .agents_clear_notifications(p)
+            .await
+            .map(Response::AgentsClearNotifications),
         Request::AgentsRuns(p) => service.agents_runs(p).await.map(Response::AgentsRuns),
         Request::TapsSubscribe(p) => service.taps_subscribe(p).await.map(Response::TapsSubscribe),
         Request::TapsUnsubscribe(p) => service

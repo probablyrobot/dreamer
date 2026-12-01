@@ -24,6 +24,7 @@ Events never contain terminal output; read that with `terminal.read` or
 | `config.changed` | The configuration directory changed | `state`: `applied` (`subject`: the terminal theme in force) or `refused` (`subject`: why; the settings in force are kept) |
 | `approvals.requested` | An agent's action waits for the user's approval ([grants.md](grants.md#act-levels-and-approvals)) | `subject`: the approval id; `pane`: the first pane it would act on; `state`: what it would do |
 | `approvals.answered` | An approval was answered, or nobody answered in time | `subject`: the approval id; `pane`; `state`: `once`, `pane`, `deny`, or `timeout` |
+| `agents.notification` | A harness told the user something ([agents.md](agents.md#notifications)) | `subject`: the notification's id (read it with `agents.notifications`); `state`: its kind, or `cleared` when the list was cleared; `pane`: the harness's pane, if it has one |
 | `collect.row` | A collector recorded a row | `subject`: the collector; `pane`; `state`: the row's id (read it with `collect.query`; see [collectors.md](collectors.md#events)) |
 
 Every event also has a `sequence` and `time_unix_ms`. Sequences start at 1

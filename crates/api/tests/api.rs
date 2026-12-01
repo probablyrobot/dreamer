@@ -275,6 +275,18 @@ impl Service for Fixed {
     async fn system_usage(&self, _: api::SystemUsageRequest) -> Result<api::SystemUsage, RpcError> {
         Ok(api::SystemUsage::default())
     }
+    async fn agents_notifications(
+        &self,
+        _: api::AgentNotificationQuery,
+    ) -> Result<api::AgentNotificationList, RpcError> {
+        Ok(api::AgentNotificationList::default())
+    }
+    async fn agents_clear_notifications(
+        &self,
+        _: api::AgentNotificationClear,
+    ) -> Result<api::Empty, RpcError> {
+        Ok(api::Empty {})
+    }
     async fn pins_list(&self, _: api::PinsRequest) -> Result<api::PinList, RpcError> {
         Ok(api::PinList::default())
     }

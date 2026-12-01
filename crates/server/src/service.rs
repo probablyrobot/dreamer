@@ -238,6 +238,8 @@ pub struct State {
     pub decorations: crate::decorations::Decorations,
     /// What provider hooks report about their sessions.
     pub agents: crate::agents::Agents,
+    /// What harnesses told the user (`agents.notifications`).
+    pub notes: Arc<crate::notifications::Notifications>,
     /// Agent sessions over harnesses the daemon runs.
     pub sessions: Arc<crate::sessions::Sessions>,
 }
@@ -615,6 +617,30 @@ pub fn publish_topology(state: &State, ep: &Endpoint) {
 }
 
 /// The runs in a process list, each with how many processes serve it.
+/// The pane process `pid` runs in: the one whose own process is `pid`
+/// or one of its ancestors.
+async fn pane_of_process(state: &State, pid: u32) -> Option<u32> {
+    let panes: Vec<(u32, u32)> = {
+        let guard = state.endpoint.lock().await;
+        let ep = guard.as_ref()?;
+        ep.tracker
+            .inventory()
+            .panes
+            .iter()
+            .map(|(id, p)| (id.0, p.pid))
+            .collect()
+    };
+    tokio::task::spawn_blocking(move || {
+        panes
+            .into_iter()
+            .find(|(_, root)| *root != 0 && crate::apps::descends_from(pid, *root))
+            .map(|(pane, _)| pane)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 fn runs_of(
     list: &api::ProcessList,
     host: Option<&str>,
@@ -1597,7 +1623,39 @@ impl api::Service for DaemonService {
                 "a report needs a provider and a session",
             ));
         }
+        // What the report tells the user, if anything.
+        let told = crate::notifications::of_hook(&e.event, e.detail.as_deref());
+        let (provider, session, hook, message, detail) = (
+            e.provider.clone(),
+            e.session_id.clone(),
+            e.hook_pid,
+            e.message.clone(),
+            e.detail.clone(),
+        );
         self.0.agents.report(e).await;
+        if let Some(kind) = told {
+            let pane = pane_of_process(&self.0, hook).await;
+            // A session that ended says why; the rest say their message.
+            let text = message.or(detail.filter(|_| kind == crate::notifications::kind::ENDED));
+            self.0
+                .notes
+                .push(&provider, &session, pane, kind, text.as_deref());
+        }
+        Ok(api::Empty {})
+    }
+
+    async fn agents_notifications(
+        &self,
+        p: api::AgentNotificationQuery,
+    ) -> Result<api::AgentNotificationList, RpcError> {
+        Ok(self.0.notes.list(p.after))
+    }
+
+    async fn agents_clear_notifications(
+        &self,
+        p: api::AgentNotificationClear,
+    ) -> Result<api::Empty, RpcError> {
+        self.0.notes.clear(p.through);
         Ok(api::Empty {})
     }
 

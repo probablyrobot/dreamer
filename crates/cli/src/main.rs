@@ -474,15 +474,11 @@ fn config_check() -> Result<(), String> {
 
 /// Why installed app `app` cannot be pinned, if it cannot.
 fn pinned_app_problem(app: &str) -> Option<String> {
-    let dir = match build::apps() {
-        Ok(d) => d.join(app),
-        Err(e) => return Some(e),
-    };
-    if !dir.join("app.toml").is_file() {
+    let Some(dir) = workspace_config::builtin::app_folder(app) else {
         return Some(format!(
             "app `{app}` is not installed (see `dream app list`)"
         ));
-    }
+    };
     if dir.join(workspace_config::window_app::FILE).is_file() {
         return Some(format!("`{app}` is a window app; it cannot be pinned"));
     }

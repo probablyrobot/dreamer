@@ -70,6 +70,11 @@ pub mod kind {
     /// A collector recorded a row; `subject` is the collector, `pane`, and
     /// `state` the row's id.
     pub const COLLECT_ROW: &str = "collect.row";
+    /// A harness told the user something; `subject` is the notification's
+    /// id (read it with `agents.notifications`), `state` its kind, `pane`
+    /// the harness's pane. `state` is `cleared` when the kept ones were
+    /// forgotten.
+    pub const NOTIFICATION: &str = "agents.notification";
 }
 
 struct Ring {
@@ -268,6 +273,16 @@ impl Events {
             subject: Some(collector.to_owned()),
             pane: Some(pane),
             state: Some(id.to_string()),
+            ..DaemonEvent::default()
+        });
+    }
+
+    pub fn notification(&self, id: u64, what: &str, pane: Option<u32>) {
+        self.push(DaemonEvent {
+            kind: kind::NOTIFICATION.into(),
+            subject: Some(id.to_string()),
+            pane,
+            state: Some(what.to_owned()),
             ..DaemonEvent::default()
         });
     }

@@ -1,0 +1,43 @@
+# What your agents tell you, newest first: a notification, a request for
+# permission, a finished turn, a run that ended or went quiet. Enter goes
+# to the agent's pane; c clears the list.
+#
+# It ships with Dreamer. Pin it to every window with
+#   pinned:
+#     - app: dreamer.notifications
+# in dreamer.yaml, or run it in a pane: dream app launch dreamer.notifications
+schema_version = 1
+id = "dreamer.notifications"
+version = "0.1.0"
+title = "Notifications"
+capabilities = ["agents.notifications", "agents.clear_notifications", "actions.submit"]
+all_panes = true
+
+[package]
+description = "What your agents tell you: notifications, permission requests, finished turns"
+license = "Apache-2.0"
+repository = "https://github.com/probablyrobot/dreamer"
+
+[data.notes]
+method = "agents.notifications"
+path = "notifications"
+events = ["agents.notification"]
+limit = 100
+
+# One line each, so the text has the whole width of a narrow pane.
+[view]
+type = "list"
+source = "notes"
+row_key = "id"
+field = "summary"
+
+[commands.go]
+key = "Enter"
+label = "go to pane"
+method = "actions.submit"
+params = { action = { kind = { select_pane = { pane = "${selected.pane}" } } } }
+
+[commands.clear]
+key = "c"
+label = "clear"
+method = "agents.clear_notifications"

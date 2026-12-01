@@ -113,6 +113,27 @@ pub struct Sessions {
     /// The daemon is stopping: harnesses that end now leave their sessions
     /// detached for that reason.
     stopping: AtomicBool,
+    /// Where what a session tells the user goes (`agents.notifications`).
+    notes: std::sync::OnceLock<Arc<crate::notifications::Notifications>>,
+}
+
+impl Sessions {
+    /// Tell the user through `notes` when a session asks for approval or
+    /// ends a turn.
+    pub fn notify_through(&self, notes: Arc<crate::notifications::Notifications>) {
+        let _ = self.notes.set(notes);
+    }
+
+    fn tell(&self, s: &Session, kind: &str, text: Option<&str>) {
+        if let Some(notes) = self.notes.get() {
+            let harness = s
+                .info
+                .lock()
+                .map(|i| i.s.harness.clone())
+                .unwrap_or_default();
+            notes.push(&harness, &s.id, None, kind, text);
+        }
+    }
 }
 
 impl std::fmt::Debug for Sessions {
@@ -1102,12 +1123,14 @@ async fn pump(
                     i.pending.insert(a.id.clone());
                 }
                 s.set_state(St::Waiting, None);
+                sessions.tell(&s, crate::notifications::kind::PERMISSION, Some(&a.title));
             }
             Update::TurnEnd(_) => {
                 if let Ok(mut i) = s.info.lock() {
                     i.pending.clear();
                 }
                 s.set_state(St::Idle, None);
+                sessions.tell(&s, crate::notifications::kind::TURN_END, None);
             }
             _ => {}
         }

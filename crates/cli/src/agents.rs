@@ -54,6 +54,7 @@ pub fn hook(args: &[String]) -> ExitCode {
         session_id,
         cwd: text("cwd"),
         hook_pid: std::process::id(),
+        message: text("message"),
     };
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()

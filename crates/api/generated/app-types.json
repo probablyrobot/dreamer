@@ -368,6 +368,10 @@
           "repeated": false,
           "type": "u32"
         },
+        "message": {
+          "repeated": false,
+          "type": "string"
+        },
         "provider": {
           "repeated": false,
           "type": "string"
@@ -375,6 +379,70 @@
         "session_id": {
           "repeated": false,
           "type": "string"
+        }
+      }
+    },
+    "AgentNotification": {
+      "fields": {
+        "harness": {
+          "repeated": false,
+          "type": "string"
+        },
+        "id": {
+          "repeated": false,
+          "type": "u64"
+        },
+        "kind": {
+          "repeated": false,
+          "type": "string"
+        },
+        "pane": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "session": {
+          "repeated": false,
+          "type": "string"
+        },
+        "summary": {
+          "repeated": false,
+          "type": "string"
+        },
+        "text": {
+          "repeated": false,
+          "type": "string"
+        },
+        "time_unix_ms": {
+          "repeated": false,
+          "type": "u64"
+        }
+      }
+    },
+    "AgentNotificationClear": {
+      "fields": {
+        "through": {
+          "repeated": false,
+          "type": "u64"
+        }
+      }
+    },
+    "AgentNotificationList": {
+      "fields": {
+        "latest": {
+          "repeated": false,
+          "type": "u64"
+        },
+        "notifications": {
+          "repeated": true,
+          "type": "AgentNotification"
+        }
+      }
+    },
+    "AgentNotificationQuery": {
+      "fields": {
+        "after": {
+          "repeated": false,
+          "type": "u64"
         }
       }
     },
@@ -6153,7 +6221,9 @@
     "agent.sessions.list": "Empty",
     "agent.sessions.resume": "AgentSessionRef",
     "agent.sessions.send": "AgentSessionSend",
+    "agents.clear_notifications": "AgentNotificationClear",
     "agents.event": "AgentEvent",
+    "agents.notifications": "AgentNotificationQuery",
     "agents.runs": "AgentRunQuery",
     "approvals.answer": "ApprovalAnswer",
     "approvals.list": "Empty",
@@ -6551,5 +6621,5 @@
       }
     }
   },
-  "version": "1.76"
+  "version": "1.77"
 }
