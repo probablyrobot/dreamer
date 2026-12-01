@@ -365,7 +365,7 @@ Each pin has exactly one of:
 | `run` | Your shell, with this one-line command typed into it. The shell stays when the command ends. |
 | `exec` | This program as the pane's process: a list of arguments, no shell. |
 | `shell` | This command with `/bin/sh -c`. The pane closes when it ends. |
-| `web` | A [web pane](desktop.md#web-panes) showing this page. |
+| `web` | A [web pane](web-panes.md) showing this page. |
 | `app` | An installed pane app, by its installed name: a [view pane](termapp.md#view-panes) of one instance of it. `view: NAME` picks the view (default `main`). |
 
 | Key | Meaning |
@@ -545,7 +545,7 @@ tmux:
 ## Dreamer Web
 
 `web:` says how Dreamer adds Dreamer Web, the Chromium component web
-panes need, when it is missing ([desktop.md](desktop.md#dreamer-web)).
+panes need, when it is missing ([desktop.md](web-panes.md#dreamer-web)).
 
 - `component: ask` (the default) offers it once at the first start, in
   the tab strip, and in each web pane that needs it. Nothing downloads
@@ -573,7 +573,7 @@ web:
 ## Downloads
 
 `web.downloads.folder` is where a download in a web pane is saved, once
-you choose Save in the pane ([desktop.md](desktop.md#the-browser)). It
+you choose Save in the pane ([desktop.md](web-panes.md#the-browser)). It
 is an absolute path, or one from `~/` (your home directory). Without it:
 - macOS: `~/Downloads`;
 - Linux: `XDG_DOWNLOAD_DIR` from `user-dirs.dirs` (in `$XDG_CONFIG_HOME`,
@@ -591,7 +591,7 @@ web:
 ## Web page colors
 
 `web.color` is the color space web panes draw pages in
-([desktop.md](desktop.md#web-panes)):
+([desktop.md](web-panes.md)):
 - `srgb` (the default) draws them in sRGB, as the terminals and the
   chrome are. Wide-gamut colors (Display P3 images, video, CSS
   `color(display-p3 ...)`) are clamped to sRGB, so on a P3 display they

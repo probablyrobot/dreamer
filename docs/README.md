@@ -25,7 +25,8 @@ New here? Read these in order:
 | [Installing Dreamer](install.md) | Install, update, uninstall, packages for each system |
 | [Getting started](getting-started.md) | The first ten minutes: panes, the command line, an agent, a first app |
 | [How Dreamer works](overview.md) | tmux, the daemon, the desktop, apps, agents, permissions, and a glossary |
-| [The desktop app](desktop.md) | Panes, tabs, windows, keys, the palette, find, web panes |
+| [The desktop app](desktop.md) | Panes, tabs, windows, keys, the palette, find, the agent drawer |
+| [Web panes](web-panes.md) | Web pages in panes: opening them, the browser controls, remote pages, and the Chromium component |
 | [Settings](settings.md) | Every key in `dreamer.yaml`: fonts, themes, links, clipboard |
 | [Input](input.md) | Keys, mouse, selection, copy and paste, scrolling |
 | [Workspaces](workspaces.md) | Describe a tmux session in a file and bring it up |

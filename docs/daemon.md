@@ -127,7 +127,7 @@ The **state directory** is `DREAMER_STATE_DIR`, then
 
 The **data directory**, where Dreamer installs pi
 ([agents.md](pi.md)) and Dreamer Web
-([desktop.md](desktop.md#dreamer-web)), is `DREAMER_DATA_DIR`,
+([desktop.md](web-panes.md#dreamer-web)), is `DREAMER_DATA_DIR`,
 then `$XDG_DATA_HOME/dreamer`, then `~/.local/share/dreamer`.
 
 The runtime and state directories are created with mode 0700. The daemon
@@ -178,6 +178,25 @@ reason, before anything binds.
 - **Stopping:** SIGTERM, SIGINT, or `dream shutdown` stop the daemon, which
   then removes its socket and releases the lock. Actions left unfinished by
   a crash are settled at the next start (see [actions.md](actions.md)).
+
+## What survives a restart
+
+Stopping or restarting the daemon (`dream restart`, an update, a crash)
+never stops tmux, so your shells and programs keep running. For the
+rest:
+
+| What | After the daemon is back |
+| --- | --- |
+| tmux sessions, windows, panes, and their programs | Untouched |
+| Pane mirrors | Rebuilt from tmux as each pane is next needed ([tmux-bootstrap.md](tmux-bootstrap.md)) |
+| App instances that have a view pane open (window apps, pinned apps) | Started again, as the installed version; their view panes reconnect by themselves ([termapp.md](termapp.md#after-a-restart)) |
+| A pane app | Shows its last screen, marked stale, until it is launched again |
+| Pinned panes | Kept; new windows get them as before |
+| The harness drawer | Its pane is found again by its tmux tag |
+| Agent sessions | The transcript is kept; a session resumes when it is next sent a prompt ([agent-sessions.md](agent-sessions.md#transcripts-and-restarts)) |
+| Collectors and their rows | Kept; collecting goes on |
+| Jobs | Still running; their state is read again |
+| Notifications and usage samples | Forgotten: both are kept in memory only |
 
 ## Running as a service
 

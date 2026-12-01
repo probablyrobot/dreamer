@@ -18,7 +18,7 @@ daemon last read them from tmux:
 - a pane whose program is a registered app host (a package started with
   `dream app launch` or `dream app run`) has `app`: the app's `instance`
   and `app_id`, and `live`, false once the host's connection closed;
-- a [web pane](desktop.md#web-panes) (made by `web.open`) has `web`: the
+- a [web pane](web-panes.md) (made by `web.open`) has `web`: the
   page's URL, from the pane's `@dreamer_surface` option. A value that is
   not a page a web pane may show is not reported. `web_scroll_x` and
   `web_scroll_y` are where the page was scrolled to, as the desktop
@@ -90,7 +90,7 @@ may call `apps.capture` for an app pane it launched
 ([grants.md](grants.md#agents-and-apps)).
 
 The page methods `web.read`, `web.screenshot`, `web.click`, and
-`web.type` ([desktop.md](desktop.md#agents-and-pages)) travel the same
+`web.type` ([desktop.md](web-panes.md#agents-and-pages)) travel the same
 way: the request also carries `method` and `params` (the method's
 parameters as the API's JSON), and the desktop that shows the pane runs
 it on the page and answers with `result` (its result as JSON). With no

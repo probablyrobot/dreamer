@@ -242,7 +242,7 @@ it.
   preview pane runs it as it runs anywhere (it has no fixtures; its
   page's calls are refused, since a preview's grant is empty), and the
   image is its page alone, from Chromium in the desktop
-  ([desktop.md](desktop.md#agents-and-pages)), not a capture of the
+  ([desktop.md](web-panes.md#agents-and-pages)), not a capture of the
   screen. `--open` shows it the same way; it is not reloaded on a save.
 - On macOS the desktop captures its own window with the system's
   `screencapture`, so the first capture may ask to allow Dreamer, or the
@@ -718,7 +718,7 @@ src = "img/logo.png"        # a file in the package
 ### Web pages and web apps
 
 A `web` node is a web page, drawn by Chromium in the desktop
-([desktop.md](desktop.md#app-pages)). A whole app can be a page: a
+([desktop.md](web-panes.md#app-pages)). A whole app can be a page: a
 version 2 manifest with `[web]` and no view of its own (no `root`,
 `[script]`, or `[process]`) is a **web app**, and its view is its page.
 `examples/apps/panes-web/` in the source tree is one: a page that lists

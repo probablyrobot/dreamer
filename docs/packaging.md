@@ -128,9 +128,9 @@ Every release is signed and notarized (see [Releases](#releases)).
 
 ### Dreamer Web
 
-Chromium, which draws [web panes](desktop.md#web-panes), is not in
+Chromium, which draws [web panes](web-panes.md), is not in
 `Dreamer.app`. It is a second artifact, the Dreamer Web component, that
-users add with `dream web install` ([desktop.md](desktop.md#dreamer-web)).
+users add with `dream web install` ([desktop.md](web-panes.md#dreamer-web)).
 The app is built with web panes (its `web` feature), so the same
 `Dreamer.app` works with or without the component. `cargo xtask package`
 fails if the framework or a helper app ends up in the bundle.

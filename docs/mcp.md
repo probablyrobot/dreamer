@@ -212,7 +212,7 @@ components.
 
 | Tool | Does | Through |
 | --- | --- | --- |
-| `browser_open` | Open an address (`url`: a URL, or as typed into an address bar, such as `example.com` or `localhost:3000`) in Dreamer's [browser](desktop.md#the-browser): a new web pane beside the pane the server runs in, beside `beside`, or in a `new_window`, which this session owns; or, with `pane`, load it in that web pane. Returns the `pane` and the `url`. A new pane waits while the desktop adds [Dreamer Web](desktop.md#dreamer-web) (or offers it), and fails with why, its pane closed, when it is not there and will not be | `web.open`, `web.navigate` |
+| `browser_open` | Open an address (`url`: a URL, or as typed into an address bar, such as `example.com` or `localhost:3000`) in Dreamer's [browser](web-panes.md#the-browser): a new web pane beside the pane the server runs in, beside `beside`, or in a `new_window`, which this session owns; or, with `pane`, load it in that web pane. Returns the `pane` and the `url`. A new pane waits while the desktop adds [Dreamer Web](web-panes.md#dreamer-web) (or offers it), and fails with why, its pane closed, when it is not there and will not be | `web.open`, `web.navigate` |
 
 The page runs in the user's desktop, with no Dreamer API; the agent
 reads it with the page tools below, when its grant allows. Not at the
@@ -224,7 +224,7 @@ create waits for the user's approval at `elsewhere` and is refused at
 
 An agent reads and drives the page of a web pane, or of a web app's
 pane, as the user's Dreamer window shows it
-([desktop.md](desktop.md#agents-and-pages)). Each needs `web.inspect` in
+([desktop.md](web-panes.md#agents-and-pages)). Each needs `web.inspect` in
 the server's grant, which an agent's grant holds only when given:
 `dream mcp --level LEVEL --web-inspect`, or an agent session's grant that
 lists it ([grants.md](grants.md#reading-and-driving-pages)).

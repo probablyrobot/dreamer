@@ -292,7 +292,7 @@ this path, split into the link, the host's processing, and the rest.
 
 A web pane in a host's window shows a page on that host's own loopback
 (a dev server on `localhost:3000`) through a forward over the host's
-existing SSH connection ([desktop.md](desktop.md#pages-of-a-remote-host)).
+existing SSH connection ([desktop.md](web-panes.md#pages-of-a-remote-host)).
 
 - **`hosts.forward`** `{name, port}` returns a port on this machine's
   127.0.0.1 (ephemeral, chosen by the system) that reaches `port` on the

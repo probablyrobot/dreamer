@@ -188,6 +188,72 @@ input) or Ctrl-c ends the app.
   in `app.toml` and no `app.ts`); see "Web pages and web apps" in
   `docs/termapp.md`.
 
+## Window apps and pinned apps
+
+An app can be more than one pane. Both of these run the app once, as an
+*instance* the daemon supervises, and show its *views* in panes.
+
+**Views.** Give `app()` a `views` object beside `view`: each is a
+function like `view`, and all share one state. The unnamed view is
+`main`. Preview one with `dream app preview DIR --text --view NAME`.
+
+**A window app** opens a whole tmux window. Add `window.yaml` to the
+package, in the layout grammar of a workspace file: a pane is one of
+the app's views (`view: NAME`) or a real terminal, which may have a
+`role:`.
+
+```yaml
+name: training
+layout:
+  split: horizontal
+  panes:
+    - view: main
+      size: 30%
+    - split: vertical
+      panes:
+        - view: charts
+        - role: train        # a terminal the app finds by this name
+          run: ""            # the user's shell
+```
+
+- `dream app new NAME --template window` writes a working one.
+- In `app.ts`, `app.panes()` gives the terminals by role, such as
+  `{ train: "%12" }`. It is empty in a preview or a test, so guard for
+  `undefined`.
+- The app's grant covers exactly the terminals its window declares. It
+  may show one (`ui.terminal({ pane })`, with `terminal.read`), or read
+  what it prints through a collector on that pane (`collect.create`
+  with `from: { panes: [n] }`, then `collect.query` with the same
+  `panes`).
+- `dream app check DIR` validates `window.yaml` and names the line of a
+  mistake. After `dream app install DIR --dev`, `dream app launch NAME`
+  opens the window.
+- `single: true` in `window.yaml` makes a second launch select the open
+  window; `pinned: false` keeps pinned panes out of it.
+
+**A pinned app** sits at a side of every new window. Pinning is the
+user's setting, in `dreamer.yaml`; say what to add rather than editing
+it unasked:
+
+```yaml
+pinned:
+  - app: NAME          # an installed pane app, or one that ships with Dreamer
+    view: main         # optional
+    side: right        # left, right, top, bottom
+    size: 25%          # or a number of cells
+```
+
+`dream pin list` shows the pins and why one adds no panes; `dream config
+check` validates them. A window app cannot be pinned.
+
+**Instances by hand.** `dream app start NAME` runs an installed app with
+no pane, `dream app view INSTANCE [VIEW]` shows a view in a pane,
+`dream app ps` lists them, and `dream app stop INSTANCE` ends one.
+
+Examples to read in the source tree: `examples/apps/train-monitor` (a
+window app that charts a loss from its shell) and `examples/apps/usage`
+(made to be pinned).
+
 ## Rules
 
 - **Least grant.** Ask for the fewest capabilities that do the job. Add
