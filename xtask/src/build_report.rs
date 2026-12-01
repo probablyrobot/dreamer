@@ -118,6 +118,33 @@ fn read_json(p: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
 }
 
+/// Whether GitHub holds a build attestation for the file at `p`, signed
+/// by a workflow of this repository (`gh attestation verify`).
+fn has_attestation(root: &Path, p: &Path) -> bool {
+    let repo = Command::new("gh")
+        .args([
+            "repo",
+            "view",
+            "--json",
+            "nameWithOwner",
+            "--jq",
+            ".nameWithOwner",
+        ])
+        .current_dir(root)
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+    !repo.is_empty()
+        && Command::new("gh")
+            .args(["attestation", "verify"])
+            .arg(p)
+            .args(["--repo", &repo])
+            .current_dir(root)
+            .output()
+            .is_ok_and(|o| o.status.success())
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut ci_run: Option<String> = None;
     let mut it = args.iter();
@@ -209,6 +236,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if checked.is_none() {
             not_run.push(format!("{name}: not run on a fresh machine"));
         }
+        // What the release workflow built carries a build attestation.
+        let attested = (ci_run.is_some() && target.contains("x86_64-unknown-linux"))
+            .then(|| has_attestation(&root, &p));
+        if attested == Some(false) {
+            not_run.push(format!(
+                "{name}: no build attestation from this repository's release workflow verified"
+            ));
+        }
         list.push(json!({
             "artifact": name,
             "path": p.strip_prefix(&root).unwrap_or(&p).display().to_string(),
@@ -217,6 +252,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "sha256": sha,
             "sha256_file": sum_file,
             "signing": record.as_ref().map_or(Value::Null, |r| r["signing"].clone()),
+            "attested": attested,
             "runtime_check": checked,
         }));
     }
@@ -386,7 +422,9 @@ fn markdown(r: &Value) -> String {
         s(&r["compatibility"]["linux"]),
     ));
     for a in r["artifacts"].as_array().into_iter().flatten() {
-        let signing = if a["signing"].is_null() {
+        let signing = if a["attested"] == Value::Bool(true) {
+            "GitHub build attestation, verified".to_owned()
+        } else if a["signing"].is_null() {
             "—".to_owned()
         } else {
             format!(
