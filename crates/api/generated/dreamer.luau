@@ -2492,22 +2492,22 @@ return function(call: Call)
 	function dreamer.decorations.list(params: DecorationQuery?): DecorationList
 		return call("decorations.list", params or {})
 	end
-	--- Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant (owner only).
+	--- Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant. The owner may install any; a narrow grant with filters.manage and a content-read method may install one that only reads (decorate or event; no topic, recipient or input) within its panes. Kept in memory: gone when the daemon stops.
 	function dreamer.filters.install(params: FilterSpec?): FilterStatus
 		return call("filters.install", params or {})
 	end
 	function dreamer.filters.list(params: Empty?): FilterList
 		return call("filters.list", params or {})
 	end
-	--- (owner only)
+	--- The owner, or a narrow grant with filters.manage for a filter a narrow grant installed within its panes.
 	function dreamer.filters.pause(params: FilterRef?): FilterStatus
 		return call("filters.pause", params or {})
 	end
-	--- Resume a paused or tripped filter (owner only).
+	--- Resume a paused or tripped filter. Who may: as filters.pause.
 	function dreamer.filters.resume(params: FilterRef?): FilterStatus
 		return call("filters.resume", params or {})
 	end
-	--- (owner only)
+	--- Who may: as filters.pause.
 	function dreamer.filters.remove(params: FilterRef?): FilterStatus
 		return call("filters.remove", params or {})
 	end

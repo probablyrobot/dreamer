@@ -281,6 +281,10 @@ its own (every preset reads all panes), a `collect.query` without
 [grants.md](grants.md)). So an app that was given one terminal, such as
 a window app, can collect from it and read what it collected.
 
+A collector does not belong to whoever created it. One that an app or a
+[script](scripts.md) made keeps collecting after that app quits or that
+script stops, and after the daemon restarts, until `collect.stop`.
+
 Collectors only read, so an agent's grant at any level, `observe`
 included, may create, list, and query collectors (`dream mcp --level` and
 Dreamer's pi extension give it `collect.create`, `collect.list`, and

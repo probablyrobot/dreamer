@@ -2708,11 +2708,11 @@ methods:
   - { method: scripts.list, params: Empty, result: ScriptList }
   - { method: terminal.query, params: TerminalQuery, result: QueryResult, doc: "Search the newest lines of many panes, here and on connected hosts, within fixed bounds." }
   - { method: decorations.list, params: DecorationQuery, result: DecorationList, doc: "A pane's valid decorations; a decorations.changed event says when to list again." }
-  - { method: filters.install, params: FilterSpec, result: FilterStatus, mutation: true, doc: "Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant (owner only)." }
+  - { method: filters.install, params: FilterSpec, result: FilterStatus, mutation: true, doc: "Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant. The owner may install any; a narrow grant with filters.manage and a content-read method may install one that only reads (decorate or event; no topic, recipient or input) within its panes. Kept in memory: gone when the daemon stops." }
   - { method: filters.list, params: Empty, result: FilterList }
-  - { method: filters.pause, params: FilterRef, result: FilterStatus, mutation: true, doc: "(owner only)" }
-  - { method: filters.resume, params: FilterRef, result: FilterStatus, mutation: true, doc: "Resume a paused or tripped filter (owner only)." }
-  - { method: filters.remove, params: FilterRef, result: FilterStatus, mutation: true, doc: "(owner only)" }
+  - { method: filters.pause, params: FilterRef, result: FilterStatus, mutation: true, doc: "The owner, or a narrow grant with filters.manage for a filter a narrow grant installed within its panes." }
+  - { method: filters.resume, params: FilterRef, result: FilterStatus, mutation: true, doc: "Resume a paused or tripped filter. Who may: as filters.pause." }
+  - { method: filters.remove, params: FilterRef, result: FilterStatus, mutation: true, doc: "Who may: as filters.pause." }
   - { method: jobs.start, params: JobStart, result: JobRecord, mutation: true, doc: "Run an exact program in its own tmux window through the job wrapper; it keeps running if the daemon stops." }
   - { method: jobs.get, params: JobRef, result: JobRecord }
   - { method: jobs.list, params: Empty, result: JobList }
