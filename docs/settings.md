@@ -525,7 +525,7 @@ settings gets it when the daemon attaches. The file Dreamer writes:
 | Setting | Why |
 | --- | --- |
 | `escape-time 0` | Keys reach the program at once; tmux's default waits 10 ms after Escape to tell it from Alt |
-| `extended-keys on`, `extended-keys-format xterm` | Programs that ask for modified keys (Shift-Enter, Ctrl-Tab) get them, in the form Dreamer sends |
+| `extended-keys on`, `extended-keys-format csi-u` | Programs that ask for modified keys (Shift-Enter, Ctrl-Tab) get them. The format is for a plain tmux client attached to this server; in Dreamer's own panes a program gets the xterm form whatever it says ([input.md](input.md)). `csi-u` is what pi asks for; with `xterm` it [warns at start](pi.md#the-tmux-key-format-warning) |
 | `focus-events on` | Programs learn when their pane gains or loses focus |
 | `set-clipboard on` | A program's copy (OSC 52) reaches the clipboard through Dreamer |
 | `default-terminal tmux-256color` (`screen-256color` where the system has no `tmux-256color` entry), `terminal-features ,*:RGB` | Italics, true colour and current capabilities |

@@ -62,7 +62,7 @@ mod tests {
         for line in [
             "set -s escape-time 0",
             "set -s extended-keys on",
-            "set -s extended-keys-format xterm",
+            "set -s extended-keys-format csi-u",
             "set -s focus-events on",
             "set -g default-terminal tmux-256color",
             "set -g history-limit 100000",
