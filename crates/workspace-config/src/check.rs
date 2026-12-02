@@ -511,8 +511,9 @@ pub struct Checked {
 
 /// Check every file Dreamer reads from configuration directory `dir`:
 /// `dreamer.yaml` (including the theme it names), every theme file in
-/// `themes/`, `env.toml`, and `hosts.yaml`. Each is checked with the same parser the
-/// programs use.
+/// `themes/`, `env.toml`, `extensions.yaml` with this machine's
+/// `local/extensions.yaml`, and `hosts.yaml`. Each is checked with the
+/// same parser the programs use.
 pub fn check(dir: &Path) -> Vec<Checked> {
     let mut out = Vec::new();
     let settings = dir.join("dreamer.yaml");
@@ -581,6 +582,14 @@ pub fn check(dir: &Path) -> Vec<Checked> {
             file,
             problem,
             exists: true,
+        });
+    }
+    for (file, problem, notes) in crate::extensions::check(dir) {
+        out.push(Checked {
+            file,
+            problem,
+            exists: true,
+            notes,
         });
     }
     let hosts = dir.join("hosts.yaml");

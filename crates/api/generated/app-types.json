@@ -2219,6 +2219,14 @@
     },
     "ExtensionStatus": {
       "fields": {
+        "argv": {
+          "repeated": true,
+          "type": "string"
+        },
+        "cwd": {
+          "repeated": false,
+          "type": "string"
+        },
         "failures": {
           "repeated": false,
           "type": "u32"
@@ -6673,5 +6681,5 @@
       }
     }
   },
-  "version": "1.79"
+  "version": "1.80"
 }

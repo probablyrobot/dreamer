@@ -23,7 +23,9 @@ level allows. Answer a waiting approval with `dream approvals`.
   - **methods:** exact names such as `terminal.read`, or a whole service
     such as `tmux.*` (which covers `tmux.topology`, not `tmuxfoo.bar`);
   - **panes:** the panes it may read, follow, type into, or act on, or
-    `all_panes`;
+    `all_panes`. Pane numbers are one machine's: for an extension they
+    go in `local/extensions.yaml`, not in the versioned file
+    ([extensions.md](extensions.md#what-differs-per-machine));
   - **an expiry:** after it, every request is refused;
   - **an act level**, for agents: see
     [Act levels and approvals](#act-levels-and-approvals).

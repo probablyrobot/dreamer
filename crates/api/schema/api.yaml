@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 79 }
+version: { major: 1, minor: 80 }
 package: dreamer.v1
 
 types:
@@ -1503,6 +1503,8 @@ types:
       - { n: 9, name: version, type: string, optional: true, doc: "What it said in its extension.hello answer." }
       - { n: 10, name: log, type: string, doc: "Its standard error, appended." }
       - { n: 11, name: grant, type: Grant }
+      - { n: 12, name: argv, type: string, repeated: true, doc: "The program and its arguments as this machine runs it: after local/extensions.yaml and the expansion of ~ and ${env:VAR}. Since API 1.80." }
+      - { n: 13, name: cwd, type: string, optional: true, doc: "Where it runs, the same way. Since API 1.80." }
 
   - message: ExtensionList
     fields:

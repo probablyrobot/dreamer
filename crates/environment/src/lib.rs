@@ -944,15 +944,6 @@ pub fn validate(dir: &Path, version: &str) -> Vec<Problem> {
             }
         }
     }
-    let ext = dir.join("extensions.yaml");
-    if let Ok(text) = std::fs::read_to_string(&ext)
-        && let Err(e) = workspace_config::extensions::parse_extensions(&text, Some(&ext))
-    {
-        problems.push(Problem {
-            file: ext,
-            message: e.to_string(),
-        });
-    }
     problems
 }
 

@@ -27,8 +27,49 @@ extensions:
       all_panes: false                # every pane, windows, sessions, hosts
 ```
 
-The daemon reads the file when it starts, so restart the daemon after
-editing it. An invalid file starts nothing and `dream extensions` shows
+### What differs per machine
+
+`extensions.yaml` is part of your [versioned environment](settings.md#the-environment),
+so it travels to your other machines. A program's path, the directory it
+runs in, and pane numbers do not travel well. There are two ways to keep
+them out of it.
+
+**Write the command so it works anywhere.** In `argv` and `cwd`:
+
+| You write | It becomes |
+| --- | --- |
+| `build-watch` (no slash) | The program of that name on the daemon's `PATH` |
+| `~/bin/build-watch` | `~` at the start is your home directory |
+| `${env:TOOLS}/build-watch` | The value of the environment variable `TOOLS`, as the daemon sees it |
+
+A variable that is not set is an error that names it. Nothing else is
+expanded: there is no shell, so `$HOME`, backticks and globs stay as
+written.
+
+**Or say it for this machine only,** in `local/extensions.yaml` in the
+configuration directory. `local/` is never versioned. An entry names an
+extension of `extensions.yaml` and replaces what it gives:
+
+```yaml
+extensions:
+  - name: build-watch
+    argv: [/opt/tools/build-watch, --quiet]   # this machine's command
+    cwd: /srv/src                             # this machine's directory
+    enabled: false                            # do not run it here
+    panes: [3]                                # this machine's panes for its grant
+```
+
+Every key but `name` is optional. The methods of the grant always come
+from `extensions.yaml`: a machine can narrow where an extension runs,
+never what it may call. An entry for a name that `extensions.yaml` does
+not have is an error.
+
+Pane numbers belong here. `grant.panes` in the versioned file still
+works, and `dream config check` notes it with the fix: move the numbers
+to `panes:` in `local/extensions.yaml`, or use `all_panes`.
+
+The daemon reads both files when it starts, so restart the daemon after
+editing them. An invalid file starts nothing and `dream extensions` shows
 why. The grant works like an app's (see
 [grants.md](grants.md)); an extension never holds the owner grant, and
 cannot launch apps or restart extensions.
@@ -137,6 +178,7 @@ JSON-RPC by the conventions in [api.md](api.md#json-rpc-endpoint).
 
 `dream extensions` lists each extension's state (`starting`, `running`,
 `restarting`, `failed`, `disabled`, `stopped`), pid, version, restarts,
-consecutive failures, last error, and log path; `--json` prints the
+consecutive failures, the command it runs on this machine (after
+`local/extensions.yaml` and the expansions), last error, and log path; `--json` prints the
 `extensions.list` record. `dream extensions restart NAME` (the user only)
 stops it if it runs and starts it now, including one parked as failed.
