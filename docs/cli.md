@@ -505,6 +505,10 @@ never stores or asks for a password or token.
 | `dream env log [-n N] [--json]` | Saves, newest first |
 | `dream env diff [REV] [--patch] [--json]` | What changed since the last save, or since `REV` (a revision from `dream env log`); `--patch` shows the text |
 | `dream env restore REV [--dry-run] [--json]` | Bring the files back to save `REV`; `--dry-run` lists what would change. Details below |
+| `dream env check [--publish] [--json]` | Whether everything validates, as `save` checks it. With `--publish`, also the publish check below. Exits 1 on a problem |
+| `dream env publish URL [--replace] [--allow PATH]...` | Set the remote (`origin`) to a repository you made, run the publish check, and send the saves. An `origin` that points elsewhere is replaced only when you say so: on a terminal you are asked, elsewhere pass `--replace` |
+| `dream env push [--allow PATH]...` | Run the publish check, then send the saves the remote lacks |
+| `dream env pull [--dry-run] [--json]` | Take the remote's saves. Details below |
 
 `dream env restore REV` is careful about what it replaces:
 
@@ -516,6 +520,53 @@ never stores or asks for a password or token.
 - Files the save lacks are removed. Files that are never versioned are
   left alone.
 - A running Dreamer applies the result as it does any edit.
+
+`publish`, `push` and `pull` run your own git with your own credentials.
+Dreamer passes none and stores none, and git may ask you for a
+passphrase as it would if you ran it. Changes you have not saved are not
+sent; the command says how many there are.
+
+The publish check reads every save the remote does not have yet, and
+stops, sending nothing, when one holds:
+
+| It finds | For example |
+| --- | --- |
+| A private file | `hosts.yaml`, or a file under `memory/` or `local/`, committed by hand |
+| A path under your home directory | `/Users/you/code`; write `~/code`, or keep it in `local/` |
+| A host from `hosts.yaml` | The host a profile connects to. A host shorter than four letters, and `localhost`, are not looked for |
+| A private key | A `-----BEGIN ... PRIVATE KEY-----` line |
+| A token, by its shape | GitHub (`ghp_`, `github_pat_`), `sk-` API keys, AWS access keys, Slack tokens |
+| A random-looking value under a secret's name | `token:`, `password:`, `api_key:` and the like, with 20 or more characters. A key that names where the secret is (`token_env`), and a value such as `env:NAME`, are fine |
+
+Each finding gives the file and line. Files over 1 MB and files that are
+not text are not read.
+
+- **Fix it** in the file and save again. If a save made before the fix
+  still holds it, that save would be sent as history, and the check says
+  so. Undo the saves not yet sent with
+  `git reset --soft origin/BRANCH` in the configuration directory (your
+  files stay as they are), then `dream env save`.
+- **Or let the file through** with `--allow PATH`. The path is recorded
+  in `env.toml` under `[publish]`, in a save of its own, so the exception
+  is visible and travels with the environment. An allowed file is not
+  checked at all.
+
+A push the remote rejects because it has saves this machine lacks says
+to `dream env pull` first.
+
+`dream env pull` is careful in the same way as `restore`:
+
+- What is here is saved first, as "Before pulling".
+- The remote's saves and this machine's are merged by git, in a scratch
+  copy that is checked before any file changes. A result that does not
+  validate changes nothing.
+- When both sides changed the same lines, the files are listed and
+  nothing changes. Merge them with git, or bring one side's file back
+  with `dream env restore`, then pull again.
+- Files that are never versioned are left alone. A remote save that
+  holds one of them (`hosts.yaml`, say) is refused, so this machine's
+  copy is not overwritten.
+- It needs git 2.38 or later.
 
 Never versioned: `hosts.yaml` (host names), `memory/` (your memory),
 `local/` (what differs per machine), and `apps/`. Each installed app is

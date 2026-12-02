@@ -529,3 +529,207 @@ fn a_window_layout_changed_by_hand_is_saved_with_the_environment() {
     let refused = e.fails(&["env", "save"]);
     assert!(refused.contains("local.tune.yaml"), "{refused}");
 }
+
+/// Against a local bare repository: `publish` sends the saved files and
+/// none of the private ones; a planted token, a home path, a host from
+/// `hosts.yaml` and a committed `hosts.yaml` each stop the push with the
+/// file and line; `--allow` lets one file through and records it; `pull`
+/// takes a save made in another clone, keeps what was here, and refuses
+/// a save that does not validate or that conflicts.
+#[test]
+fn publish_check_push_and_pull_against_a_bare_repository() {
+    let e = Env::new("publish");
+    let home = e.root.join("home").display().to_string();
+    e.write("dreamer.yaml", "font:\n  size: 14\n");
+    e.write("workspaces/dev.yaml", WORKSPACE);
+    e.write(
+        "hosts.yaml",
+        "hosts:\n  - name: build\n    destination: sam@build.internal.example\n",
+    );
+    e.write("memory/note.md", "private\n");
+    e.write("local/extensions.yaml", "extensions: []\n");
+    e.ok(&["env", "init"]);
+    let branch = e
+        .git(&e.config(), &["symbolic-ref", "--short", "HEAD"])
+        .trim()
+        .to_owned();
+    let bare = e.root.join("remote.git");
+    let url = bare.display().to_string();
+    e.git(&e.root, &["init", "-q", "--bare", "-b", &branch, &url]);
+    let at_remote = |e: &Env| e.git(&bare, &["rev-parse", &branch]).trim().to_owned();
+
+    // No remote yet.
+    assert!(e.fails(&["env", "push"]).contains("dream env publish URL"));
+    let out = e.ok(&["env", "publish", &url]);
+    assert!(out.contains("sent") && out.contains(&url), "{out}");
+    assert!(e.ok(&["env", "push"]).contains("already has every save"));
+    // Another address is not taken without being asked for.
+    let out = e.fails(&["env", "publish", "/tmp/elsewhere.git"]);
+    assert!(
+        out.contains("already publishes to") && out.contains("--replace"),
+        "{out}"
+    );
+
+    // Another machine: a clone has the saved files and no private one.
+    let other = Env::new("publish-other");
+    std::fs::remove_dir_all(other.config()).expect("empty");
+    other.git(&other.root, &["clone", "-q", &url, "config"]);
+    for there in [
+        "dreamer.yaml",
+        "workspaces/dev.yaml",
+        "env.toml",
+        ".gitignore",
+    ] {
+        assert!(other.config().join(there).is_file(), "{there}");
+    }
+    for private in ["hosts.yaml", "memory", "local"] {
+        assert!(!other.config().join(private).exists(), "{private}");
+    }
+
+    // What must not leave: a token, a home path, a host, and hosts.yaml
+    // committed by hand. Each stops the push, with its file and line.
+    let sent = at_remote(&e);
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    e.write("dreamer.yaml", &format!("font:\n  size: 14\n# {token}\n"));
+    e.write(
+        "workspaces/dev.yaml",
+        &format!("{WORKSPACE}# starts in {home}/code\n# on build.internal.example\n"),
+    );
+    e.ok(&["env", "save", "-m", "Planted"]);
+    e.git(&e.config(), &["add", "-f", "hosts.yaml"]);
+    e.git(&e.config(), &["commit", "-q", "-m", "By hand"]);
+    for command in [&["env", "push"][..], &["env", "check", "--publish"][..]] {
+        let out = e.fails(command);
+        assert!(
+            out.contains("dreamer.yaml:3: looks like a GitHub token"),
+            "{out}"
+        );
+        assert!(
+            out.contains("workspaces/dev.yaml:6: a path under your home directory"),
+            "{out}"
+        );
+        assert!(
+            out.contains("workspaces/dev.yaml:7: the host `build.internal.example`"),
+            "{out}"
+        );
+        assert!(out.contains("hosts.yaml: a private file"), "{out}");
+        assert!(out.contains("in save"), "an older save is named: {out}");
+    }
+    assert_eq!(at_remote(&e), sent, "nothing was sent");
+
+    // Fixed in the saves themselves; the home path is let through.
+    e.git(
+        &e.config(),
+        &["reset", "-q", "--soft", &format!("origin/{branch}")],
+    );
+    e.git(&e.config(), &["rm", "-q", "--cached", "hosts.yaml"]);
+    e.write("dreamer.yaml", "font:\n  size: 14\n");
+    e.write(
+        "workspaces/dev.yaml",
+        &format!("{WORKSPACE}# starts in {home}/code\n"),
+    );
+    e.ok(&["env", "save", "-m", "Without the secrets"]);
+    let out = e.fails(&["env", "push"]);
+    assert!(
+        out.contains("workspaces/dev.yaml:6") && !out.contains("dreamer.yaml"),
+        "{out}"
+    );
+    assert!(
+        e.fails(&["env", "push", "--allow", "nothing.yaml"])
+            .contains("no such file")
+    );
+    let out = e.ok(&["env", "push", "--allow", "workspaces/dev.yaml"]);
+    assert!(
+        out.contains("Allow workspaces/dev.yaml to be published"),
+        "{out}"
+    );
+    assert!(out.contains("sent 2 save(s)"), "{out}");
+    let env_toml = std::fs::read_to_string(e.config().join("env.toml")).expect("env.toml");
+    assert!(
+        env_toml.ends_with("[publish]\nallow = [\"workspaces/dev.yaml\"]\n"),
+        "{env_toml}"
+    );
+    assert!(
+        e.ok(&["env", "check", "--publish"])
+            .contains("nothing in the saves")
+    );
+
+    // The other machine takes them, changes a setting, and sends it.
+    let out = other.ok(&["env", "pull"]);
+    assert!(out.contains("took 2 save(s)"), "{out}");
+    assert!(
+        std::fs::read_to_string(other.config().join("env.toml"))
+            .expect("env.toml")
+            .contains("[publish]")
+    );
+    other.write("dreamer.yaml", "font:\n  size: 16\n");
+    other.ok(&["env", "save", "-m", "Larger"]);
+    other.ok(&["env", "push"]);
+
+    // Here, with a change not saved yet: it is saved first, then the
+    // remote's save is merged with it.
+    e.write("workspaces/second.yaml", WORKSPACE);
+    let out = e.ok(&["env", "pull", "--dry-run"]);
+    assert!(
+        out.contains("would take 1 save(s)") && out.contains("dreamer.yaml"),
+        "{out}"
+    );
+    let out = e.ok(&["env", "pull"]);
+    assert!(out.contains("saved what was there first"), "{out}");
+    assert!(
+        out.contains("took 1 save(s)") && out.contains("to undo: dream env restore"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(e.config().join("dreamer.yaml")).expect("settings"),
+        "font:\n  size: 16\n"
+    );
+    assert!(e.config().join("workspaces/second.yaml").is_file());
+    assert!(
+        e.config().join("hosts.yaml").is_file(),
+        "private files stay"
+    );
+    assert!(e.ok(&["env", "pull"]).contains("already has every save"));
+    e.ok(&["env", "push"]);
+
+    // A save that does not validate is not taken.
+    other.ok(&["env", "pull"]);
+    other.write("dreamer.yaml", "font:\n  size: [\n");
+    other.ok(&["env", "save", "--force", "-m", "Broken"]);
+    other.ok(&["env", "push"]);
+    let out = e.fails(&["env", "pull"]);
+    assert!(
+        out.contains("does not validate") && out.contains("dreamer.yaml"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(e.config().join("dreamer.yaml")).expect("settings"),
+        "font:\n  size: 16\n"
+    );
+    // And a push from behind says to pull first.
+    e.write("workspaces/third.yaml", WORKSPACE);
+    e.ok(&["env", "save", "-m", "Third"]);
+    let out = e.fails(&["env", "push"]);
+    assert!(out.contains("dream env pull"), "{out}");
+
+    // Both sides changed the same line: the files are listed, and
+    // nothing changes.
+    other.write("dreamer.yaml", "font:\n  size: 18\n");
+    other.ok(&["env", "save", "-m", "Eighteen"]);
+    other.ok(&["env", "push"]);
+    e.write("dreamer.yaml", "font:\n  size: 20\n");
+    e.ok(&["env", "save", "-m", "Twenty"]);
+    let out = e.fails(&["env", "pull"]);
+    assert!(
+        out.contains("both changed") && out.contains("dreamer.yaml"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(e.config().join("dreamer.yaml")).expect("settings"),
+        "font:\n  size: 20\n"
+    );
+    assert!(
+        e.ok(&["env", "status"])
+            .contains("no changes since the last save")
+    );
+}

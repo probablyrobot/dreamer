@@ -31,6 +31,9 @@ pub(crate) struct Git {
     pub(crate) env: Vec<(OsString, OsString)>,
 }
 
+/// The tree with no files, which every repository has.
+pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 /// What a missing git looks like to the user.
 pub const NO_GIT: &str = "git is not installed, and Dreamer versions the environment with it: \
      install git (on macOS `xcode-select --install`; on Linux your package manager's `git`)";

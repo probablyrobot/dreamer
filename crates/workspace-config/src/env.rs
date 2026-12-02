@@ -68,6 +68,9 @@ pub struct EnvFile {
     pub name: String,
     /// The oldest Dreamer that reads this environment; `None` means any.
     pub dreamer: Option<semver::VersionReq>,
+    /// `[publish] allow`: files the publish check lets through as they
+    /// are, relative to the configuration directory.
+    pub publish_allow: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -77,6 +80,15 @@ struct Raw {
     name: String,
     #[serde(default)]
     dreamer: Option<String>,
+    #[serde(default)]
+    publish: RawPublish,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPublish {
+    #[serde(default)]
+    allow: Vec<String>,
 }
 
 /// `<config dir>/env.toml`.
@@ -160,7 +172,76 @@ pub fn parse_env(text: &str, origin: Option<&Path>) -> Result<EnvFile, ConfigErr
         schema_version: raw.schema_version,
         name: raw.name,
         dreamer,
+        publish_allow: raw.publish.allow,
     })
+}
+
+/// `text` (an `env.toml`) with `path` added to `[publish] allow`,
+/// keeping every line that was there. `None` when it is already allowed.
+pub fn with_allowed(text: &str, path: &str) -> Result<Option<String>, String> {
+    let now = parse_env(text, None).map_err(|e| e.to_string())?;
+    if now.publish_allow.iter().any(|p| p == path) {
+        return Ok(None);
+    }
+    let quoted = format!("{path:?}");
+    let cannot = || {
+        "env.toml writes [publish] in a way this cannot add to; add the path to its `allow` list by hand"
+            .to_owned()
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let table = lines.iter().position(|l| l.trim() == "[publish]");
+    let mut out: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
+    match table {
+        None if !text.contains("publish") => {
+            if out.last().is_some_and(|l| !l.trim().is_empty()) {
+                out.push(String::new());
+            }
+            out.push(
+                "# Files `dream env push` sends as they are, though its check would stop them."
+                    .into(),
+            );
+            out.push("[publish]".into());
+            out.push(format!("allow = [{quoted}]"));
+        }
+        None => return Err(cannot()),
+        Some(at) => {
+            // The table's lines, to the next table.
+            let end = lines[at + 1..]
+                .iter()
+                .position(|l| l.trim_start().starts_with('['))
+                .map_or(lines.len(), |i| at + 1 + i);
+            let key = (at + 1..end).find(|i| {
+                lines[*i]
+                    .split_once('=')
+                    .is_some_and(|(k, _)| k.trim() == "allow")
+            });
+            match key {
+                None => out.insert(at + 1, format!("allow = [{quoted}]")),
+                Some(i) => {
+                    // A list written on one line.
+                    let line = lines[i].trim_end();
+                    let Some(body) = line.strip_suffix(']') else {
+                        return Err(cannot());
+                    };
+                    let sep = if body.trim_end().ends_with('[') || body.trim_end().ends_with(',') {
+                        ""
+                    } else {
+                        ", "
+                    };
+                    out[i] = format!("{body}{sep}{quoted}]");
+                }
+            }
+        }
+    }
+    let mut out = out.join("\n");
+    out.push('\n');
+    let read = parse_env(&out, None).map_err(|_| cannot())?;
+    let mut want = now.publish_allow.clone();
+    want.push(path.to_owned());
+    if read.publish_allow != want {
+        return Err(cannot());
+    }
+    Ok(Some(out))
 }
 
 /// Whether Dreamer `version` reads this environment; the error names both
@@ -286,5 +367,36 @@ mod tests {
         ] {
             assert!(!g.contains(never), "{never} must be versioned");
         }
+    }
+    #[test]
+    fn a_published_path_is_allowed_keeping_every_line() {
+        let start = "# Mine.\nschema_version = 1\nname = \"me\"\n";
+        let one = with_allowed(start, "a.yaml").expect("ok").expect("added");
+        assert!(one.starts_with(start), "{one}");
+        assert!(one.ends_with("[publish]\nallow = [\"a.yaml\"]\n"), "{one}");
+        let two = with_allowed(&one, "b c.yaml").expect("ok").expect("added");
+        assert!(
+            two.ends_with("allow = [\"a.yaml\", \"b c.yaml\"]\n"),
+            "{two}"
+        );
+        assert_eq!(
+            parse_env(&two, None).expect("parse").publish_allow,
+            ["a.yaml", "b c.yaml"]
+        );
+        assert_eq!(with_allowed(&two, "a.yaml"), Ok(None));
+        // A table with no list yet, and a list this cannot add to.
+        let bare = format!("{start}[publish]\n");
+        assert!(
+            with_allowed(&bare, "a.yaml")
+                .expect("ok")
+                .expect("added")
+                .ends_with("[publish]\nallow = [\"a.yaml\"]\n")
+        );
+        let split = format!("{start}[publish]\nallow = [\n  \"a.yaml\",\n]\n");
+        assert!(
+            with_allowed(&split, "b.yaml")
+                .expect_err("by hand")
+                .contains("by hand")
+        );
     }
 }
