@@ -14,6 +14,7 @@
 //! time; every operation here works from whatever state git reports.
 
 mod git;
+mod publish;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 pub use git::NO_GIT;
+pub use publish::{Finding, Private, Published, Pulled, REMOTE, scan};
 
 /// The trailer that marks a save Dreamer made on its own.
 const TRAILER: &str = "Dreamer-Save";
@@ -559,6 +561,13 @@ impl Environment {
         if paths.is_empty() || !self.initialized()? || !autosave_on(&self.git.dir) {
             return Ok(None);
         }
+        self.save_only(paths, message)
+    }
+
+    /// Save only the files at `paths`, with `message`, whatever
+    /// `env.autosave` says: the user asked for the change that wrote
+    /// them. `None` when nothing at `paths` changed.
+    pub fn save_only(&self, paths: &[&str], message: &str) -> Result<Option<Save>, String> {
         if let Some(b) = self.blocked()? {
             return Err(b.to_string());
         }
@@ -697,22 +706,7 @@ impl Environment {
 
         // Files the revision holds that the ignore list now keeps out:
         // restoring would overwrite what is private to this machine.
-        let in_rev = self
-            .git
-            .run(&["ls-tree", "-r", "-z", "--name-only", &commit])?;
-        let clashing: Vec<&str> = in_rev
-            .split('\0')
-            .filter(|p| !p.is_empty())
-            .filter(|p| {
-                self.git.dir.join(p).exists()
-                    && self
-                        .git
-                        .ask(&["check-ignore", "-q", "--no-index", "--", p])
-                        .ok()
-                        .flatten()
-                        .is_some()
-            })
-            .collect();
+        let clashing = self.clashing(&commit)?;
         if !clashing.is_empty() {
             return Err(format!(
                 "{short} holds files that are now kept out of the environment ({}); \

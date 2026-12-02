@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use environment::{Change, Environment, InitOptions, Problem, Restored, Saved, Status};
+use environment::{
+    Change, Environment, Finding, InitOptions, Private, Problem, Published, Restored, Saved, Status,
+};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -26,7 +28,12 @@ dream env status [--json]                 what changed since the last save, and 
 dream env save [-m TEXT] [--force]        check everything, then save what changed
 dream env log [-n N] [--json]             saves, newest first
 dream env diff [REV] [--patch] [--json]   what changed since the last save (or REV)
-dream env restore REV [--dry-run] [--json] bring the files back to save REV (saving what is there first)";
+dream env restore REV [--dry-run] [--json] bring the files back to save REV (saving what is there first)
+dream env check [--publish] [--json]      whether everything validates; with --publish, also what must not leave this machine
+dream env publish URL [--replace] [--allow PATH]...
+                                          set the remote, check what would leave this machine, and send the saves
+dream env push [--allow PATH]...          check, then send the saves the remote lacks
+dream env pull [--dry-run] [--json]       take the remote's saves (saving what is there first)";
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let dir = workspace_config::config_dir()
@@ -42,6 +49,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         "log" => log(&env, rest),
         "diff" => diff(&env, rest),
         "restore" => restore(&env, rest),
+        "check" => check(&env, rest),
+        "publish" => publish(&env, rest),
+        "push" => push(&env, rest),
+        "pull" => pull(&env, rest),
         "help" | "--help" | "-h" => {
             println!("{USAGE}");
             Ok(())
@@ -87,6 +98,14 @@ impl Flags {
             .rev()
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
+    }
+
+    fn all(&self, name: &str) -> Vec<&str> {
+        self.values
+            .iter()
+            .filter(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+            .collect()
     }
 
     fn on(&self, name: &str) -> bool {
@@ -306,6 +325,203 @@ fn restore(env: &Environment, args: &[String]) -> Result<(), String> {
             }
         }
         None => println!("the files already match {}; nothing changed", done.revision),
+    }
+    Ok(())
+}
+
+/// What must not leave this machine, in the saves the remote lacks:
+/// the publish check, with the files `env.toml` allows let through.
+fn findings(env: &Environment) -> Result<Vec<Finding>, String> {
+    let file = workspace_config::env::env_path(env.dir());
+    let allow = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| workspace_config::env::parse_env(&t, Some(&file)).ok())
+        .map(|e| e.publish_allow)
+        .unwrap_or_default();
+    env.publish_check(&Private::of(env.dir()), &allow)
+}
+
+/// Record each `--allow PATH` in `env.toml` and save that file alone.
+fn allow(env: &Environment, paths: &[&str]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let file = workspace_config::env::env_path(env.dir());
+    let mut text =
+        std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut added = Vec::new();
+    for p in paths {
+        let p = p.trim_start_matches("./");
+        if !env.dir().join(p).exists() {
+            return Err(format!(
+                "--allow {p}: no such file in {} (give the path as the check printed it)",
+                env.dir().display()
+            ));
+        }
+        if let Some(next) = workspace_config::env::with_allowed(&text, p)? {
+            text = next;
+            added.push(p);
+        }
+    }
+    if added.is_empty() {
+        return Ok(());
+    }
+    app_registry::write_atomic(&file, text.as_bytes())?;
+    let message = format!("Allow {} to be published", added.join(", "));
+    if let Some(save) = env.save_only(&[workspace_config::env::ENV_FILE], &message)? {
+        println!("saved {} {}", save.short, save.message);
+    }
+    Ok(())
+}
+
+fn print_findings(found: &[Finding]) {
+    println!("not sent: these would leave this machine");
+    for f in found {
+        println!("  {f}");
+    }
+    println!(
+        "fix them and save again, or let a file through as it is with --allow PATH (recorded in env.toml)"
+    );
+    if found.iter().any(|f| f.save.is_some()) {
+        println!(
+            "a save made before the fix still holds it: undo the saves not yet sent with `git reset --soft {}/BRANCH` in the configuration directory (your files stay as they are), then save again",
+            environment::REMOTE
+        );
+    }
+}
+
+/// Say that unsaved changes are not part of what is sent.
+fn note_unsaved(env: &Environment) {
+    if let Ok(s) = env.status()
+        && !s.changes.is_empty()
+    {
+        println!(
+            "note: {} unsaved change(s) are not sent; `dream env save` first to include them",
+            s.changes.len()
+        );
+    }
+}
+
+fn published(done: Published) -> Result<(), String> {
+    match done {
+        Published::Sent { saves, url } => println!("sent {saves} save(s) to {url}"),
+        Published::UpToDate { url } => println!("{url} already has every save"),
+        Published::OtherRemote { now } => {
+            return Err(format!(
+                "this environment already publishes to {now}; nothing was changed. To publish to the new address instead, add --replace"
+            ));
+        }
+        Published::Stopped(found) => {
+            print_findings(&found);
+            return Err("the publish check stopped it".into());
+        }
+    }
+    Ok(())
+}
+
+fn check(env: &Environment, args: &[String]) -> Result<(), String> {
+    let f = flags(args, &[], &["--publish", "--json"])?;
+    f.none_positional()?;
+    let problems = problems(env.dir());
+    let found = if f.on("--publish") {
+        if let Some(b) = env.blocked()? {
+            return Err(b.to_string());
+        }
+        findings(env)?
+    } else {
+        Vec::new()
+    };
+    if f.on("--json") {
+        json(&serde_json::json!({ "problems": problems, "findings": found }))?;
+    } else {
+        if problems.is_empty() {
+            println!("everything validates");
+        } else {
+            println!("does not validate:");
+            print_problems(&problems);
+        }
+        if f.on("--publish") {
+            if found.is_empty() {
+                println!("nothing in the saves to send must stay on this machine");
+            } else {
+                print_findings(&found);
+            }
+        }
+    }
+    if problems.is_empty() && found.is_empty() {
+        Ok(())
+    } else {
+        Err("the check found problems".into())
+    }
+}
+
+fn publish(env: &Environment, args: &[String]) -> Result<(), String> {
+    let f = flags(args, &["--allow"], &["--replace"])?;
+    let [url] = f.positional.as_slice() else {
+        return Err(format!(
+            "where to? `dream env publish URL`, with the address of a repository you made\n{USAGE}"
+        ));
+    };
+    if let Some(b) = env.blocked()? {
+        return Err(b.to_string());
+    }
+    // Asked on a terminal; elsewhere --replace says it.
+    let mut replace = f.on("--replace");
+    if !replace
+        && let Some(now) = env.remote()?
+        && now != *url
+        && std::io::IsTerminal::is_terminal(&std::io::stdin())
+    {
+        use std::io::Write as _;
+        print!("this environment publishes to {now}. Publish to {url} instead? [y/N] ");
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            return Err("nothing was changed".into());
+        }
+        replace = true;
+    }
+    allow(env, &f.all("--allow"))?;
+    note_unsaved(env);
+    published(env.publish(url, replace, &findings)?)
+}
+
+fn push(env: &Environment, args: &[String]) -> Result<(), String> {
+    let f = flags(args, &["--allow"], &[])?;
+    f.none_positional()?;
+    if let Some(b) = env.blocked()? {
+        return Err(b.to_string());
+    }
+    allow(env, &f.all("--allow"))?;
+    note_unsaved(env);
+    published(env.push(findings(env)?)?)
+}
+
+fn pull(env: &Environment, args: &[String]) -> Result<(), String> {
+    let f = flags(args, &[], &["--dry-run", "--json"])?;
+    f.none_positional()?;
+    let dry = f.on("--dry-run");
+    let done = env.pull(&problems, dry)?;
+    if f.on("--json") {
+        return json(&done);
+    }
+    let Some(done) = done else {
+        println!("this machine already has every save of the remote");
+        return Ok(());
+    };
+    if dry {
+        println!("pulling would take {} save(s) and change:", done.saves);
+        print_changes(&done.changes);
+        return Ok(());
+    }
+    if let Some(b) = &done.saved_before {
+        println!("saved what was there first: {} {}", b.short, b.message);
+    }
+    println!("took {} save(s) from the remote", done.saves);
+    print_changes(&done.changes);
+    if let Some(b) = &done.saved_before {
+        println!("to undo: dream env restore {}", b.short);
     }
     Ok(())
 }
