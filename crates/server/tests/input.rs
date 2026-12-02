@@ -507,3 +507,46 @@ async fn a_person_typing_takes_over_from_leased_automation() {
     std::thread::sleep(Duration::from_millis(300));
     assert!(!s.screen().contains("must-not-run"));
 }
+
+/// A program that asked for modified keys (xterm's modifyOtherKeys, as
+/// pi and Claude Code do under tmux) gets Shift-Enter, Ctrl-Enter,
+/// Alt-Enter and Shift-Tab in the xterm form, whatever tmux's
+/// `extended-keys-format` says: that option is for tmux's own clients.
+#[tokio::test]
+async fn modified_keys_reach_a_program_in_the_xterm_form_whatever_tmux_s_format() {
+    let s = Setup::new();
+    let c = s.client().await;
+    s.tmux
+        .run_checked(&["set-option", "-s", "extended-keys", "on"])
+        .expect("extended-keys");
+    s.type_line("echo L''IVE");
+    s.wait_mirror(&c, "LIVE").await;
+    for (n, format) in ["xterm", "csi-u"].into_iter().enumerate() {
+        s.tmux
+            .run_checked(&["set-option", "-s", "extended-keys-format", format])
+            .expect("format");
+        s.type_line(&format!(
+            "clear; printf '\\033[>4;2m'; stty raw -echo min 64 time 20; printf 'K''{n}\\r\\n'; dd bs=64 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n'; printf '\\033[>4;0m'; stty sane; echo; echo D''ONE{n}"
+        ));
+        s.wait_mirror(&c, &format!("K{n}")).await;
+        for (name, mods) in [("Enter", 1), ("Enter", 2), ("Enter", 4), ("Tab", 1)] {
+            input(
+                &c,
+                Event::Key(api::KeyInput {
+                    key: name.into(),
+                    mods,
+                    ..api::KeyInput::default()
+                }),
+                None,
+            )
+            .await
+            .expect("key");
+        }
+        let screen = s.wait_line(&format!("DONE{n}"));
+        // CSI 27 ; modifier ; code ~, with Shift 2, Alt 3, Ctrl 5.
+        let hex = |text: &str| text.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+        let want = hex("\x1b[27;2;13~\x1b[27;5;13~\x1b[27;3;13~\x1b[27;2;9~");
+        let got: String = screen.split_whitespace().collect();
+        assert!(got.contains(&want), "with {format}:\n{screen}");
+    }
+}

@@ -129,6 +129,33 @@ pinned provider's model, or holds the prompt back with a notice.
 A drawer with `agents.pi.command` set runs that command exactly as
 given, without these checks; run `dream agents pi` in it to keep them.
 
+## The tmux key format warning
+
+pi may start with this line:
+
+```
+Warning: tmux extended-keys-format is xterm. Pi works best with csi-u.
+```
+
+It is harmless in Dreamer. pi reads one of tmux's settings; it does not
+test the keys. In a Dreamer pane a program that asks for modified keys
+gets Shift-Enter, Ctrl-Enter, Alt-Enter and Shift-Tab in the xterm form
+whatever that setting says, and pi reads that form.
+
+Dreamer's `tmux.conf` has said `csi-u` since 0.16.2, so a new install
+does not see the warning. Dreamer never rewrites a `tmux.conf` it has
+already written, so in an older one change the line yourself. Do not
+follow the warning's own advice: Dreamer's tmux server reads the
+`tmux.conf` in [Dreamer's configuration directory](settings.md#tmux-server),
+not `~/.tmux.conf`.
+
+```sh
+# in ~/.config/dreamer/tmux.conf
+set -s extended-keys-format csi-u
+```
+
+Saving the file applies it; start pi again.
+
 ## Dreamer's pi profile
 
 pi reads its settings, extensions, skills, and prompt templates from an
