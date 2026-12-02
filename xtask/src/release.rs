@@ -340,8 +340,11 @@ fn finish(root: &Path, out: &Path, tag: &str, commit: &str) -> Result<(), String
     let root = root.to_path_buf();
     let out = out.to_path_buf();
     // 3. The x86-64 lane.
+    // GitHub starts a tag's workflow some time after the push, and its
+    // lookup of runs by commit has been seen to return nothing for a run
+    // that exists: the workflow's recent runs are listed and matched here.
     let mut run = String::new();
-    for _ in 0..60 {
+    for _ in 0..180 {
         run = gh(
             &root,
             &[
@@ -349,12 +352,14 @@ fn finish(root: &Path, out: &Path, tag: &str, commit: &str) -> Result<(), String
                 "list",
                 "--workflow",
                 "release.yml",
-                "--commit",
-                commit,
+                "--event",
+                "push",
+                "--limit",
+                "20",
                 "--json",
-                "databaseId",
+                "databaseId,headSha",
                 "--jq",
-                ".[0].databaseId",
+                &format!("[.[] | select(.headSha == \"{commit}\")][0].databaseId // empty"),
             ],
         )?;
         if !run.is_empty() {
