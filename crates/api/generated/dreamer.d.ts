@@ -3036,14 +3036,14 @@ declare namespace Dreamer {
       restart(params?: In<ExtensionRef>): Promise<ExtensionStatus>;
     };
     readonly filters: {
-      /** Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant (owner only). */
+      /** Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant. The owner may install any; a narrow grant with filters.manage and a content-read method may install one that only reads (decorate or event; no topic, recipient or input) within its panes. Kept in memory: gone when the daemon stops. */
       install(params?: In<FilterSpec>): Promise<FilterStatus>;
       list(params?: In<Empty>): Promise<FilterList>;
-      /** (owner only) */
+      /** The owner, or a narrow grant with filters.manage for a filter a narrow grant installed within its panes. */
       pause(params?: In<FilterRef>): Promise<FilterStatus>;
-      /** Resume a paused or tripped filter (owner only). */
+      /** Resume a paused or tripped filter. Who may: as filters.pause. */
       resume(params?: In<FilterRef>): Promise<FilterStatus>;
-      /** (owner only) */
+      /** Who may: as filters.pause. */
       remove(params?: In<FilterRef>): Promise<FilterStatus>;
     };
     readonly forward: {

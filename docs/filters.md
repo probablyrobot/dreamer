@@ -33,7 +33,15 @@ size-limited), and outputs.
 
 ## Installing
 
-`filters.install` (the user only) takes:
+`filters.install` takes the fields below. The user's own clients may
+install any filter; an app or a script may install a narrower kind
+([Filters an app installs](#filters-an-app-installs)).
+
+A filter lives in the daemon's memory: it keeps running when whoever
+installed it disconnects, and it is gone when the daemon restarts.
+Install it again after a restart.
+
+The fields:
 
 | Field | Meaning |
 | --- | --- |
@@ -71,6 +79,10 @@ An app pauses, resumes, and removes only filters an app installed within
 its own panes, never one the user installed, and `filters.list` shows it
 only those. A filter keeps running after the app quits; the user removes
 it with `filters.remove`.
+
+A [script](scripts.md) is under the same rule: one whose grant lists
+`filters.manage` and a content-read method installs filters this way,
+with `dreamer.filters.install`.
 
 ## Loops
 

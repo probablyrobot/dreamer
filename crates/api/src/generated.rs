@@ -7177,7 +7177,7 @@ pub const METHODS: &[MethodInfo] = &[
         params: "FilterSpec",
         result: "FilterStatus",
         mutation: true,
-        doc: "Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant (owner only).",
+        doc: "Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant. The owner may install any; a narrow grant with filters.manage and a content-read method may install one that only reads (decorate or event; no topic, recipient or input) within its panes. Kept in memory: gone when the daemon stops.",
     },
     MethodInfo {
         name: "filters.list",
@@ -7191,21 +7191,21 @@ pub const METHODS: &[MethodInfo] = &[
         params: "FilterRef",
         result: "FilterStatus",
         mutation: true,
-        doc: "(owner only)",
+        doc: "The owner, or a narrow grant with filters.manage for a filter a narrow grant installed within its panes.",
     },
     MethodInfo {
         name: "filters.resume",
         params: "FilterRef",
         result: "FilterStatus",
         mutation: true,
-        doc: "Resume a paused or tripped filter (owner only).",
+        doc: "Resume a paused or tripped filter. Who may: as filters.pause.",
     },
     MethodInfo {
         name: "filters.remove",
         params: "FilterRef",
         result: "FilterStatus",
         mutation: true,
-        doc: "(owner only)",
+        doc: "Who may: as filters.pause.",
     },
     MethodInfo {
         name: "jobs.start",
@@ -9741,7 +9741,7 @@ pub trait Service: Sync {
         &self,
         params: DecorationQuery,
     ) -> impl ::core::future::Future<Output = Result<DecorationList, RpcError>> + Send;
-    /// Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant (owner only).
+    /// Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant. The owner may install any; a narrow grant with filters.manage and a content-read method may install one that only reads (decorate or event; no topic, recipient or input) within its panes. Kept in memory: gone when the daemon stops.
     fn filters_install(
         &self,
         params: FilterSpec,
@@ -9750,17 +9750,17 @@ pub trait Service: Sync {
         &self,
         params: Empty,
     ) -> impl ::core::future::Future<Output = Result<FilterList, RpcError>> + Send;
-    /// (owner only)
+    /// The owner, or a narrow grant with filters.manage for a filter a narrow grant installed within its panes.
     fn filters_pause(
         &self,
         params: FilterRef,
     ) -> impl ::core::future::Future<Output = Result<FilterStatus, RpcError>> + Send;
-    /// Resume a paused or tripped filter (owner only).
+    /// Resume a paused or tripped filter. Who may: as filters.pause.
     fn filters_resume(
         &self,
         params: FilterRef,
     ) -> impl ::core::future::Future<Output = Result<FilterStatus, RpcError>> + Send;
-    /// (owner only)
+    /// Who may: as filters.pause.
     fn filters_remove(
         &self,
         params: FilterRef,

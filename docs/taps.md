@@ -30,6 +30,11 @@ which also follows panes created later), and for `text` and `meta` an
 events, one pane each, with the pane's generation. `ended` says the pane
 is gone. End a tap with `taps.unsubscribe`.
 
+A tap belongs to the connection that subscribed. It ends when that
+connection closes, and nothing brings it back after the daemon
+restarts: subscribe again. To keep something across both, use what
+reads through a tap and is kept: a [collector](collectors.md).
+
 `text` and `meta` look at a pane once per interval and read only when it
 produced output, so an idle pane costs nothing and a busy one a bounded
 amount. `raw` follows the record stream.

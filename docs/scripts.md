@@ -136,8 +136,8 @@ report, restart) is up to whoever hosts the script.
   error; the script keeps running.
 - **Budgets.** A budget overrun in `on_event` terminates the instance
   (its VM and connection end), records a `scripts.failed` event, and
-  starts the script again from its source after 0.5 s, doubling per
-  failure up to a minute. After 8 failures it is parked as `failed`
+  starts the script again from the last source that loaded, after
+  0.5 s, doubling per failure up to a minute. After 8 failures it is parked as `failed`
   until a reload, which also resets the count.
 - **Reloading.** The new source is checked and started first. Only once it
   has loaded does it replace the running version. A version that does not
