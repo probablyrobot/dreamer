@@ -65,7 +65,7 @@ delivers it (`crates/server/tests/input.rs`).
 | Bracketed paste | Markers exactly once, only when the program enabled them | `bracketed_paste_markers_appear_exactly_once` |
 | Large pastes | 1 MiB arrives byte for byte | `a_one_mib_paste_arrives_byte_for_byte` |
 | Mouse | SGR-encoded, and only to programs that track the mouse | `mouse_reaches_only_programs_that_track_it` |
-| Kitty keyboard flags | Not used: every pane is behind tmux, which keeps no Kitty keyboard flags, so keys are encoded as tmux would send them (legacy and modifyOtherKeys forms) even after a program pushes flags (`CSI > flags u`). Claude Code, for one, pushes flags and then reads keys as tmux sends them: with flag 1, Ctrl-C as `CSI 99;5u` would be ignored. The flags query (`CSI ? u`) gets no answer | `kitty_keyboard_flags_a_program_pushes_are_not_used_and_its_query_gets_no_answer` |
+| Kitty keyboard flags | Not used: every pane is behind tmux, which keeps no Kitty keyboard flags. Keys are encoded as tmux would send them (legacy and modifyOtherKeys forms), even after a program pushes flags (`CSI > flags u`), and the flags query (`CSI ? u`) gets no answer. [Input](input.md) says why | `kitty_keyboard_flags_a_program_pushes_are_not_used_and_its_query_gets_no_answer` |
 | Input for a replaced process | Refused, never typed into the new process | `input_for_a_replaced_process_is_refused` |
 | Automation and a person typing | A person typing takes over from leased automation | `a_person_typing_takes_over_from_leased_automation` |
 

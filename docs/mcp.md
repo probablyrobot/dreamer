@@ -212,7 +212,19 @@ components.
 
 | Tool | Does | Through |
 | --- | --- | --- |
-| `browser_open` | Open an address (`url`: a URL, or as typed into an address bar, such as `example.com` or `localhost:3000`) in Dreamer's [browser](web-panes.md#the-browser): a new web pane beside the pane the server runs in, beside `beside`, or in a `new_window`, which this session owns; or, with `pane`, load it in that web pane. Returns the `pane` and the `url`. A new pane waits while the desktop adds [Dreamer Web](web-panes.md#dreamer-web) (or offers it), and fails with why, its pane closed, when it is not there and will not be | `web.open`, `web.navigate` |
+| `browser_open` | Open an address in Dreamer's [browser](web-panes.md#the-browser), in a new web pane or in the web pane `pane`. Returns the `pane` and the `url`. Details below | `web.open`, `web.navigate` |
+
+`browser_open` in full:
+
+- **`url`** is a URL, or what a person would type into an address bar,
+  such as `example.com` or `localhost:3000`.
+- **Where it opens:** a new web pane beside the pane the server runs in;
+  beside `beside`; in a `new_window`, which this session then owns; or,
+  with `pane`, in that web pane.
+- **Without Dreamer Web:** a new pane waits while the desktop adds
+  [Dreamer Web](web-panes.md#dreamer-web) (or offers it). If it is not
+  there and will not be, the call fails with the reason and the pane is
+  closed.
 
 The page runs in the user's desktop, with no Dreamer API; the agent
 reads it with the page tools below, when its grant allows. Not at the

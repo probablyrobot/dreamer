@@ -150,11 +150,27 @@ as it runs, with `preset` naming where it started.
 
 | Preset | Panes | A row when | Fields |
 | --- | --- | --- | --- |
-| `errors` | all | A line is an error or a warning: gcc and clang (`file:line:col: error: ...`), tsc (both formats), rustc (`error[E0308]: ...`; the location is in `after`), eslint's stylish format (the file is the heading above), Python and JavaScript exceptions (`ValueError: ...`, pytest's `E   ...`), Go build errors and panics, and log lines with an upper-case level (`ERROR`, `WARN`, `WARNING`, `FATAL`, `CRITICAL`). Keeps 5 lines before and 3 after | `severity` (as written: `error`, `warning`, `Error`, `ERROR`, `panic`, ...), `code` (`E0308`, `TS2322`, an eslint rule, an exception's name), `file`, `line`, `col`, `message` |
+| `errors` | all | A line is an error or a warning, in one of the formats listed below. Keeps 5 lines before and 3 after | `severity`, `code`, `file`, `line`, `col`, `message` |
 | `test-failures` | all | A test failed: cargo test (`test x ... FAILED`), go test (`--- FAIL: TestX`, and `FAIL pkg` for a package), pytest (`FAILED node - message`, and `-v`'s `node FAILED`), jest and vitest (`✕`, `×`, or `✗` marks, and `FAIL file [> test]` lines). Keeps 5 lines after | `test`, `file`, `message` |
 | `commands` | all | A command finished (`command_end`; needs OSC 133, see above). Keeps the last 20 lines | `duration_ms`; the row's `exit_status` and `command` |
 | `urls` | all | A line holds an `http` or `https` URL (the first one; trailing punctuation is left out) | `url` |
 | `paths` | all | A line holds a file path with a line number, `path:line` or `path:line:col`; the file name needs an extension, so times (`12:30:45`) and host ports (`localhost:8080`) are not paths | `file`, `line`, `col` |
+
+The `errors` preset knows these formats:
+
+- gcc and clang: `file:line:col: error: ...`
+- tsc, in both of its formats
+- rustc: `error[E0308]: ...` (the location is in `after`)
+- eslint's stylish format (the file is the heading above the line)
+- Python and JavaScript exceptions: `ValueError: ...`, and pytest's
+  `E   ...`
+- Go build errors and panics
+- log lines with an upper-case level: `ERROR`, `WARN`, `WARNING`,
+  `FATAL`, `CRITICAL`
+
+`severity` is as the line wrote it (`error`, `warning`, `Error`, `ERROR`,
+`panic`). `code` is the compiler's or the linter's own: `E0308`, `TS2322`,
+an eslint rule, an exception's name.
 
 A field a format does not have is absent: a Go build error has no
 `severity`, a rustc error no `file`. Each format is one alternative of the
