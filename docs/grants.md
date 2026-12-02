@@ -135,7 +135,10 @@ does not own waits while the user decides:
 1. The daemon records a pending approval: who asks, the method, what it
    would do in words, the panes, and whether it closes something. An
    `approvals.requested` event announces it ([events.md](events.md)).
-2. The user answers with `approvals.answer` (`dream approvals`):
+2. The user answers in the desktop, where every window's tab strip and
+   the command palette show the question
+   ([desktop.md](desktop.md#sidebar-status-and-the-saved-arrangement)),
+   or with `dream approvals` (`approvals.answer`):
    - `once`: this action runs;
    - `pane`: it runs, and later actions of this connection in the same
      panes run without asking, except closing;
@@ -144,7 +147,8 @@ does not own waits while the user decides:
    connection closes, its pending approvals go with it.
 
 A refused or denied action fails with `FORBIDDEN` and a message saying
-why. `approvals.list`
+why; after a timeout the message also says where the user answers, so
+the agent can ask them. `approvals.list`
 lists what is waiting. Only the owner grant may list or answer approvals.
 
 **Typing** goes through an interaction lease as for any automation

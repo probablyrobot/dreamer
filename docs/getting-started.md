@@ -91,8 +91,9 @@ dream skills install
 and set `agents.default` in `dreamer.yaml`
 ([Agents](agents.md#use-claude-code-codex-or-opencode)).
 
-When an agent asks to act in one of your panes, `dream approvals` lists
-what is waiting, and `dream approvals allow ID` lets one through. For an
+When an agent asks to act in one of your panes, the window's tab strip
+shows the question with Allow and Deny. From a shell, `dream approvals`
+lists what is waiting, and `dream approvals allow ID` lets one through. For an
 agent that may only look, use `--level observe`.
 
 ## 6. Run a first app

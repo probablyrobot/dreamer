@@ -331,7 +331,8 @@ you have.
 `dream approvals [--json]` lists the actions agents are waiting to have
 approved. `dream approvals allow ID` allows one, `dream approvals allow
 ID --pane` allows it and later actions in the same panes (closing still
-asks), and `dream approvals deny ID` refuses it. See
+asks), and `dream approvals deny ID` refuses it. The desktop asks the
+same question in its tab strip. See
 [grants.md](grants.md#act-levels-and-approvals).
 
 ## Agent runs

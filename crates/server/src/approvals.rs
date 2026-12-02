@@ -431,7 +431,7 @@ pub async fn gate(
             act.summary
         ))),
         ApprovalDecision::Unspecified => Err(forbidden(format!(
-            "no answer in time, so it is denied: {}",
+            "no answer in time, so it is denied: {}. The user answers in the Dreamer window's tab strip or with `dream approvals`; ask them to, then try again",
             act.summary
         ))),
     }

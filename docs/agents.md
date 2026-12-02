@@ -132,7 +132,8 @@ An agent reaches Dreamer through a [grant](grants.md) with an act level
   creator's. Created without one, it holds `observe`
   ([Grants](agent-sessions.md#grants)).
 
-Approve or deny a waiting action with `dream approvals`. An agent's grant
+Approve or deny a waiting action in the Dreamer window, whose tab strip
+shows the question with its answers, or with `dream approvals`. An agent's grant
 cannot answer approvals.
 
 Reading and driving web pages needs one more entry, `web.inspect`

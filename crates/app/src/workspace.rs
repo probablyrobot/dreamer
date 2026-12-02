@@ -564,6 +564,8 @@ impl Workspace {
         if self.via != replica::Via::Local {
             return;
         }
+        // What agents wait to have approved, asked in the tab strip.
+        crate::approvals::start(self.socket.clone(), cx);
         if self.decorations.is_none() {
             let Ok(feed) = replica::decorations::DecorationsFeed::start(self.socket.clone()) else {
                 return;
@@ -1206,6 +1208,18 @@ impl Workspace {
             }
             C::AddWeb => {
                 crate::webcomp::add(cx);
+                None
+            }
+            C::AllowApproval => {
+                crate::approvals::answer_first(api::ApprovalDecision::Once, cx);
+                None
+            }
+            C::AlwaysApproval => {
+                crate::approvals::answer_first(api::ApprovalDecision::Pane, cx);
+                None
+            }
+            C::DenyApproval => {
+                crate::approvals::answer_first(api::ApprovalDecision::Deny, cx);
                 None
             }
             // Chosen in the palette's own list.
@@ -2566,6 +2580,8 @@ impl Render for Workspace {
             }))
             // A daemon from another version of Dreamer, still running.
             .children(server_age(&self.topology.age(), &t, entity.clone()))
+            // An agent's action waiting for an answer.
+            .children(crate::approvals::strip(&t))
             // Dreamer Web, offered once at the first start.
             .children(crate::webcomp::offer(&t))
             // A configuration change that was not applied, and why: the
@@ -3817,6 +3833,7 @@ mod smoke {
     //! `main` has two windows, the first split into three panes, each pane
     //! having printed `READY-%<pane id>`.
 
+    mod approvals;
     pub(super) mod clipboard;
     mod pinned;
     mod view_panes;
