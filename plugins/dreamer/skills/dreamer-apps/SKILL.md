@@ -228,8 +228,13 @@ layout:
 - `dream app check DIR` validates `window.yaml` and names the line of a
   mistake. After `dream app install DIR --dev`, `dream app launch NAME`
   opens the window.
-- `single: true` in `window.yaml` makes a second launch select the open
-  window; `pinned: false` keeps pinned panes out of it.
+- Launch it again after every install: the app keeps to one window. The
+  same command starts the app again in that window with the new code,
+  and the window's terminals keep running. Only a changed `window.yaml`
+  replaces the window, which closes its terminals. Do not pass `--new`
+  while developing: it opens another window each time.
+- `single: true` in `window.yaml` refuses `--new`; `pinned: false` keeps
+  pinned panes out of the window.
 
 **A pinned app** sits at a side of every new window. Pinning is the
 user's setting, in `dreamer.yaml`; say what to add rather than editing

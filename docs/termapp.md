@@ -1122,8 +1122,8 @@ layout:
   for the main view), with `size`, `title`, and `focus` only. A terminal
   pane takes `run`, `exec`, `shell`, `cwd`, `env`, `title`, `keep`, and
   `focus`, and may have a `role`. Role names are unique in the window.
-- **Window keys:** `single: true` makes launching again select the open
-  window instead of opening another. `pinned: false` keeps pinned panes
+- **Window keys:** `single: true` keeps the app to one window even when
+  another is asked for (`--new`). `pinned: false` keeps pinned panes
   ([settings.md](settings.md#pinned-panes)) out of the window. Unknown
   keys are errors, with the file, line, and column.
 - **`dream app check`** validates it: every `view:` must be one the app
@@ -1132,9 +1132,21 @@ layout:
   unique, and sizes must add up. `dream app pack` includes it.
 - **`dream app launch NAME`** starts an instance and opens the window in
   the first session (or `--session $N`). Its terminals start in the
-  directory `dream` was run from. Launching again opens another window
-  with another instance, unless `single: true`. The daemon builds the
-  window through its typed tmux operations (`apps.open_window`).
+  directory `dream` was run from. The daemon builds the window through
+  its typed tmux operations (`apps.open_window`).
+- **Launching it again keeps to one window.** What happens depends on
+  what changed since the open window was made:
+
+  | Since it was opened | `dream app launch NAME` |
+  | --- | --- |
+  | Nothing changed | Selects the open window. Nothing is started |
+  | The package changed (you installed it again) | Starts the app again in place. The window, its panes, and whatever runs in its terminals stay; the views show the new code. The app's own state starts over |
+  | The layout changed (the package's `window.yaml`, or your own) | Opens the new window where the old one was and closes the old one, with its instance and its terminals. The command says so |
+
+  `dream app launch NAME --new` opens another window with another
+  instance. With several open, launching again acts on the one made from
+  the layout in force, else the oldest. A workspace file's `app:` window
+  is always a window of its own.
 - **Roles.** The app finds its terminals by role: `app.panes()` in
   `app.ts` gives `{ train: "%12" }`; a process app gets the same as
   `app.panes` in the host's hello; a manifest app writes `"{train}"` for a

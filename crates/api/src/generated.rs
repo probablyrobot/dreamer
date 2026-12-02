@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 78;
+pub const PROTOCOL_MINOR: u32 = 79;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3485,7 +3485,7 @@ pub struct AppRole {
     pub pane: u32,
 }
 
-/// Open a window app: start an instance of it (as apps.start does) and a tmux window laid out by its `window.yaml`, whose view panes show the instance's views and whose terminals it reads by role. Its grant's panes are the terminals the window declares. With `single: true` in the layout and an instance of the app already showing a window, that window is selected instead. Since API 1.72.
+/// Open a window app: start an instance of it (as apps.start does) and a tmux window laid out by its `window.yaml`, whose view panes show the instance's views and whose terminals it reads by role. Its grant's panes are the terminals the window declares. When an instance of the app already shows a window, no second one is opened (unless `another`): that window is selected; its instance is started again in place when `stamp` differs from the one it was opened with; and when the layout differs, the new window takes the old one's place, and the old window and its instance are closed. Since API 1.72; one window since API 1.79.
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OpenWindowApp {
@@ -3517,6 +3517,13 @@ pub struct OpenWindowApp {
     #[prost(string, optional, tag = "8")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// What identifies the installed package's contents, such as a digest. An open window's instance is started again when its stamp differs. Since API 1.79.
+    #[prost(string, optional, tag = "9")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<String>,
+    /// Open another window with another instance even when one is open. Ignored when the layout says `single: true`. Since API 1.79.
+    #[prost(bool, tag = "10")]
+    pub another: bool,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -3529,9 +3536,16 @@ pub struct AppWindowOpened {
     /// The window's panes, in the order the layout declares them.
     #[prost(uint32, repeated, tag = "3")]
     pub panes: Vec<u32>,
-    /// An open window was selected (`single: true`); nothing was started.
+    /// An open window was selected; no window was made.
     #[prost(bool, tag = "4")]
     pub existing: bool,
+    /// The open window's instance was started again in place (the package changed). Since API 1.79.
+    #[prost(bool, tag = "5")]
+    pub restarted: bool,
+    /// The app's earlier window, which this one replaced (the layout changed): it was closed, with its instance. Since API 1.79.
+    #[prost(uint32, optional, tag = "6")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<u32>,
 }
 
 /// Show a view of an app instance in a new view pane: a split beside `beside`, or a new window of `session`. Since API 1.71.

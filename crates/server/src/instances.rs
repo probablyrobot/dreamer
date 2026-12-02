@@ -39,12 +39,20 @@ struct Info {
     window: Option<u32>,
     /// A window app's terminals, by role.
     roles: Vec<(String, u32)>,
+    /// What the program is started with; the next start reads it.
+    start: api::StartApp,
+    /// A window app's instance: the layout its window was made from, and
+    /// the package's stamp then.
+    layout: Option<String>,
+    stamp: Option<String>,
 }
 
 #[derive(Debug)]
 struct Supervised {
     info: Arc<Mutex<Info>>,
     stop: tokio::sync::watch::Sender<bool>,
+    /// End the program and start it again now.
+    again: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Debug, Default)]
@@ -145,6 +153,8 @@ impl Instances {
                 start: p.clone(),
                 window,
                 roles: roles.clone(),
+                layout: None,
+                stamp: None,
             },
         );
         let info = Arc::new(Mutex::new(Info {
@@ -157,24 +167,114 @@ impl Instances {
             restarting: false,
             window,
             roles,
+            start: p,
+            layout: None,
+            stamp: None,
         }));
         let (stop, stopped) = tokio::sync::watch::channel(false);
+        let again = Arc::new(tokio::sync::Notify::new());
         running.insert(
             instance.clone(),
             Supervised {
                 info: info.clone(),
                 stop,
+                again: again.clone(),
             },
         );
         drop(running);
         tokio::spawn(supervise(
             Arc::downgrade(state),
             instance.clone(),
-            p,
             info,
             stopped,
+            again,
         ));
         Ok(self.describe(state, &instance).unwrap_or_default())
+    }
+
+    /// Note what a window app's instance was opened from: its layout and
+    /// its package's stamp.
+    pub(crate) fn opened_from(
+        &self,
+        state: &crate::service::State,
+        instance: &str,
+        layout: Option<String>,
+        stamp: Option<String>,
+    ) {
+        let Ok(running) = self.running.lock() else {
+            return;
+        };
+        let Some(s) = running.get(instance) else {
+            return;
+        };
+        if let Ok(mut i) = s.info.lock() {
+            i.layout = layout;
+            i.stamp = stamp;
+            state.record.started(
+                instance,
+                crate::record::Instance {
+                    start: i.start.clone(),
+                    window: i.window,
+                    roles: i.roles.clone(),
+                    layout: i.layout.clone(),
+                    stamp: i.stamp.clone(),
+                },
+            );
+        }
+    }
+
+    /// The layout and the stamp instance `instance` was opened from.
+    fn opened(&self, instance: &str) -> (Option<String>, Option<String>) {
+        self.running
+            .lock()
+            .ok()
+            .and_then(|r| {
+                let i = r.get(instance)?.info.lock().ok()?;
+                Some((i.layout.clone(), i.stamp.clone()))
+            })
+            .unwrap_or_default()
+    }
+
+    /// End instance `instance`'s program and start it again at once, with
+    /// `start` (a newer install of its package). Its view panes stay and
+    /// show it again; a window app's terminals stay its own.
+    fn start_again(
+        &self,
+        state: &crate::service::State,
+        instance: &str,
+        mut start: api::StartApp,
+        stamp: Option<String>,
+    ) {
+        let Ok(running) = self.running.lock() else {
+            return;
+        };
+        let Some(s) = running.get(instance) else {
+            return;
+        };
+        if let Ok(mut i) = s.info.lock() {
+            // The terminals are the window's, as when it was opened.
+            if let Some(g) = start.grant.as_mut() {
+                g.panes = i.roles.iter().map(|(_, pane)| *pane).collect();
+                g.all_panes = false;
+            }
+            i.start = start;
+            i.stamp = stamp;
+            i.problem = None;
+            state.record.started(
+                instance,
+                crate::record::Instance {
+                    start: i.start.clone(),
+                    window: i.window,
+                    roles: i.roles.clone(),
+                    layout: i.layout.clone(),
+                    stamp: i.stamp.clone(),
+                },
+            );
+        }
+        s.again.notify_one();
+        log::info(format!(
+            "apps: instance {instance} started again (its package changed)"
+        ));
     }
 
     /// `apps.stop`.
@@ -228,17 +328,45 @@ impl Instances {
                         .join("\n"),
                 )
             })?;
-        if app.single
-            && let Some(open) = self.open_window_of(state, &p.app_id).await
+        // One window per app, unless another was asked for: the open one
+        // is selected, its instance started again when the package
+        // changed; a changed layout takes the old window's place.
+        let mut replaced = None;
+        if (app.single || !p.another)
+            && let Some(mut open) = self.open_window_of(state, &p.app_id, &p.layout).await
         {
-            // The window whose place it would have taken is not needed.
-            if let Some(old) = p.replace
-                && let Ok(mut guard) = state.endpoint().await
-                && let Some(ep) = guard.as_mut()
-            {
-                let _ = tmux_backend::ops::kill_window(&ep.conn, domain::TmuxWindowId(old)).await;
+            let (layout, stamp) = self.opened(&open.instance);
+            // An instance from before layouts were noted is taken as is.
+            if layout.as_deref().is_none_or(|l| l == p.layout) {
+                // The window whose place it would have taken is not needed.
+                if let Some(old) = p.replace
+                    && let Ok(mut guard) = state.endpoint().await
+                    && let Some(ep) = guard.as_mut()
+                {
+                    let _ =
+                        tmux_backend::ops::kill_window(&ep.conn, domain::TmuxWindowId(old)).await;
+                }
+                if p.stamp.is_some() && p.stamp != stamp {
+                    self.start_again(
+                        state,
+                        &open.instance,
+                        api::StartApp {
+                            app_id: p.app_id.clone(),
+                            grant: Some(p.grant.clone().unwrap_or_default()),
+                            argv: p.argv.clone(),
+                            cwd: p.cwd.clone(),
+                        },
+                        p.stamp.clone(),
+                    );
+                    open.restarted = true;
+                }
+                if layout.is_none() {
+                    self.opened_from(state, &open.instance, Some(p.layout.clone()), p.stamp);
+                }
+                return Ok(open);
             }
-            return Ok(open);
+            let _ = self.stop(state, &open.instance);
+            replaced = Some(open.window);
         }
         let instance = self.fresh_name(&p.app_id)?;
         // Each view pane's program, with its ticket.
@@ -294,7 +422,14 @@ impl Instances {
                     .map(|(id, _)| *id)
             });
             let session = session.ok_or_else(|| invalid("tmux has no session for the window"))?;
-            let after = p.replace.map(domain::TmuxWindowId);
+            // In the place of the app's earlier window, or of a
+            // workspace's placeholder.
+            let closing: Vec<domain::TmuxWindowId> = [replaced, p.replace]
+                .into_iter()
+                .flatten()
+                .map(domain::TmuxWindowId)
+                .collect();
+            let after = closing.first().copied();
             let (window, panes) =
                 tmux_backend::workspace::add_window(&ep.conn, session, after, &plan, &[])
                     .await
@@ -319,8 +454,8 @@ impl Instances {
                 )
                 .await;
             }
-            // The window whose place it took (a workspace's placeholder).
-            if let Some(old) = after {
+            // The windows whose place it took.
+            for old in closing {
                 let _ = tmux_backend::ops::kill_window(&ep.conn, old).await;
             }
             let _ = tmux_backend::ops::select_window(&ep.conn, window).await;
@@ -361,6 +496,7 @@ impl Instances {
             },
             Some((window.0, roles)),
         )?;
+        self.opened_from(state, &instance, Some(p.layout), p.stamp);
         log::info(format!(
             "apps: window app {} opened in window @{} as {instance}",
             p.app_id, window.0
@@ -370,27 +506,36 @@ impl Instances {
             window: window.0,
             panes: plan.declared.iter().map(|r| panes[r.0].0).collect(),
             existing: false,
+            restarted: false,
+            replaced,
         })
     }
 
-    /// An open window of app `app_id`'s window instances, selected.
+    /// An open window of app `app_id`'s window instances, selected: one
+    /// made from `layout` when there is one, else the oldest.
     async fn open_window_of(
         &self,
         state: &Arc<crate::service::State>,
         app_id: &str,
+        layout: &str,
     ) -> Option<api::AppWindowOpened> {
         let candidates: Vec<String> = {
             let running = self.running.lock().ok()?;
-            let mut c: Vec<(u64, String)> = running
+            let mut c: Vec<(bool, u64, String)> = running
                 .iter()
                 .filter_map(|(name, s)| {
                     let i = s.info.lock().ok()?;
-                    (i.app_id == app_id && i.window.is_some())
-                        .then(|| (i.started_unix_ms, name.clone()))
+                    (i.app_id == app_id && i.window.is_some()).then(|| {
+                        (
+                            i.layout.as_deref() != Some(layout),
+                            i.started_unix_ms,
+                            name.clone(),
+                        )
+                    })
                 })
                 .collect();
             c.sort();
-            c.into_iter().map(|(_, n)| n).collect()
+            c.into_iter().map(|(_, _, n)| n).collect()
         };
         let mut guard = state.endpoint().await.ok()?;
         let ep = guard.as_mut()?;
@@ -415,6 +560,8 @@ impl Instances {
                     window: window.0,
                     panes,
                     existing: true,
+                    restarted: false,
+                    replaced: None,
                 });
             }
         }
@@ -640,9 +787,9 @@ impl Instances {
 async fn supervise(
     state: std::sync::Weak<crate::service::State>,
     instance: String,
-    p: api::StartApp,
     info: Arc<Mutex<Info>>,
     mut stopped: tokio::sync::watch::Receiver<bool>,
+    again: Arc<tokio::sync::Notify>,
 ) {
     let mut backoff = FIRST_BACKOFF;
     loop {
@@ -650,6 +797,12 @@ async fn supervise(
             return;
         }
         let Some(st) = state.upgrade() else { return };
+        // What it starts with now: a newer install may have changed it.
+        let Some(p) = info.lock().ok().map(|i| i.start.clone()) else {
+            return;
+        };
+        // Asked to start again on purpose: at once, and not a failure.
+        let mut on_purpose = false;
         let ran = tokio::time::Instant::now();
         let problem = match st.apps.prepare_instance(&instance, &p).await {
             Err(e) => Some(e.message),
@@ -703,6 +856,11 @@ async fn supervise(
                                 let _ = child.kill().await;
                                 return;
                             }
+                            () = again.notified() => {
+                                let _ = child.kill().await;
+                                on_purpose = true;
+                                None
+                            }
                         }
                     }
                 }
@@ -710,6 +868,14 @@ async fn supervise(
         };
         if *stopped.borrow() {
             return;
+        }
+        if on_purpose {
+            if let Ok(mut i) = info.lock() {
+                i.pid = None;
+                i.restarting = false;
+            }
+            backoff = FIRST_BACKOFF;
+            continue;
         }
         if ran.elapsed() >= STEADY {
             backoff = FIRST_BACKOFF;
@@ -726,6 +892,7 @@ async fn supervise(
         ));
         tokio::select! {
             () = tokio::time::sleep(backoff) => {}
+            () = again.notified() => {}
             _ = stopped.changed() => return,
         }
         backoff = (backoff * 2).min(MAX_BACKOFF);

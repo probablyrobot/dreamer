@@ -38,7 +38,7 @@ pub const USAGE: &str = "usage:
   dream app rollback NAME                 put the last good version back
   dream app list                          installed packages, and any that differ from their package
   dream app sync [--quiet]                unpack each installed package whose folder is missing or edited
-  dream app launch NAME [--session $N | --beside %N] [--request]
+  dream app launch NAME [--session $N | --beside %N] [--request] [--new]
                                           run it in a new tmux window (or beside a pane) with the grant it declares;
                                           --request prints the apps.launch parameters instead;
                                           a window app (window.yaml) opens its window, or selects it with single: true
@@ -778,12 +778,41 @@ pub(crate) async fn session_of(c: &client::Client, pane: Option<u32>) -> Result<
         .ok_or_else(|| "tmux has no sessions".into())
 }
 
-/// `dream app launch NAME [--session $N | --beside %N] [--request]`.
+/// What identifies the contents of the package installed in `dir`: a
+/// digest of every file's path and bytes. The daemon starts a window
+/// app's instance again when it differs from the one it was opened with.
+fn stamp(dir: &Path) -> Option<String> {
+    fn walk(dir: &Path, files: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, files);
+            } else {
+                files.push(p);
+            }
+        }
+    }
+    use std::hash::{Hash as _, Hasher as _};
+    let mut files = Vec::new();
+    walk(dir, &mut files);
+    files.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for f in &files {
+        f.strip_prefix(dir).unwrap_or(f).hash(&mut h);
+        std::fs::read(f).ok()?.hash(&mut h);
+    }
+    (!files.is_empty()).then(|| format!("{:016x}", h.finish()))
+}
+
+/// `dream app launch NAME [--session $N | --beside %N] [--request] [--new]`.
 pub fn launch(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
     let [name, rest @ ..] = args else {
         return Err(USAGE.into());
     };
-    let (mut session_id, mut beside, mut request) = (None, None, false);
+    let (mut session_id, mut beside, mut request, mut another) = (None, None, false, false);
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         let mut value = || it.next().cloned().ok_or(format!("{a} needs a value"));
@@ -805,17 +834,23 @@ pub fn launch(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                 );
             }
             "--request" => request = true,
+            "--new" => another = true,
             other => return Err(format!("unknown option {other}\n{USAGE}")),
         }
     }
     let window = apps()?.join(name).join(workspace_config::window_app::FILE);
+    if another && !window.is_file() {
+        return Err(format!(
+            "{name} is not a window app: launching it again already opens another pane (no --new)"
+        ));
+    }
     if window.is_file() {
         if beside.is_some() || request {
             return Err(format!(
                 "{name} is a window app: it opens a window of its own (no --beside or --request)"
             ));
         }
-        return launch_window(d, name, session_id);
+        return launch_window(d, name, session_id, another);
     }
     let mut r = launch_request(name)?;
     r.split = beside;
@@ -878,18 +913,25 @@ pub(crate) fn window_request(
         cwd,
         layout: layout.text,
         session,
+        stamp: stamp(&apps()?.join(name)),
         ..api::OpenWindowApp::default()
     })
 }
 
-fn launch_window(d: &DaemonArgs, name: &str, session: Option<u32>) -> Result<(), String> {
-    let r = window_request(
+fn launch_window(
+    d: &DaemonArgs,
+    name: &str,
+    session: Option<u32>,
+    another: bool,
+) -> Result<(), String> {
+    let mut r = window_request(
         name,
         std::env::current_dir()
             .ok()
             .map(|p| p.display().to_string()),
         session,
     )?;
+    r.another = another;
     let app_id = r.app_id.clone();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -904,9 +946,19 @@ fn launch_window(d: &DaemonArgs, name: &str, session: Option<u32>) -> Result<(),
         else {
             return Err("unexpected reply".into());
         };
-        if w.existing {
+        if w.restarted {
             println!(
-                "selected the window @{} of {app_id} ({})",
+                "started {app_id} again in its window @{} ({}): the package changed",
+                w.window, w.instance
+            );
+        } else if w.existing {
+            println!(
+                "selected the window @{} of {app_id} ({}); `--new` opens another",
+                w.window, w.instance
+            );
+        } else if let Some(old) = w.replaced {
+            println!(
+                "opened {app_id} in window @{} as instance {}, in place of window @{old}: the layout changed, so that window and its terminals were closed",
                 w.window, w.instance
             );
         } else {

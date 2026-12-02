@@ -211,6 +211,12 @@ Without the capability the app still runs; the terminal's place in it
 says `refused` and why. After changing the two files, install and launch
 once more.
 
+Launching again never piles up windows. If nothing changed, it selects
+the window that is open. After a new install it starts the app again in
+that window, and the terminals in it keep running. Only a changed layout
+opens a new window, in the old one's place. To have two windows of one
+app, ask for it: `dream app launch local.counter --new`.
+
 The terminal is yours to use as usual. The app finds each of its
 window's terminals by its role, and may be given leave to read them, and
 nothing else. To show the terminal inside the app, ask for
