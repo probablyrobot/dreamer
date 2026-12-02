@@ -660,8 +660,14 @@ pub fn scripts(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
   dream scripts load NAME FILE [--method M]... [--pane %N]... [--all-panes]
                     [--event KIND]... [--call-ms N]
   dream scripts reload NAME FILE
-  dream scripts stop NAME";
+  dream scripts stop NAME
+  dream scripts save NAME";
     let read = |path: &str| std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
+    if let [v, name] = args
+        && v == "save"
+    {
+        return save_script(d, name);
+    }
     let request = match args {
         [] => Request::ScriptsList(api::Empty {}),
         [j] if j == "--json" => Request::ScriptsList(api::Empty {}),
@@ -730,12 +736,23 @@ pub fn scripts(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                 for s in &l.scripts {
                     print_script(s);
                 }
+                for p in &l.problems {
+                    println!("startup.yaml: {p}");
+                }
             }
             Response::ScriptsValidate(c) => match c.error {
                 None => println!("ok"),
                 Some(e) => return Err(e),
             },
-            Response::ScriptsLoad(s) | Response::ScriptsReload(s) | Response::ScriptsStop(s) => {
+            Response::ScriptsStop(s) => {
+                print_script(&s);
+                if s.declared {
+                    println!(
+                        "  startup.yaml declares it: it starts again when that file or a script's file changes, or the daemon restarts. Remove its entry to keep it stopped."
+                    );
+                }
+            }
+            Response::ScriptsLoad(s) | Response::ScriptsReload(s) => {
                 print_script(&s);
             }
             _ => return Err("unexpected reply".into()),
@@ -744,10 +761,93 @@ pub fn scripts(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
     })
 }
 
+/// `dream scripts save NAME`: write a running script's source to
+/// `scripts/NAME.luau` in the configuration directory and declare it in
+/// `startup.yaml`, so the daemon loads it by itself from now on.
+fn save_script(d: &DaemonArgs, name: &str) -> Result<(), String> {
+    use workspace_config::startup;
+    let dir = workspace_config::config_dir()
+        .ok_or("cannot determine the configuration directory (HOME unset)")?;
+    let (status, source) = rt()?.block_on(async {
+        let mut c = session(d).await?;
+        let Response::ScriptsList(l) = call(&mut c, Request::ScriptsList(api::Empty {})).await?
+        else {
+            return Err("unexpected reply".to_owned());
+        };
+        let status = l
+            .scripts
+            .into_iter()
+            .find(|s| s.name == name)
+            .ok_or_else(|| format!("no script `{name}` is loaded (see `dream scripts`)"))?;
+        let Response::ScriptsSource(s) = call(
+            &mut c,
+            Request::ScriptsSource(api::ScriptRef {
+                name: name.to_owned(),
+            }),
+        )
+        .await?
+        else {
+            return Err("unexpected reply".to_owned());
+        };
+        Ok((status, s.source))
+    })?;
+    if status.declared {
+        return Err(format!("startup.yaml already declares `{name}`"));
+    }
+    let grant = status.grant.unwrap_or_default();
+    let entry = startup::Script {
+        name: name.to_owned(),
+        file: format!("{}/{name}.luau", startup::SCRIPTS),
+        methods: grant.methods,
+        panes: grant.panes,
+        all_panes: grant.all_panes,
+        events: status.events,
+        call_ms: status.call_ms,
+    };
+    let file = dir.join(&entry.file);
+    // Never over another script's file.
+    match std::fs::read_to_string(&file) {
+        Ok(there) if there == source => {}
+        Ok(_) => {
+            return Err(format!(
+                "{} exists and is not this script; move it away first",
+                file.display()
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    }
+    let listed = startup::path(&dir);
+    let now = match std::fs::read_to_string(&listed) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", listed.display())),
+    };
+    let next = startup::with_script(&now, &entry)?;
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    app_registry::write_atomic(&file, source.as_bytes())?;
+    app_registry::write_atomic(&listed, next.as_bytes())?;
+    println!("wrote {}", file.display());
+    println!(
+        "declared `{name}` in {}: the daemon loads it by itself from now on",
+        listed.display()
+    );
+    if !entry.panes.is_empty() {
+        println!(
+            "  note: its grant names panes by number ({:?}), which differ on every machine",
+            entry.panes
+        );
+    }
+    Ok(())
+}
+
 fn print_script(s: &api::ScriptStatus) {
     let state = api::ScriptState::try_from(s.state).map_or("unknown", api::ScriptState::name);
+    let how = if s.declared { " (declared)" } else { "" };
     println!(
-        "{} {state} revision {}, handled {}, errors {}, restarts {}, failures {}",
+        "{}{how} {state} revision {}, handled {}, errors {}, restarts {}, failures {}",
         s.name, s.revision, s.handled, s.errors, s.restarts, s.failures
     );
     if let Some(e) = &s.last_error {

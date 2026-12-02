@@ -1777,6 +1777,7 @@ dependencies = [
  "dreamer-environment",
  "dreamer-platform",
  "dreamer-providers",
+ "dreamer-script-runtime",
  "dreamer-terminal-core",
  "dreamer-tmux-backend",
  "dreamer-web-component",

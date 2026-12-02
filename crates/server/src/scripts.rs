@@ -56,6 +56,25 @@ struct Entry {
     limits: Limits,
     status: Mutex<ScriptStatus>,
     control: mpsc::Sender<Control>,
+    /// The source that runs: the last that loaded.
+    source: Mutex<String>,
+    /// What it was loaded with besides its source (see [`entry_key`]),
+    /// to tell a changed `startup.yaml` entry from a changed file.
+    key: String,
+    /// Declared in `startup.yaml`, so the daemon keeps it in step.
+    declared: std::sync::atomic::AtomicBool,
+}
+
+/// What a script is loaded with besides its source, as one string: its
+/// grant, its events and its call time limit.
+pub fn entry_key(
+    methods: &[String],
+    panes: &[u32],
+    all_panes: bool,
+    events: &[String],
+    call_ms: Option<u32>,
+) -> String {
+    format!("{:?}", (methods, panes, all_panes, events, call_ms))
 }
 
 impl Entry {
@@ -73,6 +92,19 @@ impl Entry {
 #[derive(Default)]
 pub struct Scripts {
     entries: Mutex<HashMap<String, Arc<Entry>>>,
+    /// Why `startup.yaml` was not applied as written, as last applied.
+    problems: Mutex<Vec<String>>,
+}
+
+/// A loaded script, as `startup.yaml` compares it with an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loaded {
+    /// Loaded by the daemon for `startup.yaml`, not by hand.
+    pub declared: bool,
+    /// What it was loaded with besides its source ([`entry_key`]).
+    pub entry: String,
+    /// The source that runs.
+    pub source: String,
 }
 
 impl std::fmt::Debug for Scripts {
@@ -105,7 +137,59 @@ impl Scripts {
             .map(|e| e.values().map(|x| x.status()).collect())
             .unwrap_or_default();
         scripts.sort_by(|a, b| a.name.cmp(&b.name));
-        api::ScriptList { scripts }
+        api::ScriptList {
+            scripts,
+            problems: self.problems.lock().map(|p| p.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// `scripts.source`.
+    pub fn source(&self, name: &str) -> Result<api::ScriptSource, RpcError> {
+        let entry = self.get(name)?;
+        Ok(api::ScriptSource {
+            name: name.to_owned(),
+            source: entry.source.lock().map(|s| s.clone()).unwrap_or_default(),
+        })
+    }
+
+    /// The script named `name`, if one is loaded.
+    pub fn loaded(&self, name: &str) -> Option<Loaded> {
+        use std::sync::atomic::Ordering;
+        let entry = self.entries.lock().ok()?.get(name).cloned()?;
+        Some(Loaded {
+            declared: entry.declared.load(Ordering::SeqCst),
+            entry: entry.key.clone(),
+            source: entry.source.lock().map(|s| s.clone()).unwrap_or_default(),
+        })
+    }
+
+    /// A script loaded by hand that `startup.yaml` now declares exactly
+    /// as it runs becomes a declared one, with no restart.
+    pub fn adopt(&self, name: &str) {
+        use std::sync::atomic::Ordering;
+        if let Some(entry) = self.entries.lock().ok().and_then(|e| e.get(name).cloned()) {
+            entry.declared.store(true, Ordering::SeqCst);
+            entry.update(|s| s.declared = true);
+        }
+    }
+
+    /// The names of the scripts `startup.yaml` declared.
+    pub fn declared(&self) -> Vec<String> {
+        self.entries
+            .lock()
+            .map(|e| {
+                e.values()
+                    .filter(|x| x.declared.load(std::sync::atomic::Ordering::SeqCst))
+                    .map(|x| x.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn set_problems(&self, problems: Vec<String>) {
+        if let Ok(mut p) = self.problems.lock() {
+            *p = problems;
+        }
     }
 
     fn get(&self, name: &str) -> Result<Arc<Entry>, RpcError> {
@@ -153,7 +237,18 @@ impl Scripts {
     }
 }
 
+/// `scripts.load`: a script loaded by hand.
 pub async fn load(state: &Arc<State>, p: api::ScriptLoad) -> Result<ScriptStatus, RpcError> {
+    load_as(state, p, false).await
+}
+
+/// Load a script; `declared` for one the daemon loads by itself, for
+/// `startup.yaml`.
+pub async fn load_as(
+    state: &Arc<State>,
+    p: api::ScriptLoad,
+    declared: bool,
+) -> Result<ScriptStatus, RpcError> {
     let label = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
     if p.name.is_empty() || !p.name.chars().all(label) {
         return Err(RpcError::new(
@@ -192,6 +287,14 @@ pub async fn load(state: &Arc<State>, p: api::ScriptLoad) -> Result<ScriptStatus
         ));
     }
     let limits = limits_of(p.limits.as_ref());
+    let call_ms = p.limits.as_ref().and_then(|l| l.call_ms);
+    let key = entry_key(
+        &grant.methods,
+        &grant.panes,
+        grant.all_panes,
+        &p.events,
+        call_ms,
+    );
     let (control, control_rx) = mpsc::channel(8);
     let entry = Arc::new(Entry {
         name: p.name.clone(),
@@ -204,9 +307,14 @@ pub async fn load(state: &Arc<State>, p: api::ScriptLoad) -> Result<ScriptStatus
             revision: 1,
             grant: Some(grant),
             events: p.events,
+            declared,
+            call_ms,
             ..ScriptStatus::default()
         }),
         control,
+        source: Mutex::new(p.source.clone()),
+        key,
+        declared: std::sync::atomic::AtomicBool::new(declared),
     });
     let running = start(state, &entry, p.source.clone())
         .await
@@ -528,6 +636,9 @@ async fn supervise(
                         }
                         retry = None;
                         failures = 0;
+                        if let Ok(mut s) = entry.source.lock() {
+                            s.clone_from(&source);
+                        }
                         good = source;
                         entry.update(|s| {
                             s.revision += 1;

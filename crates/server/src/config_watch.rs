@@ -60,8 +60,17 @@ pub async fn run(state: Arc<State>, seen: Option<Stamp>) {
     };
     let mut tmux_conf = stamp_conf(&conf);
     sync_apps().await;
+    // What `startup.yaml` declares is loaded now, and again whenever it
+    // or a script's file changes.
+    let mut startup = workspace_config::startup::stamp(&dir);
+    crate::startup::apply(&state, &dir).await;
     loop {
         tokio::time::sleep(EVERY).await;
+        let now = workspace_config::startup::stamp(&dir);
+        if now != startup {
+            startup = now;
+            crate::startup::apply(&state, &dir).await;
+        }
         // Dreamer's own tmux server reads its configuration file again
         // when the file is saved.
         let now = stamp_conf(&conf);

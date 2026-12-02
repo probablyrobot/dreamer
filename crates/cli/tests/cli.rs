@@ -1476,6 +1476,185 @@ fn a_crashing_extension_restarts_with_growing_delays_then_parks() {
     );
 }
 
+impl Cli {
+    fn scripts(&self) -> serde_json::Value {
+        let out = self.ok(&["scripts", "--json"]);
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"))
+    }
+
+    /// The script list once `want` holds for it.
+    fn scripts_until(
+        &self,
+        what: &str,
+        mut want: impl FnMut(&serde_json::Value) -> bool,
+    ) -> serde_json::Value {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let all = self.scripts();
+            if want(&all) {
+                return all;
+            }
+            assert!(Instant::now() < deadline, "never: {what}: {all}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+/// The script named `name` in a `scripts.list` answer.
+fn script<'a>(all: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    all["scripts"]
+        .as_array()?
+        .iter()
+        .find(|s| s["name"] == name)
+}
+
+/// A script declared in `startup.yaml` runs after a daemon start with no
+/// command, follows its file and its entry, keeps its last-good version
+/// when the file breaks, and stops when its entry goes. `dream scripts
+/// save` declares one that was loaded by hand, without restarting it.
+#[test]
+fn declared_scripts_start_with_the_daemon_and_follow_startup_yaml() {
+    let cli = Cli::new();
+    let config = cli.root.join("config");
+    std::fs::create_dir_all(config.join("scripts")).expect("config");
+    let startup = config.join("startup.yaml");
+    let hello = config.join("scripts/hello.luau");
+    const HEAD: &str = "# What starts with the daemon.\nscripts:\n  # Says hello.\n  - name: hello\n    file: scripts/hello.luau\n    methods: [daemon.version]\n";
+    std::fs::write(&startup, HEAD).expect("startup.yaml");
+    std::fs::write(&hello, "local a = 1\n").expect("script");
+    cli.ok(&["ensure-running"]);
+    let running = |all: &serde_json::Value, revision: u64| {
+        script(all, "hello").is_some_and(|s| {
+            s["state"] == "running" && s["revision"] == revision && s["declared"] == true
+        })
+    };
+    let all = cli.scripts_until("declared and running", |all| running(all, 1));
+    assert_eq!(all["problems"], serde_json::json!([]), "{all}");
+    assert!(cli.ok(&["scripts"]).contains("hello (declared) running"));
+
+    // Its file changes: reloaded.
+    std::fs::write(&hello, "local a = 22\n").expect("script");
+    cli.scripts_until("reloaded", |all| running(all, 2));
+    // A file that does not compile: the last-good version keeps running,
+    // and both `dream scripts` and `dream config check` say why.
+    std::fs::write(&hello, "local = = broken\n").expect("script");
+    let all = cli.scripts_until("a problem", |all| {
+        all["problems"].as_array().is_some_and(|p| !p.is_empty())
+    });
+    assert!(running(&all, 2), "{all}");
+    assert!(
+        all["problems"][0]
+            .as_str()
+            .unwrap_or_default()
+            .contains("`hello`"),
+        "{all}"
+    );
+    let out = cli.run(&["config", "check"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        !out.status.success() && text.contains("scripts/hello.luau does not compile"),
+        "{text}"
+    );
+    std::fs::write(&hello, "local a = 3333\n").expect("script");
+    let all = cli.scripts_until("fixed", |all| running(all, 3));
+    assert_eq!(all["problems"], serde_json::json!([]), "{all}");
+    assert!(cli.run(&["config", "check"]).status.success());
+
+    // Its entry changes (a limit): a new instance, with it.
+    std::fs::write(&startup, format!("{HEAD}    call_ms: 20\n")).expect("startup.yaml");
+    let all = cli.scripts_until("a new instance", |all| {
+        running(all, 1) && script(all, "hello").is_some_and(|s| s["call_ms"] == 20)
+    });
+    assert_eq!(all["problems"], serde_json::json!([]), "{all}");
+
+    // Stopped by hand: until the next change, and it says so.
+    let said = cli.ok(&["scripts", "stop", "hello"]);
+    assert!(said.contains("startup.yaml declares it"), "{said}");
+    assert!(script(&cli.scripts(), "hello").is_none());
+    std::fs::write(&hello, "local a = 44444\n").expect("script");
+    cli.scripts_until("started again by a change", |all| running(all, 1));
+
+    // One loaded by hand is declared by `save`: its source and options
+    // are written, the file's comments stay, and it is not restarted.
+    let mine = cli.root.join("mine.luau");
+    std::fs::write(&mine, "local mine = true\n").expect("script");
+    cli.ok(&[
+        "scripts",
+        "load",
+        "byhand",
+        &mine.display().to_string(),
+        "--method",
+        "daemon.version",
+        "--call-ms",
+        "30",
+    ]);
+    assert_eq!(
+        script(&cli.scripts(), "byhand").expect("loaded")["declared"],
+        false
+    );
+    let out = cli.on_tmux(&["scripts", "save", "byhand"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(config.join("scripts/byhand.luau")).expect("saved"),
+        "local mine = true\n"
+    );
+    let text = std::fs::read_to_string(&startup).expect("startup.yaml");
+    assert!(text.starts_with(HEAD), "{text}");
+    assert!(
+        text.ends_with(
+            "  - name: byhand\n    file: scripts/byhand.luau\n    methods: [daemon.version]\n    call_ms: 30\n"
+        ),
+        "{text}"
+    );
+    let all = cli.scripts_until("adopted", |all| {
+        script(all, "byhand").is_some_and(|s| s["declared"] == true)
+    });
+    let adopted = script(&all, "byhand").expect("there");
+    assert_eq!(
+        (&adopted["revision"], &adopted["restarts"]),
+        (&serde_json::json!(1), &serde_json::json!(0)),
+        "{all}"
+    );
+    assert_eq!(all["problems"], serde_json::json!([]), "{all}");
+    // Saving it twice is refused.
+    assert!(!cli.on_tmux(&["scripts", "save", "byhand"]).status.success());
+
+    // An entry that is gone: its script stops.
+    std::fs::write(
+        &startup,
+        "scripts:\n  - name: byhand\n    file: scripts/byhand.luau\n    methods: [daemon.version]\n    call_ms: 30\n",
+    )
+    .expect("startup.yaml");
+    cli.scripts_until("hello stopped with its entry", |all| {
+        script(all, "hello").is_none() && script(all, "byhand").is_some()
+    });
+
+    // After a restart, with no command: what is declared runs.
+    assert!(cli.run(&["shutdown"]).status.success());
+    // The old daemon is gone before the next one is asked for.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while cli.run(&["status"]).status.success() {
+        assert!(Instant::now() < deadline, "the daemon never stopped");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    cli.ok(&["ensure-running"]);
+    let all = cli.scripts_until("running after a restart", |all| {
+        script(all, "byhand").is_some_and(|s| s["state"] == "running" && s["declared"] == true)
+    });
+    assert!(script(&all, "hello").is_none(), "{all}");
+
+    // A file that does not parse changes nothing, and says so.
+    std::fs::write(&startup, "scripts: 7\n").expect("startup.yaml");
+    let all = cli.scripts_until("the bad file reported", |all| {
+        all["problems"].as_array().is_some_and(|p| !p.is_empty())
+    });
+    assert!(script(&all, "byhand").is_some(), "{all}");
+}
+
 /// An extension's command comes from this machine's
 /// `local/extensions.yaml` when it gives one, and `${env:VAR}` expands in
 /// the versioned file; `dream extensions` shows what runs, and `dream

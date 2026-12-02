@@ -430,8 +430,10 @@ SCOPE]` copies the other way; both print what they copied. See
 
 `dream scripts [--json]` lists loaded scripts; `dream scripts load NAME FILE
 [--method M]... [--pane %N]... [--all-panes] [--event KIND]... [--call-ms N]`,
-`reload NAME FILE`, `stop NAME`, and `check FILE` manage them. See
-[scripts.md](scripts.md).
+`reload NAME FILE`, `stop NAME`, and `check FILE` manage them. `dream
+scripts save NAME` declares a running script in `startup.yaml`, so the
+daemon loads it by itself from then on. See
+[scripts.md](scripts.md#scripts-that-start-with-the-daemon).
 
 ## JSON-RPC
 

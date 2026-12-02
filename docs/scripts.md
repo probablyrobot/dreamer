@@ -44,9 +44,78 @@ dream scripts stop watcher
 | `--event KIND` | An event kind prefix to receive (see [events.md](events.md)); repeat it for more. Needs `events.subscribe` among the methods |
 | `--call-ms N` | The running-time budget of each call into the script, in milliseconds |
 
-A script's name is letters, digits, `-`, `_`, or `.`. Loaded scripts last
-until they are stopped or the daemon stops; they are not loaded again when
-the daemon restarts.
+A script's name is letters, digits, `-`, `_`, or `.`. A script loaded
+this way lasts until it is stopped or the daemon stops; it is not loaded
+again when the daemon restarts. To have one start with the daemon,
+declare it.
+
+## Scripts that start with the daemon
+
+`startup.yaml` in the configuration directory (`dream config-dir`) lists
+the scripts the daemon loads by itself:
+
+```yaml
+scripts:
+  - name: build-bell
+    file: scripts/build-bell.luau     # under scripts/, in the configuration directory
+    methods: [events.subscribe, messages.publish]
+    events: [actions.outcome]
+    all_panes: true
+    call_ms: 20
+```
+
+An entry takes what `dream scripts load` takes as options:
+
+| Key | Meaning |
+| --- | --- |
+| `name` | The script's name |
+| `file` | Its file: a path under `scripts/`, relative to the configuration directory. No `..`, and no absolute path |
+| `methods` | The methods it may call |
+| `panes` | Panes it may read or act on, by number. Pane numbers differ on every machine, so `dream config check` notes them; `all_panes` travels |
+| `all_panes` | Every pane, and events about no pane |
+| `events` | Event kind prefixes to receive. Needs `events.subscribe` among the methods |
+| `call_ms` | The running-time budget of each call into the script |
+
+The daemon reads the file when it starts, and again whenever it or a
+file under `scripts/` changes. No command is needed:
+
+| You change | The daemon |
+| --- | --- |
+| Add an entry | Loads the script |
+| A script's file | Reloads it. If the new version does not compile, the one that was running keeps running |
+| An entry's options | Stops the script and loads it anew, with the new grant, events or limit. If its file does not compile, the one that was running keeps running |
+| Remove an entry | Stops the script |
+| Break `startup.yaml` itself | Nothing: what runs keeps running until the file reads again |
+
+Whatever could not be applied as written is shown by `dream scripts`, in
+lines that start `startup.yaml:`, and by `dream config check`, which
+also compiles each declared script.
+
+A declared script runs in the same sandbox, with the same kind of grant
+and the same budgets, as one loaded by hand. `dream scripts` marks it
+`(declared)`.
+
+- **Stopping one by hand** (`dream scripts stop NAME`) lasts until
+  `startup.yaml` or a script's file next changes, or the daemon restarts;
+  the command says so. To keep it stopped, remove its entry.
+- **A script of the same name loaded by hand** is left alone, and
+  `dream scripts` says the declared one waits for it to be stopped.
+
+To declare a script you loaded by hand and are happy with:
+
+```sh
+dream scripts save build-bell
+```
+
+It writes the source that is running to `scripts/build-bell.luau`, adds
+the entry to `startup.yaml` with the options the script was loaded with,
+and keeps every line that was in the file. The running script is not
+restarted: it is the declared one from then on. A file of that name that
+holds something else is never overwritten.
+
+`startup.yaml` and `scripts/` are part of your
+[versioned environment](settings.md#the-environment), so your scripts
+travel with it.
 
 ## The sandbox
 

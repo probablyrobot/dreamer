@@ -45,6 +45,7 @@ mod screen;
 mod scripts;
 mod service;
 mod sessions;
+mod startup;
 mod taps;
 mod tiers;
 mod tools;

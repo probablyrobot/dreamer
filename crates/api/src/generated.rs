@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 80;
+pub const PROTOCOL_MINOR: u32 = 81;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -4478,6 +4478,13 @@ pub struct ScriptStatus {
     pub grant: Option<Grant>,
     #[prost(string, repeated, tag = "10")]
     pub events: Vec<String>,
+    /// Declared in startup.yaml, so the daemon loads it and keeps it in step with its file; false for one loaded by hand. Since API 1.81.
+    #[prost(bool, tag = "11")]
+    pub declared: bool,
+    /// The call time limit it was loaded with, when one was given. Since API 1.81.
+    #[prost(uint32, optional, tag = "12")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call_ms: Option<u32>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -4485,6 +4492,9 @@ pub struct ScriptStatus {
 pub struct ScriptList {
     #[prost(message, repeated, tag = "1")]
     pub scripts: Vec<ScriptStatus>,
+    /// Why startup.yaml, or a script it declares, was not applied as written; what was running stays. Since API 1.81.
+    #[prost(string, repeated, tag = "2")]
+    pub problems: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -6659,6 +6669,7 @@ pub mod method {
     pub const SCRIPTS_RELOAD: &str = "scripts.reload";
     pub const SCRIPTS_STOP: &str = "scripts.stop";
     pub const SCRIPTS_LIST: &str = "scripts.list";
+    pub const SCRIPTS_SOURCE: &str = "scripts.source";
     pub const TERMINAL_QUERY: &str = "terminal.query";
     pub const DECORATIONS_LIST: &str = "decorations.list";
     pub const FILTERS_INSTALL: &str = "filters.install";
@@ -7157,6 +7168,13 @@ pub const METHODS: &[MethodInfo] = &[
         result: "ScriptList",
         mutation: false,
         doc: "",
+    },
+    MethodInfo {
+        name: "scripts.source",
+        params: "ScriptRef",
+        result: "ScriptSource",
+        mutation: false,
+        doc: "The source a script runs: the last that loaded (owner only). Since API 1.81.",
     },
     MethodInfo {
         name: "terminal.query",
@@ -7740,6 +7758,7 @@ pub enum Request {
     ScriptsReload(ScriptSource),
     ScriptsStop(ScriptRef),
     ScriptsList(Empty),
+    ScriptsSource(ScriptRef),
     TerminalQuery(TerminalQuery),
     DecorationsList(DecorationQuery),
     FiltersInstall(FilterSpec),
@@ -7878,6 +7897,7 @@ impl Request {
             Self::ScriptsReload(_) => "scripts.reload",
             Self::ScriptsStop(_) => "scripts.stop",
             Self::ScriptsList(_) => "scripts.list",
+            Self::ScriptsSource(_) => "scripts.source",
             Self::TerminalQuery(_) => "terminal.query",
             Self::DecorationsList(_) => "decorations.list",
             Self::FiltersInstall(_) => "filters.install",
@@ -8017,6 +8037,7 @@ impl Request {
             Self::ScriptsReload(v) => ::prost::Message::encode_to_vec(v),
             Self::ScriptsStop(v) => ::prost::Message::encode_to_vec(v),
             Self::ScriptsList(v) => ::prost::Message::encode_to_vec(v),
+            Self::ScriptsSource(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalQuery(v) => ::prost::Message::encode_to_vec(v),
             Self::DecorationsList(v) => ::prost::Message::encode_to_vec(v),
             Self::FiltersInstall(v) => ::prost::Message::encode_to_vec(v),
@@ -8167,6 +8188,7 @@ impl Request {
             "scripts.reload" => Ok(Self::ScriptsReload(::prost::Message::decode(bytes)?)),
             "scripts.stop" => Ok(Self::ScriptsStop(::prost::Message::decode(bytes)?)),
             "scripts.list" => Ok(Self::ScriptsList(::prost::Message::decode(bytes)?)),
+            "scripts.source" => Ok(Self::ScriptsSource(::prost::Message::decode(bytes)?)),
             "terminal.query" => Ok(Self::TerminalQuery(::prost::Message::decode(bytes)?)),
             "decorations.list" => Ok(Self::DecorationsList(::prost::Message::decode(bytes)?)),
             "filters.install" => Ok(Self::FiltersInstall(::prost::Message::decode(bytes)?)),
@@ -8322,6 +8344,7 @@ impl Request {
             Self::ScriptsReload(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ScriptsStop(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ScriptsList(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::ScriptsSource(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalQuery(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DecorationsList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::FiltersInstall(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -8468,6 +8491,7 @@ impl Request {
             "scripts.reload" => Ok(Self::ScriptsReload(serde_json::from_value(value)?)),
             "scripts.stop" => Ok(Self::ScriptsStop(serde_json::from_value(value)?)),
             "scripts.list" => Ok(Self::ScriptsList(serde_json::from_value(value)?)),
+            "scripts.source" => Ok(Self::ScriptsSource(serde_json::from_value(value)?)),
             "terminal.query" => Ok(Self::TerminalQuery(serde_json::from_value(value)?)),
             "decorations.list" => Ok(Self::DecorationsList(serde_json::from_value(value)?)),
             "filters.install" => Ok(Self::FiltersInstall(serde_json::from_value(value)?)),
@@ -8621,6 +8645,7 @@ pub enum Response {
     ScriptsReload(ScriptStatus),
     ScriptsStop(ScriptStatus),
     ScriptsList(ScriptList),
+    ScriptsSource(ScriptSource),
     TerminalQuery(QueryResult),
     DecorationsList(DecorationList),
     FiltersInstall(FilterStatus),
@@ -8759,6 +8784,7 @@ impl Response {
             Self::ScriptsReload(_) => "scripts.reload",
             Self::ScriptsStop(_) => "scripts.stop",
             Self::ScriptsList(_) => "scripts.list",
+            Self::ScriptsSource(_) => "scripts.source",
             Self::TerminalQuery(_) => "terminal.query",
             Self::DecorationsList(_) => "decorations.list",
             Self::FiltersInstall(_) => "filters.install",
@@ -8898,6 +8924,7 @@ impl Response {
             Self::ScriptsReload(v) => ::prost::Message::encode_to_vec(v),
             Self::ScriptsStop(v) => ::prost::Message::encode_to_vec(v),
             Self::ScriptsList(v) => ::prost::Message::encode_to_vec(v),
+            Self::ScriptsSource(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalQuery(v) => ::prost::Message::encode_to_vec(v),
             Self::DecorationsList(v) => ::prost::Message::encode_to_vec(v),
             Self::FiltersInstall(v) => ::prost::Message::encode_to_vec(v),
@@ -9048,6 +9075,7 @@ impl Response {
             "scripts.reload" => Ok(Self::ScriptsReload(::prost::Message::decode(bytes)?)),
             "scripts.stop" => Ok(Self::ScriptsStop(::prost::Message::decode(bytes)?)),
             "scripts.list" => Ok(Self::ScriptsList(::prost::Message::decode(bytes)?)),
+            "scripts.source" => Ok(Self::ScriptsSource(::prost::Message::decode(bytes)?)),
             "terminal.query" => Ok(Self::TerminalQuery(::prost::Message::decode(bytes)?)),
             "decorations.list" => Ok(Self::DecorationsList(::prost::Message::decode(bytes)?)),
             "filters.install" => Ok(Self::FiltersInstall(::prost::Message::decode(bytes)?)),
@@ -9203,6 +9231,7 @@ impl Response {
             Self::ScriptsReload(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ScriptsStop(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ScriptsList(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::ScriptsSource(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalQuery(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DecorationsList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::FiltersInstall(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -9349,6 +9378,7 @@ impl Response {
             "scripts.reload" => Ok(Self::ScriptsReload(serde_json::from_value(value)?)),
             "scripts.stop" => Ok(Self::ScriptsStop(serde_json::from_value(value)?)),
             "scripts.list" => Ok(Self::ScriptsList(serde_json::from_value(value)?)),
+            "scripts.source" => Ok(Self::ScriptsSource(serde_json::from_value(value)?)),
             "terminal.query" => Ok(Self::TerminalQuery(serde_json::from_value(value)?)),
             "decorations.list" => Ok(Self::DecorationsList(serde_json::from_value(value)?)),
             "filters.install" => Ok(Self::FiltersInstall(serde_json::from_value(value)?)),
@@ -9731,6 +9761,11 @@ pub trait Service: Sync {
         &self,
         params: Empty,
     ) -> impl ::core::future::Future<Output = Result<ScriptList, RpcError>> + Send;
+    /// The source a script runs: the last that loaded (owner only). Since API 1.81.
+    fn scripts_source(
+        &self,
+        params: ScriptRef,
+    ) -> impl ::core::future::Future<Output = Result<ScriptSource, RpcError>> + Send;
     /// Search the newest lines of many panes, here and on connected hosts, within fixed bounds.
     fn terminal_query(
         &self,
@@ -10245,6 +10280,7 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
         Request::ScriptsReload(p) => service.scripts_reload(p).await.map(Response::ScriptsReload),
         Request::ScriptsStop(p) => service.scripts_stop(p).await.map(Response::ScriptsStop),
         Request::ScriptsList(p) => service.scripts_list(p).await.map(Response::ScriptsList),
+        Request::ScriptsSource(p) => service.scripts_source(p).await.map(Response::ScriptsSource),
         Request::TerminalQuery(p) => service.terminal_query(p).await.map(Response::TerminalQuery),
         Request::DecorationsList(p) => service
             .decorations_list(p)
