@@ -14,6 +14,7 @@
 mod agents;
 mod approvals;
 mod apps;
+mod arrivals;
 mod captures;
 mod collect_presets;
 mod collectors;

@@ -96,6 +96,10 @@ impl Env {
 
 impl Drop for Env {
     fn drop(&mut self) {
+        // A test that started a daemon stops it.
+        if self.root.join("rt").exists() {
+            let _ = self.dream(&["shutdown"]);
+        }
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
@@ -732,4 +736,244 @@ fn publish_check_push_and_pull_against_a_bare_repository() {
         e.ok(&["env", "status"])
             .contains("no changes since the last save")
     );
+}
+
+impl Env {
+    /// `dream <args>` as JSON, once `want` holds for it.
+    fn json_until(
+        &self,
+        args: &[&str],
+        what: &str,
+        mut want: impl FnMut(&serde_json::Value) -> bool,
+    ) -> serde_json::Value {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let out = self.ok(args);
+            let v: serde_json::Value =
+                serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+            if want(&v) {
+                return v;
+            }
+            assert!(std::time::Instant::now() < deadline, "never: {what}: {v}");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+}
+
+/// The entry named `name` under `key`.
+fn named<'a>(all: &'a serde_json::Value, key: &str, name: &str) -> Option<&'a serde_json::Value> {
+    all[key].as_array()?.iter().find(|s| s["name"] == name)
+}
+
+/// The pid in `dream status`'s first line (`dreamerd pid N up ...`).
+fn daemon_pid(status: &str) -> Option<String> {
+    status
+        .split_whitespace()
+        .skip_while(|w| *w != "pid")
+        .nth(1)
+        .map(str::to_owned)
+}
+
+/// What a pull brings that this machine has not run is off until it is
+/// approved: a script with a wider grant, an extension with another
+/// command, and an app's new package. Approving starts them with no
+/// restart; the same content is not asked about again; a hand edit is not
+/// an arrival; and an extension cannot approve anything.
+#[test]
+fn what_arrives_with_a_pull_is_off_until_approved() {
+    const SCRIPTS: &[&str] = &["scripts", "--json"];
+    const EXTENSIONS: &[&str] = &["extensions", "--json"];
+    let e = Env::new("arrive");
+    let startup = |methods: &str| {
+        format!(
+            "scripts:\n  - name: hello\n    file: scripts/hello.luau\n    methods: [{methods}]\n"
+        )
+    };
+    let extensions = |more: &str| {
+        format!(
+            "extensions:\n  - name: probe\n    argv: [{DREAM}, extension-probe{more}]\n    grant:\n      methods: [env.approve]\n"
+        )
+    };
+    let manifest = |version: &str| {
+        format!(
+            "schema_version = 1\nid = \"me.demo\"\nversion = \"{version}\"\ntitle = \"Demo\"\ncapabilities = [\"tmux.topology\"]\n\n[data.p]\nmethod = \"tmux.topology\"\npath = \"panes\"\n\n[view]\ntype = \"list\"\nsource = \"p\"\nfield = \"id\"\n"
+        )
+    };
+    e.write("dreamer.yaml", "font:\n  size: 14\n");
+    e.write("startup.yaml", &startup("daemon.version"));
+    e.write("scripts/hello.luau", "local a = 1\n");
+    e.write("extensions.yaml", &extensions(""));
+    e.ok(&["env", "init"]);
+    let src = e.root.join("src/demo");
+    std::fs::create_dir_all(&src).expect("src");
+    std::fs::write(src.join("app.toml"), manifest("0.1.0")).expect("manifest");
+    e.ok(&["app", "install", &src.display().to_string()]);
+    let branch = e
+        .git(&e.config(), &["symbolic-ref", "--short", "HEAD"])
+        .trim()
+        .to_owned();
+    let url = e.root.join("remote.git").display().to_string();
+    e.git(&e.root, &["init", "-q", "--bare", "-b", &branch, &url]);
+    e.ok(&["env", "publish", &url, "--allow", "extensions.yaml"]);
+
+    // Here, everything runs: it was made on this machine.
+    e.ok(&["ensure-running"]);
+    let running = |all: &serde_json::Value, key: &str, name: &str| {
+        named(all, key, name).is_some_and(|s| s["state"] == "running")
+    };
+    e.json_until(SCRIPTS, "the script", |all| {
+        running(all, "scripts", "hello")
+    });
+    e.json_until(EXTENSIONS, "the extension", |all| {
+        running(all, "extensions", "probe")
+    });
+    // A hand edit is not an arrival: it applies as before.
+    e.write("scripts/hello.luau", "local a = 22\n");
+    e.json_until(SCRIPTS, "the edit, live", |all| {
+        named(all, "scripts", "hello").is_some_and(|s| s["revision"] == 2)
+    });
+    assert!(e.ok(&["env", "approve"]).contains("nothing waits"));
+    e.ok(&["env", "save", "-m", "Edited here"]);
+    e.ok(&["env", "push"]);
+
+    // Another machine changes all three and sends them.
+    let other = Env::new("arrive-other");
+    std::fs::remove_dir_all(other.config()).expect("empty");
+    other.git(&other.root, &["clone", "-q", &url, "config"]);
+    other.write("startup.yaml", &startup("daemon.version, terminal.read"));
+    other.write("extensions.yaml", &extensions(", --try, env.approve"));
+    let src2 = other.root.join("src/demo");
+    std::fs::create_dir_all(&src2).expect("src");
+    std::fs::write(src2.join("app.toml"), manifest("0.2.0")).expect("manifest");
+    other.ok(&["app", "install", &src2.display().to_string()]);
+    other.ok(&["env", "save", "-m", "From elsewhere"]);
+    other.ok(&["env", "push"]);
+
+    // Pulled here: listed with what each asks for, and off.
+    let out = e.ok(&["env", "pull"]);
+    assert!(out.contains("3 thing(s) arrived"), "{out}");
+    assert!(
+        out.contains("script hello") && out.contains("terminal.read"),
+        "{out}"
+    );
+    assert!(
+        out.contains("extension probe") && out.contains("--try env.approve"),
+        "{out}"
+    );
+    assert!(out.contains("app me.demo"), "{out}");
+    assert!(
+        out.contains("methods: daemon.version\n"),
+        "what ran before: {out}"
+    );
+    let all = e.json_until(SCRIPTS, "the script off", |all| {
+        named(all, "scripts", "hello").is_none()
+            && all["problems"].as_array().is_some_and(|p| !p.is_empty())
+    });
+    assert!(
+        all["problems"][0]
+            .as_str()
+            .unwrap_or_default()
+            .contains("waits for approval"),
+        "{all}"
+    );
+    e.json_until(EXTENSIONS, "the extension held", |all| {
+        named(all, "extensions", "probe").is_some_and(|x| x["state"] == "held")
+    });
+    assert!(
+        e.fails(&["app", "launch", "me.demo"])
+            .contains("waits for approval")
+    );
+    assert!(e.ok(&["app", "list"]).contains("waiting for approval"));
+    let status: serde_json::Value =
+        serde_json::from_str(&e.ok(&["env", "status", "--json"])).expect("json");
+    assert_eq!(status["held"].as_array().map(Vec::len), Some(3), "{status}");
+    assert!(
+        e.fails(&["env", "approve", "nothing"])
+            .contains("nothing named")
+    );
+    assert!(e.fails(&["env", "approve", "--all"]).contains("--yes"));
+
+    // Approved by name: it starts, with the grant it asked for, and the
+    // daemon was not restarted.
+    let pid = e.ok(&["status"]);
+    assert!(
+        e.ok(&["env", "approve", "hello"])
+            .contains("approved script hello")
+    );
+    let all = e.json_until(SCRIPTS, "the script on", |all| {
+        running(all, "scripts", "hello")
+    });
+    assert!(
+        named(&all, "scripts", "hello").expect("there")["grant"]["methods"]
+            .to_string()
+            .contains("terminal.read"),
+        "{all}"
+    );
+    // The rest in one step. The extension runs its new command, and is
+    // refused when it tries to approve something itself.
+    assert!(
+        e.ok(&["env", "approve", "--all", "--yes"])
+            .contains("approved extension probe")
+    );
+    let all = e.json_until(EXTENSIONS, "the extension on", |all| {
+        running(all, "extensions", "probe")
+    });
+    let log = named(&all, "extensions", "probe").expect("there")["log"]
+        .as_str()
+        .expect("log")
+        .to_owned();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let said = loop {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        if text.contains("env.approve") {
+            break text;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the probe never tried: {text}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    assert!(
+        said.lines().any(|l| l.contains("env.approve")
+            && (l.contains("refused") || l.contains("error") || l.contains("owner"))),
+        "{said}"
+    );
+    assert!(
+        !e.fails(&["app", "launch", "me.demo"])
+            .contains("waits for approval")
+    );
+    assert_eq!(
+        daemon_pid(&e.ok(&["status"])),
+        daemon_pid(&pid),
+        "the same daemon"
+    );
+
+    // Content this machine has run is not asked about again.
+    let log_out = e.ok(&["env", "log", "--json"]);
+    let saves: serde_json::Value = serde_json::from_str(&log_out).expect("json");
+    let before_pull = saves
+        .as_array()
+        .expect("saves")
+        .iter()
+        .find(|s| s["message"] == "Edited here")
+        .expect("the save")["short"]
+        .as_str()
+        .expect("short")
+        .to_owned();
+    let head = saves[0]["short"].as_str().expect("short").to_owned();
+    assert!(!e.ok(&["env", "restore", &before_pull]).contains("arrived"));
+    assert!(!e.ok(&["env", "restore", &head]).contains("arrived"));
+    assert!(e.ok(&["env", "approve"]).contains("nothing waits"));
+
+    // Revoked: held again and stopped; approved again, it runs.
+    assert!(e.ok(&["env", "revoke", "hello"]).contains("held again"));
+    e.json_until(SCRIPTS, "the script off again", |all| {
+        named(all, "scripts", "hello").is_none()
+    });
+    e.ok(&["env", "approve", "hello"]);
+    e.json_until(SCRIPTS, "the script on again", |all| {
+        running(all, "scripts", "hello")
+    });
+    e.dream(&["shutdown"]);
 }

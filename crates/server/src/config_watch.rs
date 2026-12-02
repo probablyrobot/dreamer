@@ -64,10 +64,20 @@ pub async fn run(state: Arc<State>, seen: Option<Stamp>) {
     // or a script's file changes.
     let mut startup = workspace_config::startup::stamp(&dir);
     crate::startup::apply(&state, &dir).await;
+    // What is held or approved (`dream env approve`, a restore, a pull)
+    // is in the state directory.
+    let state_dir = platform::state_dir();
+    let mut arrivals = environment::arrival::stamp(&state_dir);
     loop {
         tokio::time::sleep(EVERY).await;
         let now = workspace_config::startup::stamp(&dir);
-        if now != startup {
+        let held = environment::arrival::stamp(&state_dir);
+        if held != arrivals {
+            arrivals = held;
+            startup = now;
+            crate::extensions::reload(&state).await;
+            crate::startup::apply(&state, &dir).await;
+        } else if now != startup {
             startup = now;
             crate::startup::apply(&state, &dir).await;
         }

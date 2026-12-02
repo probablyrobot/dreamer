@@ -99,6 +99,17 @@ impl Filters {
         }
     }
 
+    /// A declared filter that is held (it arrived and is not approved)
+    /// does not run.
+    pub fn hold(&self, name: &str) {
+        if self
+            .get(name)
+            .is_ok_and(|f| f.declared.load(std::sync::atomic::Ordering::SeqCst))
+        {
+            let _ = self.remove(name);
+        }
+    }
+
     /// The declared filters whose entry is gone (not in `keep`) are
     /// removed.
     pub fn undeclare_others(&self, keep: &[String]) {

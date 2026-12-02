@@ -699,6 +699,10 @@ fn refuse(state: &State, conn: &Conn, req: &wire::Request) -> Option<wire::Respo
         api::method::SCRIPTS_RELOAD,
         api::method::SCRIPTS_STOP,
         api::method::SCRIPTS_SOURCE,
+        // Only the user approves what arrived with the environment.
+        api::method::ENV_HELD,
+        api::method::ENV_APPROVE,
+        api::method::ENV_REVOKE,
         api::method::APPROVALS_LIST,
         api::method::APPROVALS_ANSWER,
         // The drawer starts the user's harness with the user's authority.

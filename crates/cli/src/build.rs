@@ -690,8 +690,18 @@ pub fn list() -> Result<(), String> {
     if installed.is_empty() {
         println!("no packages in {}", apps.display());
     }
+    let held = environment::arrival::waiting(&config, &platform::state_dir());
     for (n, standing) in installed {
-        let note = standing.note();
+        let waits = environment::arrival::held(&held, environment::arrival::Kind::App, &n);
+        let note = format!(
+            "{}{}",
+            standing.note(),
+            if waits {
+                "  (waiting for approval: `dream env approve`)"
+            } else {
+                ""
+            }
+        );
         if standing == crate::installed::Standing::Missing {
             println!("{n}{note}");
             continue;
@@ -722,11 +732,27 @@ pub fn list() -> Result<(), String> {
     Ok(())
 }
 
+/// An app that arrived with the environment and is not approved is not
+/// launched (the daemon refuses it too).
+pub(crate) fn held_app(name: &str) -> Result<(), String> {
+    use environment::arrival::{Kind, held, waiting};
+    let Some(config) = workspace_config::config_dir() else {
+        return Ok(());
+    };
+    if held(&waiting(&config, &platform::state_dir()), Kind::App, name) {
+        return Err(format!(
+            "app `{name}` arrived with the environment and has not run on this machine: it waits for approval (`dream env approve {name}`)"
+        ));
+    }
+    Ok(())
+}
+
 /// The `apps.launch` request that runs the installed package `name` with
 /// the grant it declares: in a new window of session 0 until the caller
 /// says where (`session`, or `split` to open it beside a pane).
 pub(crate) fn launch_request(name: &str) -> Result<api::LaunchApp, String> {
     valid_name(name)?;
+    held_app(name)?;
     // An installed app, or one that ships with Dreamer.
     let Some(m) = workspace_config::builtin::app_folder(name).map(|d| d.join("app.toml")) else {
         return Err(format!("{name} is not installed (see `dream app list`)"));
@@ -896,6 +922,7 @@ pub(crate) fn window_request(
     cwd: Option<String>,
     session: Option<u32>,
 ) -> Result<api::OpenWindowApp, String> {
+    held_app(name)?;
     let package = apps()?.join(name).join(workspace_config::window_app::FILE);
     let layout = layout_in_force(name, &package)?;
     if let Some(why) = &layout.refused {

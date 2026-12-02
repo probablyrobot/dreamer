@@ -494,6 +494,15 @@ impl Service for Fixed {
     async fn scripts_list(&self, _: Empty) -> Result<api::ScriptList, RpcError> {
         Ok(api::ScriptList::default())
     }
+    async fn env_held(&self, _: api::Empty) -> Result<api::EnvHeld, RpcError> {
+        Ok(api::EnvHeld::default())
+    }
+    async fn env_approve(&self, _: api::EnvApprove) -> Result<api::EnvHeld, RpcError> {
+        Ok(api::EnvHeld::default())
+    }
+    async fn env_revoke(&self, _: api::EnvRef) -> Result<api::EnvHeld, RpcError> {
+        Ok(api::EnvHeld::default())
+    }
     async fn scripts_source(&self, _: api::ScriptRef) -> Result<api::ScriptSource, RpcError> {
         Ok(api::ScriptSource::default())
     }

@@ -975,6 +975,17 @@ pub async fn declare(state: &Arc<State>, spec: api::CollectorSpec) -> Result<Str
     Ok(name)
 }
 
+/// A declared collector that is held (it arrived and is not approved)
+/// does not run: stopped, with its rows kept.
+pub async fn hold(state: &Arc<State>, name: &str) {
+    let running = lock(&state.collectors.entries)
+        .get(name)
+        .is_some_and(|c| c.declared.load(Ordering::SeqCst) && *c.running.borrow());
+    if running {
+        let _ = stop(state, name, false).await;
+    }
+}
+
 /// The declared collectors whose entry is gone (not in `keep`) are
 /// stopped. Their definitions and rows stay.
 pub async fn undeclare_others(state: &Arc<State>, keep: &[String]) {

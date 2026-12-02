@@ -510,6 +510,8 @@ never stores or asks for a password or token.
 | `dream env publish URL [--replace] [--allow PATH]...` | Set the remote (`origin`) to a repository you made, run the publish check, and send the saves. An `origin` that points elsewhere is replaced only when you say so: on a terminal you are asked, elsewhere pass `--replace` |
 | `dream env push [--allow PATH]...` | Run the publish check, then send the saves the remote lacks |
 | `dream env pull [--dry-run] [--json]` | Take the remote's saves. Details below |
+| `dream env approve [NAME...] [--all] [--yes] [--json]` | What a restore or a pull brought that this machine has not run, and so is off: list it, or approve it. See [approval on arrival](grants.md#approval-on-arrival) |
+| `dream env revoke NAME` | Take an approval back: it is held again, and stopped |
 
 `dream env restore REV` is careful about what it replaces:
 

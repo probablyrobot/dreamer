@@ -13,6 +13,7 @@
 //! git or GitHub credential. The user may use git in the directory at any
 //! time; every operation here works from whatever state git reports.
 
+pub mod arrival;
 mod git;
 mod publish;
 

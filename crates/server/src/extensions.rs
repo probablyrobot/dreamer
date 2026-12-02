@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use api::{ExtensionState, ExtensionStatus, RpcError, code};
+use environment::arrival::Kind;
 use serde_json::{Value, json};
 use tokio::process::Child;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -103,6 +104,8 @@ struct Ext {
     /// `extensions.restart` or daemon shutdown.
     wake: Notify,
     restart: AtomicBool,
+    /// Replaced or removed by [`reload`]: its supervisor ends.
+    gone: AtomicBool,
 }
 
 impl Ext {
@@ -143,31 +146,109 @@ pub async fn start_all(state: &Arc<State>) {
             return;
         }
     };
+    let waiting = crate::arrivals::waiting();
     let mut tasks = state.extensions.tasks.lock().await;
     for config in configs {
-        let ext = Arc::new(Ext {
-            status: Mutex::new(ExtensionStatus {
-                name: config.name.clone(),
-                state: if config.enabled {
-                    ExtensionState::Starting
-                } else {
-                    ExtensionState::Disabled
-                } as i32,
-                log: log_path(&config.name).display().to_string(),
-                grant: Some(grant_of(&config)),
-                argv: config.argv.clone(),
-                cwd: config.cwd.clone(),
-                ..ExtensionStatus::default()
-            }),
-            config,
-            wake: Notify::new(),
-            restart: AtomicBool::new(false),
-        });
-        if let Ok(mut e) = state.extensions.exts.lock() {
-            e.push(ext.clone());
+        let held = environment::arrival::held(&waiting, Kind::Extension, &config.name);
+        if let Some(task) = start(state, config, held) {
+            tasks.push(task);
         }
-        if ext.config.enabled {
-            tasks.push(tokio::spawn(supervise(state.clone(), ext)));
+    }
+}
+
+/// Add an extension and, unless it is disabled or held, start it.
+fn start(state: &Arc<State>, config: Extension, held: bool) -> Option<tokio::task::JoinHandle<()>> {
+    let runs = config.enabled && !held;
+    let ext = Arc::new(Ext {
+        status: Mutex::new(ExtensionStatus {
+            name: config.name.clone(),
+            state: if !config.enabled {
+                ExtensionState::Disabled
+            } else if held {
+                ExtensionState::Held
+            } else {
+                ExtensionState::Starting
+            } as i32,
+            last_error: (held && config.enabled)
+                .then(|| crate::arrivals::why(Kind::Extension, &config.name)),
+            log: log_path(&config.name).display().to_string(),
+            grant: Some(grant_of(&config)),
+            argv: config.argv.clone(),
+            cwd: config.cwd.clone(),
+            ..ExtensionStatus::default()
+        }),
+        config,
+        wake: Notify::new(),
+        restart: AtomicBool::new(false),
+        gone: AtomicBool::new(false),
+    });
+    if let Ok(mut e) = state.extensions.exts.lock() {
+        e.push(ext.clone());
+    }
+    runs.then(|| tokio::spawn(supervise(state.clone(), ext)))
+}
+
+/// Read `extensions.yaml` again after what is held changed (an arrival,
+/// an approval, a revocation): an extension whose entry or standing
+/// changed is stopped and, unless it is held, started as the file says
+/// now; one whose entry is gone is stopped. The others keep running.
+pub async fn reload(state: &Arc<State>) {
+    if state.extensions.stopping.load(Ordering::SeqCst) {
+        return;
+    }
+    let configs = match workspace_config::extensions::load_extensions() {
+        Ok(c) => c,
+        Err(e) => {
+            // What runs keeps running.
+            log::warn(format!("extensions: {e}"));
+            return;
+        }
+    };
+    let waiting = crate::arrivals::waiting();
+    let now: Vec<Arc<Ext>> = state
+        .extensions
+        .exts
+        .lock()
+        .map(|e| e.clone())
+        .unwrap_or_default();
+    let stop = |ext: &Arc<Ext>| {
+        ext.gone.store(true, Ordering::SeqCst);
+        ext.restart.store(true, Ordering::SeqCst);
+        ext.wake.notify_one();
+        if let Ok(mut e) = state.extensions.exts.lock() {
+            e.retain(|x| !Arc::ptr_eq(x, ext));
+        }
+    };
+    for ext in &now {
+        if !configs.iter().any(|c| c.name == ext.config.name) {
+            log::info(format!(
+                "extension `{}`: no longer in extensions.yaml; stopped",
+                ext.config.name
+            ));
+            stop(ext);
+        }
+    }
+    let mut tasks = state.extensions.tasks.lock().await;
+    for config in configs {
+        let held = environment::arrival::held(&waiting, Kind::Extension, &config.name);
+        if let Some(ext) = now.iter().find(|x| x.config.name == config.name) {
+            let was_held = ext.status().state == ExtensionState::Held as i32;
+            if ext.config == config && was_held == held {
+                continue;
+            }
+            log::info(format!(
+                "extension `{}`: {}",
+                config.name,
+                if held {
+                    "arrived with the environment; held until it is approved"
+                } else {
+                    "started as extensions.yaml says now"
+                }
+            ));
+            stop(ext);
+        }
+        if let Some(task) = start(state, config, held) {
+            tasks.push(task);
         }
     }
 }
@@ -231,8 +312,10 @@ async fn supervise(state: Arc<State>, ext: Arc<Ext>) {
     let name = ext.config.name.clone();
     let mut failures = 0u32;
     let mut first = true;
+    let over =
+        || state.extensions.stopping.load(Ordering::SeqCst) || ext.gone.load(Ordering::SeqCst);
     loop {
-        if state.extensions.stopping.load(Ordering::SeqCst) {
+        if over() {
             break;
         }
         ext.restart.store(false, Ordering::SeqCst);
@@ -248,7 +331,7 @@ async fn supervise(state: Arc<State>, ext: Arc<Ext>) {
         let started = Instant::now();
         let ended = run_once(&state, &ext).await;
         ext.update(|s| s.pid = None);
-        if state.extensions.stopping.load(Ordering::SeqCst) {
+        if over() {
             break;
         }
         match ended {
@@ -277,9 +360,7 @@ async fn supervise(state: Arc<State>, ext: Arc<Ext>) {
             // Until extensions.restart (or shutdown).
             loop {
                 ext.wake.notified().await;
-                if state.extensions.stopping.load(Ordering::SeqCst)
-                    || ext.restart.load(Ordering::SeqCst)
-                {
+                if over() || ext.restart.load(Ordering::SeqCst) {
                     break;
                 }
             }

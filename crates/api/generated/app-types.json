@@ -87,7 +87,8 @@
       "restarting",
       "failed",
       "disabled",
-      "stopped"
+      "stopped",
+      "held"
     ],
     "FilterState": [
       "unspecified",
@@ -2108,6 +2109,58 @@
           "type": "LinkState"
         },
         "tmux_version": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "EnvApprove": {
+      "fields": {
+        "all": {
+          "repeated": false,
+          "type": "bool"
+        },
+        "names": {
+          "repeated": true,
+          "type": "string"
+        }
+      }
+    },
+    "EnvHeld": {
+      "fields": {
+        "items": {
+          "repeated": true,
+          "type": "EnvHeldItem"
+        }
+      }
+    },
+    "EnvHeldItem": {
+      "fields": {
+        "asks": {
+          "repeated": true,
+          "type": "string"
+        },
+        "before": {
+          "repeated": true,
+          "type": "string"
+        },
+        "changed": {
+          "repeated": false,
+          "type": "bool"
+        },
+        "kind": {
+          "repeated": false,
+          "type": "string"
+        },
+        "name": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "EnvRef": {
+      "fields": {
+        "name": {
           "repeated": false,
           "type": "string"
         }
@@ -6350,6 +6403,9 @@
     "decorations.list": "DecorationQuery",
     "drawer.status": "DrawerRequest",
     "drawer.toggle": "DrawerRequest",
+    "env.approve": "EnvApprove",
+    "env.held": "Empty",
+    "env.revoke": "EnvRef",
     "events.subscribe": "EventSubscribe",
     "events.unsubscribe": "Unsubscribe",
     "extensions.list": "Empty",
@@ -6714,5 +6770,5 @@
       }
     }
   },
-  "version": "1.82"
+  "version": "1.83"
 }

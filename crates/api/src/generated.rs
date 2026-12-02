@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 82;
+pub const PROTOCOL_MINOR: u32 = 83;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -651,6 +651,8 @@ pub enum ExtensionState {
     Disabled = 5,
     /// The daemon is stopping.
     Stopped = 6,
+    /// It arrived with the environment and has not run on this machine: not started until env.approve. Since API 1.83.
+    Held = 7,
 }
 
 impl ExtensionState {
@@ -664,6 +666,7 @@ impl ExtensionState {
             Self::Failed => "failed",
             Self::Disabled => "disabled",
             Self::Stopped => "stopped",
+            Self::Held => "held",
         }
     }
 
@@ -676,6 +679,7 @@ impl ExtensionState {
             "failed" => Some(Self::Failed),
             "disabled" => Some(Self::Disabled),
             "stopped" => Some(Self::Stopped),
+            "held" => Some(Self::Held),
             _ => None,
         }
     }
@@ -4448,6 +4452,50 @@ pub struct ScriptRef {
     pub name: String,
 }
 
+/// Something that arrived with `dream env restore`, `pull` or `clone` and has not run on this machine: the daemon does not start it until it is approved. Since API 1.83.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvHeldItem {
+    /// extension, script, collector, filter, or app.
+    #[prost(string, tag = "1")]
+    pub kind: String,
+    #[prost(string, tag = "2")]
+    pub name: String,
+    /// What it runs and what it may do, a line each.
+    #[prost(string, repeated, tag = "3")]
+    pub asks: Vec<String>,
+    /// One of this name ran here before; `before` is what that one asked for.
+    #[prost(bool, tag = "4")]
+    pub changed: bool,
+    #[prost(string, repeated, tag = "5")]
+    pub before: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvHeld {
+    #[prost(message, repeated, tag = "1")]
+    pub items: Vec<EnvHeldItem>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvApprove {
+    /// What to approve, by name.
+    #[prost(string, repeated, tag = "1")]
+    pub names: Vec<String>,
+    /// Everything that is held.
+    #[prost(bool, tag = "2")]
+    pub all: bool,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvRef {
+    #[prost(string, tag = "1")]
+    pub name: String,
+}
+
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScriptStatus {
@@ -6686,6 +6734,9 @@ pub mod method {
     pub const SCRIPTS_STOP: &str = "scripts.stop";
     pub const SCRIPTS_LIST: &str = "scripts.list";
     pub const SCRIPTS_SOURCE: &str = "scripts.source";
+    pub const ENV_HELD: &str = "env.held";
+    pub const ENV_APPROVE: &str = "env.approve";
+    pub const ENV_REVOKE: &str = "env.revoke";
     pub const TERMINAL_QUERY: &str = "terminal.query";
     pub const DECORATIONS_LIST: &str = "decorations.list";
     pub const FILTERS_INSTALL: &str = "filters.install";
@@ -7191,6 +7242,27 @@ pub const METHODS: &[MethodInfo] = &[
         result: "ScriptSource",
         mutation: false,
         doc: "The source a script runs: the last that loaded (owner only). Since API 1.81.",
+    },
+    MethodInfo {
+        name: "env.held",
+        params: "Empty",
+        result: "EnvHeld",
+        mutation: false,
+        doc: "What arrived with the environment and waits for approval (owner only). Since API 1.83.",
+    },
+    MethodInfo {
+        name: "env.approve",
+        params: "EnvApprove",
+        result: "EnvHeld",
+        mutation: true,
+        doc: "Approve held things, by name or all of them; the daemon starts them. Returns what was approved. Owner only: an app, an extension or an agent cannot approve anything. Since API 1.83.",
+    },
+    MethodInfo {
+        name: "env.revoke",
+        params: "EnvRef",
+        result: "EnvHeld",
+        mutation: true,
+        doc: "Take back the approval of what runs under a name: it is held again and stopped. Returns what was revoked (owner only). Since API 1.83.",
     },
     MethodInfo {
         name: "terminal.query",
@@ -7775,6 +7847,9 @@ pub enum Request {
     ScriptsStop(ScriptRef),
     ScriptsList(Empty),
     ScriptsSource(ScriptRef),
+    EnvHeld(Empty),
+    EnvApprove(EnvApprove),
+    EnvRevoke(EnvRef),
     TerminalQuery(TerminalQuery),
     DecorationsList(DecorationQuery),
     FiltersInstall(FilterSpec),
@@ -7914,6 +7989,9 @@ impl Request {
             Self::ScriptsStop(_) => "scripts.stop",
             Self::ScriptsList(_) => "scripts.list",
             Self::ScriptsSource(_) => "scripts.source",
+            Self::EnvHeld(_) => "env.held",
+            Self::EnvApprove(_) => "env.approve",
+            Self::EnvRevoke(_) => "env.revoke",
             Self::TerminalQuery(_) => "terminal.query",
             Self::DecorationsList(_) => "decorations.list",
             Self::FiltersInstall(_) => "filters.install",
@@ -8054,6 +8132,9 @@ impl Request {
             Self::ScriptsStop(v) => ::prost::Message::encode_to_vec(v),
             Self::ScriptsList(v) => ::prost::Message::encode_to_vec(v),
             Self::ScriptsSource(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvHeld(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvApprove(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvRevoke(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalQuery(v) => ::prost::Message::encode_to_vec(v),
             Self::DecorationsList(v) => ::prost::Message::encode_to_vec(v),
             Self::FiltersInstall(v) => ::prost::Message::encode_to_vec(v),
@@ -8205,6 +8286,9 @@ impl Request {
             "scripts.stop" => Ok(Self::ScriptsStop(::prost::Message::decode(bytes)?)),
             "scripts.list" => Ok(Self::ScriptsList(::prost::Message::decode(bytes)?)),
             "scripts.source" => Ok(Self::ScriptsSource(::prost::Message::decode(bytes)?)),
+            "env.held" => Ok(Self::EnvHeld(::prost::Message::decode(bytes)?)),
+            "env.approve" => Ok(Self::EnvApprove(::prost::Message::decode(bytes)?)),
+            "env.revoke" => Ok(Self::EnvRevoke(::prost::Message::decode(bytes)?)),
             "terminal.query" => Ok(Self::TerminalQuery(::prost::Message::decode(bytes)?)),
             "decorations.list" => Ok(Self::DecorationsList(::prost::Message::decode(bytes)?)),
             "filters.install" => Ok(Self::FiltersInstall(::prost::Message::decode(bytes)?)),
@@ -8361,6 +8445,9 @@ impl Request {
             Self::ScriptsStop(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ScriptsList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ScriptsSource(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvHeld(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvApprove(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvRevoke(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalQuery(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DecorationsList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::FiltersInstall(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -8508,6 +8595,9 @@ impl Request {
             "scripts.stop" => Ok(Self::ScriptsStop(serde_json::from_value(value)?)),
             "scripts.list" => Ok(Self::ScriptsList(serde_json::from_value(value)?)),
             "scripts.source" => Ok(Self::ScriptsSource(serde_json::from_value(value)?)),
+            "env.held" => Ok(Self::EnvHeld(serde_json::from_value(value)?)),
+            "env.approve" => Ok(Self::EnvApprove(serde_json::from_value(value)?)),
+            "env.revoke" => Ok(Self::EnvRevoke(serde_json::from_value(value)?)),
             "terminal.query" => Ok(Self::TerminalQuery(serde_json::from_value(value)?)),
             "decorations.list" => Ok(Self::DecorationsList(serde_json::from_value(value)?)),
             "filters.install" => Ok(Self::FiltersInstall(serde_json::from_value(value)?)),
@@ -8662,6 +8752,9 @@ pub enum Response {
     ScriptsStop(ScriptStatus),
     ScriptsList(ScriptList),
     ScriptsSource(ScriptSource),
+    EnvHeld(EnvHeld),
+    EnvApprove(EnvHeld),
+    EnvRevoke(EnvHeld),
     TerminalQuery(QueryResult),
     DecorationsList(DecorationList),
     FiltersInstall(FilterStatus),
@@ -8801,6 +8894,9 @@ impl Response {
             Self::ScriptsStop(_) => "scripts.stop",
             Self::ScriptsList(_) => "scripts.list",
             Self::ScriptsSource(_) => "scripts.source",
+            Self::EnvHeld(_) => "env.held",
+            Self::EnvApprove(_) => "env.approve",
+            Self::EnvRevoke(_) => "env.revoke",
             Self::TerminalQuery(_) => "terminal.query",
             Self::DecorationsList(_) => "decorations.list",
             Self::FiltersInstall(_) => "filters.install",
@@ -8941,6 +9037,9 @@ impl Response {
             Self::ScriptsStop(v) => ::prost::Message::encode_to_vec(v),
             Self::ScriptsList(v) => ::prost::Message::encode_to_vec(v),
             Self::ScriptsSource(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvHeld(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvApprove(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvRevoke(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalQuery(v) => ::prost::Message::encode_to_vec(v),
             Self::DecorationsList(v) => ::prost::Message::encode_to_vec(v),
             Self::FiltersInstall(v) => ::prost::Message::encode_to_vec(v),
@@ -9092,6 +9191,9 @@ impl Response {
             "scripts.stop" => Ok(Self::ScriptsStop(::prost::Message::decode(bytes)?)),
             "scripts.list" => Ok(Self::ScriptsList(::prost::Message::decode(bytes)?)),
             "scripts.source" => Ok(Self::ScriptsSource(::prost::Message::decode(bytes)?)),
+            "env.held" => Ok(Self::EnvHeld(::prost::Message::decode(bytes)?)),
+            "env.approve" => Ok(Self::EnvApprove(::prost::Message::decode(bytes)?)),
+            "env.revoke" => Ok(Self::EnvRevoke(::prost::Message::decode(bytes)?)),
             "terminal.query" => Ok(Self::TerminalQuery(::prost::Message::decode(bytes)?)),
             "decorations.list" => Ok(Self::DecorationsList(::prost::Message::decode(bytes)?)),
             "filters.install" => Ok(Self::FiltersInstall(::prost::Message::decode(bytes)?)),
@@ -9248,6 +9350,9 @@ impl Response {
             Self::ScriptsStop(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ScriptsList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ScriptsSource(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvHeld(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvApprove(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvRevoke(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalQuery(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DecorationsList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::FiltersInstall(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -9395,6 +9500,9 @@ impl Response {
             "scripts.stop" => Ok(Self::ScriptsStop(serde_json::from_value(value)?)),
             "scripts.list" => Ok(Self::ScriptsList(serde_json::from_value(value)?)),
             "scripts.source" => Ok(Self::ScriptsSource(serde_json::from_value(value)?)),
+            "env.held" => Ok(Self::EnvHeld(serde_json::from_value(value)?)),
+            "env.approve" => Ok(Self::EnvApprove(serde_json::from_value(value)?)),
+            "env.revoke" => Ok(Self::EnvRevoke(serde_json::from_value(value)?)),
             "terminal.query" => Ok(Self::TerminalQuery(serde_json::from_value(value)?)),
             "decorations.list" => Ok(Self::DecorationsList(serde_json::from_value(value)?)),
             "filters.install" => Ok(Self::FiltersInstall(serde_json::from_value(value)?)),
@@ -9782,6 +9890,21 @@ pub trait Service: Sync {
         &self,
         params: ScriptRef,
     ) -> impl ::core::future::Future<Output = Result<ScriptSource, RpcError>> + Send;
+    /// What arrived with the environment and waits for approval (owner only). Since API 1.83.
+    fn env_held(
+        &self,
+        params: Empty,
+    ) -> impl ::core::future::Future<Output = Result<EnvHeld, RpcError>> + Send;
+    /// Approve held things, by name or all of them; the daemon starts them. Returns what was approved. Owner only: an app, an extension or an agent cannot approve anything. Since API 1.83.
+    fn env_approve(
+        &self,
+        params: EnvApprove,
+    ) -> impl ::core::future::Future<Output = Result<EnvHeld, RpcError>> + Send;
+    /// Take back the approval of what runs under a name: it is held again and stopped. Returns what was revoked (owner only). Since API 1.83.
+    fn env_revoke(
+        &self,
+        params: EnvRef,
+    ) -> impl ::core::future::Future<Output = Result<EnvHeld, RpcError>> + Send;
     /// Search the newest lines of many panes, here and on connected hosts, within fixed bounds.
     fn terminal_query(
         &self,
@@ -10297,6 +10420,9 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
         Request::ScriptsStop(p) => service.scripts_stop(p).await.map(Response::ScriptsStop),
         Request::ScriptsList(p) => service.scripts_list(p).await.map(Response::ScriptsList),
         Request::ScriptsSource(p) => service.scripts_source(p).await.map(Response::ScriptsSource),
+        Request::EnvHeld(p) => service.env_held(p).await.map(Response::EnvHeld),
+        Request::EnvApprove(p) => service.env_approve(p).await.map(Response::EnvApprove),
+        Request::EnvRevoke(p) => service.env_revoke(p).await.map(Response::EnvRevoke),
         Request::TerminalQuery(p) => service.terminal_query(p).await.map(Response::TerminalQuery),
         Request::DecorationsList(p) => service
             .decorations_list(p)

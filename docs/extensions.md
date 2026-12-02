@@ -177,7 +177,8 @@ JSON-RPC by the conventions in [api.md](api.md#json-rpc-endpoint).
 ## Inspecting
 
 `dream extensions` lists each extension's state (`starting`, `running`,
-`restarting`, `failed`, `disabled`, `stopped`), pid, version, restarts,
+`restarting`, `failed`, `disabled`, `stopped`, or `held` when it
+[arrived and waits for approval](grants.md#approval-on-arrival)), pid, version, restarts,
 consecutive failures, the command it runs on this machine (after
 `local/extensions.yaml` and the expansions), last error, and log path; `--json` prints the
 `extensions.list` record. `dream extensions restart NAME` (the user only)
