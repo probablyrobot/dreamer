@@ -1904,6 +1904,134 @@ fn declared_collectors_and_filters_start_with_the_daemon_and_follow_startup_yaml
     assert!(named(&all, "filters", "warn").is_none(), "{all}");
 }
 
+/// The install script restarts a running server on the version it just
+/// installed, calling `dream` by its full path: the directory it installs
+/// commands into is not on `PATH` here. `DREAMER_NO_RESTART=1` leaves the
+/// server as it is.
+#[test]
+fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let cli = Cli::new();
+    cli.ok(&["ensure-running"]);
+    let pid = |cli: &Cli| {
+        let out = cli.run(&["status"]);
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.split_whitespace()
+            .skip_while(|w| *w != "pid")
+            .nth(1)
+            .unwrap_or_else(|| panic!("no pid in: {text}"))
+            .to_owned()
+    };
+    let before = pid(&cli);
+
+    // A release tarball in the shape the script installs, holding this
+    // build's commands.
+    let pkg = cli.root.join("pkg/dreamer-test");
+    for d in [
+        "bin",
+        "share/dreamer/fonts",
+        "share/applications",
+        "share/systemd/user",
+    ] {
+        std::fs::create_dir_all(pkg.join(d)).expect("dir");
+    }
+    let built = PathBuf::from(DREAM);
+    for b in ["dream", "dreamerd", "dreamer-termapp"] {
+        symlink(built.with_file_name(b), pkg.join("bin").join(b)).expect("link");
+    }
+    let stub = pkg.join("bin/dreamer");
+    std::fs::write(&stub, "#!/bin/sh\n").expect("stub");
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    std::fs::write(pkg.join("VERSION"), "9.9.9\n").expect("version");
+    std::fs::write(pkg.join("share/dreamer/fonts/font.ttf"), "").expect("font");
+    std::fs::write(
+        pkg.join("share/applications/dev.dreamer.Dreamer.desktop"),
+        "[Desktop Entry]\nExec=dreamer\n",
+    )
+    .expect("desktop");
+    std::fs::write(
+        pkg.join("share/systemd/user/dreamerd.service"),
+        "[Service]\nExecStart=dreamerd\n",
+    )
+    .expect("unit");
+    let tarball = cli.root.join("dreamer.tar.gz");
+    let packed = Command::new("tar")
+        .arg("-czf")
+        .arg(&tarball)
+        .arg("-C")
+        .arg(cli.root.join("pkg"))
+        .arg("dreamer-test")
+        .status()
+        .expect("tar");
+    assert!(packed.success());
+
+    // The script takes the Linux path here too: on a Mac it would want a
+    // signed app, so `uname -s` is answered for it.
+    let tools = cli.root.join("tools");
+    std::fs::create_dir_all(&tools).expect("tools");
+    if cfg!(target_os = "macos") {
+        let uname = tools.join("uname");
+        std::fs::write(
+            &uname,
+            "#!/bin/sh\nif [ \"$1\" = -s ]; then echo Linux; else exec /usr/bin/uname \"$@\"; fi\n",
+        )
+        .expect("uname");
+        std::fs::set_permissions(&uname, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    }
+    let prefix = cli.root.join("prefix");
+    let install = |no_restart: bool| {
+        let mut c = Command::new("sh");
+        c.arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packaging/install.sh"
+        ))
+        .arg("--from")
+        .arg(&tarball)
+        .arg("--prefix")
+        .arg(&prefix)
+        .env_clear()
+        .env("HOME", cli.root.join("home"))
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", tools.display()),
+        )
+        .env("DREAMER_RUNTIME_DIR", cli.root.join("rt"))
+        .env("DREAMER_STATE_DIR", cli.root.join("st"))
+        .env("DREAMER_DATA_DIR", cli.root.join("data"))
+        .env("DREAMER_CONFIG_DIR", cli.root.join("config"))
+        .env("DREAMER_FORBID_DEFAULT_TMUX", "1");
+        if no_restart {
+            c.env("DREAMER_NO_RESTART", "1");
+        }
+        let out = c.output().expect("install.sh");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "{text}");
+        text
+    };
+
+    let said = install(true);
+    assert!(!said.contains("restarted"), "{said}");
+    assert_eq!(pid(&cli), before, "left running when asked");
+
+    let said = install(false);
+    assert!(
+        said.contains("restarted Dreamer's server; your tmux sessions keep running"),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!("add {}/bin to your PATH", prefix.display())),
+        "{said}"
+    );
+    let after = pid(&cli);
+    assert_ne!(after, before, "a new server serves");
+    assert!(prefix.join("bin/dream").exists());
+    assert!(cli.run(&["shutdown"]).status.success());
+}
+
 /// An extension's command comes from this machine's
 /// `local/extensions.yaml` when it gives one, and `${env:VAR}` expands in
 /// the versioned file; `dream extensions` shows what runs, and `dream

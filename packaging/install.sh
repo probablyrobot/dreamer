@@ -150,9 +150,21 @@ fi
 
 mkdir -p "$WORK/unpacked"
 
+# Whether a Dreamer server of this user is running.
+server_running() {
+  if command -v pgrep >/dev/null 2>&1; then
+    pgrep -u "$(id -u)" -x dreamerd >/dev/null 2>&1
+  else
+    ps -u "$(id -u)" -o comm= 2>/dev/null | grep -q 'dreamerd$'
+  fi
+}
+
 # A running Dreamer server from the version this replaced: restart it now,
 # so the new version serves. tmux and its sessions keep running, and open
 # windows reconnect. DREAMER_NO_RESTART=1 leaves it running.
+#
+# `dream` is run by its full path, since $PREFIX/bin need not be on PATH,
+# and the server it starts gets that directory on its PATH.
 restart_server() {
   [ "${DREAMER_NO_RESTART:-0}" = 1 ] && return 0
   if [ "$OS" = Linux ] && command -v systemctl >/dev/null 2>&1 \
@@ -160,11 +172,22 @@ restart_server() {
     systemctl --user restart dreamerd && say "restarted Dreamer's server (systemd); your tmux sessions keep running"
     return 0
   fi
-  pgrep -x dreamerd >/dev/null 2>&1 || return 0
-  if "$PREFIX/bin/dream" restart >/dev/null 2>&1; then
+  # A server launchd runs (`dream service install`) is started again by
+  # launchd, so it stays launchd's.
+  if [ "$OS" = Darwin ] && command -v launchctl >/dev/null 2>&1; then
+    AGENT="gui/$(id -u)/dev.dreamer.dreamerd"
+    if launchctl print "$AGENT" >/dev/null 2>&1 \
+      && launchctl kickstart -k "$AGENT" >/dev/null 2>&1; then
+      say "restarted Dreamer's server (launchd); your tmux sessions keep running"
+      return 0
+    fi
+  fi
+  server_running || return 0
+  if WHY="$(PATH="$PREFIX/bin:$PATH" "$PREFIX/bin/dream" restart 2>&1)"; then
     say "restarted Dreamer's server; your tmux sessions keep running"
   else
-    say "could not restart Dreamer's server; run: dream restart"
+    say "could not restart Dreamer's server: $WHY"
+    say "it still runs the version this replaced; restart it with: $PREFIX/bin/dream restart"
   fi
 }
 
