@@ -3954,3 +3954,26 @@ fn app_preview_draws_a_named_view_of_a_tree_app_and_of_a_script_app() {
     assert!(text(&out).contains("SCRIPT MAIN"), "{}", text(&out));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// `dream ... | head`: when the reader of its output is gone, `dream`
+/// ends quietly, as a program stopped by SIGPIPE does, with no panic.
+#[test]
+fn a_closed_output_pipe_ends_dream_quietly() {
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let out = Command::new(DREAM)
+        .arg("--version")
+        .stdout(writer)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("dream");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("panicked"), "{err}");
+    assert_eq!(out.status.code(), Some(141), "{err}");
+    // With a reader it prints and succeeds, as before.
+    let out = Command::new(DREAM)
+        .arg("--version")
+        .output()
+        .expect("dream");
+    assert!(out.status.success() && !out.stdout.is_empty());
+}
