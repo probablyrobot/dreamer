@@ -610,7 +610,13 @@ fn download(url: &str, name: &str, sha256: &str) -> Result<PathBuf, String> {
             "--silent",
             "--show-error",
             "--location",
+            // A release host answers with a passing error now and then
+            // (an odd status, a refused connection): every failure is
+            // tried again, a few seconds apart, before the build fails.
             "--retry",
+            "5",
+            "--retry-all-errors",
+            "--retry-delay",
             "3",
         ])
         .arg("--output")
