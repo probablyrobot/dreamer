@@ -4735,6 +4735,10 @@
     },
     "ScriptList": {
       "fields": {
+        "problems": {
+          "repeated": true,
+          "type": "string"
+        },
         "scripts": {
           "repeated": true,
           "type": "ScriptStatus"
@@ -4787,6 +4791,14 @@
     },
     "ScriptStatus": {
       "fields": {
+        "call_ms": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "declared": {
+          "repeated": false,
+          "type": "bool"
+        },
         "errors": {
           "repeated": false,
           "type": "u64"
@@ -6372,6 +6384,7 @@
     "scripts.list": "Empty",
     "scripts.load": "ScriptLoad",
     "scripts.reload": "ScriptSource",
+    "scripts.source": "ScriptRef",
     "scripts.stop": "ScriptRef",
     "scripts.validate": "ScriptSource",
     "system.usage": "SystemUsageRequest",
@@ -6681,5 +6694,5 @@
       }
     }
   },
-  "version": "1.80"
+  "version": "1.81"
 }

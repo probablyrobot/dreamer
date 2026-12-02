@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 80 }
+version: { major: 1, minor: 81 }
 package: dreamer.v1
 
 types:
@@ -1572,10 +1572,13 @@ types:
       - { n: 8, name: errors, type: u64, doc: "Handler errors (not budget overruns); the instance keeps running." }
       - { n: 9, name: grant, type: Grant }
       - { n: 10, name: events, type: string, repeated: true }
+      - { n: 11, name: declared, type: bool, doc: "Declared in startup.yaml, so the daemon loads it and keeps it in step with its file; false for one loaded by hand. Since API 1.81." }
+      - { n: 12, name: call_ms, type: u32, optional: true, doc: "The call time limit it was loaded with, when one was given. Since API 1.81." }
 
   - message: ScriptList
     fields:
       - { n: 1, name: scripts, type: ScriptStatus, repeated: true }
+      - { n: 2, name: problems, type: string, repeated: true, doc: "Why startup.yaml, or a script it declares, was not applied as written; what was running stays. Since API 1.81." }
 
   # ---- taps ---------------------------------------------------------------
 
@@ -2706,6 +2709,7 @@ methods:
   - { method: scripts.reload, params: ScriptSource, result: ScriptStatus, mutation: true, doc: "Replace a script's source atomically; an update that does not load leaves the last-good version running (owner only)." }
   - { method: scripts.stop, params: ScriptRef, result: ScriptStatus, mutation: true, doc: "Stop and unload a script (owner only)." }
   - { method: scripts.list, params: Empty, result: ScriptList }
+  - { method: scripts.source, params: ScriptRef, result: ScriptSource, doc: "The source a script runs: the last that loaded (owner only). Since API 1.81." }
   - { method: terminal.query, params: TerminalQuery, result: QueryResult, doc: "Search the newest lines of many panes, here and on connected hosts, within fixed bounds." }
   - { method: decorations.list, params: DecorationQuery, result: DecorationList, doc: "A pane's valid decorations; a decorations.changed event says when to list again." }
   - { method: filters.install, params: FilterSpec, result: FilterStatus, mutation: true, doc: "Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant. The owner may install any; a narrow grant with filters.manage and a content-read method may install one that only reads (decorate or event; no topic, recipient or input) within its panes. Kept in memory: gone when the daemon stops." }

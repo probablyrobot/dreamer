@@ -1979,6 +1979,10 @@ impl api::Service for DaemonService {
         Ok(self.0.scripts.list())
     }
 
+    async fn scripts_source(&self, p: api::ScriptRef) -> Result<api::ScriptSource, RpcError> {
+        self.0.scripts.source(&p.name)
+    }
+
     async fn extensions_list(&self, _: api::Empty) -> Result<api::ExtensionList, RpcError> {
         Ok(self.0.extensions.list())
     }

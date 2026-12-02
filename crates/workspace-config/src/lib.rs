@@ -24,6 +24,7 @@ pub mod pins;
 mod plan;
 mod schema;
 pub mod settings;
+pub mod startup;
 pub mod themes;
 pub mod tmux_conf;
 pub mod window_app;

@@ -511,10 +511,18 @@ pub struct Checked {
 
 /// Check every file Dreamer reads from configuration directory `dir`:
 /// `dreamer.yaml` (including the theme it names), every theme file in
-/// `themes/`, `env.toml`, `extensions.yaml` with this machine's
-/// `local/extensions.yaml`, and `hosts.yaml`. Each is checked with the
+/// `themes/`, `env.toml`, `startup.yaml` and the scripts it declares,
+/// `extensions.yaml` with this machine's `local/extensions.yaml`, and
+/// `hosts.yaml`. Each is checked with the
 /// same parser the programs use.
 pub fn check(dir: &Path) -> Vec<Checked> {
+    check_with(dir, &|_, _| Ok(()))
+}
+
+/// [`check`], with `compiles` saying whether a script declared in
+/// `startup.yaml` compiles (its name and source): that needs the script
+/// runtime, which the caller has.
+pub fn check_with(dir: &Path, compiles: &dyn Fn(&str, &str) -> Result<(), String>) -> Vec<Checked> {
     let mut out = Vec::new();
     let settings = dir.join("dreamer.yaml");
     out.push(match std::fs::read_to_string(&settings) {
@@ -582,6 +590,14 @@ pub fn check(dir: &Path) -> Vec<Checked> {
             file,
             problem,
             exists: true,
+        });
+    }
+    if let Some((file, problem, notes)) = crate::startup::check(dir, compiles) {
+        out.push(Checked {
+            file,
+            problem,
+            exists: true,
+            notes,
         });
     }
     for (file, problem, notes) in crate::extensions::check(dir) {

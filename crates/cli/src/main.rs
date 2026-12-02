@@ -453,7 +453,7 @@ fn skills_install(args: &[&str]) -> Result<(), String> {
 /// parsers the programs use. Exit status 1 if any has a problem.
 fn config_check() -> Result<(), String> {
     let dir = config_dir().ok_or("cannot determine the configuration directory (HOME unset)")?;
-    let results = workspace_config::check::check(&dir);
+    let results = workspace_config::check::check_with(&dir, &script_runtime::check);
     let mut bad = 0;
     for c in &results {
         match (&c.problem, c.exists) {

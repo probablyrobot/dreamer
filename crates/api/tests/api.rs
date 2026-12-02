@@ -494,6 +494,9 @@ impl Service for Fixed {
     async fn scripts_list(&self, _: Empty) -> Result<api::ScriptList, RpcError> {
         Ok(api::ScriptList::default())
     }
+    async fn scripts_source(&self, _: api::ScriptRef) -> Result<api::ScriptSource, RpcError> {
+        Ok(api::ScriptSource::default())
+    }
     async fn extensions_list(&self, _: Empty) -> Result<api::ExtensionList, RpcError> {
         Ok(api::ExtensionList::default())
     }

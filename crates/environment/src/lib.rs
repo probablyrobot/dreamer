@@ -36,6 +36,7 @@ pub enum Kind {
     Workspaces,
     Apps,
     Extensions,
+    Scripts,
     Environment,
     Other,
 }
@@ -51,6 +52,7 @@ impl Kind {
             // A window app's layout changed by hand is the app's.
             "apps" | "packages" | "windows" => Kind::Apps,
             "extensions.yaml" => Kind::Extensions,
+            "startup.yaml" | "scripts" => Kind::Scripts,
             ENV_FILE | ".gitignore" => Kind::Environment,
             _ => Kind::Other,
         }
@@ -63,6 +65,7 @@ impl Kind {
             Kind::Workspaces => "workspaces",
             Kind::Apps => "apps",
             Kind::Extensions => "extensions",
+            Kind::Scripts => "scripts",
             Kind::Environment => "environment",
             Kind::Other => "other",
         }
@@ -877,6 +880,9 @@ pub fn describe(changes: &[Change]) -> String {
     if changes.iter().any(|c| c.kind == Kind::Extensions) {
         parts.push("extensions".to_owned());
     }
+    if changes.iter().any(|c| c.kind == Kind::Scripts) {
+        parts.push("scripts".to_owned());
+    }
     if changes.iter().any(|c| c.kind == Kind::Environment) {
         parts.push("environment".to_owned());
     }
@@ -1042,6 +1048,8 @@ mod tests {
         assert_eq!(Kind::of("windows/local.tune.yaml"), Kind::Apps);
         assert_eq!(Kind::of("apps/local.panes/app.ts"), Kind::Apps);
         assert_eq!(Kind::of("extensions.yaml"), Kind::Extensions);
+        assert_eq!(Kind::of("startup.yaml"), Kind::Scripts);
+        assert_eq!(Kind::of("scripts/build-bell.luau"), Kind::Scripts);
         assert_eq!(Kind::of("env.toml"), Kind::Environment);
         assert_eq!(Kind::of("notes.txt"), Kind::Other);
     }
