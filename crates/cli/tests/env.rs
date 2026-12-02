@@ -977,3 +977,160 @@ fn what_arrives_with_a_pull_is_off_until_approved() {
     });
     e.dream(&["shutdown"]);
 }
+
+/// Three versions installed over time: `versions` lists them, `rollback`
+/// returns to the one installed before or to any version, `info` shows
+/// one, `remove` uninstalls and keeps the versions, and `prune` drops
+/// only what is neither installed nor in a recent save. What an earlier
+/// Dreamer kept in `apps/.last-good/` becomes a version in the registry.
+#[test]
+fn app_versions_rollback_remove_and_prune() {
+    let e = Env::new("versions");
+    e.write("dreamer.yaml", "font:\n  size: 14\n");
+    e.ok(&["env", "init"]);
+    let src = e.root.join("src/demo");
+    std::fs::create_dir_all(&src).expect("src");
+    let manifest = |version: &str| {
+        format!(
+            "schema_version = 1\nid = \"me.demo\"\nversion = \"{version}\"\ntitle = \"Demo {version}\"\ncapabilities = [\"tmux.topology\"]\n\n[data.p]\nmethod = \"tmux.topology\"\npath = \"panes\"\n\n[view]\ntype = \"list\"\nsource = \"p\"\nfield = \"id\"\n"
+        )
+    };
+    let path = src.display().to_string();
+    for v in ["0.1.0", "0.2.0", "0.3.0"] {
+        std::fs::write(src.join("app.toml"), manifest(v)).expect("manifest");
+        let out = e.ok(&["app", "install", &path]);
+        assert!(
+            out.contains(&format!("installed me.demo {v} as me.demo")),
+            "{out}"
+        );
+    }
+    let versions = |e: &Env| -> Vec<(String, bool)> {
+        let v: serde_json::Value =
+            serde_json::from_str(&e.ok(&["app", "versions", "me.demo", "--json"])).expect("json");
+        v["versions"]
+            .as_array()
+            .expect("versions")
+            .iter()
+            .map(|x| {
+                (
+                    x["version"].as_str().expect("version").to_owned(),
+                    x["installed"] == true,
+                )
+            })
+            .collect()
+    };
+    let installed = |e: &Env| -> String {
+        versions(e)
+            .into_iter()
+            .find(|(_, here)| *here)
+            .map(|(v, _)| v)
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        versions(&e),
+        [
+            ("0.1.0".to_owned(), false),
+            ("0.2.0".to_owned(), false),
+            ("0.3.0".to_owned(), true)
+        ]
+    );
+    let listed = e.ok(&["app", "versions", "me.demo"]);
+    assert!(
+        listed
+            .lines()
+            .nth(2)
+            .is_some_and(|l| l.contains("installed")),
+        "{listed}"
+    );
+
+    // Back to the one installed before; again returns; then any version.
+    let out = e.ok(&["app", "rollback", "me.demo"]);
+    assert!(out.contains("rolled me.demo back to 0.2.0"), "{out}");
+    assert_eq!(installed(&e), "0.2.0");
+    assert!(
+        std::fs::read_to_string(e.config().join("apps/me.demo/app.toml"))
+            .expect("installed")
+            .contains("Demo 0.2.0")
+    );
+    e.ok(&["app", "rollback", "me.demo"]);
+    assert_eq!(installed(&e), "0.3.0");
+    let out: serde_json::Value =
+        serde_json::from_str(&e.ok(&["app", "rollback", "me.demo", "0.1.0", "--json"]))
+            .expect("json");
+    assert_eq!(
+        (&out["version"], &out["from"]),
+        (&"0.1.0".into(), &"0.3.0".into())
+    );
+    assert_eq!(installed(&e), "0.1.0");
+    assert!(
+        e.fails(&["app", "rollback", "me.demo", "9.9.9"])
+            .contains("not in the registry")
+    );
+    assert!(
+        e.fails(&["app", "rollback", "me.demo", "0.1.0"])
+            .contains("already")
+    );
+
+    // One version, whether installed or not.
+    let info: serde_json::Value =
+        serde_json::from_str(&e.ok(&["app", "info", "me.demo@0.2.0", "--json"])).expect("json");
+    assert_eq!(info["title"], "Demo 0.2.0");
+    assert_eq!(info["installed"], false);
+    assert_eq!(info["source"], "local");
+    assert!(
+        info["sha256"].as_str().is_some_and(|s| s.len() == 64),
+        "{info}"
+    );
+    assert!(info["size"].as_u64().is_some_and(|n| n > 0), "{info}");
+    let shown = e.ok(&["app", "info", "me.demo"]);
+    assert!(
+        shown.contains("me.demo 0.1.0") && shown.contains("installed  as me.demo"),
+        "{shown}"
+    );
+
+    // Only what is neither installed nor in a recent save goes. The last
+    // two saves hold 0.1.0 (installed now) and 0.3.0.
+    let out = e.ok(&["app", "prune", "--keep", "2"]);
+    assert!(
+        out.contains("removed me.demo 0.2.0") && !out.contains("0.3.0"),
+        "{out}"
+    );
+    assert_eq!(versions(&e).len(), 2);
+    assert!(
+        e.ok(&["app", "prune", "--keep", "2"])
+            .contains("nothing to remove")
+    );
+
+    // Removed: not installed, its versions still there to install again.
+    let out = e.ok(&["app", "remove", "me.demo"]);
+    assert!(
+        out.contains("removed me.demo") && out.contains("2 version(s) stay"),
+        "{out}"
+    );
+    assert!(!e.config().join("apps/me.demo").exists());
+    assert!(!e.config().join("packages/me.demo.dreamerapp").exists());
+    assert!(!e.ok(&["app", "list"]).contains("me.demo"));
+    assert!(
+        e.ok(&["env", "status"])
+            .contains("no changes since the last save")
+    );
+    assert!(
+        e.fails(&["app", "remove", "me.demo"])
+            .contains("not installed")
+    );
+    assert!(
+        e.fails(&["app", "rollback", "me.demo"])
+            .contains("not installed")
+    );
+    let out = e.ok(&["app", "install", "me.demo"]);
+    assert!(out.contains("installed me.demo 0.3.0"), "{out}");
+
+    // What an earlier Dreamer kept for rollback is a version now.
+    let kept = e.config().join("apps/.last-good/me.demo");
+    std::fs::create_dir_all(&kept).expect("kept");
+    std::fs::write(kept.join("app.toml"), manifest("0.0.9")).expect("manifest");
+    let out = e.ok(&["app", "sync"]);
+    assert!(out.contains("moved the kept version of me.demo"), "{out}");
+    assert!(!e.config().join("apps/.last-good").exists());
+    assert!(versions(&e).iter().any(|(v, _)| v == "0.0.9"));
+}

@@ -2954,6 +2954,22 @@ fn an_agent_builds_an_app_and_opens_it_over_mcp() {
     let installed = m.call("app_install", json!({ "dir": "hello" }));
     assert!(!err(&installed), "{installed}");
     assert_eq!(installed["structuredContent"]["name"], "local.hello");
+    // The registry's side of it, through the same server.
+    let versions = m.call("app_versions", json!({ "id": "local.hello" }));
+    assert!(!err(&versions), "{versions}");
+    let listed = &versions["structuredContent"]["versions"];
+    assert_eq!(listed.as_array().map(Vec::len), Some(1), "{versions}");
+    assert_eq!(listed[0]["installed"], true, "{versions}");
+    let info = m.call("app_info", json!({ "id": "local.hello" }));
+    assert_eq!(
+        info["structuredContent"]["sha256"], listed[0]["sha256"],
+        "{info}"
+    );
+    let nothing = m.call("app_rollback", json!({ "name": "local.hello" }));
+    assert!(
+        err(&nothing),
+        "one version: nothing to return to: {nothing}"
+    );
 
     // A pane of the agent's own, and the app opened beside it.
     let run = m.call(
@@ -3126,11 +3142,16 @@ fn an_mcp_client_uses_the_tools_and_a_narrowed_server_stays_narrow() {
         names,
         [
             "app_check",
+            "app_info",
             "app_install",
             "app_launch",
             "app_new",
             "app_preview",
+            "app_prune",
+            "app_remove",
+            "app_rollback",
             "app_test",
+            "app_versions",
             "browser_open",
             "cancel_job",
             "check_action",
@@ -3385,9 +3406,11 @@ fn a_narrowed_mcp_server_lists_only_the_tools_it_may_call() {
         tool_names(&mut monitor),
         [
             "app_check",
+            "app_info",
             "app_new",
             "app_preview",
             "app_test",
+            "app_versions",
             "find_lines",
             "list_jobs",
             "list_panes",
@@ -3446,6 +3469,9 @@ fn a_narrowed_mcp_server_lists_only_the_tools_it_may_call() {
         "browser_open",
         "app_launch",
         "app_install",
+        "app_rollback",
+        "app_remove",
+        "app_prune",
         "web_read",
         "watch_lines",
         "list_hosts",
@@ -3670,8 +3696,7 @@ exec /bin/sh -c "exec $3"
 }
 
 /// The small-app builder: A generated monitor package is
-/// checked, previewed from its fixtures with no daemon, installed (the
-/// version it replaces kept as the last good one), and launched in a real
+/// checked, previewed from its fixtures with no daemon, installed, and launched in a real
 /// tmux pane with the grant it declares, where it follows live data with
 /// no GUI. A broken version is refused and changes nothing.
 /// An app installed before ids and versions were checked still runs;
@@ -3977,11 +4002,11 @@ columns = ["argv", "state"]
         std::fs::read_to_string(&installed).expect("installed"),
         manifest
     );
-    // A second good install keeps the first as the last good one.
+    // The same files again are the same version.
     assert!(cli.run(&["app", "install", &path]).status.success());
     let listed = String::from_utf8_lossy(&cli.run(&["app", "list"]).stdout).into_owned();
     assert!(
-        listed.contains("local.jobs-monitor 0.1.0  Jobs  (last good kept)"),
+        listed.contains("local.jobs-monitor 0.1.0  Jobs"),
         "{listed}"
     );
 

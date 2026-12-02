@@ -5,6 +5,7 @@
 //! <data>/registry/
 //!   index/<namespace>/<name>.json    one JSON object a line, one line a version
 //!   packages/<sha256>.dreamerapp     the package itself
+//!   installed/<name>.json            what was installed under a name, oldest first
 //! ```
 //!
 //! A line of the index: `version`, `sha256`, `dreamer` (the Dreamer
@@ -89,6 +90,15 @@ impl Version {
     fn semver(&self) -> Option<semver::Version> {
         semver::Version::parse(&self.version).ok()
     }
+}
+
+/// One install under a name: a line of `installed/<name>.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Installed {
+    pub id: String,
+    pub version: String,
+    pub sha256: String,
+    pub at: String,
 }
 
 /// What [`Registry::add`] did.
@@ -243,6 +253,120 @@ impl Registry {
         Ok(Added::New)
     }
 
+    /// Every id the registry has a version of, sorted.
+    pub fn ids(&self) -> Result<Vec<String>, String> {
+        let index = self.root.join("index");
+        let mut ids = Vec::new();
+        let Ok(namespaces) = std::fs::read_dir(&index) else {
+            return Ok(ids);
+        };
+        for ns in namespaces.flatten() {
+            let namespace = ns.file_name().to_string_lossy().into_owned();
+            for f in std::fs::read_dir(ns.path()).into_iter().flatten().flatten() {
+                let file = f.file_name().to_string_lossy().into_owned();
+                let Some(name) = file.strip_suffix(".json") else {
+                    continue;
+                };
+                let id = format!("{namespace}.{name}");
+                if self.index_path(&id).is_ok_and(|p| p == f.path()) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids.sort();
+        Ok(ids)
+    }
+
+    /// Drop `version` of `id`: its index line, and its package when no
+    /// other version of the id is that package. The bytes its package
+    /// took, or `None` when the registry has no such version.
+    pub fn remove(&self, _lock: &Lock, id: &str, version: &str) -> Result<Option<u64>, String> {
+        let mut versions = self.versions(id)?;
+        let Some(at) = versions.iter().position(|v| v.version == version) else {
+            return Ok(None);
+        };
+        let gone = versions.remove(at);
+        let path = self.index_path(id)?;
+        if versions.is_empty() {
+            std::fs::remove_file(&path).map_err(|e| fail(&path, e))?;
+        } else {
+            let mut text = String::new();
+            for v in &versions {
+                text.push_str(&serde_json::to_string(v).map_err(|e| e.to_string())?);
+                text.push('\n');
+            }
+            write_atomic(&path, text.as_bytes())?;
+        }
+        let mut freed = 0;
+        if !versions.iter().any(|v| v.sha256 == gone.sha256) {
+            let package = self.package_path(&gone.sha256);
+            freed = std::fs::metadata(&package).map_or(0, |m| m.len());
+            match std::fs::remove_file(&package) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(fail(&package, e)),
+            }
+        }
+        Ok(Some(freed))
+    }
+
+    fn installed_path(&self, name: &str) -> PathBuf {
+        self.root.join("installed").join(format!("{name}.json"))
+    }
+
+    /// What was installed under `name`, oldest first.
+    pub fn installed(&self, name: &str) -> Vec<Installed> {
+        std::fs::read_to_string(self.installed_path(name))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect()
+    }
+
+    /// Note that `what` is installed under `name` now. The same package
+    /// as the last one noted is not noted twice. `before` puts it ahead
+    /// of everything noted instead (a version found from earlier).
+    pub fn note_installed(
+        &self,
+        _lock: &Lock,
+        name: &str,
+        what: Installed,
+        before: bool,
+    ) -> Result<(), String> {
+        let mut all = self.installed(name);
+        if before {
+            if all.iter().any(|i| i.sha256 == what.sha256) {
+                return Ok(());
+            }
+            all.insert(0, what);
+        } else {
+            if all.last().is_some_and(|l| l.sha256 == what.sha256) {
+                return Ok(());
+            }
+            all.push(what);
+        }
+        self.write_installed(name, &all)
+    }
+
+    fn write_installed(&self, name: &str, all: &[Installed]) -> Result<(), String> {
+        let mut text = String::new();
+        for i in all {
+            text.push_str(&serde_json::to_string(i).map_err(|e| e.to_string())?);
+            text.push('\n');
+        }
+        write_atomic(&self.installed_path(name), text.as_bytes())
+    }
+
+    /// Forget what was installed under `name` (it was removed).
+    pub fn forget_installed(&self, _lock: &Lock, name: &str) -> Result<(), String> {
+        let path = self.installed_path(name);
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(fail(&path, e)),
+        }
+    }
+
     /// The version to record work in progress on `base` as: the dev
     /// version already holding package `sha256`, else the next
     /// `<base>-dev.N`.
@@ -383,6 +507,47 @@ mod tests {
         .expect("package");
         let sha = app_package::sha256_hex(&bytes);
         (bytes, sha)
+    }
+
+    #[test]
+    fn versions_are_listed_removed_and_installs_remembered() {
+        let dir = temp("remove");
+        let r = Registry::new(&dir);
+        let lock = r.lock().expect("lock");
+        let (a, sha_a) = package("a");
+        let (b, sha_b) = package("b");
+        let v = |version: &str, sha: &str| Version::local(version, sha, None, vec![]);
+        r.add(&lock, "me.app", v("0.1.0", &sha_a), &a).expect("add");
+        r.add(&lock, "me.app", v("0.2.0", &sha_b), &b).expect("add");
+        r.add(&lock, "plain", v("1.0.0", &sha_a), &a).expect("add");
+        // An id with no namespace is indexed under `local`.
+        assert_eq!(r.ids().expect("ids"), ["local.plain", "me.app"]);
+
+        assert_eq!(r.remove(&lock, "me.app", "0.3.0").expect("remove"), None);
+        let freed = r.remove(&lock, "me.app", "0.2.0").expect("remove");
+        assert_eq!(freed, Some(b.len() as u64));
+        assert!(!r.package_path(&sha_b).exists());
+        assert_eq!(r.versions("me.app").expect("versions").len(), 1);
+        r.remove(&lock, "local.plain", "1.0.0").expect("remove");
+        assert_eq!(r.ids().expect("ids"), ["me.app"]);
+
+        let at = |version: &str, sha: &str| Installed {
+            id: "me.app".into(),
+            version: version.into(),
+            sha256: sha.into(),
+            at: now_utc(),
+        };
+        r.note_installed(&lock, "app", at("0.2.0", &sha_b), false)
+            .expect("note");
+        r.note_installed(&lock, "app", at("0.2.0", &sha_b), false)
+            .expect("note");
+        r.note_installed(&lock, "app", at("0.1.0", &sha_a), true)
+            .expect("note");
+        let all: Vec<String> = r.installed("app").into_iter().map(|i| i.version).collect();
+        assert_eq!(all, ["0.1.0", "0.2.0"]);
+        r.forget_installed(&lock, "app").expect("forget");
+        assert!(r.installed("app").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

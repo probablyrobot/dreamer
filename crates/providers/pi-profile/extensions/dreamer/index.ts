@@ -424,12 +424,65 @@ export default function (pi: ExtensionAPI) {
 		name: "app_install",
 		label: "Install app",
 		description:
-			"Install an app package for the user: check it, draw it from its fixtures, and copy it into Dreamer's apps directory. A version it replaces is kept (dream app rollback NAME puts it back). Returns the installed name for app_launch. Not at the observe level.",
+			"Install an app package for the user: check it, draw it from its fixtures, and copy it into Dreamer's apps directory. Every version installed stays in the registry (app_rollback returns to one). Returns the installed name for app_launch. Not at the observe level.",
 		parameters: Type.Object({
 			dir: appDirParam,
 			name: Type.Optional(Type.String({ description: "The installed name; default the app's id." })),
 		}),
 		run: (p) => appTools().install(p),
+	});
+
+	tool({
+		name: "app_versions",
+		label: "App versions",
+		description:
+			"The versions of an app in the local registry: each with its hash, when it was added, and whether it is the installed one or yanked.",
+		parameters: Type.Object({ id: Type.String({ description: "The app's id (or its installed name)." }) }),
+		run: (p) => appTools().versions(p),
+	});
+
+	tool({
+		name: "app_info",
+		label: "App version",
+		description:
+			"One version of an app in the local registry (default the installed one): its manifest, the grant it asks for, its hash, source, and size.",
+		parameters: Type.Object({
+			id: Type.String({ description: "The app's id (or its installed name)." }),
+			version: Type.Optional(Type.String({ description: "A version in the registry; default the installed one." })),
+		}),
+		run: (p) => appTools().info(p),
+	});
+
+	tool({
+		name: "app_rollback",
+		label: "Roll back app",
+		description:
+			"Install an earlier version of an installed app: the one installed before, or `version` from the registry. Returns the version it is at now and the one it left. Not at the observe level.",
+		parameters: Type.Object({
+			name: Type.String({ description: "The installed name (what app_install said)." }),
+			version: Type.Optional(Type.String({ description: "A version in the registry; default the one installed before." })),
+		}),
+		run: (p) => appTools().rollback(p),
+	});
+
+	tool({
+		name: "app_remove",
+		label: "Remove app",
+		description:
+			"Uninstall an app for the user. Instances of it the daemon runs are stopped; its versions stay in the registry. Not at the observe level.",
+		parameters: Type.Object({ name: Type.String({ description: "The installed name (what app_install said)." }) }),
+		run: (p) => appTools().remove(p),
+	});
+
+	tool({
+		name: "app_prune",
+		label: "Prune app versions",
+		description:
+			"Drop app versions from the local registry that are not installed and that none of the environment's last `keep` saves holds. Returns what it removed and the bytes freed. Not at the observe level.",
+		parameters: Type.Object({
+			keep: Type.Optional(Type.Integer({ minimum: 0, description: "Keep what the last this many saves hold; default 20." })),
+		}),
+		run: (p) => appTools().prune(p),
 	});
 
 	tool({

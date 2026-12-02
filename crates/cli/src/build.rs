@@ -35,7 +35,12 @@ pub const USAGE: &str = "usage:
                                           --dev records the next VERSION-dev.N for work in progress
   dream app install ID[@VERSION] [--name NAME]
                                           install from the registry: the highest version that runs here, or VERSION
-  dream app rollback NAME                 put the last good version back
+  dream app versions ID [--json]          the versions the registry holds, and which is installed
+  dream app info ID[@VERSION] [--json]    one version: its manifest, grant, hash, source and size
+  dream app rollback NAME [VERSION] [--json]
+                                          install the version installed before, or VERSION from the registry
+  dream app remove NAME [--json]          uninstall it; its versions stay in the registry
+  dream app prune [--keep N] [--json]     drop versions that are not installed and not in the last N saves (default 20)
   dream app list                          installed packages, and any that differ from their package
   dream app sync [--quiet]                unpack each installed package whose folder is missing or edited
   dream app launch NAME [--session $N | --beside %N] [--request] [--new]
@@ -582,12 +587,35 @@ fn install_package(file: &Path, name: Option<String>, dev: bool) -> Result<(), S
     result
 }
 
+/// Whether the install steps say what they do (not while a command
+/// prints JSON).
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Print a line of an install's progress, unless the command prints JSON.
+pub(crate) fn say(line: String) {
+    if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+        println!("{line}");
+    }
+}
+
 /// `ID[@VERSION]` from the registry.
 fn install_registered(spec: &str, name: Option<String>) -> Result<(), String> {
     let (id, wanted) = match spec.split_once('@') {
         Some((id, v)) => (id, Some(v)),
         None => (spec, None),
     };
+    install_from_registry(id, wanted, name, false)
+}
+
+/// Install version `wanted` of `id` (or the one to choose) from the
+/// registry as `name`. With `quiet`, nothing is printed.
+pub(crate) fn install_from_registry(
+    id: &str,
+    wanted: Option<&str>,
+    name: Option<String>,
+    quiet: bool,
+) -> Result<(), String> {
+    QUIET.store(quiet, std::sync::atomic::Ordering::Relaxed);
     let reg = crate::installed::registry();
     let chosen = reg.choose(id, wanted, env!("CARGO_PKG_VERSION"))?;
     let bytes = reg.package(&chosen.sha256)?;
@@ -608,10 +636,10 @@ fn install_registered(spec: &str, name: Option<String>) -> Result<(), String> {
     });
     let _ = std::fs::remove_dir_all(&unpacked);
     result?;
-    println!(
+    say(format!(
         "{id} {} from the registry (sha256 {})",
         chosen.version, chosen.sha256
-    );
+    ));
     crate::installed::deploy(
         &name.unwrap_or_else(|| id.to_owned()),
         id,
@@ -654,32 +682,6 @@ fn install_dir(path: &str, name: Option<String>, dev: bool) -> Result<(), String
     crate::installed::deploy(&name, &id, &version, &packed.bytes)
 }
 
-pub fn rollback(args: &[String]) -> Result<(), String> {
-    let [name] = args else {
-        return Err(USAGE.into());
-    };
-    valid_name(name)?;
-    let apps = apps()?;
-    let (dest, keep) = (apps.join(name), apps.join(".last-good").join(name));
-    if !keep.is_dir() {
-        return Err(format!("{name} has no last good version"));
-    }
-    ok_or_error(&checked(&keep.join("app.toml"))?)?;
-    let fail = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
-    let swap = apps.join(format!(".staging-{name}"));
-    let _ = std::fs::remove_dir_all(&swap);
-    if dest.exists() {
-        std::fs::rename(&dest, &swap).map_err(|e| fail(&dest, e))?;
-    }
-    std::fs::rename(&keep, &dest).map_err(|e| fail(&keep, e))?;
-    // The version rolled back from becomes the one to return to.
-    if swap.exists() {
-        std::fs::rename(&swap, &keep).map_err(|e| fail(&swap, e))?;
-    }
-    println!("rolled {name} back ({})", dest.display());
-    crate::installed::repackage(name)
-}
-
 pub fn list() -> Result<(), String> {
     let apps = apps()?;
     let config = apps
@@ -707,11 +709,6 @@ pub fn list() -> Result<(), String> {
             continue;
         }
         let v = checked(&apps.join(&n).join("app.toml"))?;
-        let last = if apps.join(".last-good").join(&n).is_dir() {
-            "  (last good kept)"
-        } else {
-            ""
-        };
         // It runs; `dream app check` says what to fix before installing
         // it again.
         let fix = if installable(&v).is_err() {
@@ -721,7 +718,7 @@ pub fn list() -> Result<(), String> {
         };
         match ok_or_error(&v) {
             Ok(()) => println!(
-                "{n}  {} {}  {}{last}{fix}{note}",
+                "{n}  {} {}  {}{fix}{note}",
                 v["id"].as_str().unwrap_or(""),
                 v["version"].as_str().unwrap_or(""),
                 v["title"].as_str().unwrap_or("")

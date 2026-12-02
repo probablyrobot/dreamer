@@ -142,13 +142,24 @@ in [termapp.md](termapp.md#building-an-app).
 | --- | --- |
 | `dream app install PATH [--name NAME] [--dev]` | Check it, record its version, and install it. `PATH` is a folder or a `.dreamerapp` file |
 | `dream app install ID[@VERSION] [--name NAME]` | Install from the local registry: the newest version this Dreamer runs, or `VERSION` |
-| `dream app list` | Installed packages, which have a kept version, and which differ from their package |
-| `dream app rollback NAME` | Put the kept version back |
+| `dream app list` | Installed packages, and which differ from their package |
+| `dream app versions ID [--json]` | The versions the registry holds, which one is installed, and which are yanked |
+| `dream app info ID[@VERSION] [--json]` | One version (default the installed one): its title, hash, size, source, the Dreamer it needs, and the grant it asks for. `--json` adds the manifest |
+| `dream app rollback NAME [VERSION] [--json]` | Install the version that was installed before this one, or `VERSION` from the registry. A second `rollback` returns to the one you left |
+| `dream app remove NAME [--json]` | Uninstall it. Instances of it the daemon runs are stopped; a pane that already shows it runs until closed. Its versions stay in the registry |
+| `dream app prune [--keep N] [--json]` | Drop the versions that are not installed and that none of the environment's last `N` saves holds (default 20). Says what it removed and how many bytes |
 | `dream app sync` | Unpack each installed package whose folder is missing or edited |
 
 - An install puts the package in `<config dir>/packages/` and its files
-  in `<config dir>/apps/`, and keeps the version it replaces for
-  `rollback`.
+  in `<config dir>/apps/`. Every version installed stays in the registry,
+  so `rollback` and `install ID@VERSION` can install it again.
+- `NAME` is the installed name; these commands also take the app's id.
+- A folder with hand edits that an install, a rollback or a remove would
+  replace is kept as `apps/.edited-NAME/`.
+- An earlier Dreamer kept one replaced version in `apps/.last-good/`.
+  The first `install`, `rollback` or `sync` moves it into the registry as
+  the version installed before, and removes that folder.
+- `prune` without an environment keeps only what is installed.
 - A version names one set of files: the same id and version with other
   files is refused. `--dev` records the next `VERSION-dev.N` instead,
   which is what you want while working on an app.

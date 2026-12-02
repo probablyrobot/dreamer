@@ -177,7 +177,12 @@ components.
 | `app_check` | Build `app.ts` and check the package: `ok`, the grant it needs, and `problems`, each with `file`, `line`, `column`, and `message` | `dream app check --json` |
 | `app_preview` | The app drawn from its fixtures: `mode` `text` (default; `size` WxH) returns the screen as text; `mode` `image` returns a PNG as the desktop draws it | `dream app preview --text`; for an image `apps.launch`, `apps.tree`, `apps.capture`, `actions.submit` |
 | `app_test` | Replay `fixtures/events.jsonl` and compare each screen: `ok` and what differs; `update` records the screens drawn now | `dream app test` |
-| `app_install` | Check, preview, and install the package; the version it replaces is kept. Returns the installed `name` | `dream app install` |
+| `app_install` | Check, preview, and install the package; every version installed stays in the registry. Returns the installed `name` | `dream app install` |
+| `app_versions` | The versions of an app (`id`) in the registry, with which is installed | `dream app versions --json` |
+| `app_info` | One version (`id`, `version`; default the installed one): manifest, grant, hash, source, size | `dream app info --json` |
+| `app_rollback` | Install the version installed before, or `version` (`name`) | `dream app rollback --json` |
+| `app_remove` | Uninstall `name`; its versions stay in the registry | `dream app remove --json` |
+| `app_prune` | Drop versions that are not installed and not in the last `keep` saves | `dream app prune --json` |
 | `app_launch` | Open an installed app (`name`) with the grant it declares: beside the pane the server runs in (`TMUX_PANE`, the chat's pane), beside `beside`, or in a `new_window`. Returns the new `pane`, which this session owns | `apps.launch` |
 
 - **Directories.** `dir` is a package directory inside the apps
@@ -319,8 +324,10 @@ through `filters.manage` with content read) and its act level allows
 acting: at `observe` no acting tool is listed, and `browser_open` and
 `app_launch` need `own` or `elsewhere`. A tool that takes `host` is also
 listed when the grant allows `hosts.call`. The app tools that need no
-daemon (`app_new`, `app_check`, `app_preview`, `app_test`) are always
-listed, and `app_install` when the server may install. The server reads
+daemon (`app_new`, `app_check`, `app_preview`, `app_test`,
+`app_versions`, `app_info`) are always listed, and `app_install`,
+`app_rollback`, `app_remove` and `app_prune` when the server may
+install. The server reads
 its grant once it has narrowed, so an agent session's grant counts too.
 
 Calling a tool that is not listed is still refused by the daemon, with a
