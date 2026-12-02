@@ -52,7 +52,8 @@ impl Kind {
             // A window app's layout changed by hand is the app's.
             "apps" | "packages" | "windows" => Kind::Apps,
             "extensions.yaml" => Kind::Extensions,
-            "startup.yaml" | "scripts" => Kind::Scripts,
+            // What the daemon starts by itself, and the files that names.
+            "startup.yaml" | "scripts" | "collectors" | "filters" => Kind::Scripts,
             ENV_FILE | ".gitignore" => Kind::Environment,
             _ => Kind::Other,
         }
@@ -880,8 +881,23 @@ pub fn describe(changes: &[Change]) -> String {
     if changes.iter().any(|c| c.kind == Kind::Extensions) {
         parts.push("extensions".to_owned());
     }
-    if changes.iter().any(|c| c.kind == Kind::Scripts) {
-        parts.push("scripts".to_owned());
+    for (under, word) in [
+        ("scripts", "scripts"),
+        ("collectors", "collectors"),
+        ("filters", "filters"),
+        ("startup.yaml", "startup"),
+    ] {
+        let has = |c: &&Change| c.kind == Kind::Scripts && c.path.split('/').next() == Some(under);
+        // `startup.yaml` alone is named; with the files it declares,
+        // those say it.
+        let alone = under != "startup.yaml"
+            || changes
+                .iter()
+                .filter(|c| c.kind == Kind::Scripts)
+                .all(|c| c.path == "startup.yaml");
+        if alone && changes.iter().any(|c| has(&c)) {
+            parts.push(word.to_owned());
+        }
     }
     if changes.iter().any(|c| c.kind == Kind::Environment) {
         parts.push("environment".to_owned());
@@ -1050,6 +1066,8 @@ mod tests {
         assert_eq!(Kind::of("extensions.yaml"), Kind::Extensions);
         assert_eq!(Kind::of("startup.yaml"), Kind::Scripts);
         assert_eq!(Kind::of("scripts/build-bell.luau"), Kind::Scripts);
+        assert_eq!(Kind::of("collectors/errors.yaml"), Kind::Scripts);
+        assert_eq!(Kind::of("filters/errors.yaml"), Kind::Scripts);
         assert_eq!(Kind::of("env.toml"), Kind::Environment);
         assert_eq!(Kind::of("notes.txt"), Kind::Other);
     }

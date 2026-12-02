@@ -39,7 +39,8 @@ install any filter; an app or a script may install a narrower kind
 
 A filter lives in the daemon's memory: it keeps running when whoever
 installed it disconnects, and it is gone when the daemon restarts.
-Install it again after a restart.
+Install it again after a restart, or
+[declare it](#filters-that-start-with-the-daemon) so the daemon does.
 
 The fields:
 
@@ -61,6 +62,78 @@ The grant is checked when the filter is installed and again on every call
 it makes, like any connection's. `filters.list` shows each filter's state
 and counts, and `filters.pause`, `filters.resume`, and `filters.remove` (the
 user only) control it.
+
+## Filters that start with the daemon
+
+Declare a filter's definition file in `startup.yaml`, in the
+configuration directory (`dream config-dir`), and the daemon installs it
+by itself:
+
+```yaml
+filters:
+  - file: filters/build-errors.yaml   # under filters/, in the configuration directory
+```
+
+The file holds the fields of [Installing](#installing), as YAML:
+
+```yaml
+name: build-errors
+every_pane: true
+pattern: '^error(\[E\d+\])?:'
+topic: build.errors
+grant:
+  methods: [taps.subscribe, messages.publish]
+  all_panes: true
+```
+
+The daemon reads `startup.yaml` when it starts, and again whenever it or
+a file under `filters/` changes:
+
+| You change | The daemon |
+| --- | --- |
+| Add an entry | Installs the filter |
+| A definition | Removes the filter and installs it from the new definition. Its counts start again |
+| Remove an entry | Removes the filter |
+| Break a definition, or `startup.yaml` itself | Nothing: what runs keeps running until the file reads again |
+
+Whatever could not be applied as written is shown by `dream filters`, in
+lines that start `startup.yaml:`, and by `dream config check`.
+
+A declared filter is your own, like one your client installs: it may do
+whatever its `grant` says, and no app may pause or remove it.
+
+- **A paused or tripped declared filter** stays so while its definition
+  is unchanged. It runs again when you resume it, when its definition
+  changes, or when the daemon restarts.
+- **Removing one by hand** (`dream filters remove NAME`) lasts until
+  `startup.yaml` or a definition next changes, or the daemon restarts;
+  the command says so. To keep it away, remove its entry.
+- **A filter of the same name installed by hand** with another
+  definition is left alone, and `dream filters` says the declared one
+  waits for it to be removed.
+- **Pane numbers** (`panes`, `input.pane`, the grant's `panes`) differ
+  on every machine, so `dream config check` notes a declared definition
+  that uses them. `every_pane` and `all_panes` travel.
+
+`dream filters` lists the filters that are installed, each with its
+state, counts, and `(declared)` when it is. To declare one that was
+installed by hand:
+
+```sh
+dream filters save build-errors
+```
+
+It writes the filter's definition to `filters/build-errors.yaml` and adds
+the entry to `startup.yaml`, keeping every line that was in the file. The
+filter is not installed again. A file of that name that holds something
+else is never overwritten.
+
+`startup.yaml` and `filters/` are part of your
+[versioned environment](settings.md#the-environment).
+
+Only filters are declared this way. A tap belongs to the connection that
+subscribed, and a filter's matcher, triggers and outputs are parts of its
+definition, so they are declared with it.
 
 ## Filters an app installs
 

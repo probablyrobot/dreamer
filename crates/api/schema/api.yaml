@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 81 }
+version: { major: 1, minor: 82 }
 package: dreamer.v1
 
 types:
@@ -1748,10 +1748,13 @@ types:
       - { n: 6, name: skipped_own, type: u64, doc: "Lines skipped because they echo this filter's own input." }
       - { n: 7, name: last_error, type: string, optional: true }
       - { n: 8, name: reason, type: string, optional: true, doc: "Why it is paused or tripped." }
+      - { n: 9, name: spec, type: FilterSpec, doc: "The definition it was installed with. Since API 1.82." }
+      - { n: 10, name: declared, type: bool, doc: "Declared in startup.yaml, so the daemon installs it and keeps it in step with its file; false for one installed by hand. Since API 1.82." }
 
   - message: FilterList
     fields:
       - { n: 1, name: filters, type: FilterStatus, repeated: true }
+      - { n: 2, name: problems, type: string, repeated: true, doc: "Why startup.yaml, or a filter it declares, was not applied as written; what was running stays. Since API 1.82." }
 
   # ---- jobs ---------------------------------------------------------------
 
@@ -2098,10 +2101,12 @@ types:
       - { n: 7, name: panes, type: u32, repeated: true, doc: "The panes it follows now." }
       - { n: 8, name: created_unix_ms, type: u64 }
       - { n: 9, name: last_error, type: string, optional: true }
+      - { n: 10, name: declared, type: bool, doc: "Declared in startup.yaml, so the daemon creates it and keeps it in step with its file; false for one created by hand. Since API 1.82." }
 
   - message: CollectList
     fields:
       - { n: 1, name: collectors, type: CollectorStatus, repeated: true }
+      - { n: 2, name: problems, type: string, repeated: true, doc: "Why startup.yaml, or a collector it declares, was not applied as written; what was running stays. Since API 1.82." }
 
   - message: CollectRow
     doc: "One row of a collector's table."

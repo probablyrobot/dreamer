@@ -241,6 +241,63 @@ A collector's `last_error` reports trouble without stopping it: a pane it
 could not follow, a file it could not write, or lines it did not see
 because more than 200 were committed between two looks at a pane.
 
+## Collectors that start with the daemon
+
+A collector you create by hand exists on the machine where you created
+it. To have one on every machine that uses your configuration, declare
+its definition file in `startup.yaml`, in the configuration directory
+(`dream config-dir`):
+
+```yaml
+collectors:
+  - file: collectors/test-failures.yaml   # under collectors/, in the configuration directory
+```
+
+The file is a [definition](#a-definition), the same one
+`dream collect create -f` takes. The collector's name is the `name` in
+it.
+
+The daemon reads `startup.yaml` when it starts, and again whenever it or
+a file under `collectors/` changes. No command is needed:
+
+| You change | The daemon |
+| --- | --- |
+| Add an entry | Creates the collector, or starts it if it is stopped |
+| A definition | Makes the collector anew from it. Its rows and counters are kept |
+| Remove an entry | Stops the collector. Its definition and rows stay, as after `dream collect stop` |
+| Break a definition, or `startup.yaml` itself | Nothing: what runs keeps running until the file reads again |
+
+Whatever could not be applied as written is shown by `dream collect
+list`, in lines that start `startup.yaml:`, and by `dream config check`.
+The list marks a declared collector `declared in startup.yaml`.
+
+- **Stopping one by hand** (`dream collect stop NAME`) lasts until
+  `startup.yaml` or a definition next changes, or the daemon restarts;
+  the command says so. To keep it stopped, remove its entry.
+- **A collector of the same name made by hand** with another definition
+  is left alone, and the list says the declared one waits for it to be
+  deleted or renamed. One made by hand with the same definition becomes
+  the declared one.
+- **Pane and window numbers** (`from.panes`, `from.window`) differ on
+  every machine, so `dream config check` notes a declared definition
+  that uses them. `all`, `session` and `command` travel.
+
+To declare a collector you made by hand:
+
+```sh
+dream collect save test-failures
+```
+
+It writes the collector's definition to `collectors/test-failures.yaml`
+and adds the entry to `startup.yaml`, keeping every line that was in the
+file. The collector is not made anew. A file of that name that holds
+something else is never overwritten.
+
+`startup.yaml` and `collectors/` are part of your
+[versioned environment](settings.md#the-environment). The rows a
+collector has gathered are not: they stay in the daemon's state
+directory on the machine that saw them.
+
 ## Events
 
 Each row is announced in the event log as a `collect.row` event: `subject`
@@ -304,6 +361,7 @@ dream collect list
 dream collect query fails --since 1h --group-by test
 dream collect query cmds --field exit_status=1 --json
 dream collect stop fails            # --delete also removes its rows
+dream collect save fails            # declare it in startup.yaml
 ```
 
 `dream collect create NAME` takes one option from each of the first two

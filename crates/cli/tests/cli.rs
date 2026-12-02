@@ -1655,6 +1655,255 @@ fn declared_scripts_start_with_the_daemon_and_follow_startup_yaml() {
     assert!(script(&all, "byhand").is_some(), "{all}");
 }
 
+impl Cli {
+    /// `dream <args> --json` once `want` holds for the answer.
+    fn json_until(
+        &self,
+        args: &[&str],
+        what: &str,
+        mut want: impl FnMut(&serde_json::Value) -> bool,
+    ) -> serde_json::Value {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let out = self.ok(args);
+            let all: serde_json::Value =
+                serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+            if want(&all) {
+                return all;
+            }
+            assert!(Instant::now() < deadline, "never: {what}: {all}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+/// The entry named `name` in the list under `key`.
+fn named<'a>(all: &'a serde_json::Value, key: &str, name: &str) -> Option<&'a serde_json::Value> {
+    all[key].as_array()?.iter().find(|s| s["name"] == name)
+}
+
+/// A collector and a filter declared in `startup.yaml` exist and run
+/// after a daemon start on a machine that never made them, follow their
+/// definition files (a collector keeps its rows), and go with their
+/// entries: the collector is stopped, the filter removed. `dream collect
+/// save` and `dream filters save` declare ones made by hand.
+#[test]
+fn declared_collectors_and_filters_start_with_the_daemon_and_follow_startup_yaml() {
+    const COLLECT: &[&str] = &["collect", "list", "--json"];
+    const FILTERS: &[&str] = &["filters", "--json"];
+    let cli = Cli::new();
+    let config = cli.root.join("config");
+    std::fs::create_dir_all(config.join("collectors")).expect("config");
+    std::fs::create_dir_all(config.join("filters")).expect("config");
+    let startup = config.join("startup.yaml");
+    let errs = config.join("collectors/errs.yaml");
+    let warn = config.join("filters/warn.yaml");
+    const HEAD: &str = "# Rows and rules.\ncollectors:\n  - file: collectors/errs.yaml\nfilters:\n  - file: filters/warn.yaml\n";
+    const WARN: &str = "name: warn\nevery_pane: true\npattern: WARN\nevent: true\ngrant:\n  methods: [taps.subscribe]\n  all_panes: true\n";
+    std::fs::write(&startup, HEAD).expect("startup.yaml");
+    std::fs::write(
+        &errs,
+        "name: errs\nfrom: { all: true }\nwhen: { line: 'ERR-\\d+' }\n",
+    )
+    .expect("definition");
+    std::fs::write(&warn, WARN).expect("definition");
+    cli.ok(&["ensure-running"]);
+
+    // Both are there with no command, and say they are declared.
+    let running = |all: &serde_json::Value, key: &str, name: &str| {
+        named(all, key, name).is_some_and(|s| s["state"] == "running" && s["declared"] == true)
+    };
+    let all = cli.json_until(COLLECT, "the declared collector", |all| {
+        running(all, "collectors", "errs")
+            && named(all, "collectors", "errs")
+                .is_some_and(|c| c["panes"].as_array().is_some_and(|p| !p.is_empty()))
+    });
+    assert_eq!(all["problems"], serde_json::json!([]), "{all}");
+    let all = cli.json_until(FILTERS, "the declared filter", |all| {
+        running(all, "filters", "warn")
+    });
+    assert_eq!(all["problems"], serde_json::json!([]), "{all}");
+    assert!(cli.ok(&["filters"]).contains("(declared)"));
+    assert!(
+        cli.ok(&["collect", "list"])
+            .contains("declared in startup.yaml")
+    );
+    assert!(cli.run(&["config", "check"]).status.success());
+
+    // The collector collects.
+    cli.tmux
+        .run_checked(&["send-keys", "-t", "%0", "echo ERR''-1", "Enter"])
+        .expect("typed");
+    cli.json_until(COLLECT, "a row", |all| {
+        named(all, "collectors", "errs").is_some_and(|c| c["rows"] == 1)
+    });
+
+    // Its definition changes: made anew, and the row is still there.
+    std::fs::write(
+        &errs,
+        "name: errs\nfrom: { all: true }\nwhen: { line: 'ERR-\\d+' }\nkeep: { rows: 50 }\n",
+    )
+    .expect("definition");
+    let all = cli.json_until(COLLECT, "the changed definition", |all| {
+        named(all, "collectors", "errs").is_some_and(|c| c["spec"]["keep"]["rows"] == 50)
+    });
+    assert!(running(&all, "collectors", "errs"), "{all}");
+    assert_eq!(named(&all, "collectors", "errs").expect("there")["rows"], 1);
+
+    // A definition that is not one: what runs stays, and both the list
+    // and `dream config check` say why.
+    std::fs::write(
+        &errs,
+        "name: errs\nfrom: { all: true }\nwhen: { line: '(' }\n",
+    )
+    .expect("definition");
+    let all = cli.json_until(COLLECT, "a problem", |all| {
+        all["problems"].as_array().is_some_and(|p| !p.is_empty())
+    });
+    assert!(running(&all, "collectors", "errs"), "{all}");
+    assert!(
+        all["problems"][0]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("collectors/errs.yaml: "),
+        "{all}"
+    );
+    std::fs::write(&errs, "name: errs\nfrom: [1]\n").expect("definition");
+    let out = cli.run(&["config", "check"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        !out.status.success() && text.contains("collectors: collectors/errs.yaml: "),
+        "{text}"
+    );
+    std::fs::write(
+        &errs,
+        "name: errs\nfrom: { all: true }\nwhen: { line: 'ERR-\\d+' }\nkeep: { rows: 50 }\n",
+    )
+    .expect("definition");
+    cli.json_until(COLLECT, "fixed", |all| {
+        all["problems"] == serde_json::json!([])
+    });
+
+    // Stopped by hand: until the next change, and it says so.
+    let said = cli.ok(&["collect", "stop", "errs"]);
+    assert!(said.contains("startup.yaml declares it"), "{said}");
+    std::fs::write(
+        &errs,
+        "name: errs\nfrom: { all: true }\nwhen: { line: 'ERR-\\d+' }\nkeep: { rows: 60 }\n",
+    )
+    .expect("definition");
+    let all = cli.json_until(COLLECT, "started again by a change", |all| {
+        running(all, "collectors", "errs")
+    });
+    assert_eq!(named(&all, "collectors", "errs").expect("there")["rows"], 1);
+
+    // The filter's definition changes: replaced.
+    std::fs::write(&warn, WARN.replace("pattern: WARN", "pattern: WARNING")).expect("definition");
+    cli.json_until(FILTERS, "the changed filter", |all| {
+        running(all, "filters", "warn")
+            && named(all, "filters", "warn").is_some_and(|f| f["spec"]["pattern"] == "WARNING")
+    });
+
+    // A collector made by hand is declared by `save`: its definition is
+    // written, the file's comment stays, and it is not made anew.
+    cli.ok(&["collect", "create", "byhand", "--all", "--line", "BY-\\d+"]);
+    let made = named(
+        &cli.json_until(COLLECT, "made", |_| true),
+        "collectors",
+        "byhand",
+    )
+    .expect("made")
+    .clone();
+    assert_eq!(made["declared"], false);
+    cli.ok(&["collect", "save", "byhand"]);
+    let text = std::fs::read_to_string(config.join("collectors/byhand.yaml")).expect("saved");
+    assert!(
+        text.contains("name: byhand") && text.contains("BY-"),
+        "{text}"
+    );
+    let listed = std::fs::read_to_string(&startup).expect("startup.yaml");
+    assert_eq!(
+        listed,
+        "# Rows and rules.\ncollectors:\n  - file: collectors/errs.yaml\n  - file: collectors/byhand.yaml\nfilters:\n  - file: filters/warn.yaml\n"
+    );
+    let all = cli.json_until(COLLECT, "adopted", |all| {
+        running(all, "collectors", "byhand")
+    });
+    assert_eq!(
+        named(&all, "collectors", "byhand").expect("there")["created_unix_ms"],
+        made["created_unix_ms"],
+        "{all}"
+    );
+    assert_eq!(all["problems"], serde_json::json!([]), "{all}");
+    assert!(!cli.on_tmux(&["collect", "save", "byhand"]).status.success());
+
+    // The same for a filter installed by hand.
+    let out = cli.run_with_input(
+        &["rpc"],
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"filters.install\",\"params\":{\"name\":\"mine\",\"every_pane\":true,\"pattern\":\"MINE\",\"event\":true,\"grant\":{\"methods\":[\"taps.subscribe\"],\"all_panes\":true}}}\n",
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let all = cli.json_until(FILTERS, "installed by hand", |all| {
+        named(all, "filters", "mine").is_some()
+    });
+    assert_eq!(
+        named(&all, "filters", "mine").expect("there")["declared"],
+        false
+    );
+    cli.ok(&["filters", "save", "mine"]);
+    let text = std::fs::read_to_string(config.join("filters/mine.yaml")).expect("saved");
+    assert_eq!(
+        text,
+        "name: mine\nevery_pane: true\npattern: MINE\nevent: true\ngrant:\n  methods:\n  - taps.subscribe\n  all_panes: true\n"
+    );
+    let all = cli.json_until(FILTERS, "adopted", |all| running(all, "filters", "mine"));
+    assert_eq!(all["problems"], serde_json::json!([]), "{all}");
+
+    // Entries that are gone: the collector is stopped and keeps its rows,
+    // the filter is removed.
+    std::fs::write(
+        &startup,
+        "collectors:\n  - file: collectors/byhand.yaml\nfilters:\n  - file: filters/mine.yaml\n",
+    )
+    .expect("startup.yaml");
+    let all = cli.json_until(COLLECT, "errs stopped with its entry", |all| {
+        named(all, "collectors", "errs").is_some_and(|c| c["state"] == "stopped")
+    });
+    let gone = named(&all, "collectors", "errs").expect("kept");
+    assert_eq!(
+        (&gone["rows"], &gone["declared"]),
+        (&serde_json::json!(1), &serde_json::json!(false))
+    );
+    cli.json_until(FILTERS, "warn removed with its entry", |all| {
+        named(all, "filters", "warn").is_none() && named(all, "filters", "mine").is_some()
+    });
+
+    // After a restart, with no command: what is declared runs, and what
+    // was stopped stays stopped.
+    assert!(cli.run(&["shutdown"]).status.success());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while cli.run(&["status"]).status.success() {
+        assert!(Instant::now() < deadline, "the daemon never stopped");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    cli.ok(&["ensure-running"]);
+    let all = cli.json_until(COLLECT, "running after a restart", |all| {
+        running(all, "collectors", "byhand")
+    });
+    assert_eq!(
+        named(&all, "collectors", "errs").expect("kept")["state"],
+        "stopped"
+    );
+    let all = cli.json_until(FILTERS, "installed after a restart", |all| {
+        running(all, "filters", "mine")
+    });
+    assert!(named(&all, "filters", "warn").is_none(), "{all}");
+}
+
 /// An extension's command comes from this machine's
 /// `local/extensions.yaml` when it gives one, and `${env:VAR}` expands in
 /// the versioned file; `dream extensions` shows what runs, and `dream

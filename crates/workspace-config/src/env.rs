@@ -20,7 +20,7 @@
 //! | `apps/.edited-<name>/` | the user | `dream app sync` | no: a hand edit an unpacking replaced |
 //! | `tmux.conf` | Dreamer's own tmux server | the daemon (once, when missing), the user | yes |
 //! | `extensions.yaml` | the daemon | the user | yes |
-//! | `startup.yaml`, `scripts/` | the daemon | the user; `dream scripts save` | yes |
+//! | `startup.yaml`, `scripts/`, `collectors/`, `filters/` | the daemon | the user; `dream scripts save`, `dream collect save`, `dream filters save` | yes |
 //! | `hosts.yaml` | the daemon, the desktop | the user; the desktop's connect dialog | no: host names are private |
 //! | `memory/` | the daemon (files memory) | the daemon, agents | no: personal |
 //! | `local/` | the daemon (`local/extensions.yaml`) | the user | no: what differs per machine |
