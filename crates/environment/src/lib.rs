@@ -551,6 +551,32 @@ impl Environment {
         Ok(out)
     }
 
+    /// The contents of every file under `dir` (relative to the
+    /// configuration directory) in the last `saves` saves, each distinct
+    /// content once.
+    pub fn files_in_saves(&self, dir: &str, saves: usize) -> Result<Vec<Vec<u8>>, String> {
+        if saves == 0 || self.resolve(None)?.is_none() {
+            return Ok(Vec::new());
+        }
+        let n = saves.to_string();
+        let commits = self.git.run(&["rev-list", "-n", &n, "HEAD"])?;
+        let mut blobs = std::collections::BTreeSet::new();
+        for commit in commits.lines() {
+            let listed =
+                self.git
+                    .run(&["ls-tree", "-r", "--format=%(objectname)", commit, "--", dir])?;
+            blobs.extend(listed.lines().map(str::to_owned));
+        }
+        let mut out = Vec::new();
+        for blob in blobs {
+            let o = self.git.output(&["cat-file", "blob", &blob])?;
+            if o.status.success() {
+                out.push(o.stdout);
+            }
+        }
+        Ok(out)
+    }
+
     /// Save the files at `paths` (relative to the configuration directory)
     /// after Dreamer itself changed them, with `message`. Only those files
     /// are saved: other changes, the user's own, stay as they are. Does

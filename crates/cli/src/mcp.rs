@@ -579,6 +579,40 @@ struct AppInstall {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct AppVersions {
+    /// The app's id (or its installed name).
+    id: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct AppInfo {
+    /// The app's id (or its installed name).
+    id: String,
+    /// A version in the registry; default the installed one.
+    version: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct AppRollback {
+    /// The installed name (what app_install said).
+    name: String,
+    /// A version in the registry; default the one installed before.
+    version: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct AppRemove {
+    /// The installed name (what app_install said).
+    name: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct AppPrune {
+    /// Keep what the environment's last this many saves hold; default 20.
+    keep: Option<u32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct AppLaunch {
     /// The installed name (what app_install said).
     name: String,
@@ -829,6 +863,18 @@ impl Dreamer {
 
     /// `dream app ARGS`: what it printed and whether it succeeded, or why
     /// it could not run.
+    /// `dream app <args>`, whose output is JSON, as a tool result.
+    async fn app_json(&self, args: &[&str]) -> CallToolResult {
+        match self.dream_app(args).await {
+            Err(e) => failed(e),
+            Ok(r) if !r.ok => failed(r.stderr),
+            Ok(r) => match serde_json::from_str::<serde_json::Value>(&r.stdout) {
+                Ok(v) => text(v),
+                Err(_) => text(serde_json::json!({ "output": r.stdout.trim() })),
+            },
+        }
+    }
+
     async fn dream_app(&self, args: &[&str]) -> Result<crate::appdir::Ran, String> {
         let mut all = vec!["app".to_owned()];
         all.extend(args.iter().map(|a| (*a).to_owned()));
@@ -882,8 +928,10 @@ enum Needs {
 fn needs(tool: &str) -> Option<Needs> {
     use api::method as m;
     Some(match tool {
-        "app_new" | "app_check" | "app_preview" | "app_test" => Needs::Nothing,
-        "app_install" => Needs::Install,
+        "app_new" | "app_check" | "app_preview" | "app_test" | "app_versions" | "app_info" => {
+            Needs::Nothing
+        }
+        "app_install" | "app_rollback" | "app_remove" | "app_prune" => Needs::Install,
         "list_panes" => Needs::OnHost(m::TMUX_TOPOLOGY),
         "read_pane" => Needs::OnHost(m::TERMINAL_READ),
         "check_job" => Needs::OnHost(m::JOBS_GET),
@@ -1843,7 +1891,7 @@ impl Dreamer {
     }
 
     #[tool(
-        description = "Install an app package for the user: check it, draw it from its fixtures, and copy it into Dreamer's apps directory. A version it replaces is kept (dream app rollback NAME puts it back). Returns the installed name for app_launch."
+        description = "Install an app package for the user: check it, draw it from its fixtures, and copy it into Dreamer's apps directory. Every version installed stays in the registry (app_rollback returns to one). Returns the installed name for app_launch."
     )]
     async fn app_install(
         &self,
@@ -1879,6 +1927,80 @@ impl Dreamer {
             "name": name,
             "output": ran.stdout.trim(),
         })))
+    }
+
+    #[tool(
+        description = "The versions of an app in the local registry: each with its hash, when it was added, and whether it is the installed one or yanked."
+    )]
+    async fn app_versions(
+        &self,
+        Parameters(p): Parameters<AppVersions>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(self.app_json(&["versions", &p.id, "--json"]).await)
+    }
+
+    #[tool(
+        description = "One version of an app in the local registry (default the installed one): its manifest, the grant it asks for, its hash, source, and size."
+    )]
+    async fn app_info(
+        &self,
+        Parameters(p): Parameters<AppInfo>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let spec = match &p.version {
+            Some(v) => format!("{}@{v}", p.id),
+            None => p.id.clone(),
+        };
+        Ok(self.app_json(&["info", &spec, "--json"]).await)
+    }
+
+    #[tool(
+        description = "Install an earlier version of an installed app: the one installed before, or `version` from the registry. Returns the version it is at now and the one it left."
+    )]
+    async fn app_rollback(
+        &self,
+        Parameters(p): Parameters<AppRollback>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if let Err(e) = &self.install {
+            return Ok(failed(e.clone()));
+        }
+        let mut args = vec!["rollback", p.name.as_str()];
+        if let Some(v) = p.version.as_deref() {
+            args.push(v);
+        }
+        args.push("--json");
+        Ok(self.app_json(&args).await)
+    }
+
+    #[tool(
+        description = "Uninstall an app for the user. Instances of it the daemon runs are stopped; its versions stay in the registry, so app_rollback's versions can be installed again."
+    )]
+    async fn app_remove(
+        &self,
+        Parameters(p): Parameters<AppRemove>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if let Err(e) = &self.install {
+            return Ok(failed(e.clone()));
+        }
+        Ok(self.app_json(&["remove", &p.name, "--json"]).await)
+    }
+
+    #[tool(
+        description = "Drop app versions from the local registry that are not installed and that none of the environment's last `keep` saves holds. Returns what it removed and the bytes freed."
+    )]
+    async fn app_prune(
+        &self,
+        Parameters(p): Parameters<AppPrune>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if let Err(e) = &self.install {
+            return Ok(failed(e.clone()));
+        }
+        let keep = p.keep.map(|k| k.to_string());
+        let mut args = vec!["prune"];
+        if let Some(k) = keep.as_deref() {
+            args.extend(["--keep", k]);
+        }
+        args.push("--json");
+        Ok(self.app_json(&args).await)
     }
 
     #[tool(

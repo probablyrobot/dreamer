@@ -33,6 +33,9 @@ directory: the agent's working directory, or `DREAMER_APPS_ROOT`.
 | Test | `app_test` (`update`) | `dream app test DIR [--update]` |
 | Install | `app_install` | `dream app install DIR` |
 | Open | `app_launch` (`name`, `beside`) | `dream app launch NAME [--beside %N]` |
+| Versions | `app_versions` (`id`), `app_info` (`id`, `version`) | `dream app versions ID`, `dream app info ID[@VERSION]` |
+| Go back | `app_rollback` (`name`, `version`) | `dream app rollback NAME [VERSION]` |
+| Uninstall | `app_remove` (`name`) | `dream app remove NAME` |
 
 1. **New.** Pick the template closest to the request: `table` (rows from
    the daemon, Enter acts on one), `form` (fields and a button), `chat`
@@ -55,8 +58,9 @@ directory: the agent's working directory, or `DREAMER_APPS_ROOT`.
    After an intended change, test with `update` and read the new screens
    before you keep them.
 6. **Install.** It checks and previews again, then copies the package to
-   the user's apps directory, keeping the version it replaces
-   (`dream app rollback NAME`). The installed name is the app's id
+   the user's apps directory. Every version installed stays in the
+   registry, so `app_rollback` (`dream app rollback NAME`) returns to the
+   one before. The installed name is the app's id
    (`local.NAME`) unless you give one.
 7. **Open** it with `app_launch`: beside the pane you run in (the chat),
    or `beside` another pane, or `new_window`. Tell the user the pane it

@@ -15,7 +15,7 @@
 //! | `windows/<app id>.yaml` | `dream app launch` | the user, `dream app window edit` | yes |
 //! | `packages/<name>.dreamerapp` | `dream app sync` | `dream app install` | yes: the package of each installed app |
 //! | `apps/<name>/` | the desktop, `dreamer-termapp` | `dream app install`, `dream app sync` | no: unpacked from its package |
-//! | `apps/.last-good/` | `dream app rollback` | `dream app install` | no: the previous install, kept for rollback |
+//! | `apps/.last-good/` | nothing | an earlier Dreamer's `dream app install` | no: moved into the registry by the next install, rollback or sync |
 //! | `apps/.staging-<name>/`, `apps/.unpack-<pid>/` | nothing | `dream app install`, for a moment | no |
 //! | `apps/.edited-<name>/` | the user | `dream app sync` | no: a hand edit an unpacking replaced |
 //! | `tmux.conf` | Dreamer's own tmux server | the daemon (once, when missing), the user | yes |

@@ -1114,6 +1114,48 @@ export class Apps {
 		return { name, output: r.stdout.trim() };
 	}
 
+	/** `dream app <args> --json`, parsed. */
+	private async appJson(args: string[]): Promise<Record<string, unknown>> {
+		const r = await this.app([...args, "--json"]);
+		if (!r.ok) throw new Error(r.stderr);
+		return JSON.parse(r.stdout);
+	}
+
+	/** What changes what is installed needs the level that launches apps. */
+	private mayInstall(what: string): void {
+		if (this.session.level === "observe") {
+			throw new Error(`${what} needs the own or elsewhere level; this session only observes`);
+		}
+	}
+
+	/** `dream app versions`. */
+	versions(p: { id: string }): Promise<Record<string, unknown>> {
+		return this.appJson(["versions", p.id]);
+	}
+
+	/** `dream app info`. */
+	info(p: { id: string; version?: string }): Promise<Record<string, unknown>> {
+		return this.appJson(["info", p.version ? `${p.id}@${p.version}` : p.id]);
+	}
+
+	/** `dream app rollback`. */
+	async rollback(p: { name: string; version?: string }): Promise<Record<string, unknown>> {
+		this.mayInstall("rolling an app back");
+		return this.appJson(["rollback", p.name, ...(p.version ? [p.version] : [])]);
+	}
+
+	/** `dream app remove`. */
+	async remove(p: { name: string }): Promise<Record<string, unknown>> {
+		this.mayInstall("removing an app");
+		return this.appJson(["remove", p.name]);
+	}
+
+	/** `dream app prune`. */
+	async prune(p: { keep?: number }): Promise<Record<string, unknown>> {
+		this.mayInstall("pruning app versions");
+		return this.appJson(["prune", ...(p.keep === undefined ? [] : ["--keep", String(p.keep)])]);
+	}
+
 	/** Open an installed app beside `beside` (default the pane pi runs in),
 	 * or in a new window, on this session's connection. */
 	async launch(

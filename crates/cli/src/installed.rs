@@ -63,8 +63,12 @@ pub(crate) fn record(id: &str, version: &str, bytes: &[u8], manifest: &str) -> R
         Version::local(version, &sha, dreamer, capabilities),
         bytes,
     )? {
-        Added::New => println!("recorded {id} {version} in the registry (sha256 {sha})"),
-        Added::Known => println!("{id} {version} is in the registry already (sha256 {sha})"),
+        Added::New => crate::build::say(format!(
+            "recorded {id} {version} in the registry (sha256 {sha})"
+        )),
+        Added::Known => crate::build::say(format!(
+            "{id} {version} is in the registry already (sha256 {sha})"
+        )),
     }
     Ok(())
 }
@@ -86,10 +90,10 @@ pub(crate) fn version_for(
 }
 
 /// Unpack `bytes` into `apps/<name>/` and build it, replacing what is
-/// there. With `keep_last`, what it replaces becomes `apps/.last-good/`;
-/// otherwise a folder that differs from its package is moved to
-/// `apps/.edited-<name>/`.
-fn place(name: &str, bytes: &[u8], keep_last: bool) -> Result<PathBuf, String> {
+/// there. A folder that differs from its package (hand edits) is moved
+/// to `apps/.edited-<name>/`; one that is its package is in the registry
+/// already, and goes.
+fn place(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     valid_name(name)?;
     let apps = apps()?;
     std::fs::create_dir_all(&apps).map_err(|e| fail(&apps, e))?;
@@ -103,15 +107,17 @@ fn place(name: &str, bytes: &[u8], keep_last: bool) -> Result<PathBuf, String> {
         return Err(e);
     }
     if dest.exists() {
-        let aside = if keep_last {
-            let last = apps.join(".last-good");
-            std::fs::create_dir_all(&last).map_err(|e| fail(&last, e))?;
-            last.join(name)
+        let package = config()?.join(package_rel(name));
+        if standing(&dest, &package) == Standing::Edited {
+            let aside = apps.join(format!(".edited-{name}"));
+            let _ = std::fs::remove_dir_all(&aside);
+            std::fs::rename(&dest, &aside).map_err(|e| fail(&dest, e))?;
+            crate::build::say(format!(
+                "the folder it replaces had hand edits: kept as apps/.edited-{name}"
+            ));
         } else {
-            apps.join(format!(".edited-{name}"))
-        };
-        let _ = std::fs::remove_dir_all(&aside);
-        std::fs::rename(&dest, &aside).map_err(|e| fail(&dest, e))?;
+            std::fs::remove_dir_all(&dest).map_err(|e| fail(&dest, e))?;
+        }
     }
     std::fs::rename(&staging, &dest).map_err(|e| fail(&staging, e))?;
     Ok(dest)
@@ -121,20 +127,27 @@ fn place(name: &str, bytes: &[u8], keep_last: bool) -> Result<PathBuf, String> {
 /// package goes to `packages/`, its folder to `apps/`, and the
 /// environment saves the package.
 pub(crate) fn deploy(name: &str, id: &str, version: &str, bytes: &[u8]) -> Result<(), String> {
-    let dest = place(name, bytes, true)?;
+    let dest = place(name, bytes)?;
     let rel = package_rel(name);
     app_registry::write_atomic(&config()?.join(&rel), bytes)?;
-    println!("installed {id} {version} as {name} ({})", dest.display());
+    // What `dream app rollback` returns to later.
+    let reg = registry();
+    reg.note_installed(
+        &reg.lock()?,
+        name,
+        app_registry::Installed {
+            id: id.to_owned(),
+            version: version.to_owned(),
+            sha256: app_package::sha256_hex(bytes),
+            at: app_registry::now_utc(),
+        },
+        false,
+    )?;
+    crate::build::say(format!(
+        "installed {id} {version} as {name} ({})",
+        dest.display()
+    ));
     crate::env::autosave(&[&rel], &format!("Install app {name} {version}"));
-    Ok(())
-}
-
-/// After `dream app rollback`: the package follows the folder put back.
-pub(crate) fn repackage(name: &str) -> Result<(), String> {
-    let packed = app_package::pack(&apps()?.join(name))?;
-    let rel = package_rel(name);
-    app_registry::write_atomic(&config()?.join(&rel), &packed.bytes)?;
-    crate::env::autosave(&[&rel], &format!("Roll back app {name}"));
     Ok(())
 }
 
@@ -268,6 +281,12 @@ pub(crate) fn migrate() -> Result<Vec<String>, String> {
         }
     }
     catch_up(&config, &done);
+    // What the earlier `rollback` kept: a version in the registry now.
+    for name in crate::appversions::migrate_last_good(&config) {
+        crate::build::say(format!(
+            "moved the kept version of {name} into the registry (`dream app rollback {name}` installs it)"
+        ));
+    }
     if problems.is_empty() {
         Ok(done)
     } else {
@@ -278,7 +297,7 @@ pub(crate) fn migrate() -> Result<Vec<String>, String> {
     }
 }
 
-fn semver_ok(v: &str) -> bool {
+pub(crate) fn semver_ok(v: &str) -> bool {
     let core = v.split(['-', '+']).next().unwrap_or("");
     core.split('.').count() == 3
         && core
@@ -339,7 +358,7 @@ pub fn sync(args: &[String]) -> Result<(), String> {
         let package = config.join(package_rel(&name));
         let placed = std::fs::read(&package)
             .map_err(|e| fail(&package, e))
-            .and_then(|bytes| place(&name, &bytes, false));
+            .and_then(|bytes| place(&name, &bytes));
         match (placed, standing) {
             (Ok(_), Standing::Edited) => say(format!(
                 "unpacked {name} again; the edited folder is apps/.edited-{name}"

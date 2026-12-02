@@ -145,8 +145,9 @@ walks through them. `DIR` is the package directory, or its `app.toml`.
    fixtures, records the version in the local registry, and installs it
    to `<config dir>/apps/<id>/` (or `apps/NAME/` with `--name NAME`)
    ([below](#the-local-registry)). A package that fails changes
-   nothing. `dream app list` shows what is installed. The version it replaces is kept in
-   `apps/.last-good/`, and `dream app rollback NAME` swaps it back.
+   nothing. `dream app list` shows what is installed. Every version
+   installed stays in the registry: `dream app rollback NAME` installs
+   the one before, and `dream app versions ID` lists them.
    `dream app pack DIR` writes the app as one file to share or keep
    ([below](#packages)); `dream app install FILE.dreamerapp` installs it.
 6. **Launch:** `dream app launch NAME` runs the installed package `NAME`
@@ -1637,6 +1638,7 @@ else `~/.local/share/dreamer`), by its package's hash:
 registry/
   index/<namespace>/<name>.json    one line a version
   packages/<sha256>.dreamerapp
+  installed/<name>.json            what was installed under a name, oldest first
 ```
 
 An app's id `me.windows` is indexed at `index/me/windows.json`; an id
@@ -1655,6 +1657,16 @@ it asks for), `yanked` (`false`), `source` (`local`), and `added` (UTC).
 - **Installing again.** `dream app install ID` installs the highest
   version that is not yanked and that this Dreamer runs;
   `dream app install ID@VERSION` installs that one.
+- **Looking and going back.** `dream app versions ID` lists the
+  versions and marks the installed one; `dream app info ID[@VERSION]`
+  shows one, with the grant it asks for. `dream app rollback NAME`
+  installs the version that was installed before, and
+  `dream app rollback NAME VERSION` any version.
+- **Removing.** `dream app remove NAME` uninstalls an app and leaves its
+  versions in the registry. `dream app prune` drops the versions that
+  are not installed and that none of the environment's last 20 saves
+  holds (`--keep N` for another number), and says how much space that
+  freed.
 - **Installed apps come from their package.** Installing writes the
   package to `<config dir>/packages/NAME.dreamerapp`, which the
   environment versions, and unpacks it to `apps/NAME/`, which it does

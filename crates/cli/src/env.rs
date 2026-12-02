@@ -17,7 +17,10 @@ pub(crate) fn autosave(paths: &[&str], message: &str) {
         return;
     };
     match Environment::new(&dir).autosave(paths, message) {
-        Ok(Some(save)) => println!("environment saved: {} {}", save.short, save.message),
+        Ok(Some(save)) => crate::build::say(format!(
+            "environment saved: {} {}",
+            save.short, save.message
+        )),
         Ok(None) => {}
         Err(e) => eprintln!("dream: the environment was not saved: {e}"),
     }

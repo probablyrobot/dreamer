@@ -41,6 +41,7 @@
 mod agents;
 mod app;
 mod appdir;
+mod appversions;
 mod ask;
 mod bridge;
 mod build;
@@ -238,7 +239,11 @@ fn main() -> ExitCode {
         }
         ["app", "pack", rest @ ..] => build::pack(&to_owned(rest)),
         ["app", "install", rest @ ..] => build::install(&to_owned(rest)),
-        ["app", "rollback", rest @ ..] => build::rollback(&to_owned(rest)),
+        ["app", "rollback", rest @ ..] => appversions::rollback(&to_owned(rest)),
+        ["app", "versions", rest @ ..] => appversions::versions(&to_owned(rest)),
+        ["app", "info", rest @ ..] => appversions::info(&to_owned(rest)),
+        ["app", "remove", rest @ ..] => appversions::remove(&to_owned(rest)),
+        ["app", "prune", rest @ ..] => appversions::prune(&to_owned(rest)),
         ["app", "list"] => build::list(),
         ["app", "window", rest @ ..] => build::window(&to_owned(rest)),
         ["app", "sync", rest @ ..] => installed::sync(&to_owned(rest)),
