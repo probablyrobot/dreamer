@@ -358,11 +358,28 @@ async fn a_pane_that_keeps_outrunning_its_mirror_stays_paused_and_catches_up_laz
     let before = reattaches(&c, 0).await;
     let started = Instant::now();
     let mut busy = Vec::new();
+    // When each catch-up was seen, and how %0's mirror was then: a run
+    // that fails says how it got there (see #636).
+    let mut seen: Vec<(u128, u32, bool)> = Vec::new();
     while started.elapsed() < Duration::from_secs(4) {
         busy.extend(round_trips(&s, &c, 1, 5).await);
+        let now = (
+            started.elapsed().as_millis(),
+            reattaches(&c, 0).await - before,
+            stale(&c, 0).await,
+        );
+        if seen.last().is_none_or(|l| (l.1, l.2) != (now.1, now.2)) {
+            seen.push(now);
+        }
     }
     busy.sort();
     let caught_up = reattaches(&c, 0).await - before;
+    let evidence = format!(
+        "(ms, catch-ups, stale) as they changed: {seen:?}\nmirrors: {:?}\ndiagnostics: {:?}",
+        c.call(Request::TerminalMirrors(api::TopologyParams::default()))
+            .await,
+        c.call(Request::DaemonDiagnostics(api::Empty {})).await,
+    );
     println!(
         "lazy: pane %1 round trip p95 {:?} quiet, {:?} over 4 s while %0 stayed stale ({caught_up} catch-ups, {} round trips)",
         p95(&quiet),
@@ -371,13 +388,13 @@ async fn a_pane_that_keeps_outrunning_its_mirror_stays_paused_and_catches_up_laz
     );
     assert!(
         p95(&busy) < Duration::from_millis(250).max(p95(&quiet) * 5),
-        "a stale pane delayed another: p95 {:?} (quiet {:?})",
+        "a stale pane delayed another: p95 {:?} (quiet {:?})\n{evidence}",
         p95(&busy),
         p95(&quiet)
     );
     assert!(
         (1..=8).contains(&caught_up),
-        "a stale pane is caught up about once a second, not {caught_up} times in 4 s"
+        "a stale pane is caught up about once a second, not {caught_up} times in 4 s\n{evidence}"
     );
 
     // Its content is current when asked for.
