@@ -155,6 +155,8 @@ pub async fn start_all(state: &Arc<State>) {
                 } as i32,
                 log: log_path(&config.name).display().to_string(),
                 grant: Some(grant_of(&config)),
+                argv: config.argv.clone(),
+                cwd: config.cwd.clone(),
                 ..ExtensionStatus::default()
             }),
             config,

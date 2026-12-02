@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 79;
+pub const PROTOCOL_MINOR: u32 = 80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -4346,6 +4346,13 @@ pub struct ExtensionStatus {
     #[prost(message, optional, tag = "11")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grant: Option<Grant>,
+    /// The program and its arguments as this machine runs it: after local/extensions.yaml and the expansion of ~ and ${env:VAR}. Since API 1.80.
+    #[prost(string, repeated, tag = "12")]
+    pub argv: Vec<String>,
+    /// Where it runs, the same way. Since API 1.80.
+    #[prost(string, optional, tag = "13")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]

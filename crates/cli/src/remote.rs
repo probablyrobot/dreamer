@@ -635,6 +635,14 @@ pub fn extensions(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                 "{} {state}{pid}{version}, restarts {}, failures {}",
                 x.name, x.restarts, x.failures
             );
+            if !x.argv.is_empty() {
+                let cwd = x
+                    .cwd
+                    .as_deref()
+                    .map(|d| format!(" (in {d})"))
+                    .unwrap_or_default();
+                println!("  runs: {}{cwd}", x.argv.join(" "));
+            }
             if let Some(e) = &x.last_error {
                 println!("  last error: {e}");
             }

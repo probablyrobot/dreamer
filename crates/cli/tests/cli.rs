@@ -1476,6 +1476,72 @@ fn a_crashing_extension_restarts_with_growing_delays_then_parks() {
     );
 }
 
+/// An extension's command comes from this machine's
+/// `local/extensions.yaml` when it gives one, and `${env:VAR}` expands in
+/// the versioned file; `dream extensions` shows what runs, and `dream
+/// config check` says pane numbers do not belong in the versioned file.
+#[test]
+fn an_extension_runs_as_this_machine_says_and_the_check_names_pane_numbers() {
+    let cli = Cli::new();
+    let config = cli.root.join("config");
+    std::fs::create_dir_all(config.join("local")).expect("config");
+    std::os::unix::fs::symlink(DREAM, config.join("probe")).expect("link");
+    // The versioned file: one command through a variable, one that is not
+    // on this machine at all, and one this machine turns off.
+    cli.write_extensions(
+        "extensions:\n  - name: by-env\n    argv: ['${env:DREAMER_CONFIG_DIR}/probe', extension-probe]\n    cwd: '${env:DREAMER_CONFIG_DIR}'\n    grant: { methods: [daemon.version], panes: [7] }\n  - name: by-overlay\n    argv: [a-program-that-is-not-here, extension-probe]\n  - name: off-here\n    argv: [a-program-that-is-not-here]\n",
+    );
+    std::fs::write(
+        config.join("local/extensions.yaml"),
+        format!(
+            "extensions:\n  - name: by-overlay\n    argv: [{DREAM}, extension-probe]\n    panes: [3]\n  - name: off-here\n    enabled: false\n"
+        ),
+    )
+    .expect("overlay");
+    cli.ok(&["ensure-running"]);
+    let running = |x: &serde_json::Value| x["state"] == "running";
+    let a = cli.extension_until("by-env", Duration::from_secs(20), running);
+    let probe = config.join("probe").display().to_string();
+    assert_eq!(
+        a["argv"],
+        serde_json::json!([probe, "extension-probe"]),
+        "{a}"
+    );
+    assert_eq!(a["cwd"], config.display().to_string(), "{a}");
+    let b = cli.extension_until("by-overlay", Duration::from_secs(20), running);
+    assert_eq!(
+        b["argv"],
+        serde_json::json!([DREAM, "extension-probe"]),
+        "{b}"
+    );
+    assert_eq!(b["grant"]["panes"], serde_json::json!([3]), "{b}");
+    let off = cli.extension_until("off-here", Duration::from_secs(5), |_| true);
+    assert_eq!(off["state"], "disabled", "{off}");
+    let listed = cli.ok(&["extensions"]);
+    assert!(
+        listed.contains(&format!("runs: {DREAM} extension-probe")),
+        "{listed}"
+    );
+
+    // The check: fine, with the note about pane numbers and its fix.
+    let out = cli.run(&["config", "check"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{text}");
+    assert!(
+        text.contains("`by-env`: grant.panes") && text.contains("local/extensions.yaml"),
+        "{text}"
+    );
+    // An overlay for an extension that does not exist is an error.
+    std::fs::write(
+        config.join("local/extensions.yaml"),
+        "extensions:\n  - name: nobody\n    enabled: false\n",
+    )
+    .expect("overlay");
+    let out = cli.run(&["config", "check"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(!out.status.success() && text.contains("`nobody`"), "{text}");
+}
+
 #[test]
 fn a_stalled_extension_is_restarted_and_terminals_keep_flowing() {
     let cli = Cli::new();
