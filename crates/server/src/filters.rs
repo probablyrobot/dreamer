@@ -40,6 +40,8 @@ struct Filter {
     /// Running (true) or paused, tripped, or removed (false).
     active: watch::Sender<bool>,
     removed: std::sync::atomic::AtomicBool,
+    /// Declared in `startup.yaml` (see `crate::startup`).
+    declared: std::sync::atomic::AtomicBool,
     /// Installed by the user's own client, not by an app with
     /// `filters.manage`; no app may change it.
     by_owner: bool,
@@ -63,6 +65,8 @@ impl Filter {
 #[derive(Default)]
 pub struct Filters {
     entries: Mutex<HashMap<String, Arc<Filter>>>,
+    /// Why `startup.yaml`'s filters were not applied as written.
+    problems: Mutex<Vec<String>>,
 }
 
 impl std::fmt::Debug for Filters {
@@ -83,7 +87,40 @@ impl Filters {
             .map(|e| e.values().map(|f| f.status()).collect())
             .unwrap_or_default();
         filters.sort_by(|a, b| a.name.cmp(&b.name));
-        api::FilterList { filters }
+        api::FilterList {
+            filters,
+            problems: self.problems.lock().map(|p| p.clone()).unwrap_or_default(),
+        }
+    }
+
+    pub fn set_problems(&self, problems: Vec<String>) {
+        if let Ok(mut p) = self.problems.lock() {
+            *p = problems;
+        }
+    }
+
+    /// The declared filters whose entry is gone (not in `keep`) are
+    /// removed.
+    pub fn undeclare_others(&self, keep: &[String]) {
+        let gone: Vec<String> = self
+            .entries
+            .lock()
+            .map(|e| {
+                e.values()
+                    .filter(|f| {
+                        f.declared.load(std::sync::atomic::Ordering::SeqCst)
+                            && !keep.contains(&f.spec.name)
+                    })
+                    .map(|f| f.spec.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for name in gone {
+            let _ = self.remove(&name);
+            log::info(format!(
+                "startup: filter `{name}` is no longer declared; it was removed"
+            ));
+        }
     }
 
     /// Whether an app holding `allowed` (the most an app's filter may be
@@ -175,6 +212,41 @@ impl Filters {
 }
 
 pub async fn install(state: &Arc<State>, spec: api::FilterSpec) -> Result<FilterStatus, RpcError> {
+    install_as(state, spec, false).await
+}
+
+/// Bring the filter a definition file in `startup.yaml` declares in step
+/// with it: installed when there is none, and replaced when the
+/// definition changed. One that is as declared is left as it is, paused
+/// or tripped included. Returns its name.
+pub async fn declare(state: &Arc<State>, spec: api::FilterSpec) -> Result<String, String> {
+    use std::sync::atomic::Ordering;
+    let name = spec.name.clone();
+    checked(&spec).map_err(|e| e.message)?;
+    match state.filters.get(&name).ok() {
+        Some(f) if f.spec == spec => {
+            f.declared.store(true, Ordering::SeqCst);
+            f.update(|s| s.declared = true);
+        }
+        Some(f) if !f.declared.load(Ordering::SeqCst) => {
+            return Err(format!(
+                "`{name}`: a filter of this name with another definition was installed by hand; remove it (`dream filters remove {name}`) and the declared one starts"
+            ));
+        }
+        Some(_) => {
+            let _ = state.filters.remove(&name);
+            install_as(state, spec, true).await.map_err(|e| e.message)?;
+        }
+        None => {
+            install_as(state, spec, true).await.map_err(|e| e.message)?;
+        }
+    }
+    Ok(name)
+}
+
+/// What a definition must be before anything starts: its matcher and the
+/// grant it runs under.
+fn checked(spec: &api::FilterSpec) -> Result<(Matcher, api::Grant), RpcError> {
     let label = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
     if spec.name.is_empty() || !spec.name.chars().all(label) {
         return Err(invalid(
@@ -223,6 +295,15 @@ pub async fn install(state: &Arc<State>, spec: api::FilterSpec) -> Result<Filter
             )));
         }
     }
+    Ok((matcher, grant))
+}
+
+async fn install_as(
+    state: &Arc<State>,
+    spec: api::FilterSpec,
+    declared: bool,
+) -> Result<FilterStatus, RpcError> {
+    let (matcher, grant) = checked(&spec)?;
     if state
         .filters
         .entries
@@ -239,6 +320,8 @@ pub async fn install(state: &Arc<State>, spec: api::FilterSpec) -> Result<Filter
         status: Mutex::new(FilterStatus {
             name: spec.name.clone(),
             state: FilterState::Running as i32,
+            spec: Some(spec.clone()),
+            declared,
             ..FilterStatus::default()
         }),
         spec,
@@ -246,6 +329,7 @@ pub async fn install(state: &Arc<State>, spec: api::FilterSpec) -> Result<Filter
         grant,
         active,
         removed: std::sync::atomic::AtomicBool::new(false),
+        declared: std::sync::atomic::AtomicBool::new(declared),
         by_owner: crate::leases::caller().is_none_or(|c| c.owner),
         caused: Mutex::new(Vec::new()),
     });

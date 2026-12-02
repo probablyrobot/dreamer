@@ -1475,6 +1475,10 @@
         "collectors": {
           "repeated": true,
           "type": "CollectorStatus"
+        },
+        "problems": {
+          "repeated": true,
+          "type": "string"
         }
       }
     },
@@ -1691,6 +1695,10 @@
         "created_unix_ms": {
           "repeated": false,
           "type": "u64"
+        },
+        "declared": {
+          "repeated": false,
+          "type": "bool"
         },
         "dropped": {
           "repeated": false,
@@ -2314,6 +2322,10 @@
         "filters": {
           "repeated": true,
           "type": "FilterStatus"
+        },
+        "problems": {
+          "repeated": true,
+          "type": "string"
         }
       }
     },
@@ -2395,6 +2407,10 @@
     },
     "FilterStatus": {
       "fields": {
+        "declared": {
+          "repeated": false,
+          "type": "bool"
+        },
         "dropped": {
           "repeated": false,
           "type": "u64"
@@ -2418,6 +2434,10 @@
         "skipped_own": {
           "repeated": false,
           "type": "u64"
+        },
+        "spec": {
+          "repeated": false,
+          "type": "FilterSpec"
         },
         "state": {
           "repeated": false,
@@ -6694,5 +6714,5 @@
       }
     }
   },
-  "version": "1.81"
+  "version": "1.82"
 }

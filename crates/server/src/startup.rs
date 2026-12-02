@@ -1,5 +1,7 @@
 //! `startup.yaml`: the scripts the daemon loads by itself (see
-//! `docs/scripts.md`, "Scripts that start with the daemon").
+//! `docs/scripts.md`, "Scripts that start with the daemon"), and the
+//! collectors and filters it starts (`docs/collectors.md`,
+//! `docs/filters.md`).
 //!
 //! Applied when the daemon starts and whenever the file or a script's
 //! file changes. A declared script that is not loaded is loaded; one
@@ -8,11 +10,18 @@
 //! is stopped. Whatever cannot be applied as written (a file that does
 //! not parse, a script that does not compile) leaves what is running in
 //! place, and is reported by `scripts.list`.
+//!
+//! A declared collector is created when there is none, started when it
+//! is stopped, and made anew, with its rows, when its definition changed;
+//! one whose entry is gone is stopped, not deleted. A declared filter is
+//! installed when there is none and replaced when its definition changed;
+//! one whose entry is gone is removed. Their problems are reported by
+//! `collect.list` and `filters.list`.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use workspace_config::startup::Script;
+use workspace_config::startup::{Declared, Script};
 
 use crate::log;
 use crate::scripts::Loaded;
@@ -49,6 +58,8 @@ pub async fn apply(state: &Arc<State>, dir: &Path) {
             // Nothing is touched: what runs keeps running.
             log::warn(format!("startup: {e}"));
             state.scripts.set_problems(vec![e.to_string()]);
+            state.collectors.set_problems(vec![e.to_string()]);
+            state.filters.set_problems(vec![e.to_string()]);
             return;
         }
     };
@@ -136,4 +147,82 @@ pub async fn apply(state: &Arc<State>, dir: &Path) {
         log::warn(format!("startup: {p}"));
     }
     state.scripts.set_problems(problems);
+    collectors(state, dir, &startup.collectors).await;
+    filters(state, dir, &startup.filters).await;
+}
+
+/// A declared definition file as `T`, or why it is not one.
+fn definition<T: serde::de::DeserializeOwned>(dir: &Path, d: &Declared) -> Result<T, String> {
+    let text = std::fs::read_to_string(dir.join(&d.file)).map_err(|e| e.to_string())?;
+    workspace_config::startup::definition(&text)
+}
+
+async fn collectors(state: &Arc<State>, dir: &Path, declared: &[Declared]) {
+    let mut problems = Vec::new();
+    let mut names = Vec::new();
+    // A file that cannot be read names no collector, so nothing is
+    // taken to be gone while one is like that.
+    let mut all_read = true;
+    for d in declared {
+        let spec = match definition::<api::CollectorSpec>(dir, d) {
+            Ok(spec) => spec,
+            Err(why) => {
+                all_read = false;
+                problems.push(format!("{}: {why}", d.file));
+                continue;
+            }
+        };
+        if names.contains(&spec.name) {
+            problems.push(format!(
+                "{}: `{}` is the name of another declared collector",
+                d.file, spec.name
+            ));
+            continue;
+        }
+        names.push(spec.name.clone());
+        if let Err(why) = crate::collectors::declare(state, spec).await {
+            problems.push(format!("{}: {why}", d.file));
+        }
+    }
+    if all_read {
+        crate::collectors::undeclare_others(state, &names).await;
+    }
+    for p in &problems {
+        log::warn(format!("startup: {p}"));
+    }
+    state.collectors.set_problems(problems);
+}
+
+async fn filters(state: &Arc<State>, dir: &Path, declared: &[Declared]) {
+    let mut problems = Vec::new();
+    let mut names = Vec::new();
+    let mut all_read = true;
+    for d in declared {
+        let spec = match definition::<api::FilterSpec>(dir, d) {
+            Ok(spec) => spec,
+            Err(why) => {
+                all_read = false;
+                problems.push(format!("{}: {why}", d.file));
+                continue;
+            }
+        };
+        if names.contains(&spec.name) {
+            problems.push(format!(
+                "{}: `{}` is the name of another declared filter",
+                d.file, spec.name
+            ));
+            continue;
+        }
+        names.push(spec.name.clone());
+        if let Err(why) = crate::filters::declare(state, spec).await {
+            problems.push(format!("{}: {why}", d.file));
+        }
+    }
+    if all_read {
+        state.filters.undeclare_others(&names);
+    }
+    for p in &problems {
+        log::warn(format!("startup: {p}"));
+    }
+    state.filters.set_problems(problems);
 }

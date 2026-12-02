@@ -515,6 +515,8 @@ pub struct Collector {
     /// Running (true) or stopped (false).
     running: watch::Sender<bool>,
     deleted: AtomicBool,
+    /// Declared in `startup.yaml` (see `crate::startup`).
+    declared: AtomicBool,
     table: Mutex<Table>,
     stats: Mutex<Stats>,
     writer: mpsc::Sender<Arc<api::CollectRow>>,
@@ -540,6 +542,7 @@ impl Collector {
             panes: s.panes.clone(),
             created_unix_ms: self.created_unix_ms,
             last_error: s.last_error.clone(),
+            declared: self.declared.load(Ordering::SeqCst),
         }
     }
 
@@ -614,6 +617,7 @@ impl Collector {
             "spec": self.spec,
             "created_unix_ms": self.created_unix_ms,
             "stopped": !*self.running.borrow(),
+            "declared": self.declared.load(Ordering::SeqCst),
             "collected": s.collected,
             "dropped": s.dropped,
             "next_id": next_id,
@@ -738,6 +742,8 @@ async fn write(
 pub struct Collectors {
     entries: Mutex<HashMap<String, Arc<Collector>>>,
     dir: PathBuf,
+    /// Why `startup.yaml`'s collectors were not applied as written.
+    problems: Mutex<Vec<String>>,
 }
 
 impl std::fmt::Debug for Collectors {
@@ -752,6 +758,7 @@ impl Collectors {
         Collectors {
             entries: Mutex::new(HashMap::new()),
             dir,
+            problems: Mutex::new(Vec::new()),
         }
     }
 
@@ -766,7 +773,14 @@ impl Collectors {
         let mut collectors: Vec<api::CollectorStatus> =
             lock(&self.entries).values().map(|c| c.status()).collect();
         collectors.sort_by(|a, b| a.name.cmp(&b.name));
-        api::CollectList { collectors }
+        api::CollectList {
+            collectors,
+            problems: lock(&self.problems).clone(),
+        }
+    }
+
+    pub fn set_problems(&self, problems: Vec<String>) {
+        *lock(&self.problems) = problems;
     }
 
     pub fn query(&self, q: &api::CollectQuery) -> Result<api::CollectResult, RpcError> {
@@ -886,6 +900,7 @@ fn make(
     created_unix_ms: u64,
     dir: PathBuf,
     running: bool,
+    declared: bool,
     saved: Saved,
 ) -> Arc<Collector> {
     let (writer, rx) = mpsc::channel(QUEUE);
@@ -898,6 +913,7 @@ fn make(
         dir,
         running: watch::channel(running).0,
         deleted: AtomicBool::new(false),
+        declared: AtomicBool::new(declared),
         table: Mutex::new(Table {
             rows: saved.rows,
             next_id: saved.next_id,
@@ -920,6 +936,67 @@ fn make(
 pub async fn create(
     state: &Arc<State>,
     spec: api::CollectorSpec,
+) -> Result<api::CollectorStatus, RpcError> {
+    create_as(state, spec, false).await
+}
+
+/// Bring the collector a definition file in `startup.yaml` declares in
+/// step with it: created when there is none, started when it is stopped,
+/// and made anew, keeping its rows, when the definition changed. Returns
+/// its name.
+pub async fn declare(state: &Arc<State>, spec: api::CollectorSpec) -> Result<String, String> {
+    let spec = crate::collect_presets::apply(spec)?;
+    compile(&spec)?;
+    let name = spec.name.clone();
+    let now = lock(&state.collectors.entries).get(&name).cloned();
+    match now {
+        Some(c) if c.spec == spec => {
+            let adopted = !c.declared.swap(true, Ordering::SeqCst);
+            if !*c.running.borrow() {
+                create_as(state, spec, true).await.map_err(|e| e.message)?;
+            } else if adopted {
+                c.save()?;
+            }
+        }
+        Some(c) if !c.declared.load(Ordering::SeqCst) => {
+            return Err(format!(
+                "`{name}`: a collector of this name with another definition was made by hand; delete it (`dream collect stop {name} --delete`) or name one of them differently"
+            ));
+        }
+        Some(_) => {
+            // Stopped, then made anew: `create` keeps a stopped one's rows.
+            stop(state, &name, false).await.map_err(|e| e.message)?;
+            create_as(state, spec, true).await.map_err(|e| e.message)?;
+        }
+        None => {
+            create_as(state, spec, true).await.map_err(|e| e.message)?;
+        }
+    }
+    Ok(name)
+}
+
+/// The declared collectors whose entry is gone (not in `keep`) are
+/// stopped. Their definitions and rows stay.
+pub async fn undeclare_others(state: &Arc<State>, keep: &[String]) {
+    let gone: Vec<Arc<Collector>> = lock(&state.collectors.entries)
+        .values()
+        .filter(|c| c.declared.load(Ordering::SeqCst) && !keep.contains(&c.name))
+        .cloned()
+        .collect();
+    for c in gone {
+        c.declared.store(false, Ordering::SeqCst);
+        let _ = stop(state, &c.name, false).await;
+        log::info(format!(
+            "startup: collector `{}` is no longer declared; it was stopped",
+            c.name
+        ));
+    }
+}
+
+async fn create_as(
+    state: &Arc<State>,
+    spec: api::CollectorSpec,
+    declared: bool,
 ) -> Result<api::CollectorStatus, RpcError> {
     let spec = crate::collect_presets::apply(spec).map_err(invalid)?;
     let rule = compile(&spec).map_err(invalid)?;
@@ -950,7 +1027,7 @@ pub async fn create(
         None => Saved::empty(),
     };
     platform::private_dir(&dir).map_err(|e| RpcError::new(code::INTERNAL, e))?;
-    let c = make(spec, rule, now_ms(), dir, true, saved);
+    let c = make(spec, rule, now_ms(), dir, true, declared, saved);
     c.save().map_err(|e| RpcError::new(code::INTERNAL, e))?;
     lock(&state.collectors.entries).insert(c.name.clone(), c.clone());
     let (ready, started) = oneshot::channel();
@@ -987,7 +1064,7 @@ pub async fn stop(
 }
 
 /// Read one collector's files.
-fn load(dir: &Path) -> Result<(api::CollectorSpec, u64, bool, Saved), String> {
+fn load(dir: &Path) -> Result<(api::CollectorSpec, u64, bool, bool, Saved), String> {
     let text = std::fs::read_to_string(dir.join(SPEC_FILE)).map_err(|e| e.to_string())?;
     let meta: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let spec: api::CollectorSpec =
@@ -1017,6 +1094,7 @@ fn load(dir: &Path) -> Result<(api::CollectorSpec, u64, bool, Saved), String> {
         spec,
         n("created_unix_ms"),
         meta["stopped"].as_bool().unwrap_or(false),
+        meta["declared"].as_bool().unwrap_or(false),
         saved,
     ))
 }
@@ -1032,7 +1110,7 @@ pub async fn start_all(state: &Arc<State>) {
         if !path.join(SPEC_FILE).is_file() {
             continue;
         }
-        let (spec, created, stopped, saved) = match load(&path) {
+        let (spec, created, stopped, declared, saved) = match load(&path) {
             Ok(x) => x,
             Err(why) => {
                 log::warn(format!("collectors: {}: {why}", path.display()));
@@ -1046,7 +1124,7 @@ pub async fn start_all(state: &Arc<State>) {
                 continue;
             }
         };
-        let c = make(spec, rule, created, path, !stopped, saved);
+        let c = make(spec, rule, created, path, !stopped, declared, saved);
         // Rows past the rule's bounds go now.
         {
             let mut t = lock(&c.table);

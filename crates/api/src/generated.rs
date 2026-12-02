@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 81;
+pub const PROTOCOL_MINOR: u32 = 82;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -4834,6 +4834,13 @@ pub struct FilterStatus {
     #[prost(string, optional, tag = "8")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The definition it was installed with. Since API 1.82.
+    #[prost(message, optional, tag = "9")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spec: Option<FilterSpec>,
+    /// Declared in startup.yaml, so the daemon installs it and keeps it in step with its file; false for one installed by hand. Since API 1.82.
+    #[prost(bool, tag = "10")]
+    pub declared: bool,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -4841,6 +4848,9 @@ pub struct FilterStatus {
 pub struct FilterList {
     #[prost(message, repeated, tag = "1")]
     pub filters: Vec<FilterStatus>,
+    /// Why startup.yaml, or a filter it declares, was not applied as written; what was running stays. Since API 1.82.
+    #[prost(string, repeated, tag = "2")]
+    pub problems: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -5553,6 +5563,9 @@ pub struct CollectorStatus {
     #[prost(string, optional, tag = "9")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    /// Declared in startup.yaml, so the daemon creates it and keeps it in step with its file; false for one created by hand. Since API 1.82.
+    #[prost(bool, tag = "10")]
+    pub declared: bool,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -5560,6 +5573,9 @@ pub struct CollectorStatus {
 pub struct CollectList {
     #[prost(message, repeated, tag = "1")]
     pub collectors: Vec<CollectorStatus>,
+    /// Why startup.yaml, or a collector it declares, was not applied as written; what was running stays. Since API 1.82.
+    #[prost(string, repeated, tag = "2")]
+    pub problems: Vec<String>,
 }
 
 /// One row of a collector's table.

@@ -117,6 +117,11 @@ holds something else is never overwritten.
 [versioned environment](settings.md#the-environment), so your scripts
 travel with it.
 
+The same file declares
+[collectors](collectors.md#collectors-that-start-with-the-daemon) and
+[filters](filters.md#filters-that-start-with-the-daemon), under
+`collectors:` and `filters:`.
+
 ## The sandbox
 
 Each script instance has its own Luau VM:

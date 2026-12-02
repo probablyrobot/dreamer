@@ -407,8 +407,21 @@ named after the preset unless NAME is given. Each part given in options
 counts. `dream collect query NAME [--pane %N]... [--field NAME=VALUE]...
 [--since DURATION] [--after ID] [--limit N] [--group-by FIELD] [--json]`
 prints rows (or counts with `--group-by`). `dream collect stop NAME
-[--delete]` stops one, and with `--delete` removes its rows. See
-[collectors.md](collectors.md).
+[--delete]` stops one, and with `--delete` removes its rows. `dream
+collect save NAME` writes one's definition to `collectors/NAME.yaml` in
+the configuration directory and declares it in `startup.yaml`, so the
+daemon creates it by itself on every machine that uses your
+configuration. See [collectors.md](collectors.md).
+
+## Filters
+
+`dream filters [list] [--json]` shows each installed filter: its state,
+its counts, what it watches, and whether `startup.yaml` declares it.
+`dream filters remove NAME` removes one. `dream filters save NAME` writes
+one's definition to `filters/NAME.yaml` in the configuration directory
+and declares it in `startup.yaml`, so the daemon installs it by itself
+from then on. Filters are installed through the API (`filters.install`)
+or declared; see [filters.md](filters.md#filters-that-start-with-the-daemon).
 
 ## Memory
 

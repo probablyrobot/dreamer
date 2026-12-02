@@ -22,6 +22,9 @@ pub const USAGE: &str = "usage:
   dream collect query NAME [--pane %N]... [--field NAME=VALUE]... [--since DURATION]
                            [--after ID] [--limit N] [--group-by FIELD] [--json]
   dream collect stop NAME [--delete]
+  dream collect save NAME
+      write its definition to collectors/NAME.yaml and declare it in
+      startup.yaml
 DURATION is a number with s, m, h, or d (30s, 10m, 7d).";
 
 fn rt() -> Result<tokio::runtime::Runtime, String> {
@@ -160,6 +163,11 @@ fn describe_when(w: &api::CollectWhen) -> String {
 pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
     let json = args.iter().any(|a| a == "--json");
     let args: Vec<String> = args.iter().filter(|a| *a != "--json").cloned().collect();
+    if let [v, name] = args.as_slice()
+        && v == "save"
+    {
+        return save(d, name);
+    }
     let request = match args.as_slice() {
         [v, f, file] if v == "create" && (f == "-f" || f == "--file") => {
             let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
@@ -247,9 +255,15 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                         s.dropped,
                         s.panes.len()
                     );
+                    if s.declared {
+                        println!("{:<20} declared in startup.yaml", "");
+                    }
                     if let Some(e) = s.last_error {
                         println!("{:<20} note: {e}", "");
                     }
+                }
+                for p in &l.problems {
+                    println!("startup.yaml: {p}");
                 }
             }
             Response::CollectQuery(r) if json => println!("{}", pretty(&r)?),
@@ -294,11 +308,47 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                 s.name,
                 s.panes.len()
             ),
-            Response::CollectStop(s) => println!("collector `{}` stopped", s.name),
+            Response::CollectStop(s) => {
+                println!("collector `{}` stopped", s.name);
+                if s.declared {
+                    println!(
+                        "  startup.yaml declares it: it starts again when that file or a definition changes, or the daemon restarts. Remove its entry to keep it stopped."
+                    );
+                }
+            }
             other => return Err(format!("unexpected reply {other:?}")),
         }
         Ok(())
     })
+}
+
+/// `dream collect save NAME`: write a collector's definition to
+/// `collectors/NAME.yaml` in the configuration directory and declare it
+/// in `startup.yaml`, so the daemon creates it by itself on a machine
+/// that never ran `collect create`.
+fn save(d: &DaemonArgs, name: &str) -> Result<(), String> {
+    let status = rt()?.block_on(async {
+        let mut c = crate::remote::session(d).await?;
+        match call(&mut c, Request::CollectList(api::Empty {})).await? {
+            Response::CollectList(l) => l
+                .collectors
+                .into_iter()
+                .find(|s| s.name == name)
+                .ok_or_else(|| format!("no collector `{name}` (see `dream collect list`)")),
+            other => Err(format!("unexpected reply {other:?}")),
+        }
+    })?;
+    if status.declared {
+        return Err(format!("startup.yaml already declares `{name}`"));
+    }
+    let spec = status
+        .spec
+        .ok_or_else(|| format!("the daemon gave no definition for `{name}`"))?;
+    crate::declare::save(
+        workspace_config::startup::COLLECTORS,
+        name,
+        &crate::declare::yaml(&spec)?,
+    )
 }
 
 /// Pretty JSON for the replies above.

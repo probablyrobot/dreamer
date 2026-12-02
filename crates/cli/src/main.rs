@@ -46,9 +46,11 @@ mod bridge;
 mod build;
 mod collect;
 mod daemon;
+mod declare;
 mod delegate;
 mod env;
 mod extprobe;
+mod filters;
 mod harness;
 mod hosts;
 mod installed;
@@ -120,7 +122,8 @@ const USAGE: &str = "usage:
   dream agents ask [--provider claude|codex] [--pane %N]... [--all-panes] [--no-tools] [--timeout S] -- PROMPT
   dream jobs [--json] | start [--cwd DIR] [--name NAME] -- PROGRAM [ARGS...] | cancel ID | artifacts ID
   dream scripts [--json] | check FILE | load NAME FILE [options] | reload NAME FILE | stop NAME
-  dream collect create -f FILE | create NAME ... | create --preset NAME ... | list | query NAME ... | stop NAME [--delete]
+  dream collect create -f FILE | create NAME ... | create --preset NAME ... | list | query NAME ... | stop NAME [--delete] | save NAME
+  dream filters [list] [--json] | save NAME | remove NAME
   dream memory recall|remember|list|get|update|forget ... (see `dream memory`)
   dream hosts connect|list|verify|install|upgrade|reconnect|call|disconnect ... (see `dream hosts`)
   dream usage [--host NAME] [--json]      CPU, memory, load, and uptime of this machine, or of a connected host
@@ -291,6 +294,9 @@ fn main() -> ExitCode {
         ["collect", rest @ ..] => {
             daemon::split_daemon_args(rest).and_then(|(d, extra)| collect::run(&d, &extra))
         }
+        ["filters", rest @ ..] => {
+            daemon::split_daemon_args(rest).and_then(|(d, extra)| filters::run(&d, &extra))
+        }
         ["scripts", rest @ ..] => {
             daemon::split_daemon_args(rest).and_then(|(d, extra)| remote::scripts(&d, &extra))
         }
@@ -453,7 +459,13 @@ fn skills_install(args: &[&str]) -> Result<(), String> {
 /// parsers the programs use. Exit status 1 if any has a problem.
 fn config_check() -> Result<(), String> {
     let dir = config_dir().ok_or("cannot determine the configuration directory (HOME unset)")?;
-    let results = workspace_config::check::check_with(&dir, &script_runtime::check);
+    let results = workspace_config::check::check_with(
+        &dir,
+        &workspace_config::startup::Checks {
+            script: &script_runtime::check,
+            definition: &declare::defined,
+        },
+    );
     let mut bad = 0;
     for c in &results {
         match (&c.problem, c.exists) {
