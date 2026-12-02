@@ -27,7 +27,7 @@ The script downloads the release, checks its SHA-256, and installs it:
 On macOS the app is signed with a Developer ID and notarized by Apple. The
 script checks the signature before it installs anything.
 
-On Linux, from 0.17.0, the x86-64 archives and packages each have a build
+On Linux, from 0.16.2, the x86-64 archives and packages each have a build
 attestation: a signed statement, kept by GitHub, that this repository's
 release workflow built the file from the tagged commit. The script does
 not check it. To check a file you downloaded, with the
@@ -68,7 +68,7 @@ sh install.sh
 Pass options after `sh -s --`:
 
 ```sh
-curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh -s -- --version 0.16.1
+curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh -s -- --version 0.16.2
 ```
 
 `DREAMER_VERSION`, `DREAMER_PREFIX`, and `DREAMER_APP_DIR` in the
@@ -79,7 +79,7 @@ environment do the same as the options.
 ```sh
 dream update            # install the latest release over this one
 dream update --check    # only say whether a newer release exists
-dream update --version 0.16.1
+dream update --version 0.16.2
 ```
 
 `dream update` runs the new release's installer into the place Dreamer is
