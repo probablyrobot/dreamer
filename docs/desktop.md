@@ -159,6 +159,16 @@ the coordinator show none: the host's events are not relayed.
   normal: "connecting…", "reconnecting: why", "could not start dreamerd:
   why" (see [daemon.md](daemon.md#files)), or "N panes catching up"
   while panes resynchronize.
+- **An agent asks.** When an agent wants to act in a pane or window it did
+  not create, every window's tab strip shows the question, for example
+  "pi asks to close window @3", with **Allow**, **Always here** (later
+  actions in the same panes run without asking; not offered for closing,
+  which always asks) and **Deny**. The command palette lists the same
+  answers while a question waits. With several waiting, the oldest is
+  shown with a count. Unanswered for 60 seconds, the action is refused.
+  `dream approvals` answers from a shell
+  ([grants.md](grants.md#act-levels-and-approvals)). A remote host's
+  questions are answered on that host.
 - **Saved arrangement.** Every open window is remembered: the session it
   shows, whether its sidebar is open, and where it was on screen. The next
   launch opens all of them again, each on its own session. A window you

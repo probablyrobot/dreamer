@@ -166,9 +166,13 @@ Recommend `elsewhere` or lower. `dream mcp` with no level holds the user's
 full authority and asks for nothing; do not set that up unless the user
 asks for it in those words.
 
-When an action waits for approval, the user answers with `dream approvals`
-(list), `dream approvals allow ID`, or `dream approvals deny ID`. Do not
-approve your own requests.
+When an action waits for approval, the user answers in the Dreamer
+window (its tab strip shows the question with Allow and Deny, and so does
+the command palette) or with `dream approvals` (list), `dream approvals
+allow ID`, or `dream approvals deny ID`. Tell the user the question is
+waiting before you call, since it is refused after 60 seconds. If it
+times out, ask them to answer and try again; do not work around it with
+tmux commands. Do not approve your own requests.
 
 `dream skills install` writes Dreamer's skills for Claude Code and Codex.
 

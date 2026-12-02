@@ -7,6 +7,11 @@ use terminal_ghostty::core::schemes::Scheme;
 /// A workspace command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Command {
+    /// Answer the agent action that waits for approval; listed only
+    /// while one waits.
+    AllowApproval,
+    AlwaysApproval,
+    DenyApproval,
     SplitRight,
     SplitDown,
     NewWindow,
@@ -68,7 +73,10 @@ pub(crate) enum Command {
     Contributed(u16),
 }
 
-pub(crate) const ALL: [Command; 48] = [
+pub(crate) const ALL: [Command; 51] = [
+    Command::AllowApproval,
+    Command::AlwaysApproval,
+    Command::DenyApproval,
     Command::SplitRight,
     Command::SplitDown,
     Command::NewWindow,
@@ -119,9 +127,23 @@ pub(crate) const ALL: [Command; 48] = [
     Command::Quit,
 ];
 
+/// An answer's label with the question it answers: "Allow: pi asks to
+/// close window @1".
+fn approval_label(answer: &str) -> String {
+    match crate::approvals::waiting().first() {
+        Some(a) => format!("{answer}: {}", crate::approvals::question(a)),
+        None => answer.to_owned(),
+    }
+}
+
 impl Command {
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Command::AllowApproval => "Allow what the agent asks",
+            Command::AlwaysApproval => {
+                "Allow what the agent asks, and later actions in the same panes"
+            }
+            Command::DenyApproval => "Deny what the agent asks",
             Command::SplitRight => "Split pane right",
             Command::SplitDown => "Split pane down",
             Command::NewWindow => "New tab (tmux window)",
@@ -387,12 +409,16 @@ impl Palette {
                 .get(usize::from(i))
                 .cloned()
                 .unwrap_or_default(),
+            Command::AllowApproval => approval_label("Allow"),
+            Command::AlwaysApproval => approval_label("Always allow here"),
+            Command::DenyApproval => approval_label("Deny"),
             c => c.label().to_owned(),
         }
     }
 
     /// The commands the filter leaves, in order: built-in ones first.
     pub(crate) fn shown(&self) -> Vec<Command> {
+        let waiting = crate::approvals::waiting().first().map(|a| a.closing);
         let contributed = (0..self.contributed.len())
             .filter_map(|i| u16::try_from(i).ok())
             .map(Command::Contributed);
@@ -400,6 +426,13 @@ impl Palette {
             .chain(contributed)
             // Only a build with a web engine can add its component.
             .filter(|c| *c != Command::AddWeb || crate::webcomp::can_add())
+            // The answers to a waiting approval, while one waits.
+            .filter(|c| match c {
+                Command::AllowApproval | Command::DenyApproval => waiting.is_some(),
+                // Closing always asks: nothing to remember for it.
+                Command::AlwaysApproval => waiting == Some(false),
+                _ => true,
+            })
             .filter(|c| matches(&self.filter, &self.label_of(*c)))
             .collect()
     }
