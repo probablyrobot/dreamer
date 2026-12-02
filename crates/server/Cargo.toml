@@ -33,6 +33,7 @@ domain.workspace = true
 mirror.workspace = true
 perf.workspace = true
 platform.workspace = true
+environment.workspace = true
 prost = "0.14.5"
 providers.workspace = true
 terminal-core.workspace = true

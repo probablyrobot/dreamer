@@ -21,6 +21,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use environment::arrival::{Item, Kind, held};
 use workspace_config::startup::{Declared, Script};
 
 use crate::log;
@@ -63,8 +64,18 @@ pub async fn apply(state: &Arc<State>, dir: &Path) {
             return;
         }
     };
+    let waiting = crate::arrivals::waiting();
     let mut problems = Vec::new();
     for s in &startup.scripts {
+        // Arrived and not approved: it does not run, and neither does
+        // the version it replaced.
+        if held(&waiting, Kind::Script, &s.name) {
+            if state.scripts.loaded(&s.name).is_some_and(|l| l.declared) {
+                let _ = state.scripts.stop(&s.name).await;
+            }
+            problems.push(crate::arrivals::why(Kind::Script, &s.name));
+            continue;
+        }
         let source = match std::fs::read_to_string(dir.join(&s.file)) {
             Ok(source) => source,
             Err(e) => {
@@ -147,8 +158,8 @@ pub async fn apply(state: &Arc<State>, dir: &Path) {
         log::warn(format!("startup: {p}"));
     }
     state.scripts.set_problems(problems);
-    collectors(state, dir, &startup.collectors).await;
-    filters(state, dir, &startup.filters).await;
+    collectors(state, dir, &startup.collectors, &waiting).await;
+    filters(state, dir, &startup.filters, &waiting).await;
 }
 
 /// A declared definition file as `T`, or why it is not one.
@@ -157,7 +168,7 @@ fn definition<T: serde::de::DeserializeOwned>(dir: &Path, d: &Declared) -> Resul
     workspace_config::startup::definition(&text)
 }
 
-async fn collectors(state: &Arc<State>, dir: &Path, declared: &[Declared]) {
+async fn collectors(state: &Arc<State>, dir: &Path, declared: &[Declared], waiting: &[Item]) {
     let mut problems = Vec::new();
     let mut names = Vec::new();
     // A file that cannot be read names no collector, so nothing is
@@ -180,6 +191,11 @@ async fn collectors(state: &Arc<State>, dir: &Path, declared: &[Declared]) {
             continue;
         }
         names.push(spec.name.clone());
+        if held(waiting, Kind::Collector, &spec.name) {
+            crate::collectors::hold(state, &spec.name).await;
+            problems.push(crate::arrivals::why(Kind::Collector, &spec.name));
+            continue;
+        }
         if let Err(why) = crate::collectors::declare(state, spec).await {
             problems.push(format!("{}: {why}", d.file));
         }
@@ -193,7 +209,7 @@ async fn collectors(state: &Arc<State>, dir: &Path, declared: &[Declared]) {
     state.collectors.set_problems(problems);
 }
 
-async fn filters(state: &Arc<State>, dir: &Path, declared: &[Declared]) {
+async fn filters(state: &Arc<State>, dir: &Path, declared: &[Declared], waiting: &[Item]) {
     let mut problems = Vec::new();
     let mut names = Vec::new();
     let mut all_read = true;
@@ -214,6 +230,11 @@ async fn filters(state: &Arc<State>, dir: &Path, declared: &[Declared]) {
             continue;
         }
         names.push(spec.name.clone());
+        if held(waiting, Kind::Filter, &spec.name) {
+            state.filters.hold(&spec.name);
+            problems.push(crate::arrivals::why(Kind::Filter, &spec.name));
+            continue;
+        }
         if let Err(why) = crate::filters::declare(state, spec).await {
             problems.push(format!("{}: {why}", d.file));
         }

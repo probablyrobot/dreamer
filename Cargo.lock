@@ -1820,8 +1820,11 @@ version = "0.16.2"
 name = "dreamer-environment"
 version = "0.16.2"
 dependencies = [
+ "dreamer-platform",
  "dreamer-workspace-config",
  "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -1929,6 +1932,7 @@ dependencies = [
  "dreamer-app-protocol",
  "dreamer-client",
  "dreamer-domain",
+ "dreamer-environment",
  "dreamer-matcher",
  "dreamer-memory",
  "dreamer-mirror",

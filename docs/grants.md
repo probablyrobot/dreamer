@@ -188,6 +188,71 @@ Installing an app copies files and touches no pane, so the daemon does
 not see it. The app tools allow it exactly when the grant may launch
 apps; `dream app install` run by the agent's own shell is not checked.
 
+## Approval on arrival
+
+A grant written in a file is a request. When files arrive from somewhere
+else, what they ask for does not run on this machine until you say so.
+
+`dream env restore` and `dream env pull` are arrivals. Whatever one of
+them changes, among the things below, that this machine has not run
+before is **held**: the daemon does not start it, and stops the version
+it replaced.
+
+| Held | Its content is |
+| --- | --- |
+| An extension | Its command, as this machine runs it, and its grant |
+| A declared script | Its file, and the grant, events and limit in `startup.yaml` |
+| A declared collector or filter | Its definition file |
+| An installed app | Its package (`packages/NAME.dreamerapp`) |
+
+The command says what it held, with what each thing asks for and, when
+one of that name ran here before, what that one asked for:
+
+```text
+$ dream env pull
+took 1 save(s) from the remote
+2 thing(s) arrived that this machine has not run; they are off until you approve them:
+  script build-bell
+      file: scripts/build-bell.luau
+      methods: events.subscribe, terminal.input
+    the one that ran here before:
+      file: scripts/build-bell.luau
+      methods: events.subscribe
+  extension notifier
+      runs: ~/bin/notifier --all
+      methods: messages.publish
+    new on this machine
+approve with `dream env approve` (one by name, or --all)
+```
+
+| Command | Does |
+| --- | --- |
+| `dream env approve` | List what is held |
+| `dream env approve NAME...` | Approve these. A running Dreamer starts them at once, with no restart |
+| `dream env approve --all` | Show everything held and ask once; `--yes` skips the question |
+| `dream env revoke NAME` | Take an approval back: what runs under that name is held again, and stopped |
+
+`dream env status`, `dream scripts`, `dream collect list`,
+`dream filters`, `dream extensions` (state `held`) and `dream app list`
+show what waits. A held app is not launched.
+
+What is not an arrival:
+
+- **Your own edits.** A file you change by hand, and anything you make
+  with Dreamer's own commands (`dream scripts save`,
+  `dream app install DIR`, ...), applies as it always did. If you edit a
+  held file, it is yours from then on and runs.
+- **Content this machine has run.** Each thing is remembered by a hash of
+  its content, so restoring one of your own earlier saves does not ask
+  again.
+- **git run by hand.** A `git pull` or `git clone` you run yourself in
+  the configuration directory is not held. Use `dream env pull`.
+
+The record is `arrivals.json` in Dreamer's state directory, readable only
+by you and outside the environment, so it does not travel with it. Only
+your own client may approve or revoke (`env.approve`, `env.revoke`,
+`env.held`): an app, an extension, a script and an agent are refused.
+
 ## Launching and registering apps
 
 An app gets its narrow grant through a launch the user starts:

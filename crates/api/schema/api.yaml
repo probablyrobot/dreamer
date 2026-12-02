@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 82 }
+version: { major: 1, minor: 83 }
 package: dreamer.v1
 
 types:
@@ -1489,6 +1489,7 @@ types:
       - { n: 4, name: failed, doc: "Kept failing; parked until extensions.restart." }
       - { n: 5, name: disabled, doc: "enabled: false in extensions.yaml." }
       - { n: 6, name: stopped, doc: "The daemon is stopping." }
+      - { n: 7, name: held, doc: "It arrived with the environment and has not run on this machine: not started until env.approve. Since API 1.83." }
 
   - message: ExtensionStatus
     fields:
@@ -1557,6 +1558,31 @@ types:
       - { n: 2, name: error, type: string, optional: true }
 
   - message: ScriptRef
+    fields:
+      - { n: 1, name: name, type: string }
+
+  - message: EnvHeldItem
+    doc: >-
+      Something that arrived with `dream env restore`, `pull` or `clone`
+      and has not run on this machine: the daemon does not start it until
+      it is approved. Since API 1.83.
+    fields:
+      - { n: 1, name: kind, type: string, doc: "extension, script, collector, filter, or app." }
+      - { n: 2, name: name, type: string }
+      - { n: 3, name: asks, type: string, repeated: true, doc: "What it runs and what it may do, a line each." }
+      - { n: 4, name: changed, type: bool, doc: "One of this name ran here before; `before` is what that one asked for." }
+      - { n: 5, name: before, type: string, repeated: true }
+
+  - message: EnvHeld
+    fields:
+      - { n: 1, name: items, type: EnvHeldItem, repeated: true }
+
+  - message: EnvApprove
+    fields:
+      - { n: 1, name: names, type: string, repeated: true, doc: "What to approve, by name." }
+      - { n: 2, name: all, type: bool, doc: "Everything that is held." }
+
+  - message: EnvRef
     fields:
       - { n: 1, name: name, type: string }
 
@@ -2715,6 +2741,9 @@ methods:
   - { method: scripts.stop, params: ScriptRef, result: ScriptStatus, mutation: true, doc: "Stop and unload a script (owner only)." }
   - { method: scripts.list, params: Empty, result: ScriptList }
   - { method: scripts.source, params: ScriptRef, result: ScriptSource, doc: "The source a script runs: the last that loaded (owner only). Since API 1.81." }
+  - { method: env.held, params: Empty, result: EnvHeld, doc: "What arrived with the environment and waits for approval (owner only). Since API 1.83." }
+  - { method: env.approve, params: EnvApprove, result: EnvHeld, mutation: true, doc: "Approve held things, by name or all of them; the daemon starts them. Returns what was approved. Owner only: an app, an extension or an agent cannot approve anything. Since API 1.83." }
+  - { method: env.revoke, params: EnvRef, result: EnvHeld, mutation: true, doc: "Take back the approval of what runs under a name: it is held again and stopped. Returns what was revoked (owner only). Since API 1.83." }
   - { method: terminal.query, params: TerminalQuery, result: QueryResult, doc: "Search the newest lines of many panes, here and on connected hosts, within fixed bounds." }
   - { method: decorations.list, params: DecorationQuery, result: DecorationList, doc: "A pane's valid decorations; a decorations.changed event says when to list again." }
   - { method: filters.install, params: FilterSpec, result: FilterStatus, mutation: true, doc: "Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant. The owner may install any; a narrow grant with filters.manage and a content-read method may install one that only reads (decorate or event; no topic, recipient or input) within its panes. Kept in memory: gone when the daemon stops." }

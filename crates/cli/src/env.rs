@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use environment::arrival;
 use environment::{
     Change, Environment, Finding, InitOptions, Private, Problem, Published, Restored, Saved, Status,
 };
@@ -33,7 +34,10 @@ dream env check [--publish] [--json]      whether everything validates; with --p
 dream env publish URL [--replace] [--allow PATH]...
                                           set the remote, check what would leave this machine, and send the saves
 dream env push [--allow PATH]...          check, then send the saves the remote lacks
-dream env pull [--dry-run] [--json]       take the remote's saves (saving what is there first)";
+dream env pull [--dry-run] [--json]       take the remote's saves (saving what is there first)
+dream env approve [NAME...] [--all] [--yes] [--json]
+                                          what arrived with a restore or a pull and waits to run; approve it
+dream env revoke NAME                     take an approval back: it is held again, and stopped";
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let dir = workspace_config::config_dir()
@@ -53,6 +57,8 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         "publish" => publish(&env, rest),
         "push" => push(&env, rest),
         "pull" => pull(&env, rest),
+        "approve" => approve(&env, rest),
+        "revoke" => revoke(&env, rest),
         "help" | "--help" | "-h" => {
             println!("{USAGE}");
             Ok(())
@@ -168,6 +174,7 @@ fn status(env: &Environment, args: &[String]) -> Result<(), String> {
     let problems = problems(env.dir());
     // Installed apps are not versioned; their packages are.
     let differing = crate::installed::differing(env.dir());
+    let held = arrival::waiting(env.dir(), &platform::state_dir());
     if f.on("--json") {
         #[derive(serde::Serialize)]
         struct Out<'a> {
@@ -176,12 +183,14 @@ fn status(env: &Environment, args: &[String]) -> Result<(), String> {
             valid: bool,
             problems: &'a [Problem],
             apps_differing: &'a [String],
+            held: &'a [arrival::Item],
         }
         return json(&Out {
             status: &s,
             valid: problems.is_empty(),
             problems: &problems,
             apps_differing: &differing,
+            held: &held,
         });
     }
     let branch = s.branch.as_deref().unwrap_or("(no branch)");
@@ -222,6 +231,7 @@ fn status(env: &Environment, args: &[String]) -> Result<(), String> {
     if let Some(b) = &s.blocked {
         println!("{b}");
     }
+    print_held(&held);
     Ok(())
 }
 
@@ -297,9 +307,16 @@ fn restore(env: &Environment, args: &[String]) -> Result<(), String> {
         ));
     };
     let dry = f.on("--dry-run");
+    // What the restore brings and this machine has not run is held.
+    let was = if dry {
+        None
+    } else {
+        Some(arrival::before(env.dir(), &platform::state_dir())?)
+    };
     let done: Restored = env.restore(rev, &problems, dry)?;
+    let held = arrived(env, was.as_deref())?;
     if f.on("--json") {
-        return json(&done);
+        return json_with_held(&done, &held);
     }
     if dry {
         if done.changes.is_empty() {
@@ -502,9 +519,15 @@ fn pull(env: &Environment, args: &[String]) -> Result<(), String> {
     let f = flags(args, &[], &["--dry-run", "--json"])?;
     f.none_positional()?;
     let dry = f.on("--dry-run");
+    let was = if dry {
+        None
+    } else {
+        Some(arrival::before(env.dir(), &platform::state_dir())?)
+    };
     let done = env.pull(&problems, dry)?;
+    let held = arrived(env, was.as_deref())?;
     if f.on("--json") {
-        return json(&done);
+        return json_with_held(&done, &held);
     }
     let Some(done) = done else {
         println!("this machine already has every save of the remote");
@@ -523,6 +546,143 @@ fn pull(env: &Environment, args: &[String]) -> Result<(), String> {
     if let Some(b) = &done.saved_before {
         println!("to undo: dream env restore {}", b.short);
     }
+    print_held(&held);
+    Ok(())
+}
+
+/// After a restore or a pull: hold what it changed that has not run on
+/// this machine. `was` is what was there before; `None` on a dry run.
+fn arrived(env: &Environment, was: Option<&[arrival::Item]>) -> Result<Vec<arrival::Item>, String> {
+    match was {
+        Some(was) => arrival::arrived(env.dir(), &platform::state_dir(), was),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn json_with_held(done: &impl serde::Serialize, held: &[arrival::Item]) -> Result<(), String> {
+    let mut v = serde_json::to_value(done).map_err(|e| e.to_string())?;
+    if let Some(o) = v.as_object_mut() {
+        o.insert(
+            "held".into(),
+            serde_json::to_value(held).map_err(|e| e.to_string())?,
+        );
+    }
+    json(&v)
+}
+
+fn print_item(i: &arrival::Item) {
+    println!("  {} {}", i.kind.label(), i.name);
+    for line in &i.asks {
+        println!("      {line}");
+    }
+    match &i.before {
+        Some(before) if *before != i.asks => {
+            println!("    the one that ran here before:");
+            for line in before {
+                println!("      {line}");
+            }
+        }
+        Some(_) => {
+            println!("    asks for what the one that ran here before did; its content changed")
+        }
+        None => println!("    new on this machine"),
+    }
+}
+
+/// Say what is held, and how to let it run.
+fn print_held(held: &[arrival::Item]) {
+    if held.is_empty() {
+        return;
+    }
+    println!(
+        "{} thing(s) arrived that this machine has not run; they are off until you approve them:",
+        held.len()
+    );
+    held.iter().for_each(print_item);
+    println!("approve with `dream env approve` (one by name, or --all)");
+}
+
+/// `dream env approve [NAME...] [--all] [--yes] [--json]`.
+fn approve(env: &Environment, args: &[String]) -> Result<(), String> {
+    let f = flags(args, &[], &["--all", "--yes", "--json"])?;
+    let state = platform::state_dir();
+    let waiting = arrival::waiting(env.dir(), &state);
+    let names = &f.positional;
+    if names.is_empty() && !f.on("--all") {
+        // Only what waits.
+        if f.on("--json") {
+            return json(&waiting);
+        }
+        if waiting.is_empty() {
+            println!("nothing waits for approval");
+        } else {
+            println!("waiting for approval:");
+            waiting.iter().for_each(print_item);
+            println!("approve with `dream env approve NAME...`, or all of them with --all");
+        }
+        return Ok(());
+    }
+    let chosen: Vec<&arrival::Item> = waiting
+        .iter()
+        .filter(|i| f.on("--all") || names.contains(&i.name))
+        .collect();
+    if let Some(missing) = names
+        .iter()
+        .find(|n| !waiting.iter().any(|i| &i.name == *n))
+    {
+        return Err(format!(
+            "nothing named `{missing}` waits for approval (see `dream env approve`)"
+        ));
+    }
+    if chosen.is_empty() {
+        println!("nothing waits for approval");
+        return Ok(());
+    }
+    // Naming things one by one is the confirmation; --all shows them and
+    // asks, unless --yes.
+    if f.on("--all") && !f.on("--yes") && !f.on("--json") {
+        println!("to approve:");
+        chosen.iter().for_each(|i| print_item(i));
+        if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            return Err(
+                "not approved: say --yes to approve all of these without being asked".into(),
+            );
+        }
+        use std::io::Write as _;
+        print!("Let all {} run on this machine? [y/N] ", chosen.len());
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            return Err("nothing was approved".into());
+        }
+    }
+    let only = (!f.on("--all")).then_some(names.as_slice());
+    let done = arrival::approve(env.dir(), &state, only)?;
+    if f.on("--json") {
+        return json(&done);
+    }
+    for i in &done {
+        println!("approved {} {}", i.kind.label(), i.name);
+    }
+    println!("a running Dreamer starts them now; no restart is needed");
+    Ok(())
+}
+
+/// `dream env revoke NAME`.
+fn revoke(env: &Environment, args: &[String]) -> Result<(), String> {
+    let f = flags(args, &[], &["--json"])?;
+    let [name] = f.positional.as_slice() else {
+        return Err(format!("revoke what? `dream env revoke NAME`\n{USAGE}"));
+    };
+    let done = arrival::revoke(env.dir(), &platform::state_dir(), name)?;
+    if f.on("--json") {
+        return json(&done);
+    }
+    for i in &done {
+        println!("revoked {} {}: it is held again", i.kind.label(), i.name);
+    }
+    println!("a running Dreamer stops it now; `dream env approve {name}` lets it run again");
     Ok(())
 }
 

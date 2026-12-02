@@ -1424,6 +1424,7 @@ impl api::Service for DaemonService {
     }
 
     async fn apps_launch(&self, mut p: api::LaunchApp) -> Result<api::LaunchedApp, RpcError> {
+        crate::arrivals::app_allowed(&p.app_id)?;
         let caller = crate::leases::caller();
         // An app an agent launches acts at the agent's level at most.
         if let Some(c) = caller.filter(|c| !c.owner && c.level != 0) {
@@ -1979,6 +1980,18 @@ impl api::Service for DaemonService {
         Ok(self.0.scripts.list())
     }
 
+    async fn env_held(&self, _: api::Empty) -> Result<api::EnvHeld, RpcError> {
+        Ok(crate::arrivals::held())
+    }
+
+    async fn env_approve(&self, p: api::EnvApprove) -> Result<api::EnvHeld, RpcError> {
+        crate::arrivals::approve(&self.0, p).await
+    }
+
+    async fn env_revoke(&self, p: api::EnvRef) -> Result<api::EnvHeld, RpcError> {
+        crate::arrivals::revoke(&self.0, p).await
+    }
+
     async fn scripts_source(&self, p: api::ScriptRef) -> Result<api::ScriptSource, RpcError> {
         self.0.scripts.source(&p.name)
     }
@@ -2149,6 +2162,7 @@ impl api::Service for DaemonService {
     }
 
     async fn apps_start(&self, p: api::StartApp) -> Result<api::AppInstance, RpcError> {
+        crate::arrivals::app_allowed(&p.app_id)?;
         self.0.instances.start(&self.0, p)
     }
 
@@ -2164,6 +2178,7 @@ impl api::Service for DaemonService {
         &self,
         p: api::OpenWindowApp,
     ) -> Result<api::AppWindowOpened, RpcError> {
+        crate::arrivals::app_allowed(&p.app_id)?;
         self.0.instances.open_window(&self.0, p).await
     }
 
