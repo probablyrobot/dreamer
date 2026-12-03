@@ -505,6 +505,9 @@ the MCP server, come as a plugin for Claude Code and Codex: see
 
 ## The environment
 
+[The environment](environment.md) is the guide, with a session from
+start to a second machine. This section is the reference.
+
 Your settings, themes, workspaces, apps and extensions, kept in the
 configuration directory, can be versioned as one environment with git.
 Dreamer runs your own `git`, with your name, email and credentials; it
@@ -560,7 +563,7 @@ not text are not read.
 - **Fix it** in the file and save again. If a save made before the fix
   still holds it, that save would be sent as history, and the check says
   so. Undo the saves not yet sent with
-  `git reset --soft origin/BRANCH` in the configuration directory (your
+  the `git reset --soft SAVE` the check prints (your
   files stay as they are), then `dream env save`.
 - **Or let the file through** with `--allow PATH`. The path is recorded
   in `env.toml` under `[publish]`, in a save of its own, so the exception

@@ -490,7 +490,7 @@ render:
 ## The environment
 
 Once `dream env init` has run, the configuration directory is versioned
-with git as your environment (see [the CLI](cli.md#the-environment)).
+with git as your environment (see [The environment](environment.md)).
 With `env.autosave` on (the default), Dreamer saves it when it changes
 it itself: an app installed or rolled back with `dream app`, a theme
 kept from the palette. Only the files that change are saved, as

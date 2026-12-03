@@ -618,6 +618,14 @@ fn publish_check_push_and_pull_against_a_bare_repository() {
         );
         assert!(out.contains("hosts.yaml: a private file"), "{out}");
         assert!(out.contains("in save"), "an older save is named: {out}");
+        // The way back is a command that can be run as printed: to the
+        // save before the oldest one that holds a finding.
+        let back = out
+            .split("reset --soft ")
+            .nth(1)
+            .and_then(|r| r.split('`').next())
+            .unwrap_or_else(|| panic!("no way back: {out}"));
+        e.git(&e.config(), &["rev-parse", "--verify", "-q", back]);
     }
     assert_eq!(at_remote(&e), sent, "nothing was sent");
 
@@ -1210,6 +1218,13 @@ fn clone_brings_an_environment_to_a_machine_with_none() {
     );
     assert!(e.config().join("apps/me.demo/app.toml").is_file());
     assert!(e.ok(&["app", "list"]).contains("me.demo"));
+    // The package that came with it is a version in this machine's
+    // registry too.
+    let versions = e.ok(&["app", "versions", "me.demo"]);
+    assert!(
+        versions.contains("0.1.0") && versions.contains("installed"),
+        "{versions}"
+    );
     let status = e.ok(&["env", "status"]);
     assert!(
         status.contains("no changes since the last save")

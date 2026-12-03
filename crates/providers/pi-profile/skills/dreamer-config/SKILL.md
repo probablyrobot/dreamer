@@ -108,6 +108,35 @@ font:
   `dream workspace check NAME` validates one, and `dream workspace up NAME`
   opens it.
 
+## The environment
+
+The configuration directory can be versioned with git as the user's
+environment (`dream env`; docs/environment.md). When it is
+(`dream env status` does not say "not an environment yet"):
+
+- **Save after a change.** When you have changed a file there and
+  `dream config check` passes, run `dream env save -m "what changed"`.
+  `dream env status` shows what is unsaved; `dream env diff` what
+  changed. Changes Dreamer makes itself (an app install, a theme kept
+  from the palette) save themselves.
+- **Go back** with `dream env log` and `dream env restore REV`
+  (`--dry-run` first). A restore saves what is there before it changes
+  anything.
+- **Never push without the user asking.** `dream env publish URL`,
+  `dream env push`, and `git push` in that directory send the user's
+  setup to a repository. Run them only when the user asked for exactly
+  that. If the publish check stops a push, show the user what it found;
+  do not add `--allow` on your own.
+- **Do not approve what arrived.** After `dream env pull`, `restore` or
+  `clone`, scripts, extensions and apps that are new to this machine
+  are held. `dream env approve` lists them; approving is the user's
+  decision, so show them the list and let them run it.
+- What differs per machine goes in `local/` (for extensions,
+  `local/extensions.yaml`), which is never versioned. Do not put
+  machine paths or host names in the versioned files.
+- If the directory is not an environment, do not run `dream env init`
+  unless the user asks.
+
 ## Rules
 
 - **Secrets never go in these files.** For an API provider, `key` is

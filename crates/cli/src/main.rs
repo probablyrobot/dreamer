@@ -85,7 +85,8 @@ const USAGE: &str = "usage:
   dream config-dir
   dream themes
   dream config check | dream config schema [--json]
-  dream env init|status|save|log|diff ...   (the configuration directory, versioned with git; see `dream env help`)
+  dream env init|status|save|log|diff|restore|publish|push|pull|clone|approve ...
+                                        (the configuration directory, versioned with git; see `dream env help`)
   dream skills [list | show NAME | install [--claude] [--codex] [--opencode]]   (agent skills for configuring Dreamer and building apps)
   dream workspace list
   dream workspace check <name|path>

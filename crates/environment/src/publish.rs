@@ -433,6 +433,21 @@ impl Environment {
         Ok(findings)
     }
 
+    /// The save before `save`, by its short name; `None` for the first.
+    pub fn save_before(&self, save: &str) -> Option<String> {
+        self.git
+            .ask(&[
+                "rev-parse",
+                "--short",
+                "--verify",
+                "-q",
+                &format!("{save}^"),
+            ])
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_owned())
+    }
+
     /// git for a command that talks to the remote: it may ask the user
     /// (a passphrase, a credential helper's prompt), since the user is
     /// the one running it.
