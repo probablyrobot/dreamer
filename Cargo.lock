@@ -1820,6 +1820,8 @@ version = "0.16.3"
 name = "dreamer-environment"
 version = "0.16.3"
 dependencies = [
+ "dreamer-app-package",
+ "dreamer-app-registry",
  "dreamer-platform",
  "dreamer-workspace-config",
  "serde",

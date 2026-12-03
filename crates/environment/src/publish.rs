@@ -697,6 +697,14 @@ impl Environment {
             let _ = self.git.ask(&["merge", "--abort"]);
             return Err(format!("{why}\nnothing was changed"));
         }
+        // Two locks merged hold both sides' lines: write it from the
+        // files, in a save of its own.
+        if !self.write_lock(None)?.is_empty() {
+            self.save_only(
+                &[crate::lock::FILE, ".gitattributes"],
+                "Write env.lock after the merge",
+            )?;
+        }
         Ok(Some(Pulled {
             saved_before,
             now: self.head()?,

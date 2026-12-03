@@ -16,6 +16,7 @@
 pub mod arrival;
 mod clone;
 mod git;
+pub mod lock;
 mod publish;
 
 use std::ffi::OsString;
@@ -59,7 +60,7 @@ impl Kind {
             "extensions.yaml" => Kind::Extensions,
             // What the daemon starts by itself, and the files that names.
             "startup.yaml" | "scripts" | "collectors" | "filters" => Kind::Scripts,
-            ENV_FILE | ".gitignore" => Kind::Environment,
+            ENV_FILE | ".gitignore" | ".gitattributes" | lock::FILE => Kind::Environment,
             _ => Kind::Other,
         }
     }
@@ -339,8 +340,12 @@ impl Environment {
 
         // A new repository saves everything there; an adopted one only
         // the environment's own files, leaving the user's work as it is.
+        let locked = self.write_lock(None)?;
         let message = if adopted {
             self.git.run(&["add", "--", ".gitignore", ENV_FILE])?;
+            for l in locked {
+                self.git.run(&["add", "--", l])?;
+            }
             "Version this directory as a Dreamer environment"
         } else {
             self.git.run(&["add", "-A"])?;
@@ -442,6 +447,11 @@ impl Environment {
     ) -> Result<Saved, String> {
         if let Some(b) = self.blocked()? {
             return Err(b.to_string());
+        }
+        // The lock follows the files: written with what changed, and left
+        // alone when nothing it names did.
+        if !self.worktree_changes()?.is_empty() || !self.git.dir.join(lock::FILE).is_file() {
+            self.write_lock(None)?;
         }
         let changes = self.worktree_changes()?;
         if changes.is_empty() {
@@ -608,6 +618,16 @@ impl Environment {
         if self.git.ask(&staged)?.is_some() {
             return Ok(None);
         }
+        // The lock goes with what it names.
+        let only = paths;
+        let mut paths = paths.to_vec();
+        for written in self.write_lock(Some(only))? {
+            if !paths.contains(&written) {
+                self.git.run(&["add", "--", written])?;
+                paths.push(written);
+            }
+        }
+        let paths = paths.as_slice();
         let trailer = format!("{TRAILER}: automatic");
         let mut commit = vec!["commit", "-q", "-m", message, "-m", &trailer, "--"];
         commit.extend_from_slice(paths);
