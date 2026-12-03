@@ -10,8 +10,9 @@
 //!
 //! A line of the index: `version`, `sha256`, `dreamer` (the Dreamer
 //! versions it needs, or `null`), `capabilities` (the grant it asks for),
-//! `yanked`, `source` (`local`; `registry+URL` and `git+URL#rev` are
-//! reserved), and `added` (UTC, RFC 3339). Unknown keys are kept as they
+//! `yanked`, `source` (`local`; `registry+URL` and `git+URL#REV` are read
+//! and kept, and installing from them is not available yet), `added`
+//! (UTC, RFC 3339), and `signature` when the version has one. Unknown keys are kept as they
 //! are read, so an index a later Dreamer wrote still reads. It is the
 //! form a remote registry would serve as static files.
 //!
@@ -34,6 +35,54 @@ pub const LOCAL_NAMESPACE: &str = "local";
 /// The `source` of a version added on this machine.
 pub const SOURCE_LOCAL: &str = "local";
 
+/// Where a version came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// Added on this machine.
+    Local,
+    /// `registry+URL`: a registry served at URL.
+    Registry(String),
+    /// `git+URL#REV`: revision REV of the repository at URL.
+    Git { url: String, rev: String },
+}
+
+impl Source {
+    pub fn parse(text: &str) -> Result<Source, String> {
+        let bad =
+            || format!("`{text}` is not a source: it is `local`, `registry+URL`, or `git+URL#REV`");
+        if text == SOURCE_LOCAL {
+            return Ok(Source::Local);
+        }
+        if let Some(url) = text.strip_prefix("registry+") {
+            return if url.is_empty() {
+                Err(bad())
+            } else {
+                Ok(Source::Registry(url.to_owned()))
+            };
+        }
+        if let Some(rest) = text.strip_prefix("git+") {
+            return match rest.rsplit_once('#') {
+                Some((url, rev)) if !url.is_empty() && !rev.is_empty() => Ok(Source::Git {
+                    url: url.to_owned(),
+                    rev: rev.to_owned(),
+                }),
+                _ => Err(bad()),
+            };
+        }
+        Err(bad())
+    }
+}
+
+impl std::fmt::Display for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Source::Local => f.write_str(SOURCE_LOCAL),
+            Source::Registry(url) => write!(f, "registry+{url}"),
+            Source::Git { url, rev } => write!(f, "git+{url}#{rev}"),
+        }
+    }
+}
+
 /// One version of an app, as its index line says.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Version {
@@ -47,6 +96,10 @@ pub struct Version {
     pub yanked: bool,
     pub source: String,
     pub added: String,
+    /// A signature over the package, when its source gave one. Kept and
+    /// written as read: nothing verifies it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
     /// Keys this Dreamer does not know, kept as read.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -68,7 +121,25 @@ impl Version {
             yanked: false,
             source: SOURCE_LOCAL.to_owned(),
             added: now_utc(),
+            signature: None,
             other: serde_json::Map::new(),
+        }
+    }
+
+    /// Where the version came from, as its `source` says.
+    pub fn origin(&self) -> Result<Source, String> {
+        Source::parse(&self.source)
+    }
+
+    /// Whether this Dreamer can install it: only what was added on this
+    /// machine, for now.
+    pub fn installable(&self, id: &str) -> Result<(), String> {
+        match self.origin()? {
+            Source::Local => Ok(()),
+            from => Err(format!(
+                "{id} {} comes from {from}; installing from a registry or a git repository is not available yet",
+                self.version
+            )),
         }
     }
 
@@ -507,6 +578,54 @@ mod tests {
         .expect("package");
         let sha = app_package::sha256_hex(&bytes);
         (bytes, sha)
+    }
+
+    #[test]
+    fn reserved_sources_a_signature_and_a_yank_round_trip_and_are_not_installed() {
+        // A line as a registry would serve it, with a key from the future.
+        let lines = [
+            r#"{"version":"1.0.0","sha256":"aa","dreamer":">=0.16","capabilities":["tmux.topology"],"yanked":false,"source":"registry+https://apps.example/index","added":"2026-12-01T10:00:00Z","signature":"ed25519:c2ln","mirrors":["https://m.example"]}"#,
+            r#"{"version":"1.1.0","sha256":"bb","dreamer":null,"capabilities":[],"yanked":true,"source":"git+https://git.example/me/app.git#3f2a91c","added":"2026-12-02T10:00:00Z"}"#,
+        ];
+        let dir = temp("reserved");
+        let r = Registry::new(&dir);
+        let index = r.index_path("me.app").expect("path");
+        std::fs::create_dir_all(index.parent().expect("parent")).expect("dir");
+        std::fs::write(&index, format!("{}\n{}\n", lines[0], lines[1])).expect("index");
+        let all = r.versions("me.app").expect("versions");
+        for (v, line) in all.iter().zip(lines) {
+            assert_eq!(serde_json::to_string(v).expect("line"), line);
+        }
+        assert_eq!(all[0].signature.as_deref(), Some("ed25519:c2ln"));
+        assert_eq!(
+            all[0].origin(),
+            Ok(Source::Registry("https://apps.example/index".into()))
+        );
+        assert_eq!(
+            all[1].origin(),
+            Ok(Source::Git {
+                url: "https://git.example/me/app.git".into(),
+                rev: "3f2a91c".into()
+            })
+        );
+        assert_eq!(all[1].origin().expect("git").to_string(), all[1].source);
+        // The yanked one is never chosen by default, and neither installs.
+        let chosen = r.choose("me.app", None, "0.16.3").expect("choose");
+        assert_eq!(chosen.version, "1.0.0");
+        let why = chosen.installable("me.app").expect_err("not local");
+        assert!(
+            why.contains("not available yet") && why.contains("registry+"),
+            "{why}"
+        );
+        assert!(
+            Version::local("1.0.0", "aa", None, vec![])
+                .installable("me.app")
+                .is_ok()
+        );
+        for bad in ["", "registry+", "git+https://x", "git+#abc", "elsewhere"] {
+            assert!(Source::parse(bad).is_err(), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

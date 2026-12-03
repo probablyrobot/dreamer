@@ -1645,7 +1645,8 @@ An app's id `me.windows` is indexed at `index/me/windows.json`; an id
 without a namespace (from before ids had one) under `index/local/`. Each
 line is one JSON object: `version`, `sha256`, `dreamer` (the
 `[package] dreamer` requirement, or `null`), `capabilities` (the grant
-it asks for), `yanked` (`false`), `source` (`local`), and `added` (UTC).
+it asks for), `yanked`, `source`, `added` (UTC), and `signature` when
+the version has one. Keys this Dreamer does not know are kept as read.
 
 - **A version names one package.** `dream app install DIR` packs the
   folder and records the version. Installing the same id and version
@@ -1683,6 +1684,75 @@ it asks for), `yanked` (`false`), `source` (`local`), and `added` (UTC).
 
 One writer at a time changes the registry; files are written beside
 their place and renamed into it.
+
+### Prepared for publishing
+
+**Not available yet.** No registry accepts or serves packages, and
+Dreamer installs only what was added on this machine. What follows is
+in place so that publishing can be added without changing a format.
+
+`dream app publish ID[@VERSION]` runs the checks publishing will need,
+on the package the registry holds, and sends nothing:
+
+| Check | Fails when |
+| --- | --- |
+| The id has a namespace of its own | The id has none, or is in `local` |
+| `[package]` has a description and a license | Either is missing from `app.toml` |
+| The version names one package | The index has this version with other contents |
+| The package is reproducible | Packing its files twice gives two hashes, or not the package's |
+| Nothing private is in the package | A file holds what the environment's [publish check](cli.md#the-environment) stops on: a key or token, a path under your home directory, a host from `hosts.yaml` |
+
+```text
+$ dream app publish me.windows
+me.windows 0.2.0 (sha256 9c1f…)
+  ok      the id has a namespace of its own
+  ok      [package] has a description and a license
+  ok      the version names one package
+  ok      the package is reproducible
+  ok      nothing private is in the package
+every check passed. Publishing is not available yet: no registry accepts packages, and nothing was sent
+```
+
+A failed check exits non-zero with the reason under it. `--json` prints
+`ready`, `published` (always `false`) and each check.
+
+**Sources.** A version's `source` is one of:
+
+| `source` | Meaning | Installing |
+| --- | --- | --- |
+| `local` | Added on this machine | Yes |
+| `registry+URL` | Served by the registry at URL | Not available yet |
+| `git+URL#REV` | Revision REV of the repository at URL | Not available yet |
+
+The index and `env.lock` read and write all three unchanged, with
+`yanked` and `signature`. A yanked version is never chosen unless you
+name it, and `dream app versions` marks it and says where a version
+that is not local came from.
+
+**The index as a registry would serve it.** The local registry is
+already laid out this way, so the same files could be served over HTTPS
+or kept in a git repository:
+
+```text
+<registry>/
+  index/<namespace>/<name>.json    one JSON object a line, one line a version
+  packages/<sha256>.dreamerapp     the package, named by its SHA-256
+```
+
+```text
+{"version":"0.2.0","sha256":"9c1f…","dreamer":">=0.16","capabilities":["tmux.topology"],"yanked":false,"source":"registry+https://apps.example","added":"2026-12-01T10:00:00Z","signature":"ed25519:…"}
+```
+
+- A client reads `index/<namespace>/<name>.json` for the versions of an
+  id, picks one (the highest that is not yanked and that it can run, or
+  the one asked for), and fetches `packages/<sha256>.dreamerapp`.
+- It verifies that the bytes hash to the `sha256` of the line, that the
+  `app.toml` inside names the same id and version, and, once signatures
+  are checked, the `signature` over the package.
+- Lines are only ever added, except that `yanked` may turn `true`. A
+  version is never replaced by other contents.
+- Nothing else is served: no accounts, searches or counters are part of
+  the format.
 
 ## Modules
 

@@ -148,6 +148,7 @@ in [termapp.md](termapp.md#building-an-app).
 | `dream app rollback NAME [VERSION] [--json]` | Install the version that was installed before this one, or `VERSION` from the registry. A second `rollback` returns to the one you left |
 | `dream app remove NAME [--json]` | Uninstall it. Instances of it the daemon runs are stopped; a pane that already shows it runs until closed. Its versions stay in the registry |
 | `dream app prune [--keep N] [--json]` | Drop the versions that are not installed and that none of the environment's last `N` saves holds (default 20). Says what it removed and how many bytes |
+| `dream app publish ID[@VERSION] [--json]` | Run the checks publishing will need and send nothing: publishing is [not available yet](termapp.md#prepared-for-publishing) |
 | `dream app sync` | Unpack each installed package whose folder is missing or edited |
 
 - An install puts the package in `<config dir>/packages/` and its files

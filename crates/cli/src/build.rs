@@ -41,6 +41,7 @@ pub const USAGE: &str = "usage:
                                           install the version installed before, or VERSION from the registry
   dream app remove NAME [--json]          uninstall it; its versions stay in the registry
   dream app prune [--keep N] [--json]     drop versions that are not installed and not in the last N saves (default 20)
+  dream app publish ID[@VERSION] [--json]  run the checks publishing needs; nothing is sent (not available yet)
   dream app list                          installed packages, and any that differ from their package
   dream app sync [--quiet]                unpack each installed package whose folder is missing or edited
   dream app launch NAME [--session $N | --beside %N] [--request] [--new]
@@ -618,6 +619,7 @@ pub(crate) fn install_from_registry(
     QUIET.store(quiet, std::sync::atomic::Ordering::Relaxed);
     let reg = crate::installed::registry();
     let chosen = reg.choose(id, wanted, env!("CARGO_PKG_VERSION"))?;
+    chosen.installable(id)?;
     let bytes = reg.package(&chosen.sha256)?;
     let apps = apps()?;
     let unpacked = apps.join(format!(".unpack-{}", std::process::id()));
