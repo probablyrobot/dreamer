@@ -30,6 +30,7 @@ New here? Read these in order:
 | [Settings](settings.md) | Every key in `dreamer.yaml`: fonts, themes, links, clipboard |
 | [Input](input.md) | Keys, mouse, selection, copy and paste, scrolling |
 | [Workspaces](workspaces.md) | Describe a tmux session in a file and bring it up |
+| [The environment](environment.md) | Your setup, versioned: save and restore it, keep it in your own repository, set up another machine from it |
 | [dream](cli.md) | The command-line interface |
 | [Remote hosts](remote.md) | Work on another machine over SSH |
 | [Images](images.md) | Images in the terminal (Kitty graphics protocol) |

@@ -263,6 +263,24 @@ Examples to read in the source tree: `examples/apps/train-monitor` (a
 window app that charts a loss from its shell) and `examples/apps/usage`
 (made to be pinned).
 
+## Versions and the environment
+
+Every install records a version in the local registry
+(`dream app versions ID`), and Dreamer saves the app's package in the
+user's environment by itself when the configuration directory is
+versioned (`dream env`). So:
+
+- Raise `version` in `app.toml` for each change you install, or install
+  with `--dev` while iterating: the same id and version with other
+  files is refused.
+- To undo an install, `dream app rollback NAME` (or `NAME VERSION`).
+  Do not delete folders under `apps/`.
+- Do not run `dream env publish`, `dream env push` or `git push` for
+  the user's configuration directory unless they ask.
+- `dream app publish ID` only runs checks and sends nothing: publishing
+  apps to a registry is not available yet. Do not tell the user their
+  app was published.
+
 ## Rules
 
 - **Least grant.** Ask for the fewest capabilities that do the job. Add

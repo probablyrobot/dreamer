@@ -452,7 +452,7 @@ fn allow(env: &Environment, paths: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-fn print_findings(found: &[Finding]) {
+fn print_findings(env: &Environment, found: &[Finding]) {
     println!("not sent: these would leave this machine");
     for f in found {
         println!("  {f}");
@@ -460,11 +460,17 @@ fn print_findings(found: &[Finding]) {
     println!(
         "fix them and save again, or let a file through as it is with --allow PATH (recorded in env.toml)"
     );
-    if found.iter().any(|f| f.save.is_some()) {
-        println!(
-            "a save made before the fix still holds it: undo the saves not yet sent with `git reset --soft {}/BRANCH` in the configuration directory (your files stay as they are), then save again",
-            environment::REMOTE
-        );
+    // Saves are checked newest first: the last one named is the oldest.
+    if let Some(oldest) = found.iter().rev().find_map(|f| f.save.as_deref()) {
+        match env.save_before(oldest) {
+            Some(before) => println!(
+                "a save made before the fix still holds it, and would be sent as history: undo the saves back to before it with `git -C {} reset --soft {before}` (your files stay as they are), then `dream env save`",
+                env.dir().display()
+            ),
+            None => println!(
+                "the first save holds it, and would be sent as history: let the file through with --allow PATH, or version the directory afresh"
+            ),
+        }
     }
 }
 
@@ -480,7 +486,7 @@ fn note_unsaved(env: &Environment) {
     }
 }
 
-fn published(done: Published) -> Result<(), String> {
+fn published(env: &Environment, done: Published) -> Result<(), String> {
     match done {
         Published::Sent { saves, url } => println!("sent {saves} save(s) to {url}"),
         Published::UpToDate { url } => println!("{url} already has every save"),
@@ -490,7 +496,7 @@ fn published(done: Published) -> Result<(), String> {
             ));
         }
         Published::Stopped(found) => {
-            print_findings(&found);
+            print_findings(env, &found);
             return Err("the publish check stopped it".into());
         }
     }
@@ -522,7 +528,7 @@ fn check(env: &Environment, args: &[String]) -> Result<(), String> {
             if found.is_empty() {
                 println!("nothing in the saves to send must stay on this machine");
             } else {
-                print_findings(&found);
+                print_findings(env, &found);
             }
         }
     }
@@ -562,7 +568,7 @@ fn publish(env: &Environment, args: &[String]) -> Result<(), String> {
     }
     allow(env, &f.all("--allow"))?;
     note_unsaved(env);
-    published(env.publish(url, replace, &findings)?)
+    published(env, env.publish(url, replace, &findings)?)
 }
 
 fn push(env: &Environment, args: &[String]) -> Result<(), String> {
@@ -573,7 +579,7 @@ fn push(env: &Environment, args: &[String]) -> Result<(), String> {
     }
     allow(env, &f.all("--allow"))?;
     note_unsaved(env);
-    published(env.push(findings(env)?)?)
+    published(env, env.push(findings(env)?)?)
 }
 
 fn pull(env: &Environment, args: &[String]) -> Result<(), String> {

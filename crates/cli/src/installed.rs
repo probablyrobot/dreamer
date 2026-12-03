@@ -327,6 +327,47 @@ fn catch_up(config: &Path, recorded: &[String]) {
     }
 }
 
+/// Make the package `bytes` installed as `name` known to the registry:
+/// its version recorded when the registry lacks it, and noted as what is
+/// installed under that name. The id and version when it was new.
+fn arrived(name: &str, bytes: &[u8]) -> Result<Option<(String, String)>, String> {
+    let manifest = app_package::entries(bytes)?
+        .into_iter()
+        .find(|e| e.path == app_package::MANIFEST)
+        .map(|e| String::from_utf8_lossy(&e.data).into_owned())
+        .ok_or("the package has no app.toml")?;
+    let table = manifest.parse::<toml::Table>().map_err(|e| e.to_string())?;
+    let text = |key: &str| table.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+    let (Some(id), Some(version)) = (text("id"), text("version")) else {
+        return Err("its app.toml has no id or version".into());
+    };
+    let sha = app_package::sha256_hex(bytes);
+    let reg = registry();
+    let lock = reg.lock()?;
+    let new = !reg.versions(&id)?.iter().any(|v| v.sha256 == sha);
+    if new {
+        let (dreamer, capabilities) = entry_of(&manifest);
+        reg.add(
+            &lock,
+            &id,
+            Version::local(&version, &sha, dreamer, capabilities),
+            bytes,
+        )?;
+    }
+    reg.note_installed(
+        &lock,
+        name,
+        app_registry::Installed {
+            id: id.clone(),
+            version: version.clone(),
+            sha256: sha,
+            at: app_registry::now_utc(),
+        },
+        false,
+    )?;
+    Ok(new.then_some((id, version)))
+}
+
 /// `dream app sync [--quiet]`: record what an earlier Dreamer installed,
 /// then unpack every package whose folder is missing or differs from it.
 /// A folder with hand edits is moved to `apps/.edited-<name>/` first.
@@ -352,6 +393,19 @@ pub fn sync(args: &[String]) -> Result<(), String> {
     }
     let config = config()?;
     for (name, standing) in installed(&config) {
+        // A package that came with the environment (a clone, a pull, a
+        // restore) is a version here too: listed, and rolled back to.
+        if standing != Standing::Unrecorded
+            && let Ok(bytes) = std::fs::read(config.join(package_rel(&name)))
+        {
+            match arrived(&name, &bytes) {
+                Ok(Some((id, version))) => say(format!(
+                    "recorded {id} {version}, which came with the environment"
+                )),
+                Ok(None) => {}
+                Err(e) => problems.push(format!("{name}: {e}")),
+            }
+        }
         if !matches!(standing, Standing::Edited | Standing::Missing) {
             continue;
         }

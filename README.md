@@ -55,6 +55,10 @@ uninstall.
   on demand. [Web panes](docs/web-panes.md)
 - **Remote hosts over SSH.** The same panes, agents, and tools on another
   machine, with no listener on either side. [Remote hosts](docs/remote.md)
+- **Your setup, versioned.** Settings, themes, workspaces, scripts and
+  apps are one directory you can save, restore, keep in a repository of
+  your own, and clone onto another machine. What arrives from elsewhere
+  does not run until you approve it. [The environment](docs/environment.md)
 - **A command line for all of it.** `dream` does everything the window
   does, with no window. [dream](docs/cli.md)
 
