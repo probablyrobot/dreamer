@@ -366,7 +366,8 @@ its answer to pi's agent.
 - **What runs.** The tool calls `terminal.run` with
   `dream agents delegate --to claude|codex --cwd DIR -- TASK`. That opens
   a new window named after the tool, which the agent owns (no approval is
-  needed), so you can watch the run there. `dream agents delegate` runs
+  needed), so you can watch the run there; the window closes once the
+  answer is back. `dream agents delegate` runs
   the CLI as the agent providers do ([providers.md](providers.md#rules)):
   - Claude Code: `claude -p TASK --output-format stream-json --verbose
     --include-partial-messages --no-session-persistence --tools

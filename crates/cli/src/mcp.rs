@@ -475,6 +475,10 @@ struct TerminalRun {
     timeout_ms: Option<u32>,
     /// Output lines returned at most, the newest (default 200).
     lines: Option<u32>,
+    /// Keep the window or pane after it ends. By default a run that ends
+    /// within the wait closes it once the output is returned.
+    #[serde(default)]
+    keep: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -1458,7 +1462,7 @@ impl Dreamer {
     }
 
     #[tool(
-        description = "Run a command in a new window (or a pane split from `split`) that you then own, wait for it, and return its exit status and output. If it outlasts the timeout it keeps running: follow it with terminal_watch (exit) and terminal_read."
+        description = "Run a command in a new window (or a pane split from `split`) that you then own, wait for it, and return its exit status and output. A run that ends within the wait closes its window or pane afterwards unless `keep` is set. If it outlasts the timeout it keeps running in its window: follow it with terminal_watch (exit) and terminal_read, then close it with layout_close."
     )]
     async fn terminal_run(
         &self,
@@ -1481,6 +1485,7 @@ impl Dreamer {
             direction: direction as i32,
             timeout_ms: p.timeout_ms,
             lines: p.lines,
+            keep: p.keep,
             ..api::TerminalRun::default()
         }))
         .await

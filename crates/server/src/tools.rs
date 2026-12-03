@@ -244,6 +244,23 @@ pub async fn watch(
     }
 }
 
+/// Close a finished run's pane (and its window, when it was the only pane).
+async fn close(state: &Arc<State>, pane: domain::TmuxPaneId) -> bool {
+    let Ok(guard) = state.endpoint().await else {
+        return false;
+    };
+    let Some(ep) = guard.as_ref() else {
+        return false;
+    };
+    match tmux_backend::ops::kill_pane(&ep.conn, pane).await {
+        Ok(()) => true,
+        Err(e) => {
+            crate::log::info(format!("run: could not close pane %{}: {e}", pane.0));
+            false
+        }
+    }
+}
+
 /// The text the job wrapper prints after its program ends.
 fn wrapper_line(line: &str) -> bool {
     line.starts_with("[job ") && line.ends_with(']')
@@ -266,6 +283,7 @@ pub async fn run(
         };
         (pane, d)
     });
+    let keep = p.keep;
     let start = api::JobStart {
         argv: p.argv,
         cwd: p.cwd,
@@ -312,10 +330,15 @@ pub async fn run(
     if truncated {
         text.drain(..text.len() - lines);
     }
+    // The caller has the output now: a finished run's window or pane goes,
+    // so repeated runs leave nothing behind. One still running stays for
+    // the caller to follow.
+    let closed = finished && !keep && close(state, pane).await;
     Ok(api::RunResult {
         job: Some(record),
         finished,
         output: text,
         truncated,
+        closed,
     })
 }

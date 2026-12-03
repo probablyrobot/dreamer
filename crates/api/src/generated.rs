@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 84;
+pub const PROTOCOL_MINOR: u32 = 85;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -5516,6 +5516,9 @@ pub struct TerminalRun {
     #[prost(uint32, optional, tag = "9")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lines: Option<u32>,
+    /// Keep the window or pane after the program ends. By default a run that ends within the wait closes it once its output is read; a run that outlasts the wait always stays.
+    #[prost(bool, tag = "10")]
+    pub keep: bool,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -5534,6 +5537,9 @@ pub struct RunResult {
     /// Older output was left out.
     #[prost(bool, tag = "4")]
     pub truncated: bool,
+    /// Its window or pane was closed after the output was read: it ended within the wait and keep was not set.
+    #[prost(bool, tag = "5")]
+    pub closed: bool,
 }
 
 /// An action waiting for the user: a connection at the elsewhere level acting on panes it did not create.

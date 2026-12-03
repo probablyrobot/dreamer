@@ -160,7 +160,7 @@ export default function (pi: ExtensionAPI) {
 		name: "terminal_run",
 		label: "Run in a terminal",
 		description:
-			"Run a command in a new window (or a pane split from `split`) that you then own, wait for it, and return its exit status and output. Give `argv` (no shell) or `command` (run with /bin/sh -c). If it outlasts the timeout it keeps running: follow it with terminal_watch (exit) and terminal_read.",
+			"Run a command in a new window (or a pane split from `split`) that you then own, wait for it, and return its exit status and output. Give `argv` (no shell) or `command` (run with /bin/sh -c). A run that ends within the wait closes its window or pane afterwards unless `keep` is set. If it outlasts the timeout it keeps running in its window: follow it with terminal_watch (exit) and terminal_read, then close it with layout_close.",
 		parameters: Type.Object({
 			argv: Type.Optional(Type.Array(Type.String())),
 			command: Type.Optional(Type.String()),
@@ -170,6 +170,7 @@ export default function (pi: ExtensionAPI) {
 			name: Type.Optional(Type.String({ description: "The new window's name." })),
 			timeout_ms: Type.Optional(Type.Integer({ minimum: 1, maximum: 600000 })),
 			lines: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000 })),
+			keep: Type.Optional(Type.Boolean({ description: "Keep the window or pane after it ends." })),
 		}),
 		run: async (p) => {
 			const hasArgv = Array.isArray(p.argv) && p.argv.length > 0;
