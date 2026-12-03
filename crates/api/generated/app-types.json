@@ -4724,6 +4724,10 @@
     },
     "RunResult": {
       "fields": {
+        "closed": {
+          "repeated": false,
+          "type": "bool"
+        },
         "finished": {
           "repeated": false,
           "type": "bool"
@@ -5773,6 +5777,10 @@
         "env": {
           "repeated": true,
           "type": "EnvVar"
+        },
+        "keep": {
+          "repeated": false,
+          "type": "bool"
         },
         "lines": {
           "repeated": false,
@@ -6915,5 +6923,5 @@
       }
     }
   },
-  "version": "1.84"
+  "version": "1.85"
 }

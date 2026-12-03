@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 84 }
+version: { major: 1, minor: 85 }
 package: dreamer.v1
 
 types:
@@ -2079,6 +2079,7 @@ types:
       - { n: 7, name: direction, type: SplitDirection, doc: "For split; default vertical." }
       - { n: 8, name: timeout_ms, type: u32, optional: true, doc: "How long to wait; default 60000, at most 600000. The program keeps running after it." }
       - { n: 9, name: lines, type: u32, optional: true, doc: "Output lines returned at most, the newest; default 200, at most 2000." }
+      - { n: 10, name: keep, type: bool, doc: "Keep the window or pane after the program ends. By default a run that ends within the wait closes it once its output is read; a run that outlasts the wait always stays." }
 
   - message: RunResult
     fields:
@@ -2086,6 +2087,7 @@ types:
       - { n: 2, name: finished, type: bool, doc: "False when the wait timed out; the program is still running." }
       - { n: 3, name: output, type: string, repeated: true, doc: "The pane's text, oldest first, without trailing blank lines." }
       - { n: 4, name: truncated, type: bool, doc: "Older output was left out." }
+      - { n: 5, name: closed, type: bool, doc: "Its window or pane was closed after the output was read: it ended within the wait and keep was not set." }
 
   - enum: ApprovalDecision
     values:

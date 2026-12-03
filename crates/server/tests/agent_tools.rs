@@ -365,6 +365,16 @@ fn forbidden_precondition(r: Result<Response, client::ClientError>, says: &str) 
     }
 }
 
+async fn panes(c: &Client) -> Vec<u32> {
+    let Ok(Response::TerminalList(l)) = c
+        .call(Request::TerminalList(api::TopologyParams::default()))
+        .await
+    else {
+        panic!("list")
+    };
+    l.terminals.into_iter().map(|t| t.pane).collect()
+}
+
 #[tokio::test]
 async fn a_run_in_its_own_pane_returns_status_and_output() {
     let s = Setup::new();
@@ -392,6 +402,27 @@ async fn a_run_in_its_own_pane_returns_status_and_output() {
     assert_eq!(job.state, api::JobState::Failed as i32);
     assert_eq!(job.exit_code, Some(3));
     assert_eq!(r.output, vec!["hello", "world"], "{r:?}");
+    // The output is returned, so its window goes: repeated runs leave none.
+    assert!(r.closed, "{r:?}");
+    let until = Instant::now() + Duration::from_secs(5);
+    while panes(&owner).await.contains(&job.pane) {
+        assert!(Instant::now() < until, "pane %{} stayed", job.pane);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Unless asked to keep it.
+    let Ok(Response::TerminalRun(kept)) = agent
+        .call(Request::TerminalRun(api::TerminalRun {
+            argv: vec!["/bin/echo".into(), "kept".into()],
+            timeout_ms: Some(10_000),
+            keep: true,
+            ..api::TerminalRun::default()
+        }))
+        .await
+    else {
+        panic!("run")
+    };
+    assert!(kept.finished && !kept.closed, "{kept:?}");
+    assert!(panes(&owner).await.contains(&kept.job.expect("job").pane));
 
     // A run that outlasts its wait keeps going in a pane the agent owns:
     // it may type there without approval, and watch it end.
@@ -401,7 +432,7 @@ async fn a_run_in_its_own_pane_returns_status_and_output() {
     else {
         panic!("run")
     };
-    assert!(!r.finished, "{r:?}");
+    assert!(!r.finished && !r.closed, "{r:?}");
     let pane = r.job.as_ref().expect("job").pane;
     let Ok(Response::TerminalList(l)) = agent
         .call(Request::TerminalList(api::TopologyParams::default()))
