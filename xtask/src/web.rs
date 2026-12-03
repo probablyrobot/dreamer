@@ -832,10 +832,11 @@ const CAPTURES: [&str; 8] = [
 
 /// The input checks the web smoke reports passing (`smoke: web input:`):
 /// a click focuses the page, typing and an input method composition reach
-/// a field, Cmd+J shows the drawer from the page and hides it again, and
-/// Cmd+A is Chromium's select all. Copy, cut, and paste are not checked:
-/// they would use the system clipboard, which the gate never touches.
-const INPUT_CHECKS: usize = 5;
+/// a field, Cmd+J shows the drawer from the page and hides it again,
+/// Cmd+A is Chromium's select all, and another tab takes the keys from
+/// the page it hides. Copy, cut, and paste are not checked: they would
+/// use the system clipboard, which the gate never touches.
+const INPUT_CHECKS: usize = 6;
 
 /// The web app checks the web smoke reports passing (`smoke: web app:`):
 /// the example app's page lists the panes through its bridge, a call
