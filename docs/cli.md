@@ -675,5 +675,6 @@ under way.
 
 `dream update` runs the release's own installer, so it applies to
 installations made by the install script. It leaves one made by `apt`,
-`dnf`, or `pacman` alone and says which package to get. See
+`dnf`, or `pacman` alone and says which package to get. An installed
+Dreamer Web is brought up to date with it. See
 [Installing Dreamer](install.md#update).
