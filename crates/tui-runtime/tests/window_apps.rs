@@ -200,8 +200,12 @@ async fn tree(c: &client::Client, instance: &str, view: &str) -> Option<(view_tr
     m.frame.map(|f| (f, t.live))
 }
 
-async fn until<T>(what: &str, mut f: impl AsyncFnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(20);
+async fn until<T>(what: &str, f: impl AsyncFnMut() -> Option<T>) -> T {
+    within(20, what, f).await
+}
+
+async fn within<T>(seconds: u64, what: &str, mut f: impl AsyncFnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
     loop {
         if let Some(v) = f().await {
             return v;
@@ -1188,6 +1192,26 @@ fn instances_and_view_panes_come_back_after_a_restart() {
         .trim_start_matches('%')
         .parse()
         .expect("pane");
+    // The pinned view has been through a few versions before the restart,
+    // so the pane holds numbers the next daemon will not reach for a while.
+    rt.block_on(async {
+        let c = connect(&s).await;
+        for n in 1..=3 {
+            c.call(Request::AppsInput(api::AppInput {
+                instance: "pin.count".into(),
+                key: "Enter".into(),
+                ..api::AppInput::default()
+            }))
+            .await
+            .expect("input");
+            until("a count before the restart", async || {
+                screen(&s, pin_pane)
+                    .contains(&format!("count {n}"))
+                    .then_some(())
+            })
+            .await;
+        }
+    });
 
     s.restart_daemon();
     rt.block_on(async {
@@ -1204,7 +1228,10 @@ fn instances_and_view_panes_come_back_after_a_restart() {
                 .then_some(())
         })
         .await;
-        until("the view panes live again", async || {
+        // The app starts over at 0, and the pane shows that at once: it
+        // asks the new daemon for the whole view, and does not wait for a
+        // version newer than the last daemon's.
+        within(8, "the view panes live again", async || {
             let up = screen(&s, log_pane).contains("the log view")
                 && !screen(&s, log_pane).contains("reconnecting")
                 && screen(&s, pin_pane).contains("count 0")

@@ -735,6 +735,13 @@ fn view_pane(instance: &str, view: &str) -> Result<(), String> {
                         Err(e) => {
                             live = false;
                             client = None;
+                            // The daemon that answers next counts its
+                            // revisions and versions from the start: ask
+                            // it for the whole view, not for what is
+                            // newer than the last daemon's numbers. What
+                            // is held stays on screen, marked stale.
+                            after = 0;
+                            mirror.seq = 0;
                             note = format!("the daemon went away ({e}); reconnecting");
                             backoff = std::time::Duration::from_millis(250);
                         }
