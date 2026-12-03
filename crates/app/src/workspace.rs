@@ -2145,7 +2145,12 @@ impl Workspace {
             }
         };
         report(self.focused, false, cx);
-        let left = self.focused.and_then(|f| self.panes.get(&f));
+        // The pane left may be hidden already (another window is shown).
+        let left = self.focused.and_then(|f| {
+            self.panes
+                .get(&f)
+                .or_else(|| self.hidden.get(&f).map(|(view, _)| view))
+        });
         for page in left.map(|v| v.pages(cx)).unwrap_or_default() {
             page.read(cx).release_focus();
         }
@@ -2181,6 +2186,15 @@ impl Workspace {
     /// focused pane, here and in tmux.
     #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub(crate) fn page_focused(&mut self, pane: u32, window: &mut Window, cx: &mut Context<Self>) {
+        // A page of a pane that is not shown took the keys by itself (it
+        // loaded again while another window was up): nobody can type into
+        // it, so the window's own view takes them back.
+        if let Some((view, _)) = self.hidden.get(&pane) {
+            for page in view.pages(cx) {
+                page.read(cx).release_focus();
+            }
+            return;
+        }
         let clicked = self
             .panes
             .get(&pane)
@@ -2241,10 +2255,16 @@ impl Workspace {
             .collect();
         let now = std::time::Instant::now();
         for id in gone {
-            if let Some(view) = self.panes.remove(&id)
-                && exists(&id, &self.current)
-            {
-                self.hidden.insert(id, (view, now));
+            if let Some(view) = self.panes.remove(&id) {
+                // A page that has the keys gives them back before its pane
+                // is hidden: a hidden page that kept them would take every
+                // key typed in the window shown next.
+                for page in view.pages(cx) {
+                    page.read(cx).release_focus();
+                }
+                if exists(&id, &self.current) {
+                    self.hidden.insert(id, (view, now));
+                }
             }
         }
         let current = self.current.clone();

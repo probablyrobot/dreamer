@@ -329,8 +329,9 @@ configuration directories:
   back through DevTools), through Chromium's own select all. Copy, cut,
   and paste are not pressed: they use the system clipboard, which the
   gate never touches, so copy and paste in a page is not checked by the
-  gate. Each passed input check is a `smoke: web input:` line, and the
-  gate wants all five;
+  gate. Last, a new tab opened while the page has the keys takes them:
+  the hidden page no longer has the window's keyboard focus. Each passed
+  input check is a `smoke: web input:` line, and the gate wants all six;
 - then an [app page](web-panes.md#app-pages): the example web app
   (`examples/apps/panes-web`), granted `tmux.topology`, opens beside the
   shell pane. Its page lists the panes through the bridge, and a call

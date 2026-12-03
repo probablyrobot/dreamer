@@ -808,6 +808,40 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
         fail(&format!("select all in the page: {e}"));
     }
     println!("smoke: web input: Cmd+A selected the whole field through Chromium's SelectAll");
+
+    // Another tab while the page has the keys: the hidden page gives them
+    // up, so what is typed reaches the tab shown.
+    let Some(tab) = read(any, ws, cx, |w, _| w.active_window().map(|t| t.id)).flatten() else {
+        fail("no tab shown");
+    };
+    let _ = cx.update_window(any, |_, window, cx| {
+        let _ = ws.update(cx, |w, cx| {
+            w.run_command(crate::palette::Command::NewWindow, None, window, cx);
+        });
+    });
+    wait_long(
+        any,
+        ws,
+        cx,
+        "another tab focused, the hidden page without the keys",
+        TEN,
+        move |w, cx| {
+            let hidden = w.hidden.get(&pane).map(|(view, _)| view.pages(cx));
+            w.active_window().is_some_and(|t| t.id != tab)
+                && w.focused
+                    .is_some_and(|f| f != pane && w.panes.contains_key(&f))
+                && hidden.is_some_and(|pages| pages.iter().all(|p| !p.read(cx).page_has_focus()))
+        },
+    )
+    .await;
+    println!("smoke: web input: another tab took the keys from the hidden page");
+    let _ = cx.update_window(any, |_, window, cx| {
+        let _ = ws.update(cx, |w, cx| w.click_tab_for_smoke(tab, window, cx));
+    });
+    wait_long(any, ws, cx, "the web page's tab again", TEN, move |w, _| {
+        w.active_window().is_some_and(|t| t.id == tab) && w.panes.contains_key(&pane)
+    })
+    .await;
 }
 
 /// The example web app, packaged: its manifest and its page.
