@@ -4,6 +4,7 @@
 //! ```yaml
 //! agents:
 //!   default: pi                 # pi | claude | codex | opencode | a name below
+//!   approvals: ask              # ask | never (agents act on any pane unasked)
 //!   pi:
 //!     version: latest           # or 1.5.2
 //!     model: openai/gpt-5.5
@@ -34,10 +35,24 @@ pub const DELEGATES: [&str; 2] = ["claude", "codex"];
 /// The harness used when `agents.default` is not set.
 pub const DEFAULT_HARNESS: &str = "pi";
 
+/// `agents.approvals`: what happens when an agent at the `elsewhere` level
+/// acts on a pane or window it did not create.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Approvals {
+    /// The action waits for the user's answer (the default).
+    #[default]
+    Ask,
+    /// The action runs, closing included: the user trusts their agents.
+    Never,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AgentSettings {
     /// `agents.default`, checked to name a built-in or configured harness.
     pub default: Option<String>,
+    /// `agents.approvals`: whether an agent's action on a pane it did not
+    /// create waits for the user.
+    pub approvals: Approvals,
     /// Every configured block, by name (built-in ones included when given).
     pub harnesses: BTreeMap<String, Harness>,
 }
@@ -210,7 +225,7 @@ pub fn parse(value: &Value) -> Result<AgentSettings, Problem> {
         _ => {
             return Err(p(
                 "",
-                "must be a map of `default` and harness blocks".into(),
+                "must be a map of `default`, `approvals` and harness blocks".into(),
             ));
         }
     };
@@ -225,6 +240,14 @@ pub fn parse(value: &Value) -> Result<AgentSettings, Problem> {
                 return Err(p(".default", "must be a harness name".into()));
             };
             default = Some(d.to_owned());
+            continue;
+        }
+        if name == "approvals" {
+            out.approvals = match v.as_str() {
+                Some("ask") => Approvals::Ask,
+                Some("never") => Approvals::Never,
+                _ => return Err(p(".approvals", "must be `ask` or `never`".into())),
+            };
             continue;
         }
         if !valid_name(name) {
@@ -460,6 +483,17 @@ mod tests {
         let (at, why) = agents("claude:\n  mode: default\n").expect_err("not acp");
         assert!(
             at.ends_with("claude.mode") && why.contains("ACP agents only"),
+            "{at}: {why}"
+        );
+        // Approvals: asked unless the file says never; nothing else reads.
+        assert_eq!(a.approvals, Approvals::Ask);
+        assert_eq!(
+            agents("approvals: never\n").expect("never").approvals,
+            Approvals::Never
+        );
+        let (at, why) = agents("approvals: sometimes\n").expect_err("not a choice");
+        assert!(
+            at.ends_with("agents.approvals") && why.contains("`ask` or `never`"),
             "{at}: {why}"
         );
         assert_eq!(a.protocol("codex"), Some(Protocol::Codex));

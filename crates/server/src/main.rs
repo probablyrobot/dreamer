@@ -404,6 +404,11 @@ fn run(args: Args) -> Result<ExitCode, String> {
             socket.display(),
             args.background
         ));
+        if let Ok(s) = &settings
+            && state.approvals.configure(s.agents.approvals)
+        {
+            log::info("agents act on any pane without asking (agents.approvals: never)");
+        }
         log::info(format!(
             "PATH {}",
             std::env::var_os("PATH")

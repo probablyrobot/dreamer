@@ -312,6 +312,7 @@ Dreamer installs. See [agents.md](agents.md#settings).
 ```yaml
 agents:
   default: pi                  # pi (default), claude, codex, opencode, or a name below
+  approvals: ask               # ask (default) or never: agents act on any pane unasked
   pi:
     version: latest            # latest (default) or a release such as 1.5.2
     model: openai-codex/gpt-5.5  # optional; default: the profile's provider and its default model
@@ -321,6 +322,11 @@ agents:
     protocol: acp
     command: [gemini, --experimental-acp]
 ```
+
+`approvals: never` stops Dreamer asking before an agent acts on a pane or
+window it did not create, closing included
+([grants.md](grants.md#working-without-approvals)). It applies when
+saved.
 
 ## Harness drawer
 

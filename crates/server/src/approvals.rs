@@ -11,7 +11,8 @@
 //!   request waits while a pending approval is answered with
 //!   `approvals.answer`, and is refused when it is denied or nobody
 //!   answers in time. An approval for the pane covers later actions there,
-//!   except closing, which always asks.
+//!   except closing, which always asks. With `agents.approvals: never` in
+//!   `dreamer.yaml` nothing is asked: every such action runs.
 //!
 //! Ownership and approvals belong to the connection and end with it.
 
@@ -63,6 +64,8 @@ struct Inner {
 #[derive(Default)]
 pub struct Approvals {
     inner: Mutex<Inner>,
+    /// `agents.approvals: never`: actions elsewhere run without asking.
+    unasked: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for Approvals {
@@ -72,6 +75,18 @@ impl std::fmt::Debug for Approvals {
 }
 
 impl Approvals {
+    /// Apply `agents.approvals`; true when it changed.
+    pub fn configure(&self, setting: workspace_config::agents::Approvals) -> bool {
+        let unasked = setting == workspace_config::agents::Approvals::Never;
+        self.unasked
+            .swap(unasked, std::sync::atomic::Ordering::Relaxed)
+            != unasked
+    }
+
+    fn unasked(&self) -> bool {
+        self.unasked.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner
             .lock()
@@ -407,7 +422,7 @@ pub async fn gate(
             "pane %{first} was not created by this connection, which acts only in its own panes"
         )));
     }
-    if act.lease {
+    if act.lease || state.approvals.unasked() {
         return Ok(());
     }
     if !act.closing {

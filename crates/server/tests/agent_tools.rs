@@ -38,6 +38,12 @@ struct Setup {
 
 impl Setup {
     fn new() -> Setup {
+        Setup::with_settings("")
+    }
+
+    /// With `settings` as its `dreamer.yaml`, in a configuration directory
+    /// of its own (never the user's).
+    fn with_settings(settings: &str) -> Setup {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let root = PathBuf::from(format!(
             "/tmp/drm-at-{}-{}",
@@ -45,7 +51,8 @@ impl Setup {
             N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("root");
+        std::fs::create_dir_all(root.join("config")).expect("root");
+        std::fs::write(root.join("config/dreamer.yaml"), settings).expect("settings");
         let wrapper = root.join("dream");
         std::fs::write(&wrapper, JOB_RUN).expect("wrapper");
         use std::os::unix::fs::PermissionsExt;
@@ -58,6 +65,8 @@ impl Setup {
             .arg(tmux_program())
             .env("DREAMER_RUNTIME_DIR", root.join("rt"))
             .env("DREAMER_STATE_DIR", root.join("st"))
+            .env("DREAMER_CONFIG_DIR", root.join("config"))
+            .env("DREAMER_DATA_DIR", root.join("data"))
             .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
             .env("DREAMER_DREAM", &wrapper)
             .env("DREAMER_TEST_APPROVAL_TIMEOUT_MS", APPROVAL_MS.to_string())
@@ -353,6 +362,112 @@ async fn typing_elsewhere_waits_for_approval_and_a_keystroke_takes_the_pane_back
         agent.call(text(pane, "echo late\n", Some(&id))).await,
         "a person typed into the pane",
     );
+}
+
+/// `agents.approvals: never`: an agent at `elsewhere` acts on panes and
+/// windows it did not create, closing included, with nothing asked. The
+/// other levels are as they were, and the setting applies when saved.
+#[tokio::test]
+async fn with_approvals_never_an_agent_closes_a_window_it_did_not_create_unasked() {
+    let s = Setup::with_settings("agents:\n  approvals: never\n");
+    let owner = s.client().await;
+    let pane = first_pane(&owner).await;
+    s.tmux(&["new-window", "-d"]);
+    let window_of =
+        |t: &api::Topology, p: u32| t.panes.iter().find(|x| x.id == p).map(|x| x.window);
+    let topology = || async {
+        match owner
+            .call(Request::TmuxTopology(api::TopologyParams::default()))
+            .await
+        {
+            Ok(Response::TmuxTopology(t)) => t,
+            other => panic!("{other:?}"),
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let other = loop {
+        let t = topology().await;
+        if let Some(p) = t.panes.iter().find(|p| p.id != pane) {
+            break (p.id, p.window);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the second window never appeared"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+
+    // `own` and `observe` are not widened.
+    let own = s.agent(api::ActLevel::Own).await;
+    forbidden(own.call(text(pane, "x", None)).await, "not created by");
+    drop(own);
+
+    let agent = s.agent(api::ActLevel::Elsewhere).await;
+    let id = lease(&agent, pane).await;
+    agent
+        .call(text(pane, "echo free-$((2+2))\n", Some(&id)))
+        .await
+        .expect("typed without asking");
+    shown(&owner, pane, "free-4").await;
+    let close = |window: u32| {
+        Request::ActionsSubmit(api::SubmitAction {
+            action: Some(api::Action {
+                kind: Some(api::action::Kind::KillWindow(api::KillWindow { window })),
+            }),
+            ..api::SubmitAction::default()
+        })
+    };
+    let started = Instant::now();
+    agent
+        .call(close(other.1))
+        .await
+        .expect("closed without asking");
+    assert!(
+        started.elapsed() < Duration::from_millis(APPROVAL_MS - 500),
+        "it waited as if it had asked"
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while window_of(&topology().await, other.0).is_some() {
+        assert!(Instant::now() < deadline, "the window was not closed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let Ok(Response::ApprovalsList(waiting)) =
+        owner.call(Request::ApprovalsList(api::Empty {})).await
+    else {
+        panic!("approvals")
+    };
+    assert!(waiting.approvals.is_empty(), "nothing was asked");
+
+    drop(agent);
+
+    // Saved back to `ask`, the next action elsewhere waits again.
+    std::fs::write(
+        s.root.join("config/dreamer.yaml"),
+        "agents:\n  approvals: ask\n",
+    )
+    .expect("settings");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let agent = Arc::new(s.agent(api::ActLevel::Elsewhere).await);
+        let id = lease(&agent, pane).await;
+        let typing = {
+            let agent = agent.clone();
+            tokio::spawn(async move { agent.call(text(pane, "echo asked\n", Some(&id))).await })
+        };
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if let Ok(Response::ApprovalsList(l)) =
+            owner.call(Request::ApprovalsList(api::Empty {})).await
+            && let Some(a) = l.approvals.into_iter().next()
+        {
+            answer(&owner, &a.id, api::ApprovalDecision::Deny).await;
+            forbidden(typing.await.expect("task"), "did not approve");
+            break;
+        }
+        let _ = typing.await;
+        drop(agent);
+        assert!(Instant::now() < deadline, "`ask` was never applied");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }
 
 fn forbidden_precondition(r: Result<Response, client::ClientError>, says: &str) {
