@@ -541,7 +541,7 @@ struct AppNew {
     /// The app's name: lowercase letters, digits, and -, starting with a
     /// letter. Its id is local.NAME.
     name: String,
-    /// "table" (default), "form", or "chat".
+    /// "table" (default), "form", "monitor", "browse", or "chat".
     template: Option<String>,
     /// The package directory, inside the apps directory; default NAME.
     dir: Option<String>,
@@ -1764,7 +1764,7 @@ impl Dreamer {
     }
 
     #[tool(
-        description = "Create a working app package to start from: app.toml, app.ts (TypeScript), fixtures to preview and test it, and types/dreamer.d.ts. Templates: table (a list of rows), form (fields and a button), chat (a log and an input). Directories are inside the apps directory (the working directory unless DREAMER_APPS_ROOT says otherwise). Then edit app.ts and run app_check."
+        description = "Create a working app package to start from: app.toml, app.ts (TypeScript), fixtures to preview and test it, and types/dreamer.d.ts. Templates: table (a list of rows), form (fields and a button), monitor (a state line, gauges, and a trend chart, refreshed), browse (a filter, a list, and the selected item's detail), chat (a log and an input). Pick the closest and change it; do not start from an empty file. Directories are inside the apps directory (the working directory unless DREAMER_APPS_ROOT says otherwise). Then edit app.ts and run app_check."
     )]
     async fn app_new(
         &self,
@@ -1793,7 +1793,7 @@ impl Dreamer {
     }
 
     #[tool(
-        description = "Check an app package: build its app.ts, then the manifest, the grant it needs, TypeScript type errors, and the view tree. Returns ok, and problems as file, line, column, and message (a syntax error is in error instead); fix them in order and check again. The check does not hold the methods app.ts calls to the manifest's capabilities: add each one you call."
+        description = "Check an app package: build its app.ts, then the manifest, the grant it needs, TypeScript type errors, and the view tree. Returns ok, and problems as file, line, column, and message (a syntax error is in error instead); fix them in order and check again. The check does not hold the methods app.ts calls to the manifest's capabilities: add each one you call. It also returns advice: design rules the view breaks (docs/app-design.md), each with the node's key. Advice does not fail the check; follow it unless the user asked for otherwise."
     )]
     async fn app_check(
         &self,

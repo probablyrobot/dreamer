@@ -3,7 +3,9 @@
 An app shows something other than a terminal in a pane: a table of test
 failures, a form, a chart of a training run, a chat with an agent. This
 page explains what apps are and walks from a first app to one that fills
-a whole window. [The apps reference](termapp.md) has every detail.
+a whole window. [The apps reference](termapp.md) has every detail, and
+[Designing apps](app-design.md) says how to make one clear and pleasant
+to use.
 
 ## What an app is
 

@@ -176,8 +176,13 @@ lowercase letters, digits, and `-`; the app's id is `local.NAME`.
 | --- | --- | --- |
 | `table` (the default) | The panes in a table; Enter selects the pane | `tmux.topology`, `actions.submit`, `all_panes` |
 | `form` | A select, an input, and a button that rename a window | `tmux.topology`, `actions.submit`, `all_panes` |
+| `monitor` | The state in words, two gauges, and a trend chart, refreshed every two seconds; it says so when it has no data, and keeps the last reading when one fails | `system.usage` |
+| `browse` | A filter, the matches as a list, and the selected one's detail beside it; nothing matching is said in words | `tmux.topology`, `actions.submit`, `all_panes` |
 | `chat` | A transcript (`log`) and a composer (`input`); each message gets an answer from a function in `app.ts` to replace | `daemon.version` |
 | `window` | A [window app](#window-apps): two views and a shell it finds by role, with its `window.yaml` | `terminal.read` |
+
+Each template follows the [design guide](app-design.md); `monitor` and
+`browse` are its patterns, to start from and change.
 
 There is no `web` template: `--template web` is refused. For a page,
 start from another template and add a `web` node, or write a web app
@@ -1532,6 +1537,13 @@ With `--json`, the check's object has a `problems` array of `file`,
 makes the first one the `error` when the package has no other. Without
 it, each problem is printed as `app.ts:4:34: message`, and the command
 fails.
+
+A package that checks also gets design `advice`: the check draws its
+first view from the fixtures and names what the
+[design guide](app-design.md#what-the-check-reports) would change, by
+the node's key. Advice is printed under the result (`advice: ...`), is
+an `advice` array of `node` and `message` with `--json`, and never fails
+the check.
 
 ### Keys and focus
 

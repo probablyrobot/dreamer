@@ -64,6 +64,9 @@ fn main() -> ExitCode {
                     // What keeps it from being installed; it still runs.
                     "identity": m.identity(),
                     "runs_here": m.runs_on(env!("CARGO_PKG_VERSION")).err(),
+                    // Design advice on the first view, from the fixtures;
+                    // it never fails the check.
+                    "advice": advised(path, &m),
                 });
                 println!("{out}");
                 ExitCode::SUCCESS
@@ -205,6 +208,37 @@ fn checked(path: &str) -> Result<Manifest, String> {
     }
     check_window(dir, &m)?;
     Ok(m)
+}
+
+/// Design advice (`view_tree::advice`) on the package's main view as its
+/// fixtures draw it. A view that cannot be drawn here gets none: the
+/// preview says why.
+fn advised(path: &str, m: &Manifest) -> Vec<view_tree::advice::Advice> {
+    if m.is_web_app() {
+        return Vec::new();
+    }
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return Vec::new();
+    };
+    let path = std::path::Path::new(path);
+    let frame = if m.draws_own_view() {
+        rt.block_on(app_model::preview_process_view(
+            path,
+            Some(app_script::engine()),
+            None,
+        ))
+        .ok()
+    } else {
+        rt.block_on(app_model::preview(path))
+            .ok()
+            .and_then(|app| app.frame_of(None))
+    };
+    frame
+        .map(|f| view_tree::advice::advice(&f))
+        .unwrap_or_default()
 }
 
 /// A window app's `window.yaml`: its layout, and, for a manifest app, that

@@ -34,6 +34,7 @@ app({
       ui.text({ key: "load", text: "load " + [now.load1, now.load5, now.load15].map((l) => l.toFixed(2)).join(" ") }),
       ui.chart({
         key: "trend",
+        title: "CPU",
         series: [{ name: "cpu", points: u.samples.map((s) => [s.time_unix_ms, s.cpu * 100]) }],
         x: "time",
         yMin: 0,

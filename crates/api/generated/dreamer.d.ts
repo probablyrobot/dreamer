@@ -3552,31 +3552,33 @@ declare namespace Dreamer {
   }
 
   interface Ui {
-    /** Children one above the other. */
+    /** Children one above the other. Use it to group what belongs together, the most important first; give the group a `title` rather than drawing a rule. */
     column(children: Child[], props?: ColumnProps): Node;
-    /** Children one above the other. */
+    /** Children one above the other. Use it to group what belongs together, the most important first; give the group a `title` rather than drawing a rule. */
     column(props?: ColumnProps): Node;
-    /** Children side by side. */
+    /** Children side by side. Use it for a few short things read together, such as two gauges; a narrow pane has little width. */
     row(children: Child[], props?: RowProps): Node;
-    /** Children side by side. */
+    /** Children side by side. Use it for a few short things read together, such as two gauges; a narrow pane has little width. */
     row(props?: RowProps): Node;
-    /** Children at their natural height, scrolled to keep the focus in view. */
+    /** Children at their natural height, scrolled to keep the focus in view. Keep the state and the controls at the top; what is below the fold is not seen. */
     scroll(children: Child[], props?: ScrollProps): Node;
-    /** Children at their natural height, scrolled to keep the focus in view. */
+    /** Children at their natural height, scrolled to keep the focus in view. Keep the state and the controls at the top; what is below the fold is not seen. */
     scroll(props?: ScrollProps): Node;
-    /** One child shown at a time, by index; the others' titles name them. */
+    /** One child shown at a time, by index; the others' titles name them. Use it to move between different questions; six tabs at most, each with a short `title`. */
     tabs(children: Child[], props?: TabsProps): Node;
-    /** One child shown at a time, by index; the others' titles name them. */
+    /** One child shown at a time, by index; the others' titles name them. Use it to move between different questions; six tabs at most, each with a short `title`. */
     tabs(props?: TabsProps): Node;
-    /** Children share the space by `sizes` (weights, one per child; equal when empty). */
+    /** Children share the space by `sizes` (weights, one per child; equal when empty). Use it for a list beside the selected item's detail; three panes at most. */
     split(children: Child[], props?: SplitProps): Node;
-    /** Children share the space by `sizes` (weights, one per child; equal when empty). */
+    /** Children share the space by `sizes` (weights, one per child; equal when empty). Use it for a list beside the selected item's detail; three panes at most. */
     split(props?: SplitProps): Node;
+    /** Plain text. Use it for one line that says the state in words, or a value with its unit. It carries no colour; never put escape sequences or drawn rules in it. */
     text(text: string, props?: TextProps): Node;
+    /** Plain text. Use it for one line that says the state in words, or a value with its unit. It carries no colour; never put escape sequences or drawn rules in it. */
     text(props?: TextProps): Node;
-    /** Markdown text. */
+    /** Markdown text. Use it for prose and for a result with structure (headings, lists, code), in place of `text` with signs for bullets. */
     markdown(text: string, props?: MarkdownProps): Node;
-    /** Markdown text. */
+    /** Markdown text. Use it for prose and for a result with structure (headings, lists, code), in place of `text` with signs for bullets. */
     markdown(props?: MarkdownProps): Node;
     /** Source code, highlighted by `language`. */
     code(text: string, props?: CodeProps): Node;
@@ -3586,49 +3588,49 @@ declare namespace Dreamer {
     diff(text: string, props?: DiffProps): Node;
     /** A unified diff, its added and removed lines marked. */
     diff(props?: DiffProps): Node;
-    /** A short label in a tone. */
+    /** A short label in a tone. Use it for one state, as a word (`failed`, `running`); the tone supports the word and never replaces it. */
     badge(text: string, props?: BadgeProps): Node;
-    /** A short label in a tone. */
+    /** A short label in a tone. Use it for one state, as a word (`failed`, `running`); the tone supports the word and never replaces it. */
     badge(props?: BadgeProps): Node;
-    /** A ratio from 0 to 1, as a bar. */
+    /** A ratio from 0 to 1, as a bar. Use it for a level against its limit; the `label` says the value and what full means (`GPU memory 18.2 of 24 GB`). */
     gauge(ratio: number, props?: GaugeProps): Node;
-    /** A ratio from 0 to 1, as a bar. */
+    /** A ratio from 0 to 1, as a bar. Use it for a level against its limit; the `label` says the value and what full means (`GPU memory 18.2 of 24 GB`). */
     gauge(props?: GaugeProps): Node;
-    /** A ratio from 0 to 1, as one thin line with its label. */
+    /** A ratio from 0 to 1, as one thin line with its label. Use it for work that is under way, with a real ratio; the `label` says what is in progress. */
     progress(ratio: number, props?: ProgressProps): Node;
-    /** A ratio from 0 to 1, as one thin line with its label. */
+    /** A ratio from 0 to 1, as one thin line with its label. Use it for work that is under way, with a real ratio; the `label` says what is in progress. */
     progress(props?: ProgressProps): Node;
-    /** `values` as a sparkline, or `series` as a line chart with axes, ticks and a legend. A series is a name and its points, each `[x, y]` (or `values`, y alone). `x` says what x is, a `step` or a `time` in milliseconds; the y range is the data's own unless `yMin` and `yMax` give it; a series keeps `limit` points (500 unless given) and thins older ones. */
+    /** `values` as a sparkline, or `series` as a line chart with axes, ticks and a legend. A series is a name and its points, each `[x, y]` (or `values`, y alone). `x` says what x is, a `step` or a `time` in milliseconds; the y range is the data's own unless `yMin` and `yMax` give it; a series keeps `limit` points (500 unless given) and thins older ones. Use a line chart for a trend or a comparison over time, not for exact values (a table) or one number (a gauge). Give it a `title` and a `yLabel` with the unit, name every series, keep to four series, and fix the range when its bounds mean something. */
     chart(values: number[], props?: ChartProps): Node;
-    /** `values` as a sparkline, or `series` as a line chart with axes, ticks and a legend. A series is a name and its points, each `[x, y]` (or `values`, y alone). `x` says what x is, a `step` or a `time` in milliseconds; the y range is the data's own unless `yMin` and `yMax` give it; a series keeps `limit` points (500 unless given) and thins older ones. */
+    /** `values` as a sparkline, or `series` as a line chart with axes, ticks and a legend. A series is a name and its points, each `[x, y]` (or `values`, y alone). `x` says what x is, a `step` or a `time` in milliseconds; the y range is the data's own unless `yMin` and `yMax` give it; a series keeps `limit` points (500 unless given) and thins older ones. Use a line chart for a trend or a comparison over time, not for exact values (a table) or one number (a gauge). Give it a `title` and a `yLabel` with the unit, name every series, keep to four series, and fix the range when its bounds mean something. */
     chart(props?: ChartProps): Node;
-    /** A status line, short items side by side, each in a tone. */
+    /** A status line, short items side by side, each in a tone. Use it at the top of a view for the state at a glance, each item a word or a value; most items stay `neutral`. */
     status(items: StatusItem[], props?: StatusProps): Node;
-    /** A status line, short items side by side, each in a tone. */
+    /** A status line, short items side by side, each in a tone. Use it at the top of a view for the state at a glance, each item a word or a value; most items stay `neutral`. */
     status(props?: StatusProps): Node;
-    /** Pressed with Enter or Space when focused, or a click. */
+    /** Pressed with Enter or Space when focused, or a click. Label it with the verb for what it does (`Restart`, `Open Log`), in title case; one or two buttons in a view. */
     button(label: string, props?: ButtonProps): Node;
-    /** Pressed with Enter or Space when focused, or a click. */
+    /** Pressed with Enter or Space when focused, or a click. Label it with the verb for what it does (`Restart`, `Open Log`), in title case; one or two buttons in a view. */
     button(props?: ButtonProps): Node;
-    /** One line of text being edited. */
+    /** One line of text being edited. Use it only for free text, and always give it a `label`; the `placeholder` shows the form of the answer and is not the label. */
     input(value: string, props?: InputProps): Node;
-    /** One line of text being edited. */
+    /** One line of text being edited. Use it only for free text, and always give it a `label`; the `placeholder` shows the form of the answer and is not the label. */
     input(props?: InputProps): Node;
-    /** One of `options`, chosen by `value` or by index (`selected`). */
+    /** One of `options`, chosen by `value` or by index (`selected`). Use it for a known set of a few choices, with a `label`; a long choice is a `list`. */
     select(options: string[], props?: SelectProps): Node;
-    /** One of `options`, chosen by `value` or by index (`selected`). */
+    /** One of `options`, chosen by `value` or by index (`selected`). Use it for a known set of a few choices, with a `label`; a long choice is a `list`. */
     select(props?: SelectProps): Node;
-    /** On or off. */
+    /** On or off. The `label` names what is on (`Smooth Lines`), not the action. */
     toggle(label: string, props?: ToggleProps): Node;
-    /** On or off. */
+    /** On or off. The `label` names what is on (`Smooth Lines`), not the action. */
     toggle(props?: ToggleProps): Node;
-    /** Rows as a table: each row's `columns` fields, as text. A row's key is its `rowKey` field (`id` by default), else its place. */
+    /** Rows as a table: each row's `columns` fields, as text. A row's key is its `rowKey` field (`id` by default), else its place. Use it to compare items across a few fields or to pick one: the identifying column first, eight columns at most, one line a row, a `rowKey` so the selection survives a refresh. */
     table(props?: TableProps): Node;
-    /** Rows as a list: each row's `field`, or the row itself, as text. */
+    /** Rows as a list: each row's `field`, or the row itself, as text. Use it to pick one of many by name, often beside its detail in a `split`. */
     list(props?: ListProps): Node;
-    /** Lines, following the newest. */
+    /** Lines, following the newest. Use it for output as it arrives, in place of `text` written again each time. */
     log(lines: unknown[], props?: LogProps): Node;
-    /** Lines, following the newest. */
+    /** Lines, following the newest. Use it for output as it arrives, in place of `text` written again each time. */
     log(props?: LogProps): Node;
     /** A tmux pane's screen, live and read only: by number or tmux name (`3` or `"%3"`). The pane must be in the app's grant. */
     terminal(pane: number | string, props?: TerminalProps): Node;

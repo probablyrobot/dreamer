@@ -30,32 +30,33 @@ common:
 components:
   - name: column
     form: layout
-    doc: Children one above the other.
+    doc: Children one above the other. Use it to group what belongs together, the most important first; give the group a `title` rather than drawing a rule.
     props: { children: "Child[]" }
   - name: row
     form: layout
-    doc: Children side by side.
+    doc: Children side by side. Use it for a few short things read together, such as two gauges; a narrow pane has little width.
     props: { children: "Child[]" }
   - name: scroll
     form: layout
-    doc: Children at their natural height, scrolled to keep the focus in view.
+    doc: Children at their natural height, scrolled to keep the focus in view. Keep the state and the controls at the top; what is below the fold is not seen.
     props: { children: "Child[]" }
   - name: tabs
     form: layout
-    doc: One child shown at a time, by index; the others' titles name them.
+    doc: One child shown at a time, by index; the others' titles name them. Use it to move between different questions; six tabs at most, each with a short `title`.
     props: { children: "Child[]", active: number }
   - name: split
     form: layout
-    doc: Children share the space by `sizes` (weights, one per child; equal when empty).
+    doc: Children share the space by `sizes` (weights, one per child; equal when empty). Use it for a list beside the selected item's detail; three panes at most.
     props: { children: "Child[]", direction: Direction, sizes: "number[]" }
   - name: text
     form: content
     first: text
+    doc: Plain text. Use it for one line that says the state in words, or a value with its unit. It carries no colour; never put escape sequences or drawn rules in it.
     props: { text: string }
   - name: markdown
     form: content
     first: text
-    doc: Markdown text.
+    doc: Markdown text. Use it for prose and for a result with structure (headings, lists, code), in place of `text` with signs for bullets.
     props: { text: string }
   - name: code
     form: content
@@ -70,17 +71,17 @@ components:
   - name: badge
     form: content
     first: text
-    doc: A short label in a tone.
+    doc: A short label in a tone. Use it for one state, as a word (`failed`, `running`); the tone supports the word and never replaces it.
     props: { text: string, tone: Tone }
   - name: gauge
     form: content
     first: ratio
-    doc: A ratio from 0 to 1, as a bar.
+    doc: A ratio from 0 to 1, as a bar. Use it for a level against its limit; the `label` says the value and what full means (`GPU memory 18.2 of 24 GB`).
     props: { ratio: number, label: string }
   - name: progress
     form: content
     first: ratio
-    doc: A ratio from 0 to 1, as one thin line with its label.
+    doc: A ratio from 0 to 1, as one thin line with its label. Use it for work that is under way, with a real ratio; the `label` says what is in progress.
     props: { ratio: number, label: string }
   - name: chart
     form: content
@@ -91,7 +92,10 @@ components:
       `values`, y alone). `x` says what x is, a `step` or a `time` in
       milliseconds; the y range is the data's own unless `yMin` and `yMax`
       give it; a series keeps `limit` points (500 unless given) and thins
-      older ones.
+      older ones. Use a line chart for a trend or a comparison over time,
+      not for exact values (a table) or one number (a gauge). Give it a
+      `title` and a `yLabel` with the unit, name every series, keep to
+      four series, and fix the range when its bounds mean something.
     props:
       values: "number[]"
       series: "ChartSeries[]"
@@ -105,19 +109,19 @@ components:
   - name: status
     form: content
     first: items
-    doc: A status line, short items side by side, each in a tone.
+    doc: A status line, short items side by side, each in a tone. Use it at the top of a view for the state at a glance, each item a word or a value; most items stay `neutral`.
     props: { items: "StatusItem[]" }
   - name: button
     form: content
     first: label
-    doc: Pressed with Enter or Space when focused, or a click.
+    doc: Pressed with Enter or Space when focused, or a click. Label it with the verb for what it does (`Restart`, `Open Log`), in title case; one or two buttons in a view.
     props:
       label: string
       onPress: "(ctx: Ctx) => Patch"
   - name: input
     form: content
     first: value
-    doc: One line of text being edited.
+    doc: One line of text being edited. Use it only for free text, and always give it a `label`; the `placeholder` shows the form of the answer and is not the label.
     props:
       label: string
       value: string
@@ -128,7 +132,7 @@ components:
   - name: select
     form: content
     first: options
-    doc: One of `options`, chosen by `value` or by index (`selected`).
+    doc: One of `options`, chosen by `value` or by index (`selected`). Use it for a known set of a few choices, with a `label`; a long choice is a `list`.
     props:
       label: string
       options: "string[]"
@@ -138,14 +142,14 @@ components:
   - name: toggle
     form: content
     first: label
-    doc: On or off.
+    doc: On or off. The `label` names what is on (`Smooth Lines`), not the action.
     props:
       label: string
       "on": boolean
       onChange: "(on: boolean, ctx: Ctx) => Patch"
   - name: table
     form: props
-    doc: "Rows as a table: each row's `columns` fields, as text. A row's key is its `rowKey` field (`id` by default), else its place."
+    doc: "Rows as a table: each row's `columns` fields, as text. A row's key is its `rowKey` field (`id` by default), else its place. Use it to compare items across a few fields or to pick one: the identifying column first, eight columns at most, one line a row, a `rowKey` so the selection survives a refresh."
     props:
       columns: "string[]"
       rows: "unknown[]"
@@ -155,7 +159,7 @@ components:
       onEnter: "(row: any, key: string, ctx: Ctx) => Patch"
   - name: list
     form: props
-    doc: "Rows as a list: each row's `field`, or the row itself, as text."
+    doc: "Rows as a list: each row's `field`, or the row itself, as text. Use it to pick one of many by name, often beside its detail in a `split`."
     props:
       rows: "unknown[]"
       field: string
@@ -166,7 +170,7 @@ components:
   - name: log
     form: content
     first: lines
-    doc: Lines, following the newest.
+    doc: Lines, following the newest. Use it for output as it arrives, in place of `text` written again each time.
     props: { lines: "unknown[]" }
   - name: terminal
     form: content

@@ -59,6 +59,7 @@ New here? Read these in order:
 | [Jobs](jobs.md) | Long-running programs in their own tmux windows |
 | [Host usage](usage.md) | CPU, memory, load, and uptime, for meters and charts |
 | [Apps](apps.md) | What apps are, and a walk from a first app to window apps and pinned apps |
+| [Designing apps](app-design.md) | How to make an app clear and pleasant: layout, wording, tones, states, charts, keys; what `dream app check` advises |
 | [Apps: the reference](termapp.md) | The manifest, every component, the script API, views and instances, packages |
 | [The app process protocol](app-protocol.md) | Apps that draw their own view, and the Rust SDK |
 | [Extensions](extensions.md) | Programs the daemon supervises, in Rust or any language |

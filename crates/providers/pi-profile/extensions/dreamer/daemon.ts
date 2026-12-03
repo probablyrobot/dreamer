@@ -988,7 +988,7 @@ export class Session {
 }
 
 /** The templates `dream app new` starts from. */
-export const APP_TEMPLATES = ["table", "form", "chat"];
+export const APP_TEMPLATES = ["table", "form", "monitor", "browse", "chat"];
 
 /** Where the app tools work: `DREAMER_APPS_ROOT`, else pi's working
  * directory; with its links resolved. */

@@ -4234,7 +4234,9 @@ fn each_template_checks_previews_and_passes_its_test_straight_after_new() {
     };
     for (template, shows) in [
         ("table", "cargo"),
-        ("form", "Rename a window"),
+        ("form", "Rename a Window"),
+        ("monitor", "Memory 18.2 of 24.0 GiB"),
+        ("browse", "Panes (3)"),
         ("chat", "Type a message"),
         ("window", "count 0"),
     ] {
@@ -4256,7 +4258,44 @@ fn each_template_checks_previews_and_passes_its_test_straight_after_new() {
         let tested = dream(&["app", "test", &path]);
         assert!(tested.status.success(), "{template}: {}", said(&tested));
         assert!(said(&tested).starts_with("ok: "), "{}", said(&tested));
+        // A template is what apps are written from: it follows the design
+        // guide, so the check has no advice for it.
+        assert!(!said(&checked).contains("advice:"), "{}", said(&checked));
     }
+
+    // Design advice: the check names what the guide would change, by the
+    // node's key, and still passes. Here the monitor's chart loses its
+    // title and gains a button that does not say what it does.
+    let monitor = root.join("monitor");
+    let path = monitor.display().to_string();
+    let source = std::fs::read_to_string(monitor.join("app.ts")).expect("app.ts");
+    assert!(source.contains("            title: \"CPU\",\n"));
+    std::fs::write(
+        monitor.join("app.ts"),
+        source.replace("            title: \"CPU\",\n", "").replace(
+            "          ui.chart({",
+            "          ui.button({ key: \"go\", label: \"OK\" }),\n          ui.chart({",
+        ),
+    )
+    .expect("app.ts");
+    let advised = dream(&["app", "check", &path]);
+    assert!(advised.status.success(), "{}", said(&advised));
+    assert!(
+        said(&advised).contains("advice: `trend`: a chart with no `title`")
+            && said(&advised).contains("advice: `go`: the button `OK` does not say what it does"),
+        "{}",
+        said(&advised)
+    );
+    let json = dream(&["app", "check", &path, "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&json.stdout).expect("json");
+    assert_eq!(v["ok"], true, "{v}");
+    let nodes: Vec<&str> = v["advice"]
+        .as_array()
+        .expect("advice")
+        .iter()
+        .filter_map(|a| a["node"].as_str())
+        .collect();
+    assert_eq!(nodes, ["go", "trend"], "{v}");
 
     // The window template is a window app: its layout is there and
     // checked, and its second view is previewed by name.
