@@ -345,6 +345,18 @@ machine has already run or saved are not arrivals and apply as always.
 Only your own client may approve: an app, an extension, a script or an
 agent is refused. [Grants](grants.md#approval-on-arrival) has the rules.
 
+## In the desktop
+
+The command palette has the same things: "Save environment…",
+"Environment changes", "Restore environment…" (which shows what a
+restore would change before it does anything), and "Approve what
+arrived…" while something waits. A directory that was never set up
+offers "Set up environment versioning" and nothing else. The tab strip
+says quietly when something waits for approval. See
+[the command palette](desktop.md#command-palette).
+
+Publishing, pushing, pulling and cloning stay in `dream env`.
+
 ## Apps and their versions
 
 Every version of an app you install stays in the local registry, so you

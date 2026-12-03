@@ -7,6 +7,18 @@ use terminal_ghostty::core::schemes::Scheme;
 /// A workspace command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Command {
+    /// Version the configuration directory; the only environment entry
+    /// until that is done.
+    EnvSetup,
+    /// Save the environment, with a message.
+    EnvSave,
+    /// What changed since the last save.
+    EnvChanges,
+    /// Bring the files back to a save.
+    EnvRestore,
+    /// Approve what arrived with a restore, a pull or a clone; listed
+    /// while something waits.
+    EnvApprove,
     /// Answer the agent action that waits for approval; listed only
     /// while one waits.
     AllowApproval,
@@ -73,7 +85,7 @@ pub(crate) enum Command {
     Contributed(u16),
 }
 
-pub(crate) const ALL: [Command; 51] = [
+pub(crate) const ALL: [Command; 56] = [
     Command::AllowApproval,
     Command::AlwaysApproval,
     Command::DenyApproval,
@@ -123,6 +135,11 @@ pub(crate) const ALL: [Command; 51] = [
     Command::FullScreen,
     Command::Minimize,
     Command::ZoomOsWindow,
+    Command::EnvSave,
+    Command::EnvChanges,
+    Command::EnvRestore,
+    Command::EnvApprove,
+    Command::EnvSetup,
     Command::BringAllToFront,
     Command::Quit,
 ];
@@ -144,6 +161,11 @@ impl Command {
                 "Allow what the agent asks, and later actions in the same panes"
             }
             Command::DenyApproval => "Deny what the agent asks",
+            Command::EnvSetup => "Set up environment versioning",
+            Command::EnvSave => "Save environment…",
+            Command::EnvChanges => "Environment changes",
+            Command::EnvRestore => "Restore environment…",
+            Command::EnvApprove => "Approve what arrived…",
             Command::SplitRight => "Split pane right",
             Command::SplitDown => "Split pane down",
             Command::NewWindow => "New tab (tmux window)",
@@ -232,6 +254,7 @@ impl Command {
         matches!(
             self,
             Command::RenameWindow
+                | Command::EnvSave
                 | Command::OpenHost
                 | Command::ReconnectHost
                 | Command::VerifyHost
@@ -275,6 +298,139 @@ pub(crate) enum Stage {
     Form(Form),
     /// Choosing a theme; the highlighted one is previewed.
     Theme(Pick),
+    /// A list of the environment's: changes, saves, or what is held.
+    List(List),
+}
+
+/// What Enter does in a [`List`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ListEnter {
+    /// Nothing to choose: the list was the answer.
+    Close,
+    /// The row is a save: show what restoring it would change.
+    Preview,
+    /// Restore this save.
+    Restore(String),
+    /// The row is something held (or, first, all of them): approve it.
+    Approve,
+}
+
+/// Rows to read or choose from, with the id each stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct List {
+    pub title: String,
+    /// (label, id)
+    pub rows: Vec<(String, String)>,
+    pub selected: usize,
+    pub enter: ListEnter,
+}
+
+impl List {
+    /// What changed since the last save.
+    fn changes() -> List {
+        let s = crate::envview::shown();
+        let changes = s.status.map(|s| s.changes).unwrap_or_default();
+        List {
+            title: match changes.len() {
+                0 => "No changes since the last save.".to_owned(),
+                _ => "Changed since the last save. Enter or Escape closes.".to_owned(),
+            },
+            rows: changes
+                .iter()
+                .map(|c| (crate::envview::change_row(c), c.path.clone()))
+                .collect(),
+            selected: 0,
+            enter: ListEnter::Close,
+        }
+    }
+
+    /// The saves, newest first.
+    fn saves() -> List {
+        let saves = crate::envview::shown().saves;
+        List {
+            title: "Restore the environment to a save. Enter shows what would change.".to_owned(),
+            rows: saves
+                .iter()
+                .map(|s| (crate::envview::save_row(s), s.short.clone()))
+                .collect(),
+            selected: 0,
+            enter: ListEnter::Preview,
+        }
+    }
+
+    /// What restoring `revision` (shown as `label`) would change, once
+    /// the daemon has said.
+    fn restore(revision: &str, label: &str) -> List {
+        List {
+            title: format!("Restore {label}?"),
+            rows: Vec::new(),
+            selected: 0,
+            enter: ListEnter::Restore(revision.to_owned()),
+        }
+    }
+
+    /// What waits for approval, after a row for all of it.
+    fn held() -> List {
+        let held = crate::envview::shown().held;
+        let mut rows = Vec::new();
+        if held.len() > 1 {
+            rows.push((format!("Approve all {}", held.len()), String::new()));
+        }
+        rows.extend(
+            held.iter()
+                .map(|i| (crate::envview::held_row(i), i.name.clone())),
+        );
+        List {
+            title: "Arrived with the environment, and off until approved. Enter approves."
+                .to_owned(),
+            rows,
+            selected: 0,
+            enter: ListEnter::Approve,
+        }
+    }
+
+    /// The title and rows to draw now. The confirmation of a restore
+    /// reads what the daemon has worked out so far.
+    pub(crate) fn drawn(&self) -> (String, Vec<String>) {
+        let ListEnter::Restore(revision) = &self.enter else {
+            return (
+                self.title.clone(),
+                self.rows.iter().map(|(l, _)| l.clone()).collect(),
+            );
+        };
+        match crate::envview::shown().preview {
+            Some((r, Ok(changes))) if &r == revision => (
+                match changes.len() {
+                    0 => format!("{} The files already match it. Escape closes.", self.title),
+                    _ => format!(
+                        "{} It would change these; what is here is saved first. Enter restores, Backspace goes back.",
+                        self.title
+                    ),
+                },
+                changes.iter().map(crate::envview::change_row).collect(),
+            ),
+            Some((r, Err(why))) if &r == revision => (
+                format!("{} It cannot be restored: {why}", self.title),
+                Vec::new(),
+            ),
+            _ => (
+                format!("{} Working out what would change…", self.title),
+                Vec::new(),
+            ),
+        }
+    }
+
+    /// Whether Enter restores now: the daemon said what would change,
+    /// and something would.
+    fn ready(&self) -> bool {
+        match (&self.enter, crate::envview::shown().preview) {
+            (ListEnter::Restore(revision), Some((r, Ok(changes)))) => {
+                &r == revision && !changes.is_empty()
+            }
+            (ListEnter::Restore(_), _) => false,
+            _ => true,
+        }
+    }
 }
 
 /// Themes to choose from, narrowed by what is typed.
@@ -348,6 +504,14 @@ pub(crate) enum Decision {
     Submit(Form),
     /// Keep this theme.
     Theme(&'static Scheme),
+    /// Show what restoring this save would change.
+    EnvPreview(String),
+    /// Restore this save.
+    EnvRestore(String),
+    /// Approve this held thing, or with `None` all of them.
+    EnvApprove(Option<String>),
+    /// Close: there was nothing to choose.
+    Close,
     /// Stay open: confirm or name next, or nothing matches.
     Stay,
 }
@@ -362,6 +526,8 @@ pub(crate) struct Palette {
     /// Every theme, for "Theme…", and the one in force.
     pub themes: Vec<&'static Scheme>,
     pub current: Option<&'static Scheme>,
+    /// The window shows the local daemon: the environment is its.
+    pub local: bool,
 }
 
 impl Palette {
@@ -373,6 +539,7 @@ impl Palette {
             contributed: Vec::new(),
             themes: Vec::new(),
             current: None,
+            local: true,
         }
     }
 
@@ -419,6 +586,13 @@ impl Palette {
     /// The commands the filter leaves, in order: built-in ones first.
     pub(crate) fn shown(&self) -> Vec<Command> {
         let waiting = crate::approvals::waiting().first().map(|a| a.closing);
+        let shown = crate::envview::shown();
+        let env = shown
+            .status
+            .as_ref()
+            .filter(|_| self.local)
+            .map(|s| s.initialized);
+        let held = !shown.held.is_empty();
         let contributed = (0..self.contributed.len())
             .filter_map(|i| u16::try_from(i).ok())
             .map(Command::Contributed);
@@ -426,6 +600,15 @@ impl Palette {
             .chain(contributed)
             // Only a build with a web engine can add its component.
             .filter(|c| *c != Command::AddWeb || crate::webcomp::can_add())
+            // The environment: one entry to set it up until it is
+            // versioned, then the rest; none while the daemon has not
+            // said (or the window shows another host).
+            .filter(|c| match c {
+                Command::EnvSetup => env == Some(false),
+                Command::EnvSave | Command::EnvChanges | Command::EnvRestore => env == Some(true),
+                Command::EnvApprove => env == Some(true) && held,
+                _ => true,
+            })
             // The answers to a waiting approval, while one waits.
             .filter(|c| match c {
                 Command::AllowApproval | Command::DenyApproval => waiting.is_some(),
@@ -448,7 +631,7 @@ impl Palette {
                 p.filter.push(c);
                 p.selected = 0;
             }
-            Stage::Confirm(_) => {}
+            Stage::Confirm(_) | Stage::List(_) => {}
             Stage::Form(f) => {
                 f.fields[f.at].1.push(c);
                 f.error = None;
@@ -470,6 +653,11 @@ impl Palette {
                 p.selected = 0;
             }
             Stage::Confirm(_) => self.stage = Stage::Choose,
+            // From the confirmation of a restore, back to the saves.
+            Stage::List(l) if matches!(l.enter, ListEnter::Restore(_)) => {
+                self.stage = Stage::List(List::saves());
+            }
+            Stage::List(_) => self.stage = Stage::Choose,
             Stage::Form(f) => {
                 f.fields[f.at].1.pop();
                 f.error = None;
@@ -489,6 +677,7 @@ impl Palette {
         }
         let (n, selected) = match &mut self.stage {
             Stage::Theme(p) => (p.shown().len(), &mut p.selected),
+            Stage::List(l) => (l.rows.len(), &mut l.selected),
             _ => (self.shown().len(), &mut self.selected),
         };
         if n == 0 {
@@ -524,6 +713,15 @@ impl Palette {
                         choices: self.themes.clone(),
                     });
                     Decision::Stay
+                } else if c == Command::EnvChanges {
+                    self.stage = Stage::List(List::changes());
+                    Decision::Stay
+                } else if c == Command::EnvRestore {
+                    self.stage = Stage::List(List::saves());
+                    Decision::Stay
+                } else if c == Command::EnvApprove {
+                    self.stage = Stage::List(List::held());
+                    Decision::Stay
                 } else if c == Command::AddHost {
                     self.stage = Stage::Form(Form::host(c, Default::default(), None));
                     Decision::Stay
@@ -537,6 +735,23 @@ impl Palette {
             }
             Stage::Name(..) => Decision::Stay,
             Stage::Theme(p) => p.highlighted().map_or(Decision::Stay, Decision::Theme),
+            Stage::List(l) => {
+                let row = l.rows.get(l.selected).cloned();
+                match (&l.enter, row) {
+                    (ListEnter::Close, _) => Decision::Close,
+                    (ListEnter::Preview, Some((label, revision))) => {
+                        self.stage = Stage::List(List::restore(&revision, &label));
+                        Decision::EnvPreview(revision)
+                    }
+                    (ListEnter::Restore(revision), _) if l.ready() => {
+                        Decision::EnvRestore(revision.clone())
+                    }
+                    (ListEnter::Approve, Some((_, name))) => {
+                        Decision::EnvApprove((!name.is_empty()).then_some(name))
+                    }
+                    _ => Decision::Stay,
+                }
+            }
             Stage::Form(mut f) => {
                 let (label, value, required) = &f.fields[f.at];
                 if *required && value.trim().is_empty() {

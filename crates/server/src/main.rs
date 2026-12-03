@@ -22,6 +22,7 @@ mod config_watch;
 mod conn;
 mod decorations;
 mod drawer;
+mod env_api;
 mod events;
 mod extensions;
 mod feeds;

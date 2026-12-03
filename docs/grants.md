@@ -57,6 +57,7 @@ authority (for example `dream mcp --pane %3`), never gain it.
 | `forward.open`, `forward.write`, `forward.ack`, `forward.close` | The owner grant: they are the coordinator's, on the host's daemon |
 | Metadata and the caller's own state (`tmux.topology`, `tmux.watch`, `terminal.list`, `daemon.version`, `actions.get`, `terminal.unsubscribe`, …) | Only the method |
 | `approvals.list`, `approvals.answer` | The owner grant: an agent never answers its own approvals |
+| `env.status`, `env.init`, `env.save`, `env.log`, `env.restore`, `env.held`, `env.approve`, `env.revoke` | The owner grant: the [environment](environment.md) is the user's to save, restore and approve |
 | `drawer.toggle` | The owner grant: it starts the user's harness with the user's authority. `drawer.status` needs only the method |
 | `apps.start`, `apps.stop` | The owner grant: an instance runs a program the daemon starts. `apps.instances` needs only the method |
 | `apps.open_view` | With `beside`, that pane in scope; else the owner grant. A view pane's own connection may call only `apps.tree` and `apps.input`, for its own view |
@@ -257,6 +258,8 @@ The record is `arrivals.json` in Dreamer's state directory, readable only
 by you and outside the environment, so it does not travel with it. Only
 your own client may approve or revoke (`env.approve`, `env.revoke`,
 `env.held`): an app, an extension, a script and an agent are refused.
+The same holds for the rest of the environment (`env.status`,
+`env.init`, `env.save`, `env.log`, `env.restore`).
 
 ## Launching and registering apps
 

@@ -22,6 +22,7 @@
 
 mod approvals;
 mod contrib;
+mod envview;
 mod fallback;
 mod find;
 mod fonts;

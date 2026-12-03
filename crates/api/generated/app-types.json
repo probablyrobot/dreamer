@@ -2126,6 +2126,22 @@
         }
       }
     },
+    "EnvChange": {
+      "fields": {
+        "kind": {
+          "repeated": false,
+          "type": "string"
+        },
+        "path": {
+          "repeated": false,
+          "type": "string"
+        },
+        "what": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
     "EnvHeld": {
       "fields": {
         "items": {
@@ -2158,10 +2174,134 @@
         }
       }
     },
+    "EnvLogQuery": {
+      "fields": {
+        "limit": {
+          "repeated": false,
+          "type": "u32"
+        }
+      }
+    },
     "EnvRef": {
       "fields": {
         "name": {
           "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "EnvRestore": {
+      "fields": {
+        "dry_run": {
+          "repeated": false,
+          "type": "bool"
+        },
+        "revision": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "EnvRestored": {
+      "fields": {
+        "changes": {
+          "repeated": true,
+          "type": "EnvChange"
+        },
+        "held": {
+          "repeated": true,
+          "type": "EnvHeldItem"
+        },
+        "revision": {
+          "repeated": false,
+          "type": "string"
+        },
+        "saved_before": {
+          "repeated": false,
+          "type": "EnvSaveInfo"
+        }
+      }
+    },
+    "EnvSaveInfo": {
+      "fields": {
+        "automatic": {
+          "repeated": false,
+          "type": "bool"
+        },
+        "date": {
+          "repeated": false,
+          "type": "string"
+        },
+        "message": {
+          "repeated": false,
+          "type": "string"
+        },
+        "revision": {
+          "repeated": false,
+          "type": "string"
+        },
+        "short": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "EnvSaveRequest": {
+      "fields": {
+        "message": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "EnvSaved": {
+      "fields": {
+        "changes": {
+          "repeated": true,
+          "type": "EnvChange"
+        },
+        "save": {
+          "repeated": false,
+          "type": "EnvSaveInfo"
+        }
+      }
+    },
+    "EnvSaves": {
+      "fields": {
+        "saves": {
+          "repeated": true,
+          "type": "EnvSaveInfo"
+        }
+      }
+    },
+    "EnvStatus": {
+      "fields": {
+        "blocked": {
+          "repeated": false,
+          "type": "string"
+        },
+        "branch": {
+          "repeated": false,
+          "type": "string"
+        },
+        "changes": {
+          "repeated": true,
+          "type": "EnvChange"
+        },
+        "head": {
+          "repeated": false,
+          "type": "EnvSaveInfo"
+        },
+        "held": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "initialized": {
+          "repeated": false,
+          "type": "bool"
+        },
+        "problems": {
+          "repeated": true,
           "type": "string"
         }
       }
@@ -6405,7 +6545,12 @@
     "drawer.toggle": "DrawerRequest",
     "env.approve": "EnvApprove",
     "env.held": "Empty",
+    "env.init": "Empty",
+    "env.log": "EnvLogQuery",
+    "env.restore": "EnvRestore",
     "env.revoke": "EnvRef",
+    "env.save": "EnvSaveRequest",
+    "env.status": "Empty",
     "events.subscribe": "EventSubscribe",
     "events.unsubscribe": "Unsubscribe",
     "extensions.list": "Empty",
@@ -6770,5 +6915,5 @@
       }
     }
   },
-  "version": "1.83"
+  "version": "1.84"
 }

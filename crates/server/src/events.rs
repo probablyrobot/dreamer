@@ -63,6 +63,8 @@ pub mod kind {
     /// An action waits for the user's approval; `subject` is the approval
     /// id, `pane` the first pane, `state` what it would do. Answer it with
     /// `approvals.answer`.
+    /// The environment changed: its files, a save, or what is held.
+    pub const ENV: &str = "env.changed";
     pub const APPROVAL_REQUESTED: &str = "approvals.requested";
     /// An approval was answered or timed out; `subject` is its id, `state`
     /// `once`, `pane`, `deny`, or `timeout`.

@@ -1992,6 +1992,26 @@ impl api::Service for DaemonService {
         crate::arrivals::revoke(&self.0, p).await
     }
 
+    async fn env_status(&self, _: api::Empty) -> Result<api::EnvStatus, RpcError> {
+        crate::env_api::status().await
+    }
+
+    async fn env_init(&self, _: api::Empty) -> Result<api::EnvStatus, RpcError> {
+        crate::env_api::init(&self.0).await
+    }
+
+    async fn env_save(&self, p: api::EnvSaveRequest) -> Result<api::EnvSaved, RpcError> {
+        crate::env_api::save(&self.0, p).await
+    }
+
+    async fn env_log(&self, p: api::EnvLogQuery) -> Result<api::EnvSaves, RpcError> {
+        crate::env_api::log(p).await
+    }
+
+    async fn env_restore(&self, p: api::EnvRestore) -> Result<api::EnvRestored, RpcError> {
+        crate::env_api::restore(&self.0, p).await
+    }
+
     async fn scripts_source(&self, p: api::ScriptRef) -> Result<api::ScriptSource, RpcError> {
         self.0.scripts.source(&p.name)
     }
