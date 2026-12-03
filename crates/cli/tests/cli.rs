@@ -1979,7 +1979,7 @@ fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() 
         std::fs::set_permissions(&uname, std::fs::Permissions::from_mode(0o755)).expect("mode");
     }
     let prefix = cli.root.join("prefix");
-    let install = |no_restart: bool| {
+    let run = |no_restart: bool, more: &[&str]| {
         let mut c = Command::new("sh");
         c.arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1989,6 +1989,7 @@ fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() 
         .arg(&tarball)
         .arg("--prefix")
         .arg(&prefix)
+        .args(more)
         .env_clear()
         .env("HOME", cli.root.join("home"))
         .env(
@@ -2009,7 +2010,13 @@ fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() 
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        assert!(out.status.success(), "{text}");
+        (out.status.success(), text)
+    };
+    let install = |no_restart: bool| {
+        let (ok, text) = run(no_restart, &[]);
+        assert!(ok, "{text}");
+        // Dreamer Web is not installed here and was not asked for.
+        assert!(!text.contains("Dreamer Web"), "{text}");
         text
     };
 
@@ -2029,6 +2036,24 @@ fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() 
     let after = pid(&cli);
     assert_ne!(after, before, "a new server serves");
     assert!(prefix.join("bin/dream").exists());
+
+    // Asked for Dreamer Web from something that is not one: Dreamer is
+    // installed all the same, and the script says what failed and fails.
+    let empty = cli.root.join("not-dreamer-web");
+    std::fs::create_dir_all(&empty).expect("dir");
+    let (ok, said) = run(true, &["--web-from", &empty.display().to_string()]);
+    assert!(!ok, "{said}");
+    for want in [
+        "adding Dreamer Web",
+        "Dreamer is installed, but Dreamer Web could not be added",
+        "web install",
+        "installed 9.9.9",
+    ] {
+        assert!(said.contains(want), "no {want:?} in:\n{said}");
+    }
+    // Told to leave it alone, it does.
+    let (ok, said) = run(true, &["--no-web"]);
+    assert!(ok && !said.contains("Dreamer Web"), "{said}");
     assert!(cli.run(&["shutdown"]).status.success());
 }
 

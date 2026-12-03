@@ -15,12 +15,20 @@
 #   --app-dir DIR      macOS: where Dreamer.app goes (default: /Applications
 #                      if you can write there, else ~/Applications)
 #   --enable-service   Linux: also enable the dreamerd systemd user service
+#   --web              also add Dreamer Web, the Chromium component that
+#                      web panes need (about 150 MB to download; macOS on
+#                      Apple Silicon and Linux on x86-64)
+#   --web-from SRC     add Dreamer Web from SRC instead of downloading it:
+#                      its archive, an unpacked copy, or an address
+#   --no-web           on an update, do not bring Dreamer Web up to date
 #   --uninstall        remove what this script installed
 #
 # Environment: DREAMER_VERSION, DREAMER_PREFIX and DREAMER_APP_DIR mirror
-# the options. Run it again, or `dream update`, to update. A running
-# Dreamer server is restarted on the new version (tmux sessions keep
-# running); DREAMER_NO_RESTART=1 leaves it as it is.
+# the options; DREAMER_WEB=1 is --web and DREAMER_WEB=0 is --no-web. Run
+# it again, or `dream update`, to update. A running Dreamer server is
+# restarted on the new version (tmux sessions keep running);
+# DREAMER_NO_RESTART=1 leaves it as it is. Dreamer Web is made for one
+# Dreamer version, so an update brings an installed one up to date too.
 #
 # Linux layout:
 #   PREFIX/share/dreamer/versions/<version>/   unpacked release
@@ -44,6 +52,11 @@ APP_DIR="${DREAMER_APP_DIR:-}"
 FROM=""
 SERVICE=0
 UNINSTALL=0
+# Dreamer Web: 1 adds it, 0 leaves it alone, `keep` (found below) brings
+# the one that is installed up to date.
+WEB="${DREAMER_WEB:-}"
+WEB_FROM=""
+WEB_FAILED=0
 
 say() { printf 'dreamer: %s\n' "$*"; }
 die() { printf 'dreamer: error: %s\n' "$*" >&2; exit 1; }
@@ -55,8 +68,11 @@ while [ $# -gt 0 ]; do
     --prefix) PREFIX="${2:?--prefix needs a directory}"; shift 2 ;;
     --app-dir) APP_DIR="${2:?--app-dir needs a directory}"; shift 2 ;;
     --enable-service) SERVICE=1; shift ;;
+    --web) WEB=1; shift ;;
+    --web-from) WEB_FROM="${2:?--web-from needs an archive, a directory or an address}"; WEB=1; shift 2 ;;
+    --no-web) WEB=0; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
-    -h|--help) sed -n '2,23p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^# Linux layout:/p' "$0" 2>/dev/null | sed -e '$d' -e 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -70,8 +86,13 @@ ICONS="$DATA/icons/hicolor"
 FONTS="$DATA/fonts/dreamer"
 UNIT="$CONFIG/systemd/user/dreamerd.service"
 MAC_TOOLS="dream dreamerd dreamer-termapp"
+case "$WEB" in ""|0|1) ;; *) die "DREAMER_WEB is 1 or 0, not $WEB" ;; esac
 
 if [ "$UNINSTALL" = 1 ]; then
+  # Dreamer Web lives in Dreamer's data directory, which `dream` knows.
+  if [ -x "$PREFIX/bin/dream" ] && "$PREFIX/bin/dream" web status >/dev/null 2>&1; then
+    if "$PREFIX/bin/dream" web remove >/dev/null 2>&1; then say "removed Dreamer Web"; fi
+  fi
   if [ "$OS" = Darwin ]; then
     for b in $MAC_TOOLS; do
       case "$(readlink "$PREFIX/bin/$b" 2>/dev/null || true)" in
@@ -149,6 +170,36 @@ else
 fi
 
 mkdir -p "$WORK/unpacked"
+
+# An update: Dreamer Web that the installed version has and can use is
+# brought up to date with it, since each version needs its own.
+if [ -z "$WEB" ] && [ -x "$PREFIX/bin/dream" ] \
+  && "$PREFIX/bin/dream" web status >/dev/null 2>&1; then
+  WEB=keep
+fi
+
+# Add Dreamer Web with the version just installed. Asked for and failed,
+# the script fails at its end; an update that could not bring it along
+# only says so, since web panes offer to add it.
+add_web() {
+  case "$WEB" in
+    1) say "adding Dreamer Web (Chromium, for web panes)" ;;
+    keep) say "bringing Dreamer Web up to date with this version" ;;
+    *) return 0 ;;
+  esac
+  if [ -n "$WEB_FROM" ]; then
+    PATH="$PREFIX/bin:$PATH" "$PREFIX/bin/dream" web install "$WEB_FROM" && return 0
+  else
+    PATH="$PREFIX/bin:$PATH" "$PREFIX/bin/dream" web install && return 0
+  fi
+  if [ "$WEB" = 1 ]; then
+    WEB_FAILED=1
+    say "Dreamer is installed, but Dreamer Web could not be added (see above)"
+  else
+    say "Dreamer Web could not be brought up to date (see above); web panes offer to add it"
+  fi
+  say "to try again: $PREFIX/bin/dream web install"
+}
 
 # Whether a Dreamer server of this user is running.
 server_running() {
@@ -230,13 +281,14 @@ if [ "$OS" = Darwin ]; then
   say "installed $VER as $APP_DIR/Dreamer.app"
   "$PREFIX/bin/dream" --version >/dev/null 2>&1 || say "warning: $PREFIX/bin/dream does not run on this system"
   restart_server
+  add_web
   path_note
   if [ "$RUNNING" = 1 ]; then
     say "Dreamer is open: quit and reopen it to use $VER (your tmux sessions keep running)"
   else
     say "open Dreamer from Launchpad or Spotlight, or run: open -a Dreamer"
   fi
-  exit 0
+  exit "$WEB_FAILED"
 fi
 
 tar -xzf "$ARCHIVE" -C "$WORK/unpacked"
@@ -284,5 +336,7 @@ fi
 say "installed $VER into $HOME_DIR"
 "$PREFIX/bin/dream" --version >/dev/null 2>&1 || say "warning: $PREFIX/bin/dream does not run on this system"
 restart_server
+add_web
 path_note
 say "run \`dreamer\` (or find Dreamer in your app launcher)"
+exit "$WEB_FAILED"

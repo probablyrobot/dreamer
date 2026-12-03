@@ -261,6 +261,8 @@ add it once, in any of these ways; they all run the same installer
   stays as it was.
 - **From the palette:** "Add Dreamer Web".
 - **From a shell:** `dream web install` ([cli.md](cli.md#dreamer-web)).
+- **With Dreamer itself:** the install script's `--web`
+  ([install.md](install.md#web-pages-in-panes)).
 
 Nothing is downloaded until you choose one of these, unless
 `web.component` is `auto` ([settings.md](settings.md#dreamer-web)):
