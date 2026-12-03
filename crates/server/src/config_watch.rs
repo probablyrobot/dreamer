@@ -77,9 +77,11 @@ pub async fn run(state: Arc<State>, seen: Option<Stamp>) {
             startup = now;
             crate::extensions::reload(&state).await;
             crate::startup::apply(&state, &dir).await;
+            crate::env_api::changed(&state);
         } else if now != startup {
             startup = now;
             crate::startup::apply(&state, &dir).await;
+            crate::env_api::changed(&state);
         }
         // Dreamer's own tmux server reads its configuration file again
         // when the file is saved.
@@ -92,6 +94,7 @@ pub async fn run(state: Arc<State>, seen: Option<Stamp>) {
         if now != packages {
             packages = now;
             sync_apps().await;
+            crate::env_api::changed(&state);
         }
         let now = workspace_config::check::stamp(&dir);
         if now == seen {
@@ -99,6 +102,7 @@ pub async fn run(state: Arc<State>, seen: Option<Stamp>) {
         }
         seen = now;
         apply(&state).await;
+        crate::env_api::changed(&state);
     }
 }
 

@@ -494,6 +494,21 @@ impl Service for Fixed {
     async fn scripts_list(&self, _: Empty) -> Result<api::ScriptList, RpcError> {
         Ok(api::ScriptList::default())
     }
+    async fn env_status(&self, _: api::Empty) -> Result<api::EnvStatus, RpcError> {
+        Ok(api::EnvStatus::default())
+    }
+    async fn env_init(&self, _: api::Empty) -> Result<api::EnvStatus, RpcError> {
+        Ok(api::EnvStatus::default())
+    }
+    async fn env_save(&self, _: api::EnvSaveRequest) -> Result<api::EnvSaved, RpcError> {
+        Ok(api::EnvSaved::default())
+    }
+    async fn env_log(&self, _: api::EnvLogQuery) -> Result<api::EnvSaves, RpcError> {
+        Ok(api::EnvSaves::default())
+    }
+    async fn env_restore(&self, _: api::EnvRestore) -> Result<api::EnvRestored, RpcError> {
+        Ok(api::EnvRestored::default())
+    }
     async fn env_held(&self, _: api::Empty) -> Result<api::EnvHeld, RpcError> {
         Ok(api::EnvHeld::default())
     }

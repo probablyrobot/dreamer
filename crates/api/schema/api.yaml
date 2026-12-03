@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 83 }
+version: { major: 1, minor: 84 }
 package: dreamer.v1
 
 types:
@@ -1586,6 +1586,62 @@ types:
     fields:
       - { n: 1, name: name, type: string }
 
+  - message: EnvSaveInfo
+    doc: "One save of the environment. Since API 1.84."
+    fields:
+      - { n: 1, name: revision, type: string }
+      - { n: 2, name: short, type: string }
+      - { n: 3, name: date, type: string, doc: "RFC 3339." }
+      - { n: 4, name: message, type: string }
+      - { n: 5, name: automatic, type: bool, doc: "Made by Dreamer for a change it made itself." }
+
+  - message: EnvChange
+    doc: "One changed file of the environment. Since API 1.84."
+    fields:
+      - { n: 1, name: path, type: string, doc: "Relative to the configuration directory." }
+      - { n: 2, name: kind, type: string, doc: "settings, themes, workspaces, apps, extensions, scripts, environment, or other." }
+      - { n: 3, name: what, type: string, doc: "added, changed, or removed." }
+
+  - message: EnvStatus
+    doc: "The configuration directory as a versioned environment. Since API 1.84."
+    fields:
+      - { n: 1, name: initialized, type: bool, doc: "False until `dream env init` (or env.init) has run; the other fields are then empty." }
+      - { n: 2, name: branch, type: string, optional: true }
+      - { n: 3, name: head, type: EnvSaveInfo, doc: "The last save." }
+      - { n: 4, name: changes, type: EnvChange, repeated: true, doc: "Since the last save." }
+      - { n: 5, name: problems, type: string, repeated: true, doc: "Why it does not validate, a line each; empty when it does." }
+      - { n: 6, name: blocked, type: string, optional: true, doc: "Why saving would not work now." }
+      - { n: 7, name: held, type: u32, doc: "How many things wait for approval (env.held lists them)." }
+
+  - message: EnvSaveRequest
+    fields:
+      - { n: 1, name: message, type: string, optional: true, doc: "The save's message; one is made from the changes when it is empty." }
+
+  - message: EnvSaved
+    fields:
+      - { n: 1, name: save, type: EnvSaveInfo, doc: "Absent when nothing had changed." }
+      - { n: 2, name: changes, type: EnvChange, repeated: true }
+
+  - message: EnvLogQuery
+    fields:
+      - { n: 1, name: limit, type: u32, doc: "How many saves at most; 0 means 50." }
+
+  - message: EnvSaves
+    fields:
+      - { n: 1, name: saves, type: EnvSaveInfo, repeated: true, doc: "Newest first." }
+
+  - message: EnvRestore
+    fields:
+      - { n: 1, name: revision, type: string, doc: "A save, as env.log names it." }
+      - { n: 2, name: dry_run, type: bool, doc: "Only say what would change." }
+
+  - message: EnvRestored
+    fields:
+      - { n: 1, name: revision, type: string }
+      - { n: 2, name: changes, type: EnvChange, repeated: true, doc: "How the files change (or would)." }
+      - { n: 3, name: saved_before, type: EnvSaveInfo, doc: "What was there, saved first: restoring it undoes the restore." }
+      - { n: 4, name: held, type: EnvHeldItem, repeated: true, doc: "What the restore brought that this machine has not run: off until approved." }
+
   - message: ScriptStatus
     fields:
       - { n: 1, name: name, type: string }
@@ -2744,6 +2800,11 @@ methods:
   - { method: env.held, params: Empty, result: EnvHeld, doc: "What arrived with the environment and waits for approval (owner only). Since API 1.83." }
   - { method: env.approve, params: EnvApprove, result: EnvHeld, mutation: true, doc: "Approve held things, by name or all of them; the daemon starts them. Returns what was approved. Owner only: an app, an extension or an agent cannot approve anything. Since API 1.83." }
   - { method: env.revoke, params: EnvRef, result: EnvHeld, mutation: true, doc: "Take back the approval of what runs under a name: it is held again and stopped. Returns what was revoked (owner only). Since API 1.83." }
+  - { method: env.status, params: Empty, result: EnvStatus, doc: "The environment: whether it is versioned, the last save, what changed since, whether it validates (owner only). An `env.changed` event says when to ask again. Since API 1.84." }
+  - { method: env.init, params: Empty, result: EnvStatus, mutation: true, doc: "Version the configuration directory, as `dream env init` does (owner only). Since API 1.84." }
+  - { method: env.save, params: EnvSaveRequest, result: EnvSaved, mutation: true, doc: "Check everything, then save what changed; refused when it does not validate (owner only). Since API 1.84." }
+  - { method: env.log, params: EnvLogQuery, result: EnvSaves, doc: "The saves, newest first (owner only). Since API 1.84." }
+  - { method: env.restore, params: EnvRestore, result: EnvRestored, mutation: true, doc: "Bring the files back to a save, saving what is there first; what it brings that this machine has not run is held (owner only). Since API 1.84." }
   - { method: terminal.query, params: TerminalQuery, result: QueryResult, doc: "Search the newest lines of many panes, here and on connected hosts, within fixed bounds." }
   - { method: decorations.list, params: DecorationQuery, result: DecorationList, doc: "A pane's valid decorations; a decorations.changed event says when to list again." }
   - { method: filters.install, params: FilterSpec, result: FilterStatus, mutation: true, doc: "Start a filter: a text tap, the Rust match stage, and its outputs, under its own grant. The owner may install any; a narrow grant with filters.manage and a content-read method may install one that only reads (decorate or event; no topic, recipient or input) within its panes. Kept in memory: gone when the daemon stops." }

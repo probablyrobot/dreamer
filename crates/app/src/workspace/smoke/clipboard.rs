@@ -248,6 +248,7 @@ pub(in crate::workspace) async fn run(
     super::view_panes::run(any, ws, &daemon, cx).await;
     super::pinned::run(any, ws, cx).await;
     super::approvals::run(any, ws, cx).await;
+    super::envview::run(any, ws, cx).await;
     println!("smoke: web pane: not applicable (Dreamer has no web panes yet)");
     std::process::exit(0);
 }

@@ -597,6 +597,13 @@ pub fn clipboard_smoke_output(
         &[
             ("DREAMER_DESKTOP_STATE_DIR", &state.to_string_lossy()),
             ("DREAMER_CONFIG_DIR", &config.to_string_lossy()),
+            // The environment's git, kept from the user's configuration.
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_AUTHOR_NAME", "Gate"),
+            ("GIT_AUTHOR_EMAIL", "gate@example.invalid"),
+            ("GIT_COMMITTER_NAME", "Gate"),
+            ("GIT_COMMITTER_EMAIL", "gate@example.invalid"),
         ],
     )
 }

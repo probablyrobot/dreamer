@@ -2309,6 +2309,24 @@
         },
         "type": "object"
       },
+      "EnvChange": {
+        "description": "One changed file of the environment. Since API 1.84.",
+        "properties": {
+          "kind": {
+            "description": "settings, themes, workspaces, apps, extensions, scripts, environment, or other.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Relative to the configuration directory.",
+            "type": "string"
+          },
+          "what": {
+            "description": "added, changed, or removed.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "EnvHeld": {
         "properties": {
           "items": {
@@ -2350,10 +2368,158 @@
         },
         "type": "object"
       },
+      "EnvLogQuery": {
+        "properties": {
+          "limit": {
+            "description": "How many saves at most; 0 means 50.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "EnvRef": {
         "properties": {
           "name": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "EnvRestore": {
+        "properties": {
+          "dry_run": {
+            "description": "Only say what would change.",
+            "type": "boolean"
+          },
+          "revision": {
+            "description": "A save, as env.log names it.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "EnvRestored": {
+        "properties": {
+          "changes": {
+            "description": "How the files change (or would).",
+            "items": {
+              "$ref": "#/components/schemas/EnvChange"
+            },
+            "type": "array"
+          },
+          "held": {
+            "description": "What the restore brought that this machine has not run: off until approved.",
+            "items": {
+              "$ref": "#/components/schemas/EnvHeldItem"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "saved_before": {
+            "$ref": "#/components/schemas/EnvSaveInfo",
+            "description": "What was there, saved first: restoring it undoes the restore."
+          }
+        },
+        "type": "object"
+      },
+      "EnvSaveInfo": {
+        "description": "One save of the environment. Since API 1.84.",
+        "properties": {
+          "automatic": {
+            "description": "Made by Dreamer for a change it made itself.",
+            "type": "boolean"
+          },
+          "date": {
+            "description": "RFC 3339.",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "short": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "EnvSaveRequest": {
+        "properties": {
+          "message": {
+            "description": "The save's message; one is made from the changes when it is empty.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "EnvSaved": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/EnvChange"
+            },
+            "type": "array"
+          },
+          "save": {
+            "$ref": "#/components/schemas/EnvSaveInfo",
+            "description": "Absent when nothing had changed."
+          }
+        },
+        "type": "object"
+      },
+      "EnvSaves": {
+        "properties": {
+          "saves": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/EnvSaveInfo"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "EnvStatus": {
+        "description": "The configuration directory as a versioned environment. Since API 1.84.",
+        "properties": {
+          "blocked": {
+            "description": "Why saving would not work now.",
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "changes": {
+            "description": "Since the last save.",
+            "items": {
+              "$ref": "#/components/schemas/EnvChange"
+            },
+            "type": "array"
+          },
+          "head": {
+            "$ref": "#/components/schemas/EnvSaveInfo",
+            "description": "The last save."
+          },
+          "held": {
+            "description": "How many things wait for approval (env.held lists them).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "initialized": {
+            "description": "False until `dream env init` (or env.init) has run; the other fields are then empty.",
+            "type": "boolean"
+          },
+          "problems": {
+            "description": "Why it does not validate, a line each; empty when it does.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -7194,7 +7360,7 @@
   "info": {
     "description": "Generated by tools/api-gen from crates/api/schema/api.yaml. Do not edit. Package dreamer.v1. Errors are JSON-RPC 2.0 error objects (RpcError).",
     "title": "Dreamer API",
-    "version": "1.83"
+    "version": "1.84"
   },
   "methods": [
     {
@@ -9105,6 +9271,103 @@
         }
       },
       "summary": "Take back the approval of what runs under a name: it is held again and stopped. Returns what was revoked (owner only). Since API 1.83.",
+      "x-mutation": true
+    },
+    {
+      "name": "env.status",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/EnvStatus"
+        }
+      },
+      "summary": "The environment: whether it is versioned, the last save, what changed since, whether it validates (owner only). An `env.changed` event says when to ask again. Since API 1.84.",
+      "x-mutation": false
+    },
+    {
+      "name": "env.init",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/EnvStatus"
+        }
+      },
+      "summary": "Version the configuration directory, as `dream env init` does (owner only). Since API 1.84.",
+      "x-mutation": true
+    },
+    {
+      "name": "env.save",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The save's message; one is made from the changes when it is empty.",
+          "name": "message",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/EnvSaved"
+        }
+      },
+      "summary": "Check everything, then save what changed; refused when it does not validate (owner only). Since API 1.84.",
+      "x-mutation": true
+    },
+    {
+      "name": "env.log",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "How many saves at most; 0 means 50.",
+          "name": "limit",
+          "schema": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/EnvSaves"
+        }
+      },
+      "summary": "The saves, newest first (owner only). Since API 1.84.",
+      "x-mutation": false
+    },
+    {
+      "name": "env.restore",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "A save, as env.log names it.",
+          "name": "revision",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "description": "Only say what would change.",
+          "name": "dry_run",
+          "schema": {
+            "type": "boolean"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/EnvRestored"
+        }
+      },
+      "summary": "Bring the files back to a save, saving what is there first; what it brings that this machine has not run is held (owner only). Since API 1.84.",
       "x-mutation": true
     },
     {

@@ -566,6 +566,7 @@ impl Workspace {
         }
         // What agents wait to have approved, asked in the tab strip.
         crate::approvals::start(self.socket.clone(), cx);
+        crate::envview::start(self.socket.clone(), cx);
         if self.decorations.is_none() {
             let Ok(feed) = replica::decorations::DecorationsFeed::start(self.socket.clone()) else {
                 return;
@@ -774,11 +775,17 @@ impl Workspace {
             .collect();
         let (themes, current) =
             crate::live::with(|l| (l.themes.clone(), Some(l.scheme))).unwrap_or_default();
-        self.palette = Some(
-            crate::palette::Palette::new()
-                .with_contributed(labels)
-                .with_themes(themes, current),
-        );
+        // The environment is the local daemon's; asked again now, since
+        // a save made in a shell changes no file.
+        let local = self.via == replica::Via::Local;
+        if local {
+            crate::envview::opened();
+        }
+        let mut palette = crate::palette::Palette::new()
+            .with_contributed(labels)
+            .with_themes(themes, current);
+        palette.local = local;
+        self.palette = Some(palette);
         window.focus(&self.palette_focus, cx);
         cx.notify();
     }
@@ -934,6 +941,16 @@ impl Workspace {
                 self.close_palette(window, cx);
                 crate::theme_pick::keep(cx, scheme);
             }
+            Decision::EnvPreview(revision) => crate::envview::preview(&revision),
+            Decision::EnvRestore(revision) => {
+                self.close_palette(window, cx);
+                crate::envview::restore(&revision);
+            }
+            Decision::EnvApprove(name) => {
+                self.close_palette(window, cx);
+                crate::envview::approve(name.as_deref());
+            }
+            Decision::Close => self.close_palette(window, cx),
             Decision::Stay => {}
         }
         cx.notify();
@@ -1210,6 +1227,18 @@ impl Workspace {
                 crate::webcomp::add(cx);
                 None
             }
+            C::EnvSetup => {
+                crate::envview::init();
+                None
+            }
+            C::EnvSave => {
+                if let Some(message) = name.as_deref() {
+                    crate::envview::save(message);
+                }
+                None
+            }
+            // Chosen in the palette's own lists.
+            C::EnvChanges | C::EnvRestore | C::EnvApprove => None,
             C::AllowApproval => {
                 crate::approvals::answer_first(api::ApprovalDecision::Once, cx);
                 None
@@ -2582,6 +2611,9 @@ impl Render for Workspace {
             .children(server_age(&self.topology.age(), &t, entity.clone()))
             // An agent's action waiting for an answer.
             .children(crate::approvals::strip(&t))
+            // The environment: what waits for approval, or how the last
+            // choice went.
+            .children(crate::envview::strip(&t))
             // Dreamer Web, offered once at the first start.
             .children(crate::webcomp::offer(&t))
             // A configuration change that was not applied, and why: the
@@ -2825,6 +2857,11 @@ impl Render for Workspace {
         let palette = self.palette.clone().map(|p| {
             use crate::palette::Stage;
             let choosing = matches!(p.stage, Stage::Choose | Stage::Theme(_));
+            // The selected row of a list that is only read is not marked.
+            let reading = matches!(
+                &p.stage,
+                Stage::List(l) if !matches!(l.enter, crate::palette::ListEnter::Preview | crate::palette::ListEnter::Approve)
+            );
             type Row = (
                 String,
                 bool,
@@ -2855,6 +2892,16 @@ impl Render for Workspace {
                     Vec::new(),
                 ),
                 Stage::Name(c, name) => (format!("{} {name}", c.label()), Vec::new()),
+                Stage::List(l) => {
+                    let (title, rows) = l.drawn();
+                    (
+                        title,
+                        rows.into_iter()
+                            .enumerate()
+                            .map(|(i, r)| (r, !reading && i == l.selected, None))
+                            .collect(),
+                    )
+                }
                 Stage::Form(f) => (
                     match &f.error {
                         Some(e) => format!("{} {e}", f.command.label()),
@@ -3835,6 +3882,7 @@ mod smoke {
 
     mod approvals;
     pub(super) mod clipboard;
+    mod envview;
     mod pinned;
     mod view_panes;
     #[cfg(feature = "web")]

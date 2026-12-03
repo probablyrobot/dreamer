@@ -169,6 +169,12 @@ the coordinator show none: the host's events are not relayed.
   `dream approvals` answers from a shell
   ([grants.md](grants.md#act-levels-and-approvals)). A remote host's
   questions are answered on that host.
+- **The environment.** When something that arrived with a restore, a
+  pull or a clone waits for approval, the tab strip says how many
+  ("2 arrivals wait for approval"); "Approve what arrived…" in the
+  palette lists them. After a save, a restore or an approval from the
+  palette it says how that went, until the palette opens again.
+  Ordinary unsaved changes are not shown.
 - **Saved arrangement.** Every open window is remembered: the session it
   shows, whether its sidebar is open, and where it was on screen. The next
   launch opens all of them again, each on its own session. A window you
@@ -583,8 +589,16 @@ Escape closes.
 | Open window app… | Asks for an installed window app's name and opens its window ([window apps](termapp.md#window-apps)) |
 | Show view… | Asks for `INSTANCE [VIEW]` and shows that view in a pane beside the focused one ([view panes](termapp.md#view-panes)) |
 | Add Dreamer Web | Adds [Dreamer Web](web-panes.md#dreamer-web), the Chromium component web panes need: a copy already on this machine, else the download (about 150 MB). Only in a build with web panes |
+| Set up environment versioning | Makes the configuration directory an [environment](environment.md), as `dream env init` does. The only environment entry until that is done |
+| Save environment… | Asks for a message, checks every file, and saves what changed. A file that does not validate is not saved; the tab strip says why |
+| Environment changes | Lists what changed since the last save, by kind. Enter or Escape closes |
+| Restore environment… | Lists the saves, newest first. Enter on one shows what restoring it would change; a second Enter restores (what is there is saved first), Backspace goes back. Settings and the theme change live |
+| Approve what arrived… | Listed while something [waits for approval](grants.md#approval-on-arrival): each thing with what it asks for, and a row for all of them. Enter approves, and the daemon starts it |
 | Theme… (colors of the terminals and the window) | Lists every theme with a swatch and previews the highlighted one; Enter keeps it in `dreamer.yaml`, Escape puts the file back ([settings](settings.md#terminal)) |
 | New Dreamer window (on a new session), Settings…, About Dreamer, Copy, Paste, Find in pane…, Bigger text, Smaller text, Actual text size, Full screen, Minimize window, Zoom window, Bring all windows to front, Quit Dreamer | The [menu commands](#menus-and-shortcuts) |
+
+The environment entries are for the local daemon: a window on a remote
+host does not list them. The daemon runs git; the desktop never does.
 
 No destructive action is hidden behind "close". Every command goes
 through the typed actions, and its result shows only in a newer topology.

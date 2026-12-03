@@ -20,6 +20,7 @@ pub mod approvals;
 pub mod clipboard;
 pub mod copy_mode;
 pub mod decorations;
+pub mod env;
 pub mod feed;
 mod follow;
 pub mod forward;

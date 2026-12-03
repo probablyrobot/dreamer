@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 83;
+pub const PROTOCOL_MINOR: u32 = 84;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -4496,6 +4496,132 @@ pub struct EnvRef {
     pub name: String,
 }
 
+/// One save of the environment. Since API 1.84.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvSaveInfo {
+    #[prost(string, tag = "1")]
+    pub revision: String,
+    #[prost(string, tag = "2")]
+    pub short: String,
+    /// RFC 3339.
+    #[prost(string, tag = "3")]
+    pub date: String,
+    #[prost(string, tag = "4")]
+    pub message: String,
+    /// Made by Dreamer for a change it made itself.
+    #[prost(bool, tag = "5")]
+    pub automatic: bool,
+}
+
+/// One changed file of the environment. Since API 1.84.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvChange {
+    /// Relative to the configuration directory.
+    #[prost(string, tag = "1")]
+    pub path: String,
+    /// settings, themes, workspaces, apps, extensions, scripts, environment, or other.
+    #[prost(string, tag = "2")]
+    pub kind: String,
+    /// added, changed, or removed.
+    #[prost(string, tag = "3")]
+    pub what: String,
+}
+
+/// The configuration directory as a versioned environment. Since API 1.84.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvStatus {
+    /// False until `dream env init` (or env.init) has run; the other fields are then empty.
+    #[prost(bool, tag = "1")]
+    pub initialized: bool,
+    #[prost(string, optional, tag = "2")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The last save.
+    #[prost(message, optional, tag = "3")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<EnvSaveInfo>,
+    /// Since the last save.
+    #[prost(message, repeated, tag = "4")]
+    pub changes: Vec<EnvChange>,
+    /// Why it does not validate, a line each; empty when it does.
+    #[prost(string, repeated, tag = "5")]
+    pub problems: Vec<String>,
+    /// Why saving would not work now.
+    #[prost(string, optional, tag = "6")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+    /// How many things wait for approval (env.held lists them).
+    #[prost(uint32, tag = "7")]
+    pub held: u32,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvSaveRequest {
+    /// The save's message; one is made from the changes when it is empty.
+    #[prost(string, optional, tag = "1")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvSaved {
+    /// Absent when nothing had changed.
+    #[prost(message, optional, tag = "1")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save: Option<EnvSaveInfo>,
+    #[prost(message, repeated, tag = "2")]
+    pub changes: Vec<EnvChange>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvLogQuery {
+    /// How many saves at most; 0 means 50.
+    #[prost(uint32, tag = "1")]
+    pub limit: u32,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvSaves {
+    /// Newest first.
+    #[prost(message, repeated, tag = "1")]
+    pub saves: Vec<EnvSaveInfo>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvRestore {
+    /// A save, as env.log names it.
+    #[prost(string, tag = "1")]
+    pub revision: String,
+    /// Only say what would change.
+    #[prost(bool, tag = "2")]
+    pub dry_run: bool,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvRestored {
+    #[prost(string, tag = "1")]
+    pub revision: String,
+    /// How the files change (or would).
+    #[prost(message, repeated, tag = "2")]
+    pub changes: Vec<EnvChange>,
+    /// What was there, saved first: restoring it undoes the restore.
+    #[prost(message, optional, tag = "3")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_before: Option<EnvSaveInfo>,
+    /// What the restore brought that this machine has not run: off until approved.
+    #[prost(message, repeated, tag = "4")]
+    pub held: Vec<EnvHeldItem>,
+}
+
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScriptStatus {
@@ -6737,6 +6863,11 @@ pub mod method {
     pub const ENV_HELD: &str = "env.held";
     pub const ENV_APPROVE: &str = "env.approve";
     pub const ENV_REVOKE: &str = "env.revoke";
+    pub const ENV_STATUS: &str = "env.status";
+    pub const ENV_INIT: &str = "env.init";
+    pub const ENV_SAVE: &str = "env.save";
+    pub const ENV_LOG: &str = "env.log";
+    pub const ENV_RESTORE: &str = "env.restore";
     pub const TERMINAL_QUERY: &str = "terminal.query";
     pub const DECORATIONS_LIST: &str = "decorations.list";
     pub const FILTERS_INSTALL: &str = "filters.install";
@@ -7263,6 +7394,41 @@ pub const METHODS: &[MethodInfo] = &[
         result: "EnvHeld",
         mutation: true,
         doc: "Take back the approval of what runs under a name: it is held again and stopped. Returns what was revoked (owner only). Since API 1.83.",
+    },
+    MethodInfo {
+        name: "env.status",
+        params: "Empty",
+        result: "EnvStatus",
+        mutation: false,
+        doc: "The environment: whether it is versioned, the last save, what changed since, whether it validates (owner only). An `env.changed` event says when to ask again. Since API 1.84.",
+    },
+    MethodInfo {
+        name: "env.init",
+        params: "Empty",
+        result: "EnvStatus",
+        mutation: true,
+        doc: "Version the configuration directory, as `dream env init` does (owner only). Since API 1.84.",
+    },
+    MethodInfo {
+        name: "env.save",
+        params: "EnvSaveRequest",
+        result: "EnvSaved",
+        mutation: true,
+        doc: "Check everything, then save what changed; refused when it does not validate (owner only). Since API 1.84.",
+    },
+    MethodInfo {
+        name: "env.log",
+        params: "EnvLogQuery",
+        result: "EnvSaves",
+        mutation: false,
+        doc: "The saves, newest first (owner only). Since API 1.84.",
+    },
+    MethodInfo {
+        name: "env.restore",
+        params: "EnvRestore",
+        result: "EnvRestored",
+        mutation: true,
+        doc: "Bring the files back to a save, saving what is there first; what it brings that this machine has not run is held (owner only). Since API 1.84.",
     },
     MethodInfo {
         name: "terminal.query",
@@ -7850,6 +8016,11 @@ pub enum Request {
     EnvHeld(Empty),
     EnvApprove(EnvApprove),
     EnvRevoke(EnvRef),
+    EnvStatus(Empty),
+    EnvInit(Empty),
+    EnvSave(EnvSaveRequest),
+    EnvLog(EnvLogQuery),
+    EnvRestore(EnvRestore),
     TerminalQuery(TerminalQuery),
     DecorationsList(DecorationQuery),
     FiltersInstall(FilterSpec),
@@ -7992,6 +8163,11 @@ impl Request {
             Self::EnvHeld(_) => "env.held",
             Self::EnvApprove(_) => "env.approve",
             Self::EnvRevoke(_) => "env.revoke",
+            Self::EnvStatus(_) => "env.status",
+            Self::EnvInit(_) => "env.init",
+            Self::EnvSave(_) => "env.save",
+            Self::EnvLog(_) => "env.log",
+            Self::EnvRestore(_) => "env.restore",
             Self::TerminalQuery(_) => "terminal.query",
             Self::DecorationsList(_) => "decorations.list",
             Self::FiltersInstall(_) => "filters.install",
@@ -8135,6 +8311,11 @@ impl Request {
             Self::EnvHeld(v) => ::prost::Message::encode_to_vec(v),
             Self::EnvApprove(v) => ::prost::Message::encode_to_vec(v),
             Self::EnvRevoke(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvStatus(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvInit(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvSave(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvLog(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvRestore(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalQuery(v) => ::prost::Message::encode_to_vec(v),
             Self::DecorationsList(v) => ::prost::Message::encode_to_vec(v),
             Self::FiltersInstall(v) => ::prost::Message::encode_to_vec(v),
@@ -8289,6 +8470,11 @@ impl Request {
             "env.held" => Ok(Self::EnvHeld(::prost::Message::decode(bytes)?)),
             "env.approve" => Ok(Self::EnvApprove(::prost::Message::decode(bytes)?)),
             "env.revoke" => Ok(Self::EnvRevoke(::prost::Message::decode(bytes)?)),
+            "env.status" => Ok(Self::EnvStatus(::prost::Message::decode(bytes)?)),
+            "env.init" => Ok(Self::EnvInit(::prost::Message::decode(bytes)?)),
+            "env.save" => Ok(Self::EnvSave(::prost::Message::decode(bytes)?)),
+            "env.log" => Ok(Self::EnvLog(::prost::Message::decode(bytes)?)),
+            "env.restore" => Ok(Self::EnvRestore(::prost::Message::decode(bytes)?)),
             "terminal.query" => Ok(Self::TerminalQuery(::prost::Message::decode(bytes)?)),
             "decorations.list" => Ok(Self::DecorationsList(::prost::Message::decode(bytes)?)),
             "filters.install" => Ok(Self::FiltersInstall(::prost::Message::decode(bytes)?)),
@@ -8448,6 +8634,11 @@ impl Request {
             Self::EnvHeld(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::EnvApprove(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::EnvRevoke(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvStatus(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvInit(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvSave(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvLog(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvRestore(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalQuery(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DecorationsList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::FiltersInstall(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -8598,6 +8789,11 @@ impl Request {
             "env.held" => Ok(Self::EnvHeld(serde_json::from_value(value)?)),
             "env.approve" => Ok(Self::EnvApprove(serde_json::from_value(value)?)),
             "env.revoke" => Ok(Self::EnvRevoke(serde_json::from_value(value)?)),
+            "env.status" => Ok(Self::EnvStatus(serde_json::from_value(value)?)),
+            "env.init" => Ok(Self::EnvInit(serde_json::from_value(value)?)),
+            "env.save" => Ok(Self::EnvSave(serde_json::from_value(value)?)),
+            "env.log" => Ok(Self::EnvLog(serde_json::from_value(value)?)),
+            "env.restore" => Ok(Self::EnvRestore(serde_json::from_value(value)?)),
             "terminal.query" => Ok(Self::TerminalQuery(serde_json::from_value(value)?)),
             "decorations.list" => Ok(Self::DecorationsList(serde_json::from_value(value)?)),
             "filters.install" => Ok(Self::FiltersInstall(serde_json::from_value(value)?)),
@@ -8755,6 +8951,11 @@ pub enum Response {
     EnvHeld(EnvHeld),
     EnvApprove(EnvHeld),
     EnvRevoke(EnvHeld),
+    EnvStatus(EnvStatus),
+    EnvInit(EnvStatus),
+    EnvSave(EnvSaved),
+    EnvLog(EnvSaves),
+    EnvRestore(EnvRestored),
     TerminalQuery(QueryResult),
     DecorationsList(DecorationList),
     FiltersInstall(FilterStatus),
@@ -8897,6 +9098,11 @@ impl Response {
             Self::EnvHeld(_) => "env.held",
             Self::EnvApprove(_) => "env.approve",
             Self::EnvRevoke(_) => "env.revoke",
+            Self::EnvStatus(_) => "env.status",
+            Self::EnvInit(_) => "env.init",
+            Self::EnvSave(_) => "env.save",
+            Self::EnvLog(_) => "env.log",
+            Self::EnvRestore(_) => "env.restore",
             Self::TerminalQuery(_) => "terminal.query",
             Self::DecorationsList(_) => "decorations.list",
             Self::FiltersInstall(_) => "filters.install",
@@ -9040,6 +9246,11 @@ impl Response {
             Self::EnvHeld(v) => ::prost::Message::encode_to_vec(v),
             Self::EnvApprove(v) => ::prost::Message::encode_to_vec(v),
             Self::EnvRevoke(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvStatus(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvInit(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvSave(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvLog(v) => ::prost::Message::encode_to_vec(v),
+            Self::EnvRestore(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalQuery(v) => ::prost::Message::encode_to_vec(v),
             Self::DecorationsList(v) => ::prost::Message::encode_to_vec(v),
             Self::FiltersInstall(v) => ::prost::Message::encode_to_vec(v),
@@ -9194,6 +9405,11 @@ impl Response {
             "env.held" => Ok(Self::EnvHeld(::prost::Message::decode(bytes)?)),
             "env.approve" => Ok(Self::EnvApprove(::prost::Message::decode(bytes)?)),
             "env.revoke" => Ok(Self::EnvRevoke(::prost::Message::decode(bytes)?)),
+            "env.status" => Ok(Self::EnvStatus(::prost::Message::decode(bytes)?)),
+            "env.init" => Ok(Self::EnvInit(::prost::Message::decode(bytes)?)),
+            "env.save" => Ok(Self::EnvSave(::prost::Message::decode(bytes)?)),
+            "env.log" => Ok(Self::EnvLog(::prost::Message::decode(bytes)?)),
+            "env.restore" => Ok(Self::EnvRestore(::prost::Message::decode(bytes)?)),
             "terminal.query" => Ok(Self::TerminalQuery(::prost::Message::decode(bytes)?)),
             "decorations.list" => Ok(Self::DecorationsList(::prost::Message::decode(bytes)?)),
             "filters.install" => Ok(Self::FiltersInstall(::prost::Message::decode(bytes)?)),
@@ -9353,6 +9569,11 @@ impl Response {
             Self::EnvHeld(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::EnvApprove(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::EnvRevoke(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvStatus(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvInit(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvSave(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvLog(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::EnvRestore(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalQuery(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::DecorationsList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::FiltersInstall(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -9503,6 +9724,11 @@ impl Response {
             "env.held" => Ok(Self::EnvHeld(serde_json::from_value(value)?)),
             "env.approve" => Ok(Self::EnvApprove(serde_json::from_value(value)?)),
             "env.revoke" => Ok(Self::EnvRevoke(serde_json::from_value(value)?)),
+            "env.status" => Ok(Self::EnvStatus(serde_json::from_value(value)?)),
+            "env.init" => Ok(Self::EnvInit(serde_json::from_value(value)?)),
+            "env.save" => Ok(Self::EnvSave(serde_json::from_value(value)?)),
+            "env.log" => Ok(Self::EnvLog(serde_json::from_value(value)?)),
+            "env.restore" => Ok(Self::EnvRestore(serde_json::from_value(value)?)),
             "terminal.query" => Ok(Self::TerminalQuery(serde_json::from_value(value)?)),
             "decorations.list" => Ok(Self::DecorationsList(serde_json::from_value(value)?)),
             "filters.install" => Ok(Self::FiltersInstall(serde_json::from_value(value)?)),
@@ -9905,6 +10131,31 @@ pub trait Service: Sync {
         &self,
         params: EnvRef,
     ) -> impl ::core::future::Future<Output = Result<EnvHeld, RpcError>> + Send;
+    /// The environment: whether it is versioned, the last save, what changed since, whether it validates (owner only). An `env.changed` event says when to ask again. Since API 1.84.
+    fn env_status(
+        &self,
+        params: Empty,
+    ) -> impl ::core::future::Future<Output = Result<EnvStatus, RpcError>> + Send;
+    /// Version the configuration directory, as `dream env init` does (owner only). Since API 1.84.
+    fn env_init(
+        &self,
+        params: Empty,
+    ) -> impl ::core::future::Future<Output = Result<EnvStatus, RpcError>> + Send;
+    /// Check everything, then save what changed; refused when it does not validate (owner only). Since API 1.84.
+    fn env_save(
+        &self,
+        params: EnvSaveRequest,
+    ) -> impl ::core::future::Future<Output = Result<EnvSaved, RpcError>> + Send;
+    /// The saves, newest first (owner only). Since API 1.84.
+    fn env_log(
+        &self,
+        params: EnvLogQuery,
+    ) -> impl ::core::future::Future<Output = Result<EnvSaves, RpcError>> + Send;
+    /// Bring the files back to a save, saving what is there first; what it brings that this machine has not run is held (owner only). Since API 1.84.
+    fn env_restore(
+        &self,
+        params: EnvRestore,
+    ) -> impl ::core::future::Future<Output = Result<EnvRestored, RpcError>> + Send;
     /// Search the newest lines of many panes, here and on connected hosts, within fixed bounds.
     fn terminal_query(
         &self,
@@ -10423,6 +10674,11 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
         Request::EnvHeld(p) => service.env_held(p).await.map(Response::EnvHeld),
         Request::EnvApprove(p) => service.env_approve(p).await.map(Response::EnvApprove),
         Request::EnvRevoke(p) => service.env_revoke(p).await.map(Response::EnvRevoke),
+        Request::EnvStatus(p) => service.env_status(p).await.map(Response::EnvStatus),
+        Request::EnvInit(p) => service.env_init(p).await.map(Response::EnvInit),
+        Request::EnvSave(p) => service.env_save(p).await.map(Response::EnvSave),
+        Request::EnvLog(p) => service.env_log(p).await.map(Response::EnvLog),
+        Request::EnvRestore(p) => service.env_restore(p).await.map(Response::EnvRestore),
         Request::TerminalQuery(p) => service.terminal_query(p).await.map(Response::TerminalQuery),
         Request::DecorationsList(p) => service
             .decorations_list(p)

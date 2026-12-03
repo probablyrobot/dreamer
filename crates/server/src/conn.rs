@@ -703,6 +703,13 @@ fn refuse(state: &State, conn: &Conn, req: &wire::Request) -> Option<wire::Respo
         api::method::ENV_HELD,
         api::method::ENV_APPROVE,
         api::method::ENV_REVOKE,
+        // The environment is the user's: only their own clients save,
+        // restore, or read what changed in it.
+        api::method::ENV_STATUS,
+        api::method::ENV_INIT,
+        api::method::ENV_SAVE,
+        api::method::ENV_LOG,
+        api::method::ENV_RESTORE,
         api::method::APPROVALS_LIST,
         api::method::APPROVALS_ANSWER,
         // The drawer starts the user's harness with the user's authority.
