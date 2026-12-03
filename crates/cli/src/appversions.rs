@@ -1,4 +1,4 @@
-//! `dream app versions|info|rollback|remove|prune`: the versions of an app
+//! `dream app versions|info|rollback|remove|prune|publish`: the versions of an app
 //! the local registry holds, and which one is installed.
 
 use std::collections::HashSet;
@@ -107,6 +107,7 @@ fn version_json(v: &Version, installed: bool) -> Value {
         "source": v.source,
         "added": v.added,
         "dreamer": v.dreamer,
+        "signature": v.signature,
     })
 }
 
@@ -144,8 +145,13 @@ pub fn versions(args: &[String]) -> Result<(), String> {
         if !v.runs_on(env!("CARGO_PKG_VERSION")) {
             notes.push("needs another Dreamer");
         }
+        let from = if v.source == app_registry::SOURCE_LOCAL {
+            String::new()
+        } else {
+            format!("  from {}", v.source)
+        };
         println!(
-            "{:<18} {:<10} sha256 {}  added {}",
+            "{:<18} {:<10} sha256 {}  added {}{from}",
             v.version,
             notes.join(", "),
             &v.sha256[..v.sha256.len().min(12)],
@@ -298,6 +304,7 @@ pub fn rollback(args: &[String]) -> Result<(), String> {
     let target = match wanted {
         Some(w) => {
             let v = reg.choose(&here.id, Some(w), env!("CARGO_PKG_VERSION"))?;
+            v.installable(&here.id)?;
             if v.sha256 == here.sha256 {
                 return Err(format!("{} is at {} already", here.name, v.version));
             }
@@ -567,4 +574,169 @@ pub(crate) fn migrate_last_good(config: &Path) -> Vec<String> {
     // Gone once it is empty.
     let _ = std::fs::remove_dir(&last);
     done
+}
+
+/// One check of `dream app publish`.
+struct Check {
+    what: &'static str,
+    /// Why it failed; `None` when it passed.
+    failed: Option<String>,
+}
+
+/// `dream app publish ID[@VERSION] [--json]`: every check publishing a
+/// version will need, on the package the registry holds. Nothing is sent
+/// anywhere: no registry accepts packages yet.
+pub fn publish(args: &[String]) -> Result<(), String> {
+    let (rest, as_json) = json_flag(args);
+    let [spec] = rest.as_slice() else {
+        return Err(USAGE.into());
+    };
+    let (what, wanted) = match spec.split_once('@') {
+        Some((id, v)) => (id, Some(v)),
+        None => (*spec, None),
+    };
+    let config = config()?;
+    let id = id_named(&config, what);
+    let reg = registry();
+    let chosen = reg.choose(&id, wanted, env!("CARGO_PKG_VERSION"))?;
+    let bytes = reg.package(&chosen.sha256)?;
+    let manifest = manifest_of(&bytes)?;
+    let table = manifest.parse::<toml::Table>().unwrap_or_default();
+    let package = |key: &str| {
+        table
+            .get("package")
+            .and_then(|p| p.get(key))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    let mut checks = Vec::new();
+
+    // A namespace of its own: `local` is every machine's.
+    let namespace = id.split_once('.').map(|(n, _)| n);
+    checks.push(Check {
+        what: "the id has a namespace of its own",
+        failed: match namespace {
+            None => Some(format!(
+                "`{id}` has no namespace; an app is published as NAMESPACE.NAME, set in `id` of app.toml"
+            )),
+            Some(app_registry::LOCAL_NAMESPACE) => Some(format!(
+                "`{id}` is in `local`, the namespace of apps that stay on one machine; give it yours in `id` of app.toml"
+            )),
+            Some(_) => None,
+        },
+    });
+
+    let missing: Vec<&str> = ["description", "license"]
+        .into_iter()
+        .filter(|k| package(k).is_none())
+        .collect();
+    checks.push(Check {
+        what: "[package] has a description and a license",
+        failed: (!missing.is_empty()).then(|| {
+            format!(
+                "app.toml has no `{}` under [package]",
+                missing.join("` and no `")
+            )
+        }),
+    });
+
+    // One version, one package: here, and what the index says of it.
+    let lines: Vec<Version> = reg
+        .versions(&id)?
+        .into_iter()
+        .filter(|v| v.version == chosen.version)
+        .collect();
+    let has = app_package::sha256_hex(&bytes);
+    checks.push(Check {
+        what: "the version names one package",
+        failed: if lines.iter().any(|v| v.sha256 != has) {
+            Some(format!(
+                "{id} {} is in the index with other contents (sha256 {}); the package has {has}. A version is published once: raise `version`",
+                chosen.version,
+                lines
+                    .iter()
+                    .find(|v| v.sha256 != has)
+                    .map_or("?", |v| v.sha256.as_str())
+            ))
+        } else {
+            None
+        },
+    });
+
+    // Packed again from its own files, twice: the same bytes each time.
+    let scratch = std::env::temp_dir().join(format!("dreamer-publish-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let repacked = app_package::unpack(&bytes, &scratch).and_then(|_| {
+        let a = app_package::pack(&scratch)?;
+        let b = app_package::pack(&scratch)?;
+        Ok((a.sha256, b.sha256))
+    });
+    let _ = std::fs::remove_dir_all(&scratch);
+    checks.push(Check {
+        what: "the package is reproducible",
+        failed: match repacked {
+            Err(e) => Some(format!("it does not unpack and pack again: {e}")),
+            Ok((a, b)) if a != b => Some(format!(
+                "packing its files twice gave two packages (sha256 {a} and {b})"
+            )),
+            Ok((a, _)) if a != has => Some(format!(
+                "packing its files gives sha256 {a}, not the package's {has}: it was not made by `dream app pack`"
+            )),
+            Ok(_) => None,
+        },
+    });
+
+    // Nothing that must not leave this machine, as for the environment.
+    let private = environment::Private::of(&config);
+    let mut found = Vec::new();
+    for e in app_package::entries(&bytes)? {
+        let Ok(text) = std::str::from_utf8(&e.data) else {
+            continue;
+        };
+        for (line, what) in environment::scan(text, &private) {
+            found.push(format!("{}:{line}: {what}", e.path));
+        }
+    }
+    checks.push(Check {
+        what: "nothing private is in the package",
+        failed: (!found.is_empty()).then(|| found.join("\n      ")),
+    });
+
+    let failed = checks.iter().filter(|c| c.failed.is_some()).count();
+    if as_json {
+        print_json(&json!({
+            "id": id,
+            "version": chosen.version,
+            "sha256": has,
+            "ready": failed == 0,
+            "published": false,
+            "checks": checks.iter().map(|c| json!({
+                "check": c.what,
+                "ok": c.failed.is_none(),
+                "why": c.failed,
+            })).collect::<Vec<_>>(),
+        }))?;
+    } else {
+        println!("{id} {} (sha256 {has})", chosen.version);
+        for c in &checks {
+            match &c.failed {
+                None => println!("  ok      {}", c.what),
+                Some(why) => println!("  failed  {}\n      {why}", c.what),
+            }
+        }
+    }
+    if failed > 0 {
+        return Err(format!(
+            "{id} {} is not ready to publish: {failed} check(s) failed",
+            chosen.version
+        ));
+    }
+    if !as_json {
+        println!(
+            "every check passed. Publishing is not available yet: no registry accepts packages, and nothing was sent"
+        );
+    }
+    Ok(())
 }

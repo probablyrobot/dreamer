@@ -1482,3 +1482,113 @@ fn the_lock_follows_the_files_and_guards_what_a_restore_installs() {
         "{status}"
     );
 }
+
+/// Prepared for publishing, with nothing sent anywhere: `dream app
+/// publish` fails with the reason on a `local.` app, on one with no
+/// license, and on a package holding a planted token; a complete app
+/// passes every check and is told publishing is not available yet. A
+/// version from a registry is listed with its source, shown as yanked,
+/// and not installed.
+#[test]
+fn app_publish_runs_its_checks_and_sends_nothing() {
+    let e = Env::new("app-publish");
+    e.write("dreamer.yaml", "font:\n  size: 14\n");
+    let install = |id: &str, package: &str, extra: Option<(&str, &str)>| {
+        let name = id.replace('.', "-");
+        let src = e.root.join("src").join(name);
+        std::fs::create_dir_all(&src).expect("src");
+        std::fs::write(
+            src.join("app.toml"),
+            format!(
+                "schema_version = 1\nid = \"{id}\"\nversion = \"1.0.0\"\ntitle = \"Demo\"\ncapabilities = [\"tmux.topology\"]\n{package}\n[data.p]\nmethod = \"tmux.topology\"\npath = \"panes\"\n\n[view]\ntype = \"list\"\nsource = \"p\"\nfield = \"id\"\n"
+            ),
+        )
+        .expect("manifest");
+        if let Some((file, text)) = extra {
+            std::fs::write(src.join(file), text).expect("extra");
+        }
+        e.ok(&["app", "install", &src.display().to_string()]);
+    };
+    const PACKAGE: &str = "\n[package]\ndescription = \"A demo\"\nlicense = \"MIT\"\n";
+
+    install("local.mine", PACKAGE, None);
+    let out = e.fails(&["app", "publish", "local.mine"]);
+    assert!(
+        out.contains("failed  the id has a namespace of its own")
+            && out.contains("is in `local`")
+            && out.contains("1 check(s) failed"),
+        "{out}"
+    );
+
+    install("me.bare", "\n[package]\ndescription = \"A demo\"\n", None);
+    let out = e.fails(&["app", "publish", "me.bare"]);
+    assert!(
+        out.contains("app.toml has no `license` under [package]")
+            && out.contains("ok      the id has a namespace of its own"),
+        "{out}"
+    );
+
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    install(
+        "me.leaky",
+        PACKAGE,
+        Some(("notes.md", &format!("How to run it.\n\ntoken: {token}\n"))),
+    );
+    let out = e.fails(&["app", "publish", "me.leaky"]);
+    assert!(
+        out.contains("failed  nothing private is in the package")
+            && out.contains("notes.md:3: looks like a GitHub token"),
+        "{out}"
+    );
+
+    install("me.good", PACKAGE, None);
+    let out = e.ok(&["app", "publish", "me.good@1.0.0"]);
+    assert_eq!(out.matches("  ok      ").count(), 5, "{out}");
+    assert!(
+        out.contains("every check passed. Publishing is not available yet")
+            && out.contains("nothing was sent"),
+        "{out}"
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&e.ok(&["app", "publish", "me.good", "--json"])).expect("json");
+    assert_eq!(v["ready"], true, "{v}");
+    assert_eq!(v["published"], false, "{v}");
+
+    // Versions a registry would serve: kept, shown, and not installed.
+    let index = e.root.join("data/registry/index/me/good.json");
+    let mut lines = std::fs::read_to_string(&index).expect("index");
+    let served = [
+        r#"{"version":"2.0.0","sha256":"aa","dreamer":null,"capabilities":[],"yanked":false,"source":"registry+https://apps.example/index","added":"2026-12-01T10:00:00Z","signature":"ed25519:c2ln"}"#,
+        r#"{"version":"3.0.0","sha256":"bb","dreamer":null,"capabilities":[],"yanked":true,"source":"git+https://git.example/me/good.git#3f2a91c","added":"2026-12-02T10:00:00Z"}"#,
+    ];
+    for line in served {
+        lines.push_str(line);
+        lines.push('\n');
+    }
+    std::fs::write(&index, &lines).expect("write");
+    let listed = e.ok(&["app", "versions", "me.good"]);
+    assert!(
+        listed.contains("from registry+https://apps.example/index")
+            && listed.contains("yanked")
+            && listed.contains("from git+https://git.example/me/good.git#3f2a91c"),
+        "{listed}"
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&e.ok(&["app", "versions", "me.good", "--json"])).expect("json");
+    assert_eq!(v["versions"][1]["signature"], "ed25519:c2ln", "{v}");
+    // The newest that is not yanked is the registry's, which is refused.
+    for spec in ["me.good", "me.good@2.0.0", "me.good@3.0.0"] {
+        let refused = e.fails(&["app", "install", spec]);
+        assert!(
+            refused.contains("is not available yet"),
+            "{spec}: {refused}"
+        );
+    }
+    assert!(e.ok(&["app", "list"]).contains("1.0.0"));
+    // Installing again from its folder leaves the registry's lines as read.
+    install("me.good", PACKAGE, None);
+    let after = std::fs::read_to_string(&index).expect("index");
+    for line in served {
+        assert!(after.contains(line), "{after}");
+    }
+}

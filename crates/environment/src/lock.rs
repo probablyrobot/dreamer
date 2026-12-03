@@ -47,7 +47,11 @@ pub struct Entry {
     pub version: Option<String>,
     /// Of an app's package; of anything else, its file and its grant.
     pub sha256: String,
+    /// `local`, `registry+URL` or `git+URL#REV`.
     pub source: String,
+    /// The signature the source gave with an app's package, kept as read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 impl Entry {
@@ -76,10 +80,14 @@ fn manifest_value(text: &str, key: &str) -> Option<String> {
     })
 }
 
+/// Where a package came from: its source, and its signature if any.
+pub type From = (String, Option<String>);
+
 impl Lock {
     /// The lock the files of `config` give now. `source` says where a
-    /// package of that id and hash came from, when the registry knows.
-    pub fn of(config: &Path, source: &dyn Fn(&str, &str) -> Option<String>) -> Lock {
+    /// package of that id and hash came from, and its signature, when the
+    /// registry knows.
+    pub fn of(config: &Path, source: &dyn Fn(&str, &str) -> Option<From>) -> Lock {
         let mut entries = Vec::new();
         for item in arrival::items(config) {
             if item.kind == arrival::Kind::App {
@@ -92,6 +100,7 @@ impl Lock {
                 version: None,
                 sha256: item.hash,
                 source: LOCAL.to_owned(),
+                signature: None,
             });
         }
         for (name, bytes) in packages(config) {
@@ -102,10 +111,10 @@ impl Lock {
                 .unwrap_or_default();
             let id = manifest_value(&manifest, "id");
             let sha256 = app_package::sha256_hex(&bytes);
-            let from = id
+            let (from, signature) = id
                 .as_deref()
                 .and_then(|id| source(id, &sha256))
-                .unwrap_or_else(|| LOCAL.to_owned());
+                .unwrap_or_else(|| (LOCAL.to_owned(), None));
             entries.push(Entry {
                 kind: "app".to_owned(),
                 name,
@@ -113,6 +122,7 @@ impl Lock {
                 version: manifest_value(&manifest, "version"),
                 sha256,
                 source: from,
+                signature,
             });
         }
         entries.sort();
@@ -267,13 +277,13 @@ pub fn verify_packages(dir: &Path) -> Vec<Problem> {
 }
 
 impl Environment {
-    fn source_of(id: &str, sha256: &str) -> Option<String> {
+    fn source_of(id: &str, sha256: &str) -> Option<From> {
         app_registry::Registry::new(platform::data_dir().join(app_registry::DIR))
             .versions(id)
             .ok()?
             .into_iter()
             .find(|v| v.sha256 == sha256)
-            .map(|v| v.source)
+            .map(|v| (v.source, v.signature))
     }
 
     /// The lock the files give now.
@@ -360,6 +370,7 @@ mod tests {
             version: version.map(str::to_owned),
             sha256: sha.to_owned(),
             source: LOCAL.to_owned(),
+            signature: None,
         }
     }
 
@@ -378,6 +389,19 @@ mod tests {
         assert_eq!(Lock::parse(&text).expect("parse"), lock);
         // The same lock, the same bytes.
         assert_eq!(Lock::parse(&text).expect("parse").render(), text);
+        // A source that is not this machine, with its signature.
+        let line = r#"{"kind":"app","name":"demo","id":"me.demo","version":"1.0.0","sha256":"aa","source":"registry+https://apps.example/index","signature":"ed25519:c2ln"}"#;
+        let from = Lock::parse(&format!(
+            "{}{line}\n",
+            &text[..text.find('\n').expect("header") + 1]
+        ))
+        .expect("parse");
+        assert_eq!(from.entries[0].signature.as_deref(), Some("ed25519:c2ln"));
+        assert!(
+            from.render().ends_with(&format!("{line}\n")),
+            "{}",
+            from.render()
+        );
     }
 
     #[test]
