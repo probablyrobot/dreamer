@@ -187,6 +187,16 @@ async fn apply(state: &Arc<State>) {
         }
     };
     state.memory.configure(&settings.memory);
+    if state.approvals.configure(settings.agents.approvals) {
+        log::info(match settings.agents.approvals {
+            workspace_config::agents::Approvals::Ask => {
+                "configuration applied: agents ask before acting on panes they did not create"
+            }
+            workspace_config::agents::Approvals::Never => {
+                "configuration applied: agents act on any pane without asking (agents.approvals: never)"
+            }
+        });
+    }
     let policy = tiers(&settings.tiers);
     {
         let mut current = state.tiers.lock().await;

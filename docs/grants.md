@@ -98,7 +98,7 @@ the owner's, is unaffected.
 | --- | --- | --- |
 | `observe` | List, read, search, and watch every pane in scope | Never; any action is refused |
 | `own` | Also type, run, and change the layout in panes and windows this connection created | Never; acting on another pane is refused |
-| `elsewhere` | Also act on other panes | Each time, or once for the pane; closing always asks |
+| `elsewhere` | Also act on other panes | Each time, or once for the pane; closing always asks. Never with [`agents.approvals: never`](#working-without-approvals) |
 
 What counts as acting, and on which panes:
 
@@ -151,6 +151,31 @@ A refused or denied action fails with `FORBIDDEN` and a message saying
 why; after a timeout the message also says where the user answers, so
 the agent can ask them. `approvals.list`
 lists what is waiting. Only the owner grant may list or answer approvals.
+
+### Working without approvals
+
+Asking suits agents you watch. If you would rather tell an agent "close
+those windows" and have it done, turn the questions off in `dreamer.yaml`:
+
+```yaml
+agents:
+  approvals: never   # ask (default) or never
+```
+
+- With `never`, a connection at `elsewhere` acts on any pane or window in
+  its scope without asking: typing, rearranging, and closing. Nothing
+  waits and nothing is listed by `dream approvals`.
+- `own` and `observe` are as before: an agent held to its own panes, or
+  to reading, is not widened by this.
+- It applies when you save the file, to running sessions too, and the
+  daemon's log says which is in force.
+- It is one setting for every harness on that machine's daemon. Each
+  machine reads its own `dreamer.yaml`, so a host you reach over SSH asks
+  unless its file says otherwise.
+
+An agent can then close a window with a program still running in it, and
+nothing brings that back. Typing still goes through a lease, so your own
+keystroke in a pane stops the agent's typing there.
 
 **Typing** goes through an interaction lease as for any automation
 ([input.md](input.md)): a person's keystroke in the pane revokes the

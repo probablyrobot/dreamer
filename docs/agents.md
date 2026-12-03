@@ -136,6 +136,10 @@ Approve or deny a waiting action in the Dreamer window, whose tab strip
 shows the question with its answers, or with `dream approvals`. An agent's grant
 cannot answer approvals.
 
+To have your agents act without being asked (for example "close those
+windows"), set `agents.approvals: never` in `dreamer.yaml`
+([grants.md](grants.md#working-without-approvals)).
+
 Reading and driving web pages needs one more entry, `web.inspect`
 ([grants.md](grants.md#reading-and-driving-pages)). Durable memory is
 described in [memory.md](memory.md).

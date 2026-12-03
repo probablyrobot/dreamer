@@ -172,6 +172,14 @@ pub const SCHEMA: &[Key] = &[
         live: false,
     },
     Key {
+        path: "agents.approvals",
+        kind: "ask | never",
+        default: "ask",
+        doc: "Whether an agent's action on a pane or window it did not create waits for your answer. `never` lets every agent session at the `elsewhere` level type into, rearrange, and close any pane without asking; sessions held to `own` or `observe` stay as they are.",
+        example: "never",
+        live: true,
+    },
+    Key {
         path: "agents.pi.version",
         kind: "latest | a release such as 1.5.2",
         default: "latest",
