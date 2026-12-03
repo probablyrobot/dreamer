@@ -5,7 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "usage: dream app new NAME [--template table|form|chat|window] [--dir DIR]";
+pub const USAGE: &str =
+    "usage: dream app new NAME [--template table|form|monitor|browse|chat|window] [--dir DIR]";
 
 /// A template: its capabilities and its files beside `app.toml`.
 struct Template {
@@ -113,7 +114,7 @@ app({
     return ui.screen(
       ui.column({
         key: "form",
-        title: "Rename a window",
+        title: "Rename a Window",
         children: [
           ui.select({
             key: "window",
@@ -283,6 +284,201 @@ const WINDOW_LOAD: &str = "{}
 const WINDOW_EVENTS: &str = r#"{"kind":"key","key":"Enter"}
 "#;
 
+const MONITOR_TS: &str = r#"import { app, ui, dreamer } from "dreamer";
+
+// A monitor: the state in words at the top, the levels against their
+// limits, then the trend. It draws its frame before any data, says so
+// when it has none, and keeps the last good reading when one fails.
+// docs/app-design.md has the rules it follows.
+
+// What load() returns. fixtures/load.json holds the same shape, so that
+// `dream app preview` and `dream app test` draw without a daemon.
+interface Data {
+  latest?: Dreamer.UsageSample;
+  samples: Dreamer.UsageSample[];
+  error?: string;
+}
+
+const GIB = 1024 * 1024 * 1024;
+const percent = (ratio: number) => `${Math.round(ratio * 100)}%`;
+
+// The last reading that worked, shown while a later one fails.
+let last: Data = { samples: [] };
+
+app({
+  state: {},
+  refresh: 2000,
+  async load(): Promise<Data> {
+    try {
+      const u = await dreamer.system.usage({ history: 120 });
+      last = { latest: u.latest, samples: u.samples };
+      return last;
+    } catch (e) {
+      return { ...last, error: e instanceof Error ? e.message : String(e) };
+    }
+  },
+  view(_s, data: Data) {
+    const now = data.latest;
+    // One word for the state, with a tone to support it; the rest plain.
+    const state: Dreamer.StatusItem[] = data.error
+      ? [{ text: "not updating", tone: "warning" }, { text: data.error }]
+      : now
+        ? [{ text: "live", tone: "success" }, { text: `load ${now.load1.toFixed(2)}` }]
+        : [{ text: "reading usage" }];
+    if (!now) {
+      return ui.screen(
+        ui.column({
+          key: "main",
+          children: [
+            ui.status({ key: "state", items: state }),
+            ui.text({
+              key: "empty",
+              text: data.error
+                ? "No usage has been read yet. Check that the daemon is running: dream status"
+                : "Reading CPU and memory from the daemon…",
+            }),
+          ],
+        }),
+        { status: "q quit" },
+      );
+    }
+    const memory = now.memory_total > 0 ? now.memory_used / now.memory_total : 0;
+    return ui.screen(
+      ui.column({
+        key: "main",
+        children: [
+          ui.status({ key: "state", items: state }),
+          ui.gauge({ key: "cpu", ratio: now.cpu, label: `CPU ${percent(now.cpu)} of ${now.cores.length} cores` }),
+          ui.gauge({
+            key: "memory",
+            ratio: memory,
+            label: `Memory ${(now.memory_used / GIB).toFixed(1)} of ${(now.memory_total / GIB).toFixed(1)} GiB`,
+          }),
+          ui.chart({
+            key: "trend",
+            title: "CPU",
+            series: [{ name: "cpu", points: data.samples.map((s) => [s.time_unix_ms, s.cpu * 100]) }],
+            x: "time",
+            yLabel: "%",
+            yMin: 0, // the bounds mean something, so they are fixed
+            yMax: 100,
+            legend: false,
+          }),
+        ],
+      }),
+      { status: "q quit" },
+    );
+  },
+});
+"#;
+
+const MONITOR_LOAD: &str = r#"{
+  "latest": { "time_unix_ms": 1796000008000, "cpu": 0.37, "cores": [0.5, 0.3, 0.4, 0.28], "memory_used": 19542310912, "memory_total": 25769803776, "load1": 3.21, "load5": 2.4, "load15": 2.1, "uptime_s": 90008 },
+  "samples": [
+    { "time_unix_ms": 1796000000000, "cpu": 0.22, "cores": [0.2, 0.2, 0.3, 0.18], "memory_used": 19327352832, "memory_total": 25769803776, "load1": 2.9, "load5": 2.4, "load15": 2.1, "uptime_s": 90000 },
+    { "time_unix_ms": 1796000002000, "cpu": 0.31, "cores": [0.4, 0.3, 0.3, 0.24], "memory_used": 19327352832, "memory_total": 25769803776, "load1": 3.0, "load5": 2.4, "load15": 2.1, "uptime_s": 90002 },
+    { "time_unix_ms": 1796000004000, "cpu": 0.58, "cores": [0.7, 0.6, 0.5, 0.52], "memory_used": 19434831872, "memory_total": 25769803776, "load1": 3.1, "load5": 2.4, "load15": 2.1, "uptime_s": 90004 },
+    { "time_unix_ms": 1796000006000, "cpu": 0.44, "cores": [0.5, 0.4, 0.5, 0.36], "memory_used": 19542310912, "memory_total": 25769803776, "load1": 3.2, "load5": 2.4, "load15": 2.1, "uptime_s": 90006 },
+    { "time_unix_ms": 1796000008000, "cpu": 0.37, "cores": [0.5, 0.3, 0.4, 0.28], "memory_used": 19542310912, "memory_total": 25769803776, "load1": 3.21, "load5": 2.4, "load15": 2.1, "uptime_s": 90008 }
+  ]
+}
+"#;
+
+const MONITOR_EVENTS: &str = r#"{"kind":"key","key":"Tab"}
+"#;
+
+const BROWSE_TS: &str = r#"import { app, ui, dreamer } from "dreamer";
+
+// A browser: a filter, the matches as a list, and the selected one's
+// detail beside it. Nothing matching is said in words, with the way
+// out. docs/app-design.md has the rules it follows.
+
+// What load() returns. fixtures/load.json holds the same shape, so that
+// `dream app preview` and `dream app test` draw without a daemon.
+interface Data {
+  panes: Dreamer.Pane[];
+}
+
+interface State {
+  filter: string;
+  selected?: number;
+  status: string;
+}
+
+app({
+  state: { filter: "", status: "Type to filter · Tab to the list · Enter selects the pane · q quit" } as State,
+  async load(): Promise<Data> {
+    const t = await dreamer.tmux.topology();
+    return { panes: t.panes };
+  },
+  view(s: State, data: Data) {
+    const wanted = s.filter.trim().toLowerCase();
+    const shown = data.panes.filter((p) => `${p.current_command} ${p.title}`.toLowerCase().includes(wanted));
+    // The selection stays with its pane across a refresh and a filter.
+    const picked = shown.find((p) => p.id === s.selected) ?? shown[0];
+    const detail = picked
+      ? ui.markdown({
+          key: "detail",
+          title: `Pane %${picked.id}`,
+          text: [
+            `- **Command:** ${picked.current_command}`,
+            `- **Title:** ${picked.title}`,
+            `- **Size:** ${picked.width} by ${picked.height} cells`,
+            `- **Window:** @${picked.window}`,
+          ].join("\n"),
+        })
+      : ui.text({
+          key: "detail",
+          title: "Pane",
+          text:
+            data.panes.length === 0
+              ? "No panes yet. Open a terminal and it appears here."
+              : `No pane matches "${s.filter}". Clear the filter to see all ${data.panes.length}.`,
+        });
+    return ui.screen(
+      ui.column({
+        key: "main",
+        children: [
+          ui.input({
+            key: "filter",
+            label: "Filter",
+            value: s.filter,
+            placeholder: "command or title",
+            onChange: (v: string) => ({ filter: v }),
+          }),
+          ui.split({
+            key: "browse",
+            sizes: [40, 60],
+            children: [
+              ui.list({
+                key: "panes",
+                title: `Panes (${shown.length})`,
+                rows: shown.map((p) => ({ id: p.id, name: `%${p.id} ${p.current_command}` })),
+                field: "name",
+                rowKey: "id",
+                selected: picked?.id,
+                onSelect: (row: { id: number }) => ({ selected: row.id }),
+                onEnter: async (row: { id: number }) => {
+                  await dreamer.actions.submit({ action: { kind: { select_pane: { pane: row.id } } } });
+                  return { status: `Selected pane %${row.id}` };
+                },
+              }),
+              detail,
+            ],
+          }),
+        ],
+      }),
+      { status: s.status },
+    );
+  },
+});
+"#;
+
+const BROWSE_EVENTS: &str = r#"{"kind":"text","text":"vim"}
+{"kind":"text","text":"x"}
+{"kind":"key","key":"Tab"}
+"#;
+
 const TEMPLATES: &[Template] = &[
     Template {
         name: "table",
@@ -304,6 +500,27 @@ const TEMPLATES: &[Template] = &[
             ("fixtures/load.json", FORM_LOAD),
             ("fixtures/calls.json", ACTION_DONE),
             ("fixtures/events.jsonl", FORM_EVENTS),
+        ],
+    },
+    Template {
+        name: "monitor",
+        capabilities: &["system.usage"],
+        all_panes: false,
+        files: &[
+            ("app.ts", MONITOR_TS),
+            ("fixtures/load.json", MONITOR_LOAD),
+            ("fixtures/events.jsonl", MONITOR_EVENTS),
+        ],
+    },
+    Template {
+        name: "browse",
+        capabilities: &["tmux.topology", "actions.submit"],
+        all_panes: true,
+        files: &[
+            ("app.ts", BROWSE_TS),
+            ("fixtures/load.json", TABLE_LOAD),
+            ("fixtures/calls.json", ACTION_DONE),
+            ("fixtures/events.jsonl", BROWSE_EVENTS),
         ],
     },
     Template {
@@ -370,13 +587,18 @@ fn valid(name: &str) -> Result<(), String> {
     }
 }
 
-/// `my-app` as `My app`.
+/// `my-app` as `My App`: titles are in title case.
 fn title(name: &str) -> String {
-    let words = name.replace('-', " ");
-    let mut c = words.chars();
-    c.next()
-        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-        .unwrap_or_default()
+    name.split('-')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `dream app new NAME [--template T] [--dir DIR]`.

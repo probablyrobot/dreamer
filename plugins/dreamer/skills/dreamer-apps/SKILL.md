@@ -25,7 +25,7 @@ directory: the agent's working directory, or `DREAMER_APPS_ROOT`.
 
 | Step | Tool | Command |
 | --- | --- | --- |
-| New | `app_new` (`name`, `template`) | `dream app new NAME --template table\|form\|chat [--dir DIR]` |
+| New | `app_new` (`name`, `template`) | `dream app new NAME --template table\|form\|monitor\|browse\|chat\|window [--dir DIR]` |
 | Edit | your editor tools | `app.ts`, `fixtures/`, `capabilities` in `app.toml` |
 | Check | `app_check` | `dream app check DIR [--json]` |
 | Preview as text | `app_preview` (`mode: "text"`) | `dream app preview DIR --text [--size 100x30]` |
@@ -37,14 +37,18 @@ directory: the agent's working directory, or `DREAMER_APPS_ROOT`.
 | Go back | `app_rollback` (`name`, `version`) | `dream app rollback NAME [VERSION]` |
 | Uninstall | `app_remove` (`name`) | `dream app remove NAME` |
 
-1. **New.** Pick the template closest to the request: `table` (rows from
-   the daemon, Enter acts on one), `form` (fields and a button), `chat`
-   (a log and an input). It writes a working package, its fixtures,
+1. **New.** Pick the template closest to the request and change it;
+   never start from an empty file. `table` (rows from the daemon, Enter
+   acts on one), `form` (fields and a button), `monitor` (the state in
+   words, gauges, and a trend chart, refreshed), `browse` (a filter, a
+   list, and the selected item's detail), `chat` (a log and an input),
+   `window` (a whole window: two views and a shell). It writes a working package, its fixtures,
    `types/dreamer.d.ts`, and the test's expected screens. There is no
    `web` template; for a page, see "Web pages" below.
 2. **Edit** `app.ts`. Keep `fixtures/load.json` the same shape as what
    `load()` returns, and add every method you call to `capabilities`.
-3. **Check** until `ok` is true (see "Reading the check" below).
+3. **Check** until `ok` is true (see "Reading the check" below), then
+   follow its `advice` (see "Design" below).
 4. **Preview as text first**, from the fixtures with no daemon, and read
    it: is everything there, does it fit, are the columns wide enough?
    Then, if a Dreamer window is running, **as an image** to see the
@@ -191,6 +195,100 @@ input) or Ctrl-c ends the app.
   as an image to see it. A whole app can be a page (a web app: `[web]`
   in `app.toml` and no `app.ts`); see "Web pages and web apps" in
   `docs/termapp.md`.
+
+## Design
+
+The user will look at this app every day. Make it clear at a glance and
+quiet. `docs/app-design.md` in Dreamer's documentation is the full guide
+(it follows Apple's Human Interface Guidelines); these are the rules
+that matter most.
+
+**Structure**
+
+- Decide the one question the view answers, and put the answer at the
+  top left, in words: a `status` row or one line of `text`. Detail goes
+  under it.
+- Draw the whole frame before any data: titles, empty tables, the
+  status line. `load()` fills it.
+- Group with `column`, `row`, and `title`. Never draw rules, boxes, or
+  bullets with characters in `text`.
+- At most six tabs and three split panes. A list beside the selected
+  item's detail (`split`) beats one wide table.
+- It must read well at 80x24 and in a quarter of the screen. Drop a
+  column before you let one truncate.
+
+**Which component**
+
+| The reader wants to | Use |
+| --- | --- |
+| Know one state at a glance | `status` items or a `badge`, as a word |
+| Read one number against its limit | `gauge` (a level), `progress` (work under way) |
+| See a trend, or compare a few series over time | `chart` with `series` |
+| Compare items across a few fields, or pick one | `table` |
+| Pick one of many by name | `list`, often in a `split` with its detail |
+| Choose one of a few settings | `select`; on or off is a `toggle` |
+| Follow output as it arrives | `log`, or `terminal` for a pane |
+| Read prose or a structured result | `markdown` |
+
+Each builder in `types/dreamer.d.ts` says what it is for. If no
+component does what the app needs, say so; do not imitate one with
+characters.
+
+**Wording and tone**
+
+- Titles, tab names, and button labels are in title case with no full
+  stop. Buttons are verbs (`Restart`, `Open Log`), never `OK` or
+  `Submit`. A toggle's label names what is on.
+- Numbers carry a unit and a sensible precision: `0.5792`, `3m 12s`,
+  `18.2 of 24 GB`.
+- An app has no colours of its own, only the five tones. Most of the
+  screen is `neutral`; a tone marks the one thing that needs the eye and
+  always comes with its word (`failed`, not a red dot). One tone means
+  one thing in the app.
+
+**Every state**
+
+- Loading says what is loading (`Reading 3 runs…`), not `Loading…`.
+- Empty says what would be here and how to get it.
+- Failed says what happened and what to do, where the problem is, and
+  keeps showing the last good data. Never `Error` alone or a stack
+  trace.
+- Add fixtures for the empty and the failed view, not only the full
+  one, with values of realistic length.
+
+**Charts**
+
+- A chart is for a shape. Exact values go in a table, one number in a
+  gauge.
+- Every line chart has a `title` and a `yLabel` with the unit, named
+  series, and at most four of them. Fix `yMin` and `yMax` when the
+  bounds mean something (0 to 100%).
+
+**Keys and actions**
+
+- Everything works from the keyboard. Tab, Left, Right, Up, Down, Enter,
+  and `q` keep their meaning. Add a plain letter only for what is done
+  often, and name the keys on the status line (`Enter open · r refresh ·
+  q quit`).
+- One or two buttons a view. An action that cannot be undone asks
+  first, naming the thing, with the verb and `Cancel`.
+
+**The check's advice.** `app_check` returns `advice` beside `problems`:
+design rules the first view breaks, each with its node's key (a chart
+with no title, an unlabelled input, a button called `OK`, a tone with no
+word, too many tabs). Advice does not fail the check. Follow each one
+unless the user asked for otherwise, and check again.
+
+**Changing an app.** For "add a chart" or "rename this", edit what
+changes and leave the rest; do not write the app again. Keep every
+`key`, state field, and fixture as it was: selection, scroll, and input
+values stay with their keys.
+
+**Leave the screen as you found it.** Keep the app to its one window.
+A command you run with `terminal_run` closes its window when it ends;
+close any window you kept open (`layout_close`; in pi, `layout` with
+the action `close`) when you are done, and
+never leave one behind for each build.
 
 ## Window apps and pinned apps
 

@@ -19,6 +19,7 @@ use std::collections::{HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+pub mod advice;
 pub mod chart;
 pub mod image;
 pub mod rich;

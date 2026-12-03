@@ -160,7 +160,7 @@ export default function (pi: ExtensionAPI) {
 		name: "terminal_run",
 		label: "Run in a terminal",
 		description:
-			"Run a command in a new window (or a pane split from `split`) that you then own, wait for it, and return its exit status and output. Give `argv` (no shell) or `command` (run with /bin/sh -c). A run that ends within the wait closes its window or pane afterwards unless `keep` is set. If it outlasts the timeout it keeps running in its window: follow it with terminal_watch (exit) and terminal_read, then close it with layout_close.",
+			"Run a command in a new window (or a pane split from `split`) that you then own, wait for it, and return its exit status and output. Give `argv` (no shell) or `command` (run with /bin/sh -c). A run that ends within the wait closes its window or pane afterwards unless `keep` is set. If it outlasts the timeout it keeps running in its window: follow it with terminal_watch (exit) and terminal_read, then close it with layout (action close).",
 		parameters: Type.Object({
 			argv: Type.Optional(Type.Array(Type.String())),
 			command: Type.Optional(Type.String()),
@@ -374,7 +374,7 @@ export default function (pi: ExtensionAPI) {
 	tool({
 		name: "app_new",
 		label: "New app",
-		description: `Create a working app package to start from: app.toml, app.ts (TypeScript), fixtures to preview and test it, and types/dreamer.d.ts. Templates: ${APP_TEMPLATES.join(", ")}. Then edit app.ts and run app_check. The dreamer-apps skill has the components and the API.`,
+		description: `Create a working app package to start from: app.toml, app.ts (TypeScript), fixtures to preview and test it, and types/dreamer.d.ts. Templates: ${APP_TEMPLATES.join(", ")}. Pick the closest and change it; do not start from an empty file. Then edit app.ts and run app_check. The dreamer-apps skill has the components, the API, and the design rules.`,
 		parameters: Type.Object({
 			name: Type.String({ description: "Lowercase letters, digits, and -, starting with a letter; the app's id is local.NAME." }),
 			template: Type.Optional(Type.Union(APP_TEMPLATES.map((t) => Type.Literal(t)))),
@@ -387,7 +387,7 @@ export default function (pi: ExtensionAPI) {
 		name: "app_check",
 		label: "Check app",
 		description:
-			"Check an app package: build its app.ts, then the manifest, the grant it needs, TypeScript type errors, and the view tree. Returns ok, and problems as file, line, column, and message (a syntax error is in error instead); fix them in order and check again. The check does not hold the methods app.ts calls to the manifest's capabilities: add each one you call.",
+			"Check an app package: build its app.ts, then the manifest, the grant it needs, TypeScript type errors, and the view tree. Returns ok, and problems as file, line, column, and message (a syntax error is in error instead); fix them in order and check again. The check does not hold the methods app.ts calls to the manifest's capabilities: add each one you call. It also returns advice: design rules the view breaks (docs/app-design.md), each with the node's key. Advice does not fail the check; follow it unless the user asked for otherwise.",
 		parameters: Type.Object({ dir: appDirParam }),
 		run: (p) => appTools().check(p),
 	});
