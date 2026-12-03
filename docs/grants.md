@@ -193,14 +193,14 @@ apps; `dream app install` run by the agent's own shell is not checked.
 A grant written in a file is a request. When files arrive from somewhere
 else, what they ask for does not run on this machine until you say so.
 
-`dream env restore` and `dream env pull` are arrivals. Whatever one of
-them changes, among the things below, that this machine has not run
+`dream env restore`, `dream env pull` and `dream env clone` are arrivals.
+Whatever one of them changes (for a clone, everything), among the things below, that this machine has not run
 before is **held**: the daemon does not start it, and stops the version
 it replaced.
 
 | Held | Its content is |
 | --- | --- |
-| An extension | Its command, as this machine runs it, and its grant |
+| An extension | Its command, directory and grant as `extensions.yaml` writes them |
 | A declared script | Its file, and the grant, events and limit in `startup.yaml` |
 | A declared collector or filter | Its definition file |
 | An installed app | Its package (`packages/NAME.dreamerapp`) |
@@ -242,11 +242,15 @@ What is not an arrival:
   with Dreamer's own commands (`dream scripts save`,
   `dream app install DIR`, ...), applies as it always did. If you edit a
   held file, it is yours from then on and runs.
+- **This machine's overlay.** `local/extensions.yaml` never arrives, so
+  changing it holds nothing. It also releases nothing: a held extension
+  given a command there still waits for approval.
 - **Content this machine has run.** Each thing is remembered by a hash of
   its content, so restoring one of your own earlier saves does not ask
   again.
 - **git run by hand.** A `git pull` or `git clone` you run yourself in
-  the configuration directory is not held. Use `dream env pull`.
+  the configuration directory is not held. Use `dream env pull` or
+  `dream env clone`.
 
 The record is `arrivals.json` in Dreamer's state directory, readable only
 by you and outside the environment, so it does not travel with it. Only
