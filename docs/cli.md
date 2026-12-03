@@ -624,6 +624,35 @@ Dreamer, with `apps/` in it, is brought up to date by the first
 save. `env.toml` names the environment and the oldest Dreamer that
 reads it.
 
+**The lock.** `dream env save` also writes `env.lock`, which you never
+edit. It says what the environment runs, by content: a line for each
+installed app (its id, version, the SHA-256 of its package, and where
+the package came from) and for each extension and declared script,
+collector and filter (a hash of its file and its grant).
+
+```text
+{"schema_version":1,"dreamer":"0.16.3"}
+{"kind":"app","name":"igor.windows","id":"igor.windows","version":"0.2.0","sha256":"9c1f…","source":"local"}
+{"kind":"script","name":"build-bell","sha256":"41d0…","source":"local"}
+```
+
+- The same files give the same bytes, and the file is written only when
+  an entry changes, so it does not churn: saving twice changes nothing.
+- `dream env status` says when the lock is behind the files, and what
+  differs ("script build-bell changed"). The next save brings it up to
+  date.
+- `dream env diff REV` adds what changed in words, from that save's lock
+  to the files now: "app igor.windows 0.1.0 → 0.2.0". With `--json` the
+  output is an object with `changes` and `locked`.
+- `restore`, `pull` and `clone` check each app's package against the
+  hash its lock names before anything is installed. A package that is
+  not the one named stops the command, naming the app and both hashes,
+  and nothing changes. A save from before there was a lock has nothing
+  to check against.
+- Each entry is a line of its own so that two machines' locks merge: a
+  line in `.gitattributes` tells git to keep both sides' lines, and a
+  pull then writes the lock again from the files, in a save of its own.
+
 Changes Dreamer makes itself (an app installed or rolled back, a theme
 kept from the palette) are saved on their own, unless `env.autosave` is
 off (see [settings](settings.md#the-environment)).

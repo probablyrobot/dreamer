@@ -245,9 +245,10 @@ What is not an arrival:
 - **This machine's overlay.** `local/extensions.yaml` never arrives, so
   changing it holds nothing. It also releases nothing: a held extension
   given a command there still waits for approval.
-- **Content this machine has run.** Each thing is remembered by a hash of
-  its content, so restoring one of your own earlier saves does not ask
-  again.
+- **Content this machine has run or saved.** Each thing is remembered by
+  a hash of its content, when a restore or a pull finds it here and when
+  `dream env save` or one of Dreamer's own saves records it, so restoring
+  one of your own earlier saves does not ask again.
 - **git run by hand.** A `git pull` or `git clone` you run yourself in
   the configuration directory is not held. Use `dream env pull` or
   `dream env clone`.

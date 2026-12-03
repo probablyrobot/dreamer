@@ -25,6 +25,8 @@
 //! | `memory/` | the daemon (files memory) | the daemon, agents | no: personal |
 //! | `local/` | the daemon (`local/extensions.yaml`) | the user | no: what differs per machine |
 //! | `env.toml` | the environment commands | `dream env init`, the user | yes |
+//! | `env.lock` | `dream env status`, `diff`, `restore`, `pull`, `clone` | `dream env save` and Dreamer's own saves | yes |
+//! | `.gitattributes` | git, to merge `env.lock` by lines | `dream env save` (one line, when missing), the user | yes |
 
 use std::path::{Path, PathBuf};
 

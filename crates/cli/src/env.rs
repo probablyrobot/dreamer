@@ -17,10 +17,13 @@ pub(crate) fn autosave(paths: &[&str], message: &str) {
         return;
     };
     match Environment::new(&dir).autosave(paths, message) {
-        Ok(Some(save)) => crate::build::say(format!(
-            "environment saved: {} {}",
-            save.short, save.message
-        )),
+        Ok(Some(save)) => {
+            known_here(&dir);
+            crate::build::say(format!(
+                "environment saved: {} {}",
+                save.short, save.message
+            ));
+        }
         Ok(None) => {}
         Err(e) => eprintln!("dream: the environment was not saved: {e}"),
     }
@@ -241,7 +244,39 @@ fn status(env: &Environment, args: &[String]) -> Result<(), String> {
     }
     print_needs(&needs);
     print_held(&held);
+    for line in lock_standing(env) {
+        println!("{line}");
+    }
     Ok(())
+}
+
+/// Whether `env.lock` says what the files do, in words; nothing when it
+/// does.
+fn lock_standing(env: &Environment) -> Vec<String> {
+    use environment::lock::{FILE, Lock};
+    match Lock::read(env.dir()) {
+        None => vec![format!(
+            "no {FILE} yet: the next `dream env save` writes it"
+        )],
+        Some(Err(e)) => vec![format!("{e}; the next `dream env save` writes it again")],
+        Some(Ok(lock)) => {
+            let behind = lock.differences(&env.lock_now());
+            if behind.is_empty() {
+                return Vec::new();
+            }
+            let mut out = vec![format!(
+                "{FILE} is behind the files (`dream env save` brings it up to date):"
+            )];
+            out.extend(behind.into_iter().map(|d| format!("  {d}")));
+            out
+        }
+    }
+}
+
+/// What this machine saves, it has seen: bringing one of its own saves
+/// back later is not an arrival. What is held stays held.
+fn known_here(dir: &Path) {
+    let _ = arrival::before(dir, &platform::state_dir());
 }
 
 fn save(env: &Environment, args: &[String]) -> Result<(), String> {
@@ -252,6 +287,7 @@ fn save(env: &Environment, args: &[String]) -> Result<(), String> {
     match env.save(message, &problems, f.on("--force"))? {
         Saved::Nothing => println!("nothing changed since the last save"),
         Saved::Saved { save, changes } => {
+            known_here(env.dir());
             println!("saved {} {}", save.short, save.message);
             print_changes(&changes);
             if !problems.is_empty() {
@@ -297,13 +333,29 @@ fn diff(env: &Environment, args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let changes = env.diff(rev)?;
+    // What runs, by name and version, since that save's lock.
+    let locked = match env.lock_at(rev.unwrap_or("HEAD")) {
+        Ok(Some(then)) => then.differences(&env.lock_now()),
+        _ => Vec::new(),
+    };
     if f.on("--json") {
-        return json(&changes);
+        #[derive(serde::Serialize)]
+        struct Out<'a> {
+            changes: &'a [Change],
+            locked: &'a [String],
+        }
+        return json(&Out {
+            changes: &changes,
+            locked: &locked,
+        });
     }
     if changes.is_empty() {
         println!("no changes");
     } else {
         print_changes(&changes);
+    }
+    for l in &locked {
+        println!("  {l}");
     }
     Ok(())
 }
@@ -322,7 +374,7 @@ fn restore(env: &Environment, args: &[String]) -> Result<(), String> {
     } else {
         Some(arrival::before(env.dir(), &platform::state_dir())?)
     };
-    let done: Restored = env.restore(rev, &problems, dry)?;
+    let done: Restored = env.restore(rev, &arriving, dry)?;
     let held = arrived(env, was.as_deref())?;
     if f.on("--json") {
         return json_with_held(&done, &held);
@@ -533,7 +585,7 @@ fn pull(env: &Environment, args: &[String]) -> Result<(), String> {
     } else {
         Some(arrival::before(env.dir(), &platform::state_dir())?)
     };
-    let done = env.pull(&problems, dry)?;
+    let done = env.pull(&arriving, dry)?;
     let held = arrived(env, was.as_deref())?;
     if f.on("--json") {
         return json_with_held(&done, &held);
@@ -572,7 +624,7 @@ fn clone(env: &Environment, args: &[String]) -> Result<(), String> {
     let state = platform::state_dir();
     // What ran here before (with --replace) has run here: it is not held.
     let was = arrival::before(env.dir(), &state)?;
-    let done = env.clone_from(url, &problems, f.on("--replace"))?;
+    let done = env.clone_from(url, &arriving, f.on("--replace"))?;
     // Apps come as packages; unpack them. A daemon does the same when it
     // sees the files, so a failure here is only reported.
     let apps = crate::installed::sync(&["--quiet".to_owned()]).err();
@@ -790,6 +842,15 @@ fn revoke(env: &Environment, args: &[String]) -> Result<(), String> {
 }
 
 /// What stops a save: Dreamer's own checks and each installed app's.
+/// The check of files a restore, a pull or a clone is about to put in
+/// place: they validate, and each app's package is the one their lock
+/// names.
+fn arriving(dir: &Path) -> Vec<Problem> {
+    let mut out = problems(dir);
+    out.extend(environment::lock::verify_packages(dir));
+    out
+}
+
 fn problems(dir: &Path) -> Vec<Problem> {
     let mut out = environment::validate(dir, VERSION);
     let Ok(entries) = std::fs::read_dir(dir.join("apps")) else {

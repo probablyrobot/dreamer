@@ -472,8 +472,8 @@ fn an_app_install_saves_only_itself_and_never_fails_because_of_git() {
     let saved = e.git(&e.config(), &["show", "--name-only", "--format=", "HEAD"]);
     assert_eq!(
         saved.trim(),
-        "packages/local.windows.dreamerapp",
-        "only the app's package: {saved}"
+        "env.lock\npackages/local.windows.dreamerapp",
+        "only the app's package, and the lock that names it: {saved}"
     );
     let status = e.ok(&["env", "status"]);
     assert!(
@@ -1336,4 +1336,149 @@ fn clone_brings_an_environment_to_a_machine_with_none() {
         .filter(|n| n.contains(".clone-"))
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+/// `env.lock`: a save writes what is installed and declared, by content;
+/// a second save changes nothing; status says when the lock is behind the
+/// files; `diff` puts an app upgrade in words; a save whose package is
+/// not the one its lock names is refused by `restore`, with both hashes;
+/// and two machines' locks merge on a pull.
+#[test]
+fn the_lock_follows_the_files_and_guards_what_a_restore_installs() {
+    let e = Env::new("lock");
+    let manifest = |version: &str| {
+        format!(
+            "schema_version = 1\nid = \"me.demo\"\nversion = \"{version}\"\ntitle = \"Demo\"\ncapabilities = [\"tmux.topology\"]\n\n[data.p]\nmethod = \"tmux.topology\"\npath = \"panes\"\n\n[view]\ntype = \"list\"\nsource = \"p\"\nfield = \"id\"\n"
+        )
+    };
+    let extensions = |more: &str| {
+        format!(
+            "extensions:\n  - name: probe\n    argv: [{DREAM}, extension-probe{more}]\n    grant:\n      methods: [daemon.version]\n"
+        )
+    };
+    let install = |env: &Env, version: &str| {
+        let src = env.root.join(format!("src/demo-{version}"));
+        std::fs::create_dir_all(&src).expect("src");
+        std::fs::write(src.join("app.toml"), manifest(version)).expect("manifest");
+        env.ok(&["app", "install", &src.display().to_string()]);
+    };
+    let lock = |env: &Env| std::fs::read_to_string(env.config().join("env.lock")).expect("lock");
+    let entries = |env: &Env| -> Vec<serde_json::Value> {
+        lock(env)
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+            .collect()
+    };
+    let head = |env: &Env| {
+        env.git(&env.config(), &["rev-parse", "--short", "HEAD"])
+            .trim()
+            .to_owned()
+    };
+
+    e.write("dreamer.yaml", "font:\n  size: 14\n");
+    e.write(
+        "startup.yaml",
+        "scripts:\n  - name: hello\n    file: scripts/hello.luau\n    methods: [daemon.version]\n",
+    );
+    e.write("scripts/hello.luau", "local a = 1\n");
+    e.write("extensions.yaml", &extensions(""));
+    e.ok(&["env", "init"]);
+    install(&e, "0.1.0");
+
+    // The lock: a header, then a line each, sorted.
+    let all = entries(&e);
+    assert_eq!(all[0]["schema_version"], 1, "{all:?}");
+    assert_eq!(all[0]["dreamer"], env!("CARGO_PKG_VERSION"));
+    let kinds: Vec<&str> = all[1..].iter().filter_map(|x| x["kind"].as_str()).collect();
+    assert_eq!(kinds, ["app", "extension", "script"], "{all:?}");
+    let package = std::fs::read(e.config().join("packages/me.demo.dreamerapp")).expect("package");
+    let sha = app_package::sha256_hex(&package);
+    assert_eq!(all[1]["id"], "me.demo");
+    assert_eq!(all[1]["version"], "0.1.0");
+    assert_eq!(all[1]["sha256"], sha.as_str());
+    assert_eq!(all[1]["source"], "local");
+    assert_eq!(all[3]["name"], "hello");
+    let status = e.ok(&["env", "status"]);
+    assert!(
+        status.contains("no changes since the last save") && !status.contains("env.lock"),
+        "{status}"
+    );
+
+    // Saving with nothing changed writes nothing.
+    let before = (lock(&e), head(&e));
+    assert!(e.ok(&["env", "save"]).contains("nothing changed"));
+    assert_eq!((lock(&e), head(&e)), before);
+
+    // An edit puts the lock behind, in words, until the next save.
+    e.write("scripts/hello.luau", "local a = 2\n");
+    let status = e.ok(&["env", "status"]);
+    assert!(
+        status.contains("env.lock is behind the files") && status.contains("script hello changed"),
+        "{status}"
+    );
+    e.ok(&["env", "save", "-m", "Edit the script"]);
+    assert_ne!(lock(&e), before.0);
+    assert!(!e.ok(&["env", "status"]).contains("env.lock"));
+    let first = head(&e);
+    let again = (lock(&e), head(&e));
+    assert!(e.ok(&["env", "save"]).contains("nothing changed"));
+    assert_eq!((lock(&e), head(&e)), again);
+
+    // An upgrade, in words.
+    install(&e, "0.2.0");
+    let diff = e.ok(&["env", "diff", &first]);
+    assert!(diff.contains("app me.demo 0.1.0 → 0.2.0"), "{diff}");
+    let second = head(&e);
+
+    // A save whose package is not the one its lock names: the old
+    // package's bytes under the new lock, committed by hand.
+    std::fs::write(e.config().join("packages/me.demo.dreamerapp"), &package).expect("swap");
+    e.git(&e.config(), &["commit", "-q", "-am", "Another package"]);
+    let altered = head(&e);
+    // One of this machine's own saves comes back without asking.
+    let back = e.ok(&["env", "restore", &second]);
+    assert!(!back.contains("arrived"), "{back}");
+    let refused = e.fails(&["env", "restore", &altered]);
+    let named = app_package::sha256_hex(
+        &std::fs::read(e.config().join("packages/me.demo.dreamerapp")).expect("now"),
+    );
+    assert!(
+        refused.contains("the package of me.demo is not the one env.lock names")
+            && refused.contains(&sha)
+            && refused.contains(&named),
+        "{refused}"
+    );
+    assert_ne!(sha, named);
+    assert!(e.ok(&["app", "list"]).contains("0.2.0"));
+
+    // Two machines change neighbouring lines of the lock; a pull merges
+    // them, and the lock says what the files do.
+    let branch = e
+        .git(&e.config(), &["symbolic-ref", "--short", "HEAD"])
+        .trim()
+        .to_owned();
+    let url = e.root.join("remote.git").display().to_string();
+    e.git(&e.root, &["init", "-q", "--bare", "-b", &branch, &url]);
+    e.ok(&["env", "publish", &url, "--allow", "extensions.yaml"]);
+    let other = Env::new("lock-other");
+    std::fs::remove_dir_all(other.config()).expect("none");
+    other.ok(&["env", "clone", &url]);
+    other.write("scripts/hello.luau", "local a = 3\n");
+    other.ok(&["env", "save", "-m", "The script, elsewhere"]);
+    other.ok(&["env", "push"]);
+    e.write("extensions.yaml", &extensions(", --quiet"));
+    e.ok(&["env", "save", "-m", "The extension, here"]);
+    let out = e.ok(&["env", "pull"]);
+    assert!(out.contains("took 1 save(s)"), "{out}");
+    assert_eq!(
+        std::fs::read_to_string(e.config().join("scripts/hello.luau")).expect("script"),
+        "local a = 3\n"
+    );
+    let merged = entries(&e);
+    assert_eq!(merged.len(), 4, "one line each after the merge: {merged:?}");
+    let status = e.ok(&["env", "status"]);
+    assert!(
+        status.contains("no changes since the last save") && !status.contains("env.lock is behind"),
+        "{status}"
+    );
 }
