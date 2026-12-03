@@ -14,6 +14,7 @@
 //! time; every operation here works from whatever state git reports.
 
 pub mod arrival;
+mod clone;
 mod git;
 mod publish;
 
@@ -22,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+pub use clone::Cloned;
 pub use git::NO_GIT;
 pub use publish::{Finding, Private, Published, Pulled, REMOTE, scan};
 

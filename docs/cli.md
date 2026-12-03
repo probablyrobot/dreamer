@@ -521,6 +521,7 @@ never stores or asks for a password or token.
 | `dream env publish URL [--replace] [--allow PATH]...` | Set the remote (`origin`) to a repository you made, run the publish check, and send the saves. An `origin` that points elsewhere is replaced only when you say so: on a terminal you are asked, elsewhere pass `--replace` |
 | `dream env push [--allow PATH]...` | Run the publish check, then send the saves the remote lacks |
 | `dream env pull [--dry-run] [--json]` | Take the remote's saves. Details below |
+| `dream env clone URL [--replace] [--json]` | On a machine with no environment, take one from a repository. Details below |
 | `dream env approve [NAME...] [--all] [--yes] [--json]` | What a restore or a pull brought that this machine has not run, and so is off: list it, or approve it. See [approval on arrival](grants.md#approval-on-arrival) |
 | `dream env revoke NAME` | Take an approval back: it is held again, and stopped |
 
@@ -581,6 +582,36 @@ to `dream env pull` first.
   holds one of them (`hosts.yaml`, say) is refused, so this machine's
   copy is not overwritten.
 - It needs git 2.38 or later.
+
+`dream env clone URL` sets up a machine that has no environment:
+
+```text
+$ dream env clone git@github.com:you/dreamer-env.git
+~/.config/dreamer is now the environment from git@github.com:you/dreamer-env.git: 14 save(s), at 3f2a91c Add the build bell
+the extensions still need, on this machine:
+  extension `notifier`: `notifier` is not on this machine; give `notifier` its `argv` in local/extensions.yaml
+2 thing(s) arrived that this machine has not run; they are off until you approve them:
+  ...
+```
+
+- The repository is cloned beside the configuration directory with your
+  git and its credentials, and checked there. A repository that is not a
+  Dreamer environment, that does not validate, or that needs a newer
+  Dreamer changes nothing.
+- A configuration directory that holds anything is refused. With
+  `--replace` it is first moved aside, whole, to
+  `<directory>.before-clone-<date>-<time>`, and the command says where.
+  That includes its `local/` folder and `hosts.yaml`, which are this
+  machine's: copy back what you still want.
+- Apps are unpacked from their packages. Settings, workspaces and the
+  theme apply at once; a running Dreamer takes them without a restart.
+- Everything that runs with a grant (extensions, declared scripts,
+  collectors, filters, apps) is held until you approve it
+  ([Approval on arrival](grants.md#approval-on-arrival)).
+- It lists what the extensions still need from this machine: a command
+  that is not installed here, or a variable that is not set.
+  `dream env status` keeps listing it until
+  [`local/extensions.yaml`](extensions.md) gives it.
 
 Never versioned: `hosts.yaml` (host names), `memory/` (your memory),
 `local/` (what differs per machine), and `apps/`. Each installed app is

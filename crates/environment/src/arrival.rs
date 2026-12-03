@@ -95,7 +95,15 @@ fn panes(all: bool, some: &[u32]) -> Option<String> {
 /// does not read (a broken file) is left out: it runs nothing.
 pub fn items(config: &Path) -> Vec<Item> {
     let mut out = Vec::new();
-    for e in workspace_config::extensions::load_extensions_in(config).unwrap_or_default() {
+    // An extension as the versioned file writes it: this machine's
+    // overlay (its own command, directory and panes) never arrives, so
+    // changing it neither holds an extension nor lets a held one run.
+    let file = config.join("extensions.yaml");
+    let versioned = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| workspace_config::extensions::parse_extensions(&t, Some(&file)).ok())
+        .unwrap_or_default();
+    for e in versioned {
         let said = format!("{:?}", (&e.argv, &e.cwd, &e.grant));
         let mut asks = vec![format!("runs: {}", e.argv.join(" "))];
         asks.extend(list("methods", &e.grant.methods));

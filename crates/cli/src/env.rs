@@ -38,6 +38,7 @@ dream env publish URL [--replace] [--allow PATH]...
                                           set the remote, check what would leave this machine, and send the saves
 dream env push [--allow PATH]...          check, then send the saves the remote lacks
 dream env pull [--dry-run] [--json]       take the remote's saves (saving what is there first)
+dream env clone URL [--replace] [--json]  on a machine with no environment: take one from a repository
 dream env approve [NAME...] [--all] [--yes] [--json]
                                           what arrived with a restore or a pull and waits to run; approve it
 dream env revoke NAME                     take an approval back: it is held again, and stopped";
@@ -60,6 +61,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         "publish" => publish(&env, rest),
         "push" => push(&env, rest),
         "pull" => pull(&env, rest),
+        "clone" => clone(&env, rest),
         "approve" => approve(&env, rest),
         "revoke" => revoke(&env, rest),
         "help" | "--help" | "-h" => {
@@ -178,6 +180,7 @@ fn status(env: &Environment, args: &[String]) -> Result<(), String> {
     // Installed apps are not versioned; their packages are.
     let differing = crate::installed::differing(env.dir());
     let held = arrival::waiting(env.dir(), &platform::state_dir());
+    let needs = overlay_needs(env.dir());
     if f.on("--json") {
         #[derive(serde::Serialize)]
         struct Out<'a> {
@@ -187,6 +190,7 @@ fn status(env: &Environment, args: &[String]) -> Result<(), String> {
             problems: &'a [Problem],
             apps_differing: &'a [String],
             held: &'a [arrival::Item],
+            needs: &'a [String],
         }
         return json(&Out {
             status: &s,
@@ -194,6 +198,7 @@ fn status(env: &Environment, args: &[String]) -> Result<(), String> {
             problems: &problems,
             apps_differing: &differing,
             held: &held,
+            needs: &needs,
         });
     }
     let branch = s.branch.as_deref().unwrap_or("(no branch)");
@@ -234,6 +239,7 @@ fn status(env: &Environment, args: &[String]) -> Result<(), String> {
     if let Some(b) = &s.blocked {
         println!("{b}");
     }
+    print_needs(&needs);
     print_held(&held);
     Ok(())
 }
@@ -555,6 +561,100 @@ fn pull(env: &Environment, args: &[String]) -> Result<(), String> {
 
 /// After a restore or a pull: hold what it changed that has not run on
 /// this machine. `was` is what was there before; `None` on a dry run.
+/// `dream env clone URL [--replace] [--json]`: the environment at URL onto
+/// a machine with none. Everything it brings that runs with a grant is
+/// held, as after a pull.
+fn clone(env: &Environment, args: &[String]) -> Result<(), String> {
+    let f = flags(args, &[], &["--replace", "--json"])?;
+    let [url] = f.positional.as_slice() else {
+        return Err(format!("which repository? `dream env clone URL`\n{USAGE}"));
+    };
+    let state = platform::state_dir();
+    // What ran here before (with --replace) has run here: it is not held.
+    let was = arrival::before(env.dir(), &state)?;
+    let done = env.clone_from(url, &problems, f.on("--replace"))?;
+    // Apps come as packages; unpack them. A daemon does the same when it
+    // sees the files, so a failure here is only reported.
+    let apps = crate::installed::sync(&["--quiet".to_owned()]).err();
+    let held = arrival::arrived(env.dir(), &state, &was)?;
+    let needs = overlay_needs(env.dir());
+    if f.on("--json") {
+        #[derive(serde::Serialize)]
+        struct Out<'a> {
+            #[serde(flatten)]
+            done: &'a environment::Cloned,
+            held: &'a [arrival::Item],
+            needs: &'a [String],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            apps_problem: Option<&'a str>,
+        }
+        return json(&Out {
+            done: &done,
+            held: &held,
+            needs: &needs,
+            apps_problem: apps.as_deref(),
+        });
+    }
+    if let Some(aside) = &done.moved_aside {
+        println!("moved what was there to {}", aside.display());
+    }
+    println!(
+        "{} is now the environment from {}: {} save(s), at {} {}",
+        env.dir().display(),
+        done.url,
+        done.saves,
+        done.now.short,
+        done.now.message
+    );
+    if let Some(e) = apps {
+        println!("some apps were not unpacked (`dream app sync` tries again):\n{e}");
+    }
+    print_needs(&needs);
+    print_held(&held);
+    Ok(())
+}
+
+/// What the extensions still need from this machine before they can run:
+/// a variable that is not set, or a command that is not here. Each is
+/// given in `local/extensions.yaml`, which is this machine's and is never
+/// versioned.
+fn overlay_needs(dir: &Path) -> Vec<String> {
+    let list = match workspace_config::extensions::load_extensions_in(dir) {
+        Ok(list) => list,
+        Err(e) => return vec![e.to_string()],
+    };
+    list.iter()
+        .filter(|x| x.enabled)
+        .filter_map(|x| {
+            let cmd = x.argv.first()?;
+            let found = if cmd.contains('/') {
+                let base = x.cwd.as_deref().map_or(dir, Path::new);
+                base.join(cmd).is_file()
+            } else {
+                std::env::var_os("PATH").is_some_and(|p| {
+                    std::env::split_paths(&p).any(|d| d.join(cmd).is_file())
+                })
+            };
+            (!found).then(|| {
+                format!(
+                    "extension `{}`: `{cmd}` is not on this machine; give `{}` its `argv` in local/extensions.yaml",
+                    x.name, x.name
+                )
+            })
+        })
+        .collect()
+}
+
+fn print_needs(needs: &[String]) {
+    if needs.is_empty() {
+        return;
+    }
+    println!("the extensions still need, on this machine:");
+    for n in needs {
+        println!("  {n}");
+    }
+}
+
 fn arrived(env: &Environment, was: Option<&[arrival::Item]>) -> Result<Vec<arrival::Item>, String> {
     match was {
         Some(was) => arrival::arrived(env.dir(), &platform::state_dir(), was),

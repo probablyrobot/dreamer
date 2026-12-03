@@ -1134,3 +1134,206 @@ fn app_versions_rollback_remove_and_prune() {
     assert!(!e.config().join("apps/.last-good").exists());
     assert!(versions(&e).iter().any(|(v, _)| v == "0.0.9"));
 }
+
+/// `dream env clone` on a machine with no environment: the settings, the
+/// workspace and the theme are there, the app is installed, and the
+/// script and the extension wait for approval, which starts them. A
+/// directory that holds something is refused, or with `--replace` kept
+/// aside; an environment for a newer Dreamer, and a repository that is
+/// not an environment, change nothing.
+#[test]
+fn clone_brings_an_environment_to_a_machine_with_none() {
+    const SCRIPTS: &[&str] = &["scripts", "--json"];
+    const EXTENSIONS: &[&str] = &["extensions", "--json"];
+    let src = Env::new("clone-src");
+    src.write(
+        "dreamer.yaml",
+        "font:\n  size: 19\nterminal:\n  theme: ayu-dark\n",
+    );
+    src.write(
+        "workspaces/dev.yaml",
+        "version: 1\nname: dev\nwindows:\n  - name: code\n    layout:\n      split: horizontal\n      panes:\n        - title: shell\n        - title: logs\n",
+    );
+    src.write(
+        "startup.yaml",
+        "scripts:\n  - name: hello\n    file: scripts/hello.luau\n    methods: [daemon.version]\n",
+    );
+    src.write("scripts/hello.luau", "local a = 1\n");
+    src.write(
+        "extensions.yaml",
+        &format!(
+            "extensions:\n  - name: probe\n    argv: [{DREAM}, extension-probe]\n    grant:\n      methods: [env.approve]\n  - name: absent\n    argv: [no-such-program-here]\n    enabled: true\n"
+        ),
+    );
+    assert!(src.ok(&["workspace", "list"]).contains("dev"));
+    src.ok(&["env", "init"]);
+    let app = src.root.join("src/demo");
+    std::fs::create_dir_all(&app).expect("src");
+    std::fs::write(
+        app.join("app.toml"),
+        "schema_version = 1\nid = \"me.demo\"\nversion = \"0.1.0\"\ntitle = \"Demo\"\ncapabilities = [\"tmux.topology\"]\n\n[data.p]\nmethod = \"tmux.topology\"\npath = \"panes\"\n\n[view]\ntype = \"list\"\nsource = \"p\"\nfield = \"id\"\n",
+    )
+    .expect("manifest");
+    src.ok(&["app", "install", &app.display().to_string()]);
+    let branch = src
+        .git(&src.config(), &["symbolic-ref", "--short", "HEAD"])
+        .trim()
+        .to_owned();
+    let url = src.root.join("remote.git").display().to_string();
+    src.git(&src.root, &["init", "-q", "--bare", "-b", &branch, &url]);
+    src.ok(&["env", "publish", &url, "--allow", "extensions.yaml"]);
+
+    // A machine with nothing: its configuration directory does not exist.
+    let e = Env::new("clone-here");
+    std::fs::remove_dir_all(e.config()).expect("none");
+    let out = e.ok(&["env", "clone", &url]);
+    assert!(out.contains("is now the environment from"), "{out}");
+    assert!(
+        out.contains("script hello")
+            && out.contains("extension probe")
+            && out.contains("app me.demo"),
+        "{out}"
+    );
+    assert!(
+        out.contains("extension `absent`: `no-such-program-here` is not on this machine"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(e.config().join("dreamer.yaml")).expect("settings"),
+        "font:\n  size: 19\nterminal:\n  theme: ayu-dark\n"
+    );
+    assert!(e.ok(&["themes"]).contains("* ayu-dark"));
+    let listed = e.ok(&["workspace", "list"]);
+    assert!(
+        listed.contains("dev") && !listed.contains("invalid"),
+        "{listed}"
+    );
+    assert!(e.config().join("apps/me.demo/app.toml").is_file());
+    assert!(e.ok(&["app", "list"]).contains("me.demo"));
+    let status = e.ok(&["env", "status"]);
+    assert!(
+        status.contains("no changes since the last save")
+            && status.contains("validates")
+            && status.contains("extension `absent`")
+            && status.contains("script hello"),
+        "{status}"
+    );
+    assert!(
+        e.fails(&["app", "launch", "me.demo"])
+            .contains("waits for approval")
+    );
+
+    // Its daemon starts with the script and the extension held.
+    e.ok(&["ensure-running"]);
+    let all = e.json_until(SCRIPTS, "the script held", |all| {
+        named(all, "scripts", "hello").is_none()
+            && all["problems"].as_array().is_some_and(|p| !p.is_empty())
+    });
+    assert!(
+        all["problems"][0]
+            .as_str()
+            .unwrap_or_default()
+            .contains("waits for approval"),
+        "{all}"
+    );
+    e.json_until(EXTENSIONS, "the extension held", |all| {
+        named(all, "extensions", "probe").is_some_and(|x| x["state"] == "held")
+    });
+    // Giving the absent extension a command here does not let it run: the
+    // overlay is this machine's, and what arrived still waits.
+    e.write(
+        "local/extensions.yaml",
+        &format!("extensions:\n  - name: absent\n    argv: [{DREAM}, extension-probe]\n"),
+    );
+    e.json_until(EXTENSIONS, "the absent extension, still held", |all| {
+        named(all, "extensions", "absent").is_some_and(|x| x["state"] == "held")
+    });
+    assert!(!e.ok(&["env", "status"]).contains("is not on this machine"));
+    let out = e.ok(&["env", "approve", "--all", "--yes"]);
+    assert!(out.contains("hello") && out.contains("probe"), "{out}");
+    e.json_until(SCRIPTS, "the script running", |all| {
+        named(all, "scripts", "hello").is_some_and(|s| s["state"] == "running")
+    });
+    e.json_until(EXTENSIONS, "the extensions running", |all| {
+        ["probe", "absent"]
+            .iter()
+            .all(|n| named(all, "extensions", n).is_some_and(|x| x["state"] == "running"))
+    });
+    e.dream(&["shutdown"]);
+
+    // A directory that holds something is refused, and kept with --replace.
+    let full = Env::new("clone-full");
+    full.write("dreamer.yaml", "font:\n  size: 11\n");
+    let refused = full.fails(&["env", "clone", &url]);
+    assert!(
+        refused.contains("already holds a configuration") && refused.contains("--replace"),
+        "{refused}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(full.config().join("dreamer.yaml")).expect("kept"),
+        "font:\n  size: 11\n"
+    );
+    let out = full.ok(&["env", "clone", &url, "--replace"]);
+    let aside = out
+        .lines()
+        .find_map(|l| l.strip_prefix("moved what was there to "))
+        .unwrap_or_else(|| panic!("no word of where it went: {out}"));
+    assert!(aside.contains("config.before-clone-"), "{aside}");
+    assert_eq!(
+        std::fs::read_to_string(Path::new(aside).join("dreamer.yaml")).expect("aside"),
+        "font:\n  size: 11\n"
+    );
+    assert!(
+        std::fs::read_to_string(full.config().join("dreamer.yaml"))
+            .expect("new")
+            .contains("ayu-dark")
+    );
+
+    // An environment for a newer Dreamer, and a repository that is no
+    // environment: nothing changes.
+    let work = src.root.join("newer");
+    src.git(&src.root, &["clone", "-q", &url, "newer"]);
+    let toml = std::fs::read_to_string(work.join("env.toml")).expect("env.toml");
+    let later: String = toml
+        .lines()
+        .map(|l| {
+            if l.starts_with("dreamer = ") {
+                "dreamer = \">=99.0\"\n".to_owned()
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    assert_ne!(later, toml, "env.toml says which Dreamer it needs");
+    std::fs::write(work.join("env.toml"), later).expect("write");
+    src.git(&work, &["commit", "-q", "-am", "For a later Dreamer"]);
+    let newer = src.root.join("newer.git").display().to_string();
+    src.git(&src.root, &["init", "-q", "--bare", "-b", &branch, &newer]);
+    src.git(&work, &["push", "-q", &newer, &branch]);
+    let fresh = Env::new("clone-newer");
+    std::fs::remove_dir_all(fresh.config()).expect("none");
+    let refused = fresh.fails(&["env", "clone", &newer]);
+    assert!(
+        refused.contains("needs Dreamer >=99.0") && refused.contains("nothing was changed"),
+        "{refused}"
+    );
+    assert!(!fresh.config().exists());
+    let plain = src.root.join("plain");
+    src.git(&src.root, &["init", "-q", "-b", &branch, "plain"]);
+    std::fs::write(plain.join("README"), "hello\n").expect("file");
+    src.git(&plain, &["add", "README"]);
+    src.git(&plain, &["commit", "-q", "-m", "A file"]);
+    let refused = fresh.fails(&["env", "clone", &plain.display().to_string()]);
+    assert!(
+        refused.contains("is not a Dreamer environment"),
+        "{refused}"
+    );
+    assert!(!fresh.config().exists());
+    let leftovers: Vec<_> = std::fs::read_dir(&fresh.root)
+        .expect("root")
+        .flatten()
+        .map(|d| d.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".clone-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
