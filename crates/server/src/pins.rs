@@ -269,7 +269,7 @@ async fn add(
         ops::set_pane_option(conn, pane, ops::SURFACE, &format!("web:{url}")).await?;
     }
     if let Some(c) = typed {
-        ops::send_keys(conn, pane, &["-l".into(), c]).await?;
+        ops::type_text(conn, pane, &c).await?;
         ops::send_keys(conn, pane, &["Enter".into()]).await?;
     }
     Ok(Some(pane))
