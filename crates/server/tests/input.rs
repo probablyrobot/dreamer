@@ -207,11 +207,17 @@ async fn kitty_keyboard_flags_a_program_pushes_are_not_used_and_its_query_gets_n
     let screen = s.wait_line("DONE1");
     // The first bytes back are tmux's DA1 answer (its attributes differ
     // between tmux builds): no flags reply (`CSI ? flags u`) came first.
-    let reply = screen
+    // `od` prints sixteen bytes to a line, so a longer answer runs on to
+    // the next lines.
+    let hex = |w: &&str| w.len() == 2 && w.bytes().all(|b| b.is_ascii_hexdigit());
+    let reply: Vec<&str> = screen
         .lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>())
-        .find(|w| w.first() == Some(&"1b"))
-        .unwrap_or_else(|| panic!("no reply bytes:\n{screen}"));
+        .skip_while(|w| w.first() != Some(&"1b"))
+        .take_while(|w| !w.is_empty() && w.iter().all(hex))
+        .flatten()
+        .collect();
+    assert!(!reply.is_empty(), "no reply bytes:\n{screen}");
     assert!(
         reply.starts_with(&["1b", "5b", "3f"])
             && reply.last() == Some(&"63")
