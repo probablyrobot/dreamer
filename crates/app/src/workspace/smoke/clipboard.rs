@@ -761,11 +761,11 @@ async fn app_pane(
 
     // A click on the pane (its title) focuses it.
     let title = read(any, ws, cx, |w, _| {
-        let p = w.current.as_ref()?.panes.iter().find(|p| p.id == pane)?;
-        let (origin, (cw, ch)) = (w.origin?, w.cell?);
+        let at = *w.placed().get(&pane)?;
+        let origin = w.origin?;
         Some(point(
-            origin.x + cw * p.left as f32 + px(8.0),
-            origin.y + ch * p.top as f32 + px(6.0),
+            origin.x + px(at.left + 8.0),
+            origin.y + px(at.top + 6.0),
         ))
     })
     .flatten()

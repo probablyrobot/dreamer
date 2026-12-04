@@ -44,6 +44,8 @@ pub(crate) struct Live {
     pub decorations: workspace_config::Decorations,
     /// The next-pane command visits pinned panes too.
     pub pinned_in_navigation: bool,
+    /// `window.pane_gap`: what is drawn between neighbouring panes.
+    pub pane_gap: workspace_config::PaneGap,
     /// Dreamer Web: whether it is offered, and where it downloads from.
     pub web: workspace_config::WebSettings,
     /// `web.downloads.folder` as written, if set.
@@ -126,6 +128,7 @@ pub(crate) fn apply(cx: &mut App, settings: &Settings, themes: Vec<&'static Sche
         tmux_server: settings.tmux.server.clone(),
         decorations,
         pinned_in_navigation: settings.window.pinned_in_navigation,
+        pane_gap: settings.window.pane_gap,
         web: settings.web.clone(),
         downloads: settings.web.downloads.folder.clone(),
         scheme: settings.scheme(),

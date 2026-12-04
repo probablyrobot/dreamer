@@ -161,11 +161,11 @@ pub(super) async fn run(
     // A click focuses the pad's pane, and Enter presses its button: the
     // instance counts, and both views show it.
     let title = read(any, ws, cx, move |w, _| {
-        let p = w.current.as_ref()?.panes.iter().find(|p| p.id == pad)?;
-        let (origin, (cw, ch)) = (w.origin?, w.cell?);
+        let at = *w.placed().get(&pad)?;
+        let origin = w.origin?;
         Some(point(
-            origin.x + cw * p.left as f32 + px(8.0),
-            origin.y + ch * p.top as f32 + px(6.0),
+            origin.x + px(at.left + 8.0),
+            origin.y + px(at.top + 6.0),
         ))
     })
     .flatten()

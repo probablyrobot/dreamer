@@ -325,11 +325,15 @@ const OPENING_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a requested drawer is waited for, to focus it when it shows.
 const DRAWER_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// A divider being dragged: the size the pointer asks for, the last size
-/// sent to tmux, and whether a throttled send is pending.
+/// A divider being dragged: where the pointer took hold of it and the
+/// pane's size then, the size the pointer asks for, the last size sent to
+/// tmux, and whether a throttled send is pending.
 #[derive(Debug, Clone, Copy)]
 struct Drag {
     divider: Divider,
+    /// The pointer when the drag began, and the pane's size in cells.
+    held: gpui::Point<gpui::Pixels>,
+    from: u32,
     size: u32,
     sent: Option<u32>,
     throttling: bool,
@@ -666,6 +670,55 @@ impl Workspace {
         .detach();
     }
 
+    /// `window.pane_gap` in pixels; `None` leaves tmux's cell between
+    /// panes as it is.
+    pub(crate) fn pane_gap() -> Option<f32> {
+        match crate::live::with(|l| l.pane_gap).unwrap_or_default() {
+            workspace_config::PaneGap::Pixels(n) => Some(f32::from(n)),
+            workspace_config::PaneGap::Cell => None,
+        }
+    }
+
+    /// Where the panes drawn now are, in pixels from the pane area's top
+    /// left: a zoomed pane fills the window's area.
+    pub(crate) fn placed(&self) -> HashMap<u32, Placed> {
+        let (Some((cw, ch)), Some(w)) = (self.cell, self.active_window()) else {
+            return HashMap::new();
+        };
+        let (cw, ch) = (f32::from(cw), f32::from(ch));
+        let panes = self.visible();
+        if w.zoomed {
+            return panes
+                .iter()
+                .map(|p| {
+                    (
+                        p.id,
+                        Placed {
+                            left: 0.0,
+                            top: 0.0,
+                            width: cw * w.width as f32,
+                            height: ch * w.height as f32,
+                        },
+                    )
+                })
+                .collect();
+        }
+        place_panes(&panes, cw, ch, Self::pane_gap())
+    }
+
+    /// A divider's hit zone on screen (see [`divider_zone`]).
+    pub(crate) fn divider_zone(&self, d: &Divider) -> Option<Placed> {
+        let (cw, ch) = self.cell?;
+        divider_zone(
+            d,
+            &self.visible(),
+            &self.placed(),
+            f32::from(cw),
+            f32::from(ch),
+            Self::pane_gap(),
+        )
+    }
+
     /// The dividers of the window shown (none while zoomed).
     pub(crate) fn dividers(&self) -> Vec<Divider> {
         if self.active_window().is_some_and(|w| w.zoomed) {
@@ -674,7 +727,12 @@ impl Workspace {
         dividers(&self.visible())
     }
 
-    pub(crate) fn start_drag(&mut self, divider: Divider, cx: &mut Context<Self>) {
+    pub(crate) fn start_drag(
+        &mut self,
+        divider: Divider,
+        held: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         let size = self
             .visible()
             .iter()
@@ -685,6 +743,8 @@ impl Workspace {
             });
         self.drag = Some(Drag {
             divider,
+            held,
+            from: size,
             size,
             sent: None,
             throttling: false,
@@ -695,18 +755,16 @@ impl Workspace {
     /// The pointer moved during a drag: preview now, resize tmux at most
     /// once per `DRAG_THROTTLE` with the latest size.
     pub(crate) fn drag_to(&mut self, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
-        let (Some(origin), Some((cw, ch)), Some(drag)) =
-            (self.origin, self.cell, self.drag.as_mut())
-        else {
+        let (Some((cw, ch)), Some(drag)) = (self.cell, self.drag.as_mut()) else {
             return;
         };
-        let d = drag.divider;
-        let (pos, cell) = match d.axis {
-            Axis::Cols => (at.x - origin.x, cw),
-            Axis::Rows => (at.y - origin.y, ch),
+        // The pane grows or shrinks by the whole cells the pointer has
+        // moved since it took hold, whatever is drawn between the panes.
+        let moved = match drag.divider.axis {
+            Axis::Cols => f32::from(at.x - drag.held.x) / f32::from(cw).max(1.0),
+            Axis::Rows => f32::from(at.y - drag.held.y) / f32::from(ch).max(1.0),
         };
-        let cells = (f32::from(pos) / f32::from(cell).max(1.0)).floor().max(0.0) as u32;
-        let size = cells.saturating_sub(d.base).max(MIN_PANE);
+        let size = (i64::from(drag.from) + moved.round() as i64).max(i64::from(MIN_PANE)) as u32;
         if size == drag.size {
             return;
         }
@@ -1382,16 +1440,11 @@ impl Workspace {
             return None;
         }
         let p = self.visible().into_iter().find(|p| p.id == pane)?;
-        let (origin, (cw, ch)) = (self.origin?, self.cell?);
-        let w = self.active_window()?;
-        let (left, top, cols, rows) = if w.zoomed {
-            (0, 0, w.width, w.height)
-        } else {
-            (p.left, p.top, p.width, p.height)
-        };
+        let origin = self.origin?;
+        let at = *self.placed().get(&p.id)?;
         let bounds = gpui::Bounds::new(
-            gpui::point(origin.x + cw * left as f32, origin.y + ch * top as f32),
-            gpui::size(cw * cols as f32, ch * rows as f32),
+            gpui::point(origin.x + px(at.left), origin.y + px(at.top)),
+            gpui::size(px(at.width), px(at.height)),
         );
         let painted = match self.panes.get(&pane)? {
             PaneView::App { view, .. } => Some(view.read(cx).painted),
@@ -2695,7 +2748,11 @@ impl Render for Workspace {
         });
 
         // Panes at their tmux cell rectangles, in canonical cells scaled to
-        // this view; a zoomed pane fills the window's area.
+        // this view and moved together to `window.pane_gap`; a zoomed pane
+        // fills the window's area.
+        let gap = Self::pane_gap();
+        let (cw, ch) = (f32::from(m.width), f32::from(m.height));
+        let placed = place_panes(&self.visible(), cw, ch, gap);
         let w = self.active_window().cloned();
         let zoomed = w.as_ref().is_some_and(|w| w.zoomed);
         let unsupported = w.as_ref().is_some_and(|w| !w.layout_supported);
@@ -2737,9 +2794,14 @@ impl Render for Workspace {
             .into_iter()
             .filter_map(|p| {
                 let view = self.panes.get(&p.id)?.element();
-                let (left, top, cols, rows) = match (&w, zoomed) {
-                    (Some(w), true) => (0, 0, w.width, w.height),
-                    _ => (p.left, p.top, p.width, p.height),
+                let at = match (&w, zoomed) {
+                    (Some(w), true) => Placed {
+                        left: 0.0,
+                        top: 0.0,
+                        width: cw * w.width as f32,
+                        height: ch * w.height as f32,
+                    },
+                    _ => *placed.get(&p.id)?,
                 };
                 let id = p.id;
                 let entity = entity.clone();
@@ -2772,10 +2834,10 @@ impl Render for Workspace {
                 Some(
                     div()
                         .absolute()
-                        .left(m.width * left as f32)
-                        .top(m.height * top as f32)
-                        .w(m.width * cols as f32)
-                        .h(m.height * rows as f32)
+                        .left(px(at.left))
+                        .top(px(at.top))
+                        .w(px(at.width))
+                        .h(px(at.height))
                         // Which pane has focus matters only among several.
                         .when(Some(id) == focused && !zoomed && zoomable && !quiet, |d| {
                             d.border_1().border_color(c(t.focus))
@@ -2822,29 +2884,30 @@ impl Render for Workspace {
                 )
             })
             .collect();
-        // Divider hit zones in tmux's one-cell gaps, and a preview line
-        // while one is dragged.
+        // Divider hit zones over the gaps between panes, and a preview
+        // line while one is dragged.
+        let shown = self.visible();
         let handles: Vec<_> = self
             .dividers()
             .into_iter()
             .enumerate()
-            .map(|(i, d)| {
-                let (left, top, w, h) = match d.axis {
-                    Axis::Cols => (d.at, d.from, 1, d.to - d.from),
-                    Axis::Rows => (d.from, d.at, d.to - d.from, 1),
-                };
+            .filter_map(|(i, d)| {
+                let zone = divider_zone(&d, &shown, &placed, cw, ch, gap)?;
+                Some((i, d, zone))
+            })
+            .map(|(i, d, zone)| {
                 div()
                     .id(("divider", i))
                     .absolute()
-                    .left(m.width * left as f32)
-                    .top(m.height * top as f32)
-                    .w(m.width * w as f32)
-                    .h(m.height * h as f32)
+                    .left(px(zone.left))
+                    .top(px(zone.top))
+                    .w(px(zone.width))
+                    .h(px(zone.height))
                     .flex()
                     .justify_center()
                     .items_center()
-                    // tmux's one-cell gap, drawn as a hairline down its
-                    // middle rather than a solid bar.
+                    // The gap, drawn as a hairline down its middle rather
+                    // than a solid bar.
                     .child(match d.axis {
                         Axis::Cols => div().w(px(1.0)).h_full().bg(c(t.divider)),
                         Axis::Rows => div().h(px(1.0)).w_full().bg(c(t.divider)),
@@ -2853,26 +2916,30 @@ impl Render for Workspace {
                     .when(d.axis == Axis::Rows, |x| x.cursor_row_resize())
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |ws, _: &MouseDownEvent, _, cx| ws.start_drag(d, cx)),
+                        cx.listener(move |ws, ev: &MouseDownEvent, _, cx| {
+                            ws.start_drag(d, ev.position, cx)
+                        }),
                     )
             })
             .collect();
-        let preview = self.drag.map(|drag| {
+        let preview = self.drag.and_then(|drag| {
             let d = drag.divider;
-            let at = d.base + drag.size;
+            let zone = divider_zone(&d, &shown, &placed, cw, ch, gap)?;
+            // The gap's middle, moved by the cells the drag asks for.
+            let cells = drag.size as f32 - drag.from as f32;
             let line = div().absolute().bg(c(t.accent));
-            match d.axis {
+            Some(match d.axis {
                 Axis::Cols => line
-                    .left(m.width * at as f32)
-                    .top(m.height * d.from as f32)
+                    .left(px(zone.left + zone.width / 2.0 - 1.0 + cw * cells))
+                    .top(px(zone.top))
                     .w(px(2.0))
-                    .h(m.height * (d.to - d.from) as f32),
+                    .h(px(zone.height)),
                 Axis::Rows => line
-                    .left(m.width * d.from as f32)
-                    .top(m.height * at as f32)
-                    .w(m.width * (d.to - d.from) as f32)
+                    .left(px(zone.left))
+                    .top(px(zone.top + zone.height / 2.0 - 1.0 + ch * cells))
+                    .w(px(zone.width))
                     .h(px(2.0)),
-            }
+            })
         });
         let palette = self.palette.clone().map(|p| {
             use crate::palette::Stage;
@@ -5318,19 +5385,21 @@ source = "windows"
             Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
             point,
         };
-        let Some((d, origin, (cw, ch))) = read(any, ws, cx, |w, _| {
+        let Some((d, zone, origin, (cw, ch))) = read(any, ws, cx, |w, _| {
             let d = w
                 .dividers()
                 .into_iter()
                 .find(|d| d.axis == super::Axis::Cols)?;
-            Some((d, w.origin?, w.cell?))
+            Some((d, w.divider_zone(&d)?, w.origin?, w.cell?))
         })
         .flatten() else {
             fail("no vertical divider to drag")
         };
-        let y = origin.y + ch * (d.from as f32 + 1.5);
-        let x = |col: f32| origin.x + cw * col;
-        let start = d.at as f32 + 0.5;
+        // From the middle of the divider's zone, in whole cells.
+        let y = origin.y + gpui::px(zone.top) + ch * 1.5;
+        let middle = origin.x + gpui::px(zone.left + zone.width / 2.0);
+        let x = |cells: f32| middle + cw * cells;
+        let start = 0.0;
         let mut events = vec![PlatformInput::MouseDown(MouseDownEvent {
             button: MouseButton::Left,
             position: point(x(start), y),
@@ -5399,6 +5468,157 @@ pub(crate) struct Divider {
     pub to: u32,
     /// The resized pane's left (Cols) or top (Rows).
     pub base: u32,
+}
+
+/// A rectangle in the pane area, in pixels from its top left.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Placed {
+    pub left: f32,
+    pub top: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// The least width of a divider's hit zone, in pixels.
+const DIVIDER_GRIP: f32 = 7.0;
+
+/// Where each pane is drawn, for cells `cw` by `ch` pixels.
+///
+/// tmux leaves one cell between neighbouring panes. With `gap: None`
+/// that cell is drawn as it is, so every pane sits on the cell grid. With
+/// `Some(pixels)` (at most a cell) the panes move together until only
+/// that much is between them. A pane keeps the pixels its cells need,
+/// from its top left; where its neighbours along another row or column
+/// need more, it is stretched to stay flush with them, and panes at the
+/// right and bottom edges end together.
+pub(crate) fn place_panes(
+    panes: &[api::Pane],
+    cw: f32,
+    ch: f32,
+    gap: Option<f32>,
+) -> HashMap<u32, Placed> {
+    let xs: Vec<_> = panes
+        .iter()
+        .map(|p| (p.left, p.width, p.top, p.height))
+        .collect();
+    let ys: Vec<_> = panes
+        .iter()
+        .map(|p| (p.top, p.height, p.left, p.width))
+        .collect();
+    let (xs, ys) = (spans(&xs, cw, gap), spans(&ys, ch, gap));
+    panes
+        .iter()
+        .zip(xs.into_iter().zip(ys))
+        .map(|(p, ((left, width), (top, height)))| {
+            (
+                p.id,
+                Placed {
+                    left,
+                    top,
+                    width,
+                    height,
+                },
+            )
+        })
+        .collect()
+}
+
+/// [`place_panes`] along one axis: for each `(start, length, cross start, cross
+/// length)` in cells, its start and length in pixels.
+fn spans(items: &[(u32, u32, u32, u32)], cell: f32, gap: Option<f32>) -> Vec<(f32, f32)> {
+    let natural =
+        |&(start, len, _, _): &(u32, u32, u32, u32)| (start as f32 * cell, len as f32 * cell);
+    let Some(gap) = gap.map(|g| g.clamp(0.0, cell)) else {
+        return items.iter().map(natural).collect();
+    };
+    // Two items are neighbours when one cell lies between them and they
+    // share cells along the other axis.
+    let beside = |a: &(u32, u32, u32, u32), b: &(u32, u32, u32, u32)| {
+        a.0 + a.1 + 1 == b.0 && a.2.max(b.2) < (a.2 + a.3).min(b.2 + b.3)
+    };
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by_key(|i| items[*i].0);
+    // Starts, in order: after the furthest end of the neighbours before.
+    let mut start = vec![0.0f32; items.len()];
+    for (n, i) in order.iter().enumerate() {
+        start[*i] = order[..n]
+            .iter()
+            .filter(|j| beside(&items[**j], &items[*i]))
+            .map(|j| start[*j] + items[*j].1 as f32 * cell + gap)
+            .reduce(f32::max)
+            .unwrap_or(natural(&items[*i]).0);
+    }
+    let cells = items.iter().map(|i| i.0 + i.1).max().unwrap_or(0);
+    let extent = (0..items.len())
+        .map(|i| start[i] + items[i].1 as f32 * cell)
+        .fold(0.0, f32::max);
+    (0..items.len())
+        .map(|i| {
+            let end = (0..items.len())
+                .filter(|j| beside(&items[i], &items[*j]))
+                .map(|j| start[j] - gap)
+                .reduce(f32::min)
+                .unwrap_or(if items[i].0 + items[i].1 == cells {
+                    extent
+                } else {
+                    start[i] + items[i].1 as f32 * cell
+                });
+            (start[i], (end - start[i]).max(0.0))
+        })
+        .collect()
+}
+
+/// A divider's hit zone: the gap after its pane, widened to be easy to
+/// take hold of when the gap is thin. `panes` and `placed` are the panes
+/// the divider was made from and their places.
+pub(crate) fn divider_zone(
+    d: &Divider,
+    panes: &[api::Pane],
+    placed: &HashMap<u32, Placed>,
+    cw: f32,
+    ch: f32,
+    gap: Option<f32>,
+) -> Option<Placed> {
+    let p = panes.iter().find(|p| p.id == d.pane)?;
+    let at = placed.get(&d.pane)?;
+    // Along the divider: the part of the pane's edge it runs along.
+    let along = |edge: u32, len: u32, origin: f32, size: f32, cell: f32| {
+        let from = origin + d.from.saturating_sub(edge) as f32 * cell;
+        let to = if d.to == edge + len {
+            origin + size
+        } else {
+            origin + d.to.saturating_sub(edge) as f32 * cell
+        };
+        (from, to - from)
+    };
+    // Across it: the gap, or the grip around its middle.
+    let across = |end: f32, cell: f32| {
+        let gap = gap.map_or(cell, |g| g.clamp(0.0, cell));
+        let grip = gap.max(DIVIDER_GRIP.min(cell));
+        (end + gap / 2.0 - grip / 2.0, grip)
+    };
+    Some(match d.axis {
+        Axis::Cols => {
+            let (left, width) = across(at.left + at.width, cw);
+            let (top, height) = along(p.top, p.height, at.top, at.height, ch);
+            Placed {
+                left,
+                top,
+                width,
+                height,
+            }
+        }
+        Axis::Rows => {
+            let (top, height) = across(at.top + at.height, ch);
+            let (left, width) = along(p.left, p.width, at.left, at.width, cw);
+            Placed {
+                left,
+                top,
+                width,
+                height,
+            }
+        }
+    })
 }
 
 /// The dividers between a window's panes, one per neighbouring pair.
@@ -5607,5 +5827,67 @@ mod tests {
         );
         // A single pane has none.
         assert!(dividers(&panes[..1]).is_empty());
+    }
+
+    #[test]
+    fn panes_move_together_to_the_gap_and_stay_flush() {
+        // 100x30 in 10x20 pixel cells: %0 on the left (49 wide); %1 top
+        // right, %2 below it.
+        let panes = [
+            pane(0, 0, 0, 49, 30),
+            pane(1, 50, 0, 50, 14),
+            pane(2, 50, 15, 50, 15),
+        ];
+        let at = |left, top, width, height| Placed {
+            left,
+            top,
+            width,
+            height,
+        };
+        // On the cell grid: tmux's cell between panes, as it is.
+        let grid = place_panes(&panes, 10.0, 20.0, None);
+        assert_eq!(grid[&0], at(0.0, 0.0, 490.0, 600.0));
+        assert_eq!(grid[&1], at(500.0, 0.0, 500.0, 280.0));
+        assert_eq!(grid[&2], at(500.0, 300.0, 500.0, 300.0));
+        // Two pixels: the right column starts two pixels after %0, and %2
+        // two pixels under %1. %0 keeps its 30 rows; the column beside it
+        // needs 18 pixels less, so its last pane is stretched to end with
+        // %0.
+        let near = place_panes(&panes, 10.0, 20.0, Some(2.0));
+        assert_eq!(near[&0], at(0.0, 0.0, 490.0, 600.0));
+        assert_eq!(near[&1], at(492.0, 0.0, 500.0, 280.0));
+        assert_eq!(near[&2], at(492.0, 282.0, 500.0, 318.0));
+        // A pane above two: the pair needs 8 pixels less than it does,
+        // and the right one of them is stretched to its edge.
+        let over = [
+            pane(0, 0, 0, 100, 10),
+            pane(1, 0, 11, 49, 19),
+            pane(2, 50, 11, 50, 19),
+        ];
+        let near = place_panes(&over, 10.0, 20.0, Some(2.0));
+        assert_eq!(near[&0], at(0.0, 0.0, 1000.0, 200.0));
+        assert_eq!(near[&1], at(0.0, 202.0, 490.0, 380.0));
+        assert_eq!(near[&2], at(492.0, 202.0, 508.0, 380.0));
+        // A gap is never more than a cell, and none is none.
+        assert_eq!(place_panes(&panes, 10.0, 20.0, Some(64.0)), grid);
+        let none = place_panes(&panes, 10.0, 20.0, Some(0.0));
+        assert_eq!(none[&1].left, 490.0);
+        assert_eq!(none[&2].top, 280.0);
+
+        // A divider's zone is the gap, widened to a grip when it is thin.
+        let d = dividers(&panes);
+        let near = place_panes(&panes, 10.0, 20.0, Some(2.0));
+        assert_eq!(
+            divider_zone(&d[0], &panes, &near, 10.0, 20.0, Some(2.0)),
+            Some(at(487.5, 0.0, 7.0, 600.0))
+        );
+        assert_eq!(
+            divider_zone(&d[1], &panes, &near, 10.0, 20.0, Some(2.0)),
+            Some(at(492.0, 277.5, 500.0, 7.0))
+        );
+        assert_eq!(
+            divider_zone(&d[0], &panes, &grid, 10.0, 20.0, None),
+            Some(at(490.0, 0.0, 10.0, 600.0))
+        );
     }
 }

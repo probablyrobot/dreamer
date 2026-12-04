@@ -82,6 +82,7 @@ memory:
 window:
   decorations: full                      # full (default) or none
   pinned_in_navigation: false            # next pane skips pinned panes
+  pane_gap: 2                            # pixels between panes (default 2), or cell
 render:
   frames: on                             # off, on (default), or always
   frames_above: 512KiB                   # to frames above this a second
@@ -448,6 +449,28 @@ title bar and its close, zoom, and minimize buttons:
 window:
   decorations: none
 ```
+
+## The gap between panes
+
+`window.pane_gap` is what the desktop leaves between neighbouring panes:
+
+```yaml
+window:
+  pane_gap: 6
+```
+
+- **A number** is pixels, from 0 to 64 and never more than a cell. The
+  default is `2`. A hairline is drawn in the gap, and the gap can be
+  dragged to resize the panes whatever its width.
+- **`cell`** leaves the whole cell that tmux puts between panes, so
+  every pane sits on the cell grid.
+
+Only the desktop's drawing changes. Every pane keeps the columns and
+rows tmux gave it, and plain tmux clients show the layout as before.
+Because tmux still counts a cell for each gap, moving panes together
+leaves a little room over: panes at the right and bottom of the window
+are drawn up to a cell wider or taller than their text, in the
+terminal's background.
 
 ## Screen frames
 

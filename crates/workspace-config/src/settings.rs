@@ -239,6 +239,30 @@ pub struct WindowSettings {
     pub decorations: Decorations,
     /// The desktop's next-pane command visits pinned panes too.
     pub pinned_in_navigation: bool,
+    /// What the desktop leaves between neighbouring panes.
+    pub pane_gap: PaneGap,
+}
+
+/// The space the desktop draws between neighbouring panes. tmux leaves
+/// one cell there; the desktop draws the panes closer together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneGap {
+    /// This many pixels, at most [`PaneGap::MAX`] (and never more than a
+    /// cell).
+    Pixels(u8),
+    /// tmux's cell as it is: every pane on the cell grid.
+    Cell,
+}
+
+impl PaneGap {
+    /// The widest gap in pixels.
+    pub const MAX: u8 = 64;
+}
+
+impl Default for PaneGap {
+    fn default() -> Self {
+        PaneGap::Pixels(2)
+    }
 }
 
 /// Whether a window has the system's title bar and buttons (close, zoom,
@@ -757,6 +781,7 @@ struct DownloadsFile {
 struct WindowFile {
     decorations: Option<Decorations>,
     pinned_in_navigation: Option<bool>,
+    pane_gap: Option<serde_norway::Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1637,6 +1662,19 @@ pub fn parse_settings(text: &str, origin: Option<&Path>) -> Result<Settings, Con
     if let Some(n) = file.window.pinned_in_navigation {
         s.window.pinned_in_navigation = n;
     }
+    if let Some(v) = &file.window.pane_gap {
+        s.window.pane_gap = match (v.as_u64(), v.as_str()) {
+            (Some(n), _) if n <= u64::from(PaneGap::MAX) => PaneGap::Pixels(n as u8),
+            (_, Some("cell")) => PaneGap::Cell,
+            _ => {
+                return Err(error(
+                    origin,
+                    "window.pane_gap",
+                    format!("must be pixels from 0 to {}, or `cell`", PaneGap::MAX),
+                ));
+            }
+        };
+    }
     if let Some(c) = file.web.component {
         s.web.component = c;
     }
@@ -2216,6 +2254,28 @@ mod tests {
         let e = parse_settings("window:\n  decorations: minimal\n", None).expect_err("bad");
         assert_eq!(e.line, Some(2), "{e}");
         assert!(e.message.contains("full"), "{e}");
+    }
+
+    #[test]
+    fn the_gap_between_panes_is_two_pixels_unless_set() {
+        assert_eq!(Settings::default().window.pane_gap, PaneGap::Pixels(2));
+        let gap = |text: &str| parse_settings(text, None).map(|s| s.window.pane_gap);
+        assert_eq!(
+            gap("window:\n  pane_gap: 0\n").expect("none"),
+            PaneGap::Pixels(0)
+        );
+        assert_eq!(
+            gap("window:\n  pane_gap: 64\n").expect("most"),
+            PaneGap::Pixels(64)
+        );
+        assert_eq!(
+            gap("window:\n  pane_gap: cell\n").expect("cell"),
+            PaneGap::Cell
+        );
+        for bad in ["65", "-1", "wide", "2.5"] {
+            let e = gap(&format!("window:\n  pane_gap: {bad}\n")).expect_err(bad);
+            assert!(e.message.contains("0 to 64, or `cell`"), "{e}");
+        }
     }
 
     #[test]
