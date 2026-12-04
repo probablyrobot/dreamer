@@ -347,7 +347,7 @@ Declared dependencies:
 | --- | --- | --- |
 | `.deb` | `tmux`, `libc6 (>= 2.39)`, `libgcc-s1`, `libstdc++6`, `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libwayland-client0`, `libvulkan1`, `libfontconfig1` | `mesa-vulkan-drivers` |
 | `.rpm` | `tmux`, `libwayland-client`, `vulkan-loader`, `fontconfig`, `libxkbcommon-x11`, and the libraries the executables link, which rpm finds by its own scan | `mesa-vulkan-drivers` |
-| `.pkg.tar.zst` | `tmux`, `glibc`, `gcc-libs`, `fontconfig`, `freetype2`, `libxkbcommon`, `libxkbcommon-x11`, `libx11`, `libxcb`, `wayland`, `vulkan-icd-loader` | none (`vulkan-icd-loader` suggests a Vulkan driver) |
+| `.pkg.tar.zst` | `tmux`, `glibc`, `gcc-libs`, `fontconfig`, `freetype2`, `libxkbcommon`, `libxkbcommon-x11`, `libx11`, `libxcb`, `wayland`, `vulkan-icd-loader`, `ttf-dejavu` (for the interface: GPUI's fallback list names DejaVu Sans, and the desktop cannot start with none of its families; the terminal font is in the package) | none (`vulkan-icd-loader` suggests a Vulkan driver) |
 
 **Checked on fresh machines.** `cargo xtask package --fresh` installs the
 `.deb` with apt on `ubuntu:24.04`, and the `.rpm` with dnf on `fedora:44`
@@ -355,7 +355,8 @@ and `almalinux:10`. On each it runs the command-line tools as a new user.
 On Ubuntu and Fedora it also runs `dreamer --smoke` on X11 (Xvfb), which
 must present a frame. RHEL 10 ships no X server, Xvfb included, so no
 frame is drawn on AlmaLinux. On x86-64 it installs the pacman package on
-`archlinux:base` the way a user does: `install.sh --from` the package,
+`archlinux:base` (with the image's `NoExtract` rules removed, so every
+file is there to check) the way a user does: `install.sh --from` the package,
 run by a new user with sudo. It then checks that pacman owns
 `/usr/bin/dream`, runs `pacman -Qkk dreamer`, runs the command-line
 tools, and runs `dreamer --smoke` on X11 (Xvfb, Mesa's `vulkan-swrast`).

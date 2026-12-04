@@ -638,9 +638,12 @@ fn rpm_package(root: &Path) -> Result<PathBuf, String> {
 }
 
 /// What the pacman package depends on: tmux, and the libraries the
-/// executables link or load at run time. Its own copy of the font is in
-/// the package (`/usr/share/dreamer/fonts`), so no font package is named.
-const PACMAN_DEPENDS: [&str; 11] = [
+/// executables link or load at run time. Its own copy of the terminal font
+/// is in the package (`/usr/share/dreamer/fonts`). `ttf-dejavu` is for the
+/// interface: GPUI falls back to a fixed list of system families (DejaVu
+/// Sans among them), and without one the desktop cannot start; `ttf-font`
+/// is not enough, since its default provider is not on that list.
+const PACMAN_DEPENDS: [&str; 12] = [
     "tmux",
     "glibc",
     "gcc-libs",
@@ -652,6 +655,7 @@ const PACMAN_DEPENDS: [&str; 11] = [
     "libxcb",
     "wayland",
     "vulkan-icd-loader",
+    "ttf-dejavu",
 ];
 
 /// The pacman package for Arch Linux and the distributions built on it

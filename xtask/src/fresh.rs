@@ -228,7 +228,8 @@ pub fn fresh_check(arch: &str) -> Result<(), String> {
             ARCH,
             &mounts,
             &format!(
-                "set -e; pacman -Syu --noconfirm -q sudo xorg-server-xvfb vulkan-swrast >/dev/null; \
+                "set -e; sed -i '/^NoExtract/d' /etc/pacman.conf; \
+                 pacman -Syu --noconfirm -q sudo xorg-server-xvfb vulkan-swrast >/dev/null; \
                  useradd -m u; echo 'u ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/u; \
                  su u -c 'sh /install.sh --from /pkg/{pacman}'; \
                  test \"$(pacman -Qqo /usr/bin/dream)\" = dreamer; pacman -Qkk dreamer >/dev/null; \
