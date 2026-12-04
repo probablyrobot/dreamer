@@ -126,7 +126,8 @@ pub fn private_dir(dir: &Path) -> Result<(), String> {
     let mode = meta.permissions().mode() & 0o777;
     if mode & 0o077 != 0 {
         return Err(format!(
-            "{} is accessible to other users (mode {mode:o}); it must be 0700",
+            "{} is accessible to other users (mode {mode:o}); it must be 0700 (chmod 700 {})",
+            dir.display(),
             dir.display()
         ));
     }

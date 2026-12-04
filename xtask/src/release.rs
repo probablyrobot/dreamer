@@ -395,6 +395,10 @@ fn finish(root: &Path, out: &Path, tag: &str, commit: &str) -> Result<(), String
             format!("{out_s}/linux"),
         ),
         (
+            "dreamer-*-x86_64-unknown-linux-gnu.pkg.tar.zst*",
+            format!("{out_s}/linux"),
+        ),
+        (
             "dreamer-web-*-x86_64-unknown-linux-gnu.tar.gz*",
             format!("{out_s}/linux"),
         ),

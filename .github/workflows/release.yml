@@ -1,5 +1,6 @@
 # Draft a GitHub release for a version tag with the x86-64 Linux archives:
-# the generic desktop tarball (which packaging/install.sh downloads) and
+# the generic desktop tarball (which packaging/install.sh downloads), the
+# .deb, .rpm, and pacman package (which install.sh installs on Arch), and
 # the headless server archive, each checked on fresh ubuntu:24.04
 # containers first, and the Linux Dreamer Web component (Chromium for web
 # panes, which `dream web install` adds), checked by drawing a page with
@@ -43,11 +44,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev libvulkan-dev \
-            libevent-dev libncurses-dev bison rpm
+            libevent-dev libncurses-dev bison rpm libarchive-tools zstd
       - run: cargo xtask deps prepare --locked
       - run: cargo xtask package --platform linux
       - run: cargo xtask package --platform deb
       - run: cargo xtask package --platform rpm
+      - run: cargo xtask package --platform pacman
       - run: cargo xtask package --platform server
       - name: The archives and packages on fresh containers
         run: cargo xtask package --fresh --arch amd64
@@ -71,6 +73,8 @@ jobs:
             target/package/linux/dreamer-*-x86_64-unknown-linux-gnu.deb.sha256 \
             target/package/linux/dreamer-*-x86_64-unknown-linux-gnu.rpm \
             target/package/linux/dreamer-*-x86_64-unknown-linux-gnu.rpm.sha256 \
+            target/package/linux/dreamer-*-x86_64-unknown-linux-gnu.pkg.tar.zst \
+            target/package/linux/dreamer-*-x86_64-unknown-linux-gnu.pkg.tar.zst.sha256 \
             target/package/linux/dreamer-web-*-x86_64-unknown-linux-gnu.tar.gz \
             target/package/linux/dreamer-web-*-x86_64-unknown-linux-gnu.tar.gz.sha256 \
             target/package/linux/dreamer-web-*-x86_64-unknown-linux-gnu.tar.gz.json \
@@ -90,4 +94,5 @@ jobs:
             target/package/server/dreamer-server-*-x86_64-unknown-linux-gnu.tar.gz
             target/package/linux/dreamer-*-x86_64-unknown-linux-gnu.deb
             target/package/linux/dreamer-*-x86_64-unknown-linux-gnu.rpm
+            target/package/linux/dreamer-*-x86_64-unknown-linux-gnu.pkg.tar.zst
             target/package/linux/dreamer-web-*-x86_64-unknown-linux-gnu.tar.gz

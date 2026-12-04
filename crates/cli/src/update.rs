@@ -3,8 +3,10 @@
 //! The release's own `install.sh` does the work, so an update is the same
 //! steps as a first install: download, check the SHA-256, switch over. This
 //! command finds the latest release, works out how Dreamer was installed
-//! (so the installer writes to the same place), and runs it. An
-//! installation that a system package manager owns is left to it.
+//! (so the installer writes to the same place), and runs it. Dreamer's
+//! pacman package (Arch) is updated through the installer as well, which
+//! runs `sudo pacman -U`; an installation that another package manager
+//! owns is left to it.
 //!
 //! Like the rest of Dreamer, it opens no network sockets itself; it runs
 //! `curl`.
@@ -31,6 +33,8 @@ enum Installed {
     Prefix(PathBuf),
     /// As `Dreamer.app` on macOS, in this directory.
     App(PathBuf),
+    /// As the `dreamer` pacman package, by `install.sh` on Arch.
+    Pacman,
     /// Somewhere else: a system package, or a build from source.
     Other(PathBuf),
 }
@@ -59,6 +63,18 @@ fn installed(exe: &Path) -> Installed {
     }
     Installed::Other(exe.to_owned())
 }
+
+/// Whether pacman's `dreamer` package owns `exe`.
+fn pacman_owns(exe: &Path) -> bool {
+    Command::new("pacman")
+        .arg("-Qqo")
+        .arg(exe)
+        .output()
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "dreamer")
+}
+
+/// The first release with a pacman package, which its `install.sh` knows.
+const FIRST_PACMAN: (u64, u64, u64) = (0, 17, 3);
 
 /// `1.2.3` (or `v1.2.3`) as numbers; anything else is `None`.
 fn parse(version: &str) -> Option<(u64, u64, u64)> {
@@ -125,9 +141,19 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     let mut install = Command::new("sh");
     let script = std::env::temp_dir().join(format!("dreamer-install-{}.sh", std::process::id()));
     install.arg(&script).args(["--version", &target]);
-    match installed(&exe) {
+    let how = match installed(&exe) {
+        Installed::Other(exe) if pacman_owns(&exe) => Installed::Pacman,
+        how => how,
+    };
+    match how {
         Installed::Prefix(prefix) => install.arg("--prefix").arg(prefix),
         Installed::App(dir) => install.arg("--app-dir").arg(dir),
+        Installed::Pacman if parse(&target) < Some(FIRST_PACMAN) => {
+            return Err(format!(
+                "Dreamer {target} has no pacman package; Dreamer's pacman package starts at 0.17.3"
+            ));
+        }
+        Installed::Pacman => install.arg("--package"),
         Installed::Other(exe) => {
             return Err(format!(
                 "this Dreamer ({}) was not installed by install.sh, so `dream update` leaves it \
