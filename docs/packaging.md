@@ -11,9 +11,10 @@ End users: see [Installing Dreamer](install.md).
 | Linux tarball (any distribution) | `cargo xtask package --platform linux` | `target/package/linux/dreamer-<target>.tar.gz` and its `.sha256` |
 | `.deb` | `cargo xtask package --platform deb` | `target/package/linux/dreamer-<version>-<target>.deb` and its `.sha256` |
 | `.rpm` | `cargo xtask package --platform rpm` | `target/package/linux/dreamer-<version>-<target>.rpm` and its `.sha256` |
+| pacman package (Arch, prebuilt) | `cargo xtask package --platform pacman` | `target/package/linux/dreamer-<version>-<target>.pkg.tar.zst` and its `.sha256` |
 | Dreamer Web for Linux (x86-64) | `cargo xtask package --platform web` | `target/package/linux/dreamer-web/` and `dreamer-web-<version>-x86_64-unknown-linux-gnu.tar.gz`, with a `.sha256` and a `.json` record ([Dreamer Web](#dreamer-web)) |
 | Headless server archive | `cargo xtask package --platform server [--target TRIPLE]` | `target/package/server/dreamer-server-<version>-<target>.tar.gz` and its `.sha256` |
-| Arch Linux | `cargo xtask package --platform arch` | `target/package/arch/`: source tarball, `PKGBUILD`, and, where `makepkg` is installed, `dreamer-<version>-1-<arch>.pkg.tar.zst` |
+| Arch Linux, from source | `cargo xtask package --platform arch` | `target/package/arch/`: source tarball, `PKGBUILD`, and, where `makepkg` is installed, `dreamer-<version>-1-<arch>.pkg.tar.zst` |
 
 `<target>` is a Rust target triple: `aarch64-apple-darwin`,
 `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`. The macOS
@@ -298,26 +299,36 @@ The weekly Linux workflow (`.github/workflows/full.yml`, also run on
 version tags and on demand) builds the tarball and the server archive
 and runs `--fresh` for x86-64. It also installs the tarball into an
 empty home directory, runs it, and uninstalls it. The release workflow
-builds all four packages and runs `--fresh` for x86-64.
+builds all five packages and runs `--fresh` for x86-64.
 
-## .deb and .rpm
+## .deb, .rpm, and the pacman package
 
-On Linux, with `dpkg-deb` and `rpmbuild` installed (the `rpm` package on
-Ubuntu):
+On Linux, with `dpkg-deb`, `rpmbuild`, and `bsdtar` installed (the `rpm`
+and `libarchive-tools` packages on Ubuntu):
 
 ```sh
 cargo xtask package --platform deb
 cargo xtask package --platform rpm
+cargo xtask package --platform pacman
 ```
 
-Each builds the tarball first and packs the same files, so both come
+Each builds the tarball first and packs the same files, so all three come
 from the glibc 2.39 build. They write to `target/package/linux/` with a
-`.sha256` beside them. `--container` builds them along with the tarball.
+`.sha256` beside them. `--container` builds the `.deb` and `.rpm` along
+with the tarball.
+
+The pacman package is written the way `makepkg` writes one: a
+`.PKGINFO`, a gzipped `.MTREE`, and the files, all owned by root, in a
+zstd-compressed tar made by `bsdtar`. It needs no Arch system to build.
+The release has it for x86-64 only, and `install.sh` installs it on Arch
+Linux and the distributions built on it
+([Installing Dreamer](install.md#arch-linux-and-omarchy)).
 
 | Package | For | Not for |
 | --- | --- | --- |
 | `.deb` | Ubuntu 24.04 and later, Debian 13 and later | Ubuntu 22.04, Debian 12 (older glibc) |
 | `.rpm` | Fedora 40 and later; RHEL, AlmaLinux, and Rocky Linux 10 | RHEL 9 and older (older glibc) |
+| `.pkg.tar.zst` | Arch Linux and distributions built on it, such as Omarchy, EndeavourOS, CachyOS, and Manjaro (x86-64) | Arch Linux ARM (none is built for ARM64) |
 
 Installed files:
 
@@ -336,13 +347,18 @@ Declared dependencies:
 | --- | --- | --- |
 | `.deb` | `tmux`, `libc6 (>= 2.39)`, `libgcc-s1`, `libstdc++6`, `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libwayland-client0`, `libvulkan1`, `libfontconfig1` | `mesa-vulkan-drivers` |
 | `.rpm` | `tmux`, `libwayland-client`, `vulkan-loader`, `fontconfig`, `libxkbcommon-x11`, and the libraries the executables link, which rpm finds by its own scan | `mesa-vulkan-drivers` |
+| `.pkg.tar.zst` | `tmux`, `glibc`, `gcc-libs`, `fontconfig`, `freetype2`, `libxkbcommon`, `libxkbcommon-x11`, `libx11`, `libxcb`, `wayland`, `vulkan-icd-loader` | none (`vulkan-icd-loader` suggests a Vulkan driver) |
 
 **Checked on fresh machines.** `cargo xtask package --fresh` installs the
 `.deb` with apt on `ubuntu:24.04`, and the `.rpm` with dnf on `fedora:44`
 and `almalinux:10`. On each it runs the command-line tools as a new user.
 On Ubuntu and Fedora it also runs `dreamer --smoke` on X11 (Xvfb), which
 must present a frame. RHEL 10 ships no X server, Xvfb included, so no
-frame is drawn on AlmaLinux.
+frame is drawn on AlmaLinux. On x86-64 it installs the pacman package on
+`archlinux:base` the way a user does: `install.sh --from` the package,
+run by a new user with sudo. It then checks that pacman owns
+`/usr/bin/dream`, runs `pacman -Qkk dreamer`, runs the command-line
+tools, and runs `dreamer --smoke` on X11 (Xvfb, Mesa's `vulkan-swrast`).
 
 ## Headless server archive
 
@@ -397,9 +413,11 @@ again after unpacking.
 The weekly Linux workflow builds and uploads `x86_64-unknown-linux-gnu`
 and `aarch64-unknown-linux-gnu` as workflow artifacts.
 
-## Arch Linux
+## Arch Linux, from source
 
-On an Arch system with `base-devel`:
+Releases have a prebuilt pacman package (see
+[above](#deb-rpm-and-the-pacman-package)). To build one from source
+instead, on an Arch system with `base-devel`:
 
 ```sh
 cargo xtask package --platform arch

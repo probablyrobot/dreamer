@@ -1,7 +1,12 @@
 #!/bin/sh
-# Dreamer installer for macOS and Linux. No root needed.
+# Dreamer installer for macOS and Linux. No root needed, except on Arch.
 #
 #   curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh
+#
+# On Arch Linux and the distributions built on it (Omarchy, EndeavourOS,
+# CachyOS, Manjaro), it installs Dreamer's pacman package with
+# `sudo pacman -U`, which also brings tmux; --user installs for this user
+# alone instead, as on any other Linux.
 #
 #   sh install.sh --version 0.17.2
 #   sh install.sh --from dreamer-x86_64-unknown-linux-gnu.tar.gz
@@ -10,8 +15,13 @@
 # Options:
 #   --version V        install release V (default: the latest release)
 #   --from FILE        install this archive instead of downloading one
-#                      (a .tar.gz on Linux, a .zip on macOS)
-#   --prefix DIR       install under DIR (default: ~/.local)
+#                      (a .tar.gz on Linux, a .zip on macOS, a
+#                      .pkg.tar.zst on Arch)
+#   --prefix DIR       install under DIR (default: ~/.local); a per-user
+#                      install, on Arch too
+#   --user             Arch: install for this user under ~/.local instead
+#                      of as a pacman package
+#   --package          install the pacman package (the default on Arch)
 #   --app-dir DIR      macOS: where Dreamer.app goes (default: /Applications
 #                      if you can write there, else ~/Applications)
 #   --enable-service   Linux: also enable the dreamerd systemd user service
@@ -30,6 +40,9 @@
 # DREAMER_NO_RESTART=1 leaves it as it is. Dreamer Web is made for one
 # Dreamer version, so an update brings an installed one up to date too.
 #
+# Arch layout: what the pacman package installs, under /usr (`pacman -Ql
+# dreamer` lists it); `pacman -R dreamer` removes it.
+#
 # Linux layout:
 #   PREFIX/share/dreamer/versions/<version>/   unpacked release
 #   PREFIX/share/dreamer/current               -> the active version
@@ -47,11 +60,15 @@ set -eu
 REPO="probablyrobot/dreamer"
 RELEASES="${DREAMER_RELEASES_URL:-https://github.com/$REPO/releases}"
 PREFIX="${DREAMER_PREFIX:-$HOME/.local}"
+PREFIX_SET=0
+[ -n "${DREAMER_PREFIX:-}" ] && PREFIX_SET=1
 VERSION="${DREAMER_VERSION:-latest}"
 APP_DIR="${DREAMER_APP_DIR:-}"
 FROM=""
 SERVICE=0
 UNINSTALL=0
+# Arch: 1 is --user, 2 is --package; 0 decides by the system.
+HOW=0
 # Dreamer Web: 1 adds it, 0 leaves it alone, `keep` (found below) brings
 # the one that is installed up to date.
 WEB="${DREAMER_WEB:-}"
@@ -65,14 +82,16 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --from) FROM="${2:?--from needs a file}"; shift 2 ;;
     --version) VERSION="${2:?--version needs a value}"; shift 2 ;;
-    --prefix) PREFIX="${2:?--prefix needs a directory}"; shift 2 ;;
+    --prefix) PREFIX="${2:?--prefix needs a directory}"; PREFIX_SET=1; shift 2 ;;
+    --user) HOW=1; shift ;;
+    --package) HOW=2; shift ;;
     --app-dir) APP_DIR="${2:?--app-dir needs a directory}"; shift 2 ;;
     --enable-service) SERVICE=1; shift ;;
     --web) WEB=1; shift ;;
     --web-from) WEB_FROM="${2:?--web-from needs an archive, a directory or an address}"; WEB=1; shift 2 ;;
     --no-web) WEB=0; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
-    -h|--help) sed -n '2,/^# Linux layout:/p' "$0" 2>/dev/null | sed -e '$d' -e 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^# Arch layout:/p' "$0" 2>/dev/null | sed -e '$d' -e 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -86,12 +105,67 @@ ICONS="$DATA/icons/hicolor"
 FONTS="$DATA/fonts/dreamer"
 UNIT="$CONFIG/systemd/user/dreamerd.service"
 MAC_TOOLS="dream dreamerd dreamer-termapp"
+# Dreamer's own data directory (Dreamer Web, the agents it manages). The
+# per-user install shares it by default, and it must be closed to others.
+DATA_DIR="${DREAMER_DATA_DIR:-$DATA/dreamer}"
 case "$WEB" in ""|0|1) ;; *) die "DREAMER_WEB is 1 or 0, not $WEB" ;; esac
 
+# Arch Linux or a distribution built on it, by /etc/os-release, with pacman.
+is_arch() {
+  [ "$OS" = Linux ] && [ -r /etc/os-release ] && command -v pacman >/dev/null 2>&1 || return 1
+  # shellcheck disable=SC1091
+  (. /etc/os-release; case " ${ID:-} ${ID_LIKE:-} " in *" arch "*|*" archarm "*) exit 0 ;; esac; exit 1)
+}
+
+# Run as root: directly when this is root, else through sudo or doas.
+as_root() {
+  if [ "$(id -u)" = 0 ]; then "$@"
+  elif command -v sudo >/dev/null 2>&1; then sudo "$@"
+  elif command -v doas >/dev/null 2>&1; then doas "$@"
+  else return 127; fi
+}
+can_be_root() {
+  [ "$(id -u)" = 0 ] || command -v sudo >/dev/null 2>&1 || command -v doas >/dev/null 2>&1
+}
+
+# Close a directory of this user's to everyone else.
+tighten() {
+  if [ -d "$1" ] && [ -O "$1" ]; then chmod 700 "$1"; fi
+}
+
+# How to install: `pacman` (the package, on Arch) or `user` (the tarball
+# under PREFIX). An archive named with --from decides by its kind.
+MODE=user
+case "$FROM" in
+  *.pkg.tar.zst) MODE=pacman ;;
+  "") if [ "$HOW" = 2 ] || { [ "$HOW" = 0 ] && [ "$PREFIX_SET" = 0 ] && is_arch; }; then MODE=pacman; fi ;;
+esac
+if [ "$MODE" = pacman ] && [ "$UNINSTALL" = 0 ]; then
+  [ "$OS" = Linux ] && command -v pacman >/dev/null 2>&1 || die "the pacman package is for Arch Linux; this system has no pacman"
+  if ! can_be_root; then
+    [ "$HOW" = 0 ] && [ -z "$FROM" ] || die "installing the pacman package needs root, sudo, or doas"
+    say "this is Arch, but there is no sudo or doas to install the pacman package; installing for this user instead"
+    MODE=user
+  fi
+fi
+
+# The `dream` of an installation that exists: the per-user one, else the
+# package's.
+installed_dream() {
+  for d in "$PREFIX/bin/dream" /usr/bin/dream; do
+    if [ -x "$d" ]; then printf '%s\n' "$d"; return 0; fi
+  done
+  return 1
+}
+
 if [ "$UNINSTALL" = 1 ]; then
-  # Dreamer Web lives in Dreamer's data directory, which `dream` knows.
-  if [ -x "$PREFIX/bin/dream" ] && "$PREFIX/bin/dream" web status >/dev/null 2>&1; then
-    if "$PREFIX/bin/dream" web remove >/dev/null 2>&1; then say "removed Dreamer Web"; fi
+  if OLD_DREAM="$(installed_dream)"; then
+    # Dreamer Web lives in Dreamer's data directory, which `dream` knows.
+    if "$OLD_DREAM" web status >/dev/null 2>&1; then
+      if "$OLD_DREAM" web remove >/dev/null 2>&1; then say "removed Dreamer Web"; fi
+    fi
+    # Stop Dreamer's server; tmux and its sessions keep running.
+    "$OLD_DREAM" shutdown >/dev/null 2>&1 || true
   fi
   if [ "$OS" = Darwin ]; then
     for b in $MAC_TOOLS; do
@@ -105,7 +179,7 @@ if [ "$UNINSTALL" = 1 ]; then
       if [ -d "$d/Dreamer.app" ]; then rm -rf "$d/Dreamer.app"; say "removed $d/Dreamer.app"; fi
     done
   else
-    if command -v systemctl >/dev/null 2>&1 && [ -f "$UNIT" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
       systemctl --user disable --now dreamerd >/dev/null 2>&1 || true
     fi
     for b in dreamer dreamerd dream dreamer-termapp; do
@@ -115,6 +189,12 @@ if [ "$UNINSTALL" = 1 ]; then
     rm -f "$DESKTOP" "$UNIT"
     find "$ICONS" -name 'dev.dreamer.Dreamer.*' -type f -exec rm -f {} + 2>/dev/null || true
     command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$DATA/fonts" >/dev/null 2>&1 || true
+    # The pacman package, unless this was about a per-user install alone.
+    if [ "$HOW" != 1 ] && [ "$PREFIX_SET" = 0 ] && command -v pacman >/dev/null 2>&1 \
+      && pacman -Qq dreamer >/dev/null 2>&1; then
+      say "removing the pacman package (sudo may ask for your password)"
+      as_root pacman -R --noconfirm dreamer </dev/null || die "pacman could not remove dreamer; run: sudo pacman -R dreamer"
+    fi
   fi
   say "removed. Your settings in $CONFIG/dreamer and any tmux sessions are untouched."
   exit 0
@@ -159,7 +239,17 @@ else
     esac
   fi
   VERSION="${VERSION#v}"
-  if [ "$OS" = Darwin ]; then NAME="dreamer-$VERSION-$TRIPLE.zip"; else NAME="dreamer-$TRIPLE.tar.gz"; fi
+  if [ "$MODE" = pacman ]; then
+    NAME="dreamer-$VERSION-$TRIPLE.pkg.tar.zst"
+    # Releases before 0.17.3, and ARM64, have no pacman package.
+    if ! curl -fsSLI -o /dev/null "$RELEASES/download/v$VERSION/$NAME" 2>/dev/null; then
+      [ "$HOW" = 0 ] || die "release $VERSION has no pacman package for $TRIPLE"
+      say "release $VERSION has no pacman package for $TRIPLE; installing for this user instead"
+      MODE=user
+    fi
+  fi
+  if [ "$OS" = Darwin ]; then NAME="dreamer-$VERSION-$TRIPLE.zip"
+  elif [ "$MODE" = user ]; then NAME="dreamer-$TRIPLE.tar.gz"; fi
   URL="$RELEASES/download/v$VERSION/$NAME"
   say "downloading $URL"
   curl -fSL --progress-bar -o "$WORK/$NAME" "$URL" || die "download failed: $URL"
@@ -173,10 +263,12 @@ mkdir -p "$WORK/unpacked"
 
 # An update: Dreamer Web that the installed version has and can use is
 # brought up to date with it, since each version needs its own.
-if [ -z "$WEB" ] && [ -x "$PREFIX/bin/dream" ] \
-  && "$PREFIX/bin/dream" web status >/dev/null 2>&1; then
+if [ -z "$WEB" ] && OLD_DREAM="$(installed_dream)" \
+  && "$OLD_DREAM" web status >/dev/null 2>&1; then
   WEB=keep
 fi
+# The `dream` of what this run installs.
+if [ "$MODE" = pacman ]; then DREAM=/usr/bin/dream; else DREAM="$PREFIX/bin/dream"; fi
 
 # Add Dreamer Web with the version just installed. Asked for and failed,
 # the script fails at its end; an update that could not bring it along
@@ -188,9 +280,9 @@ add_web() {
     *) return 0 ;;
   esac
   if [ -n "$WEB_FROM" ]; then
-    PATH="$PREFIX/bin:$PATH" "$PREFIX/bin/dream" web install "$WEB_FROM" && return 0
+    PATH="$PREFIX/bin:$PATH" "$DREAM" web install "$WEB_FROM" && return 0
   else
-    PATH="$PREFIX/bin:$PATH" "$PREFIX/bin/dream" web install && return 0
+    PATH="$PREFIX/bin:$PATH" "$DREAM" web install && return 0
   fi
   if [ "$WEB" = 1 ]; then
     WEB_FAILED=1
@@ -198,7 +290,7 @@ add_web() {
   else
     say "Dreamer Web could not be brought up to date (see above); web panes offer to add it"
   fi
-  say "to try again: $PREFIX/bin/dream web install"
+  say "to try again: $DREAM web install"
 }
 
 # Whether a Dreamer server of this user is running.
@@ -234,11 +326,11 @@ restart_server() {
     fi
   fi
   server_running || return 0
-  if WHY="$(PATH="$PREFIX/bin:$PATH" "$PREFIX/bin/dream" restart 2>&1)"; then
+  if WHY="$(PATH="$PREFIX/bin:$PATH" "$DREAM" restart 2>&1)"; then
     say "restarted Dreamer's server; your tmux sessions keep running"
   else
     say "could not restart Dreamer's server: $WHY"
-    say "it still runs the version this replaced; restart it with: $PREFIX/bin/dream restart"
+    say "it still runs the version this replaced; restart it with: $DREAM restart"
   fi
 }
 
@@ -291,6 +383,54 @@ if [ "$OS" = Darwin ]; then
   exit "$WEB_FAILED"
 fi
 
+# A per-user install this package replaces: its links in PREFIX/bin come
+# first on PATH, and its launcher entry and service unit hide the
+# package's, so they go. Dreamer Web and the rest of Dreamer's data stay.
+remove_user_install() {
+  [ -e "$HOME_DIR/current" ] || [ -d "$HOME_DIR/versions" ] || return 0
+  for b in dreamer dreamerd dream dreamer-termapp; do
+    case "$(readlink "$PREFIX/bin/$b" 2>/dev/null || true)" in
+      "$HOME_DIR"/current/*|"$HOME_DIR"/versions/*) rm -f "$PREFIX/bin/$b" ;;
+    esac
+  done
+  rm -rf "$HOME_DIR/current" "$HOME_DIR/versions" "$FONTS"
+  rm -f "$DESKTOP"
+  find "$ICONS" -name 'dev.dreamer.Dreamer.*' -type f -exec rm -f {} + 2>/dev/null || true
+  command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$DATA/fonts" >/dev/null 2>&1 || true
+  if [ -f "$UNIT" ]; then
+    ENABLED=0
+    if command -v systemctl >/dev/null 2>&1 && systemctl --user is-enabled --quiet dreamerd 2>/dev/null; then
+      ENABLED=1
+      systemctl --user disable dreamerd >/dev/null 2>&1 || true
+    fi
+    rm -f "$UNIT"
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+      [ "$ENABLED" = 1 ] && systemctl --user enable dreamerd >/dev/null 2>&1 || true
+    fi
+  fi
+  say "replaced the per-user install in $HOME_DIR with the package (Dreamer Web and your settings stay)"
+}
+
+if [ "$MODE" = pacman ]; then
+  say "installing the pacman package (sudo may ask for your password)"
+  # stdin may be this script, piped to sh: pacman gets none.
+  as_root pacman -U --noconfirm "$ARCHIVE" </dev/null \
+    || die "pacman could not install the package (if a dependency failed to download, update the system with sudo pacman -Syu and run this again)"
+  VER="$(pacman -Q dreamer 2>/dev/null | cut -d' ' -f2)"
+  remove_user_install
+  tighten "$DATA_DIR"
+  if [ "$SERVICE" = 1 ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl --user daemon-reload && systemctl --user enable --now dreamerd && say "dreamerd service enabled"
+  fi
+  say "installed $VER with pacman (pacman -R dreamer removes it)"
+  "$DREAM" --version >/dev/null 2>&1 || say "warning: $DREAM does not run on this system"
+  restart_server
+  add_web
+  say "run \`dreamer\` (or find Dreamer in your app launcher)"
+  exit "$WEB_FAILED"
+fi
+
 tar -xzf "$ARCHIVE" -C "$WORK/unpacked"
 SRC="$(find "$WORK/unpacked" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 [ -n "$SRC" ] && [ -x "$SRC/bin/dreamer" ] || die "the archive does not look like a Dreamer release"
@@ -298,6 +438,8 @@ VER="$(cat "$SRC/VERSION" 2>/dev/null || echo unknown)"
 
 # Unpack the version, then switch the `current` link to it.
 mkdir -p "$HOME_DIR/versions"
+# By default this is Dreamer's data directory too, which must be 0700.
+[ "$HOME_DIR" = "$DATA_DIR" ] && tighten "$HOME_DIR"
 PREV="$(basename "$(readlink "$HOME_DIR/current" 2>/dev/null || echo none)")"
 rm -rf "$HOME_DIR/versions/$VER"
 mv "$SRC" "$HOME_DIR/versions/$VER"

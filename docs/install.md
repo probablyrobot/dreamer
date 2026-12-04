@@ -2,10 +2,11 @@
 
 Dreamer runs on macOS 15 or later (Apple Silicon) and on Linux (x86-64 and
 ARM64, glibc 2.39 or later: Ubuntu 24.04, Debian 13, Fedora 40, RHEL 10 and
-newer).
+newer, and Arch Linux and the distributions built on it, such as Omarchy).
 
 It needs [tmux](https://github.com/tmux/tmux), which you install yourself:
-`brew install tmux`, `sudo apt install tmux`, `sudo dnf install tmux`.
+`brew install tmux`, `sudo apt install tmux`, `sudo dnf install tmux`. On
+Arch the install script's package brings it.
 Dreamer is tested with tmux 3.8.
 
 ## Install
@@ -43,6 +44,34 @@ workflow, so they have a checksum and no attestation.
 If `~/.local/bin` is not on your `PATH`, the script prints the line to add
 to your shell profile.
 
+### Arch Linux and Omarchy
+
+On Arch Linux and the distributions built on it (Omarchy, EndeavourOS,
+CachyOS, Manjaro, and any other whose `/etc/os-release` names `arch` in
+`ID` or `ID_LIKE`), the same command installs Dreamer's pacman package
+instead, on x86-64:
+
+```sh
+curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh
+```
+
+The script downloads `dreamer-<version>-x86_64-unknown-linux-gnu.pkg.tar.zst`,
+checks its SHA-256, and runs `sudo pacman -U` on it, so sudo asks for your
+password. pacman installs tmux and the libraries Dreamer needs, and puts
+Dreamer in `/usr`, in your app launcher, and in `pacman -Q`. If pacman
+cannot download a dependency, update the system with `sudo pacman -Syu`
+and run the script again.
+
+If Dreamer was installed for your user before, in `~/.local/share/dreamer`,
+the script removes that copy once the package is in, so the two do not
+compete on your `PATH` or in the launcher. Dreamer Web and your settings
+stay. `dream update` keeps an install the way it was made, so to move a
+per-user install to the package, run the command above again.
+
+To install for your user alone, as on any other Linux, pass `--user` (or
+`--prefix`). That is also what happens on ARM64, where there is no
+pacman package, and where there is no sudo or doas.
+
 Then open Dreamer from your launcher, or run `open -a Dreamer` (macOS) or
 `dreamer` (Linux). [The desktop app](desktop.md) describes what you see.
 
@@ -59,8 +88,10 @@ sh install.sh
 | Option | Meaning |
 | --- | --- |
 | `--version V` | Install release `V` instead of the latest |
-| `--from FILE` | Install an archive you already have: a `.tar.gz` on Linux, a `.zip` on macOS |
-| `--prefix DIR` | Install under `DIR` instead of `~/.local` |
+| `--from FILE` | Install an archive you already have: a `.tar.gz` on Linux, a `.zip` on macOS, a `.pkg.tar.zst` on Arch |
+| `--prefix DIR` | Install under `DIR` instead of `~/.local` (for your user alone, on Arch too) |
+| `--user` | Arch: install for your user under `~/.local` instead of as a pacman package |
+| `--package` | Install the pacman package (the default on Arch) |
 | `--app-dir DIR` | macOS: where `Dreamer.app` goes |
 | `--enable-service` | Linux: also start `dreamerd` as a systemd user service |
 | `--web` | Also add Dreamer Web, which web panes need ([below](#web-pages-in-panes)) |
@@ -98,9 +129,10 @@ them. `dream restart` restarts the server by hand.
 On Linux the installer keeps the version you had before, in
 `~/.local/share/dreamer/versions/`, and removes older ones.
 
-If you installed a `.deb`, `.rpm`, or Arch package, `dream update` leaves
-it alone and tells you so. Install the newer package the same way you
-installed the first one.
+If the install script installed the pacman package, `dream update` updates
+it the same way, with `sudo pacman -U`. If you installed a `.deb` or
+`.rpm`, `dream update` leaves it alone and tells you so. Install the newer
+package the same way you installed the first one.
 
 ## Uninstall
 
@@ -108,8 +140,11 @@ installed the first one.
 curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh -s -- --uninstall
 ```
 
-If you installed with `--prefix` or `--app-dir`, pass the same option. Your
-settings in `~/.config/dreamer` and your tmux sessions are not touched.
+This stops Dreamer's server and removes Dreamer Web, the per-user install,
+and, on Arch, the pacman package (with `sudo pacman -R dreamer`). If you
+installed with `--prefix`, `--user`, or `--app-dir`, pass the same option;
+then the pacman package is left alone. Your settings in
+`~/.config/dreamer` and your tmux sessions are not touched.
 
 ## Other ways to install
 
@@ -151,8 +186,15 @@ Remove it with `sudo dnf remove dreamer`.
 
 ### Arch Linux
 
-There is no prebuilt Arch package yet. Build one from a checkout; see
-[Packaging](packaging.md#arch-linux).
+The install script installs the pacman package for you
+([above](#arch-linux-and-omarchy)). To install a downloaded one yourself:
+
+```sh
+sudo pacman -U dreamer-<version>-x86_64-unknown-linux-gnu.pkg.tar.zst
+```
+
+Remove it with `sudo pacman -R dreamer`. To build one from a checkout,
+see [Packaging](packaging.md#arch-linux-from-source).
 
 ### Any Linux, from the tarball
 

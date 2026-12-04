@@ -12,7 +12,10 @@
 //!   - the desktop tarball installed by `install.sh` for a new user, with
 //!     only the runtime packages `docs/packaging.md` lists, then
 //!     `dreamer --smoke` on X11 (Xvfb, with Mesa's software Vulkan), which
-//!     must present a frame.
+//!     must present a frame;
+//!   - the `.deb`, `.rpm`, and (x86-64) pacman package, where they were
+//!     built, each installed on its family's fresh image, the pacman one
+//!     by `install.sh` on `archlinux:base`.
 //! - `cargo xtask package --fresh --platform macos` adds Dreamer Web the
 //!   way a user does, away from the tree ([`mac_check`]). There is no
 //!   fresh Mac to run it on: it uses a new directory and an empty data
@@ -31,6 +34,8 @@ pub const DESKTOP_RUNTIME: &str = "libxcb1 libxkbcommon0 libxkbcommon-x11-0 libw
 /// rebuild AlmaLinux.
 const FEDORA: &str = "fedora:44";
 const EL: &str = "almalinux:10";
+/// Where the pacman package is checked: Arch Linux itself.
+const ARCH: &str = "archlinux:base";
 
 fn triple(arch: &str) -> Result<&'static str, String> {
     match arch {
@@ -212,6 +217,28 @@ pub fn fresh_check(arch: &str) -> Result<(), String> {
             "the .rpm",
         )?;
         packages.push((rpm.clone(), EL, "dnf install with its dependencies; the CLIs ran (RHEL 10 has no Xvfb, so no frame was drawn)".into()));
+    }
+    // The pacman package the way an Arch user gets it: `install.sh`, run by
+    // a user who has sudo, finds Arch and installs it with pacman, which
+    // brings tmux and the libraries. Arch publishes x86-64 images only.
+    let pacman = format!("linux/dreamer-{version}-{triple}.pkg.tar.zst");
+    if out.join(&pacman).is_file() && arch == "amd64" {
+        println!("fresh: {pacman} installed by install.sh on {ARCH}, then a frame on X11");
+        docker_on(
+            ARCH,
+            &mounts,
+            &format!(
+                "set -e; pacman -Syu --noconfirm -q sudo xorg-server-xvfb vulkan-swrast >/dev/null; \
+                 useradd -m u; echo 'u ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/u; \
+                 su u -c 'sh /install.sh --from /pkg/{pacman}'; \
+                 test \"$(pacman -Qqo /usr/bin/dream)\" = dreamer; pacman -Qkk dreamer >/dev/null; \
+                 su u -c 'dream --version; dreamer-termapp --version; dreamerd --self-check'; \
+                 su u -c \"mkdir -p -m 700 /tmp/xrt-u; Xvfb :99 -screen 0 1280x800x24 & \
+                   sleep 1; DISPLAY=:99 XDG_RUNTIME_DIR=/tmp/xrt-u timeout 120 dreamer --smoke\""
+            ),
+            "the pacman package",
+        )?;
+        packages.push((pacman.clone(), ARCH, "install.sh installed it with pacman and its dependencies; pacman -Qkk passed; the CLIs and dreamer --smoke presented a frame on X11 (Xvfb, Mesa software Vulkan)".into()));
     }
     println!("fresh: both archives ran on fresh {arch} containers");
     // For the build report: which archives, by checksum, passed.

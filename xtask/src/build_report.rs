@@ -102,7 +102,7 @@ fn artifacts(out: &Path) -> Result<Vec<PathBuf>, String> {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            if [".zip", ".tar.gz", ".deb", ".rpm"]
+            if [".zip", ".tar.gz", ".deb", ".rpm", ".pkg.tar.zst"]
                 .iter()
                 .any(|ext| n.ends_with(ext))
             {
