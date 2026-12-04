@@ -289,6 +289,9 @@ add_web() {
     keep) say "bringing Dreamer Web up to date with this version" ;;
     *) return 0 ;;
   esac
+  # `dream web install` refuses a data directory others can read, and one
+  # made before this installer closed it (or by the server) may be open.
+  tighten "$DATA_DIR"
   if [ -n "$WEB_FROM" ]; then
     PATH="$PREFIX/bin:$PATH" "$DREAM" web install "$WEB_FROM" && return 0
   else
