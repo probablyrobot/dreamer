@@ -38,6 +38,8 @@ impl Setup {
         ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("config")).expect("root");
+        // `{ROOT}` in the settings is this test's own directory.
+        let settings = settings.replace("{ROOT}", &root.display().to_string());
         std::fs::write(root.join("config/dreamer.yaml"), settings).expect("settings");
         let tmux = TmuxServer::start(100, 30, "/bin/sh").expect("tmux");
         let daemon = Command::new(EXE)
@@ -425,4 +427,31 @@ async fn a_fixed_pin_keeps_its_size_a_share_scales_and_the_users_size_stays() {
         width_of(t, b, "fixed") == Some(45)
     })
     .await;
+}
+
+/// `run:` types the command into the pane's shell and nothing else: the
+/// shell runs exactly what the pin says.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_run_command_is_typed_as_written() {
+    let s = Setup::new(&format!(
+        "{BASE}pinned:\n  - {{run: 'echo -l pinned > {{ROOT}}/ran', name: typed}}\n"
+    ));
+    let ran = s.root.join("ran");
+    let c = s.client().await;
+    // The daemon has seen the windows that were open before this one.
+    topology(&c).await;
+    let w = s.window("work");
+    until(&c, "pinned the new window", |t| {
+        pinned(t, w, "typed").len() == 1
+    })
+    .await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        // The shell makes the file before `echo` writes to it.
+        if std::fs::read_to_string(&ran).is_ok_and(|t| t == "-l pinned\n") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the pinned command never ran");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }

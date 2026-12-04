@@ -448,6 +448,22 @@ pub async fn send_keys(
     conn.execute(cmd).await.map(drop)
 }
 
+/// Type `text` into a pane as it stands, with no key names read from it.
+pub async fn type_text(
+    conn: &Connection,
+    target: TmuxPaneId,
+    text: &str,
+) -> Result<(), CommandError> {
+    conn.execute(
+        TmuxCommand::new("send-keys")
+            .opt("-t", pane(target))
+            .flag("-l")
+            .arg(text),
+    )
+    .await
+    .map(drop)
+}
+
 /// Move a pane into window `target`, beside that window's active pane.
 /// Focus stays where it was. A window left with no panes closes.
 pub async fn join_pane(
