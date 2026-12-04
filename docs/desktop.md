@@ -61,10 +61,12 @@ A workspace window shows one tmux session:
 - **Tab strip.** A narrow strip lists the session's windows as
   `index:name`. The active one is highlighted. Clicking a tab runs
   `select-window`.
-- **Panes.** The active window's panes are drawn at their tmux cell
-  rectangles. tmux is authoritative for geometry. The one-cell
-  gaps tmux leaves between panes show as dividers, and a narrow inset in
-  the same color keeps text off the window's edges. A zoomed window shows
+- **Panes.** The active window's panes are drawn in tmux's layout. tmux
+  is authoritative for geometry: each pane has the columns and rows
+  tmux gave it. tmux leaves one cell between neighbouring panes; Dreamer
+  draws the panes closer, two pixels apart with a hairline between them
+  (`window.pane_gap` in [settings.md](settings.md#the-gap-between-panes)
+  changes that). A narrow inset keeps text off the window's edges. A zoomed window shows
   its active pane over the whole area. A window with a layout Dreamer
   cannot draw yet (floating panes) shows a notice instead of a partial
   layout.
@@ -85,9 +87,10 @@ A workspace window shows one tmux session:
 - **Window size.** The workspace asks tmux to size the window it shows to
   its pane area. That takes effect only while this window owns the tmux
   window's size; see [topology.md](topology.md#window-size).
-- **Dragging splits.** The one-cell gaps between panes are drag handles.
-  Dragging shows a preview line at once and resizes the pane on the left
-  of (or above) the gap. It sends `resize-pane` at most every 60 ms with
+- **Dragging splits.** The gaps between panes are drag handles (a thin
+  gap can be taken hold of a few pixels to either side). Dragging shows
+  a preview line at once and resizes the pane on the left of (or above)
+  the gap by the cells the pointer has moved. It sends `resize-pane` at most every 60 ms with
   the latest size, plus once on release, and never shrinks a pane below
   2 cells. The panes themselves always show tmux's actual layout. A drag
   ends at whatever tmux decided.

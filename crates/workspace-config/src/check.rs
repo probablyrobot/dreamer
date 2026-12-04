@@ -332,6 +332,14 @@ pub const SCHEMA: &[Key] = &[
         live: true,
     },
     Key {
+        path: "window.pane_gap",
+        kind: "pixels | cell",
+        default: "2",
+        doc: "What the desktop leaves between neighbouring panes: pixels from 0 to 64 (never more than a cell), or cell for the whole cell tmux leaves there, with every pane on the cell grid. Only the desktop's drawing changes; tmux's layout and what plain tmux clients show stay as they are.",
+        example: "6",
+        live: true,
+    },
+    Key {
         path: "memory.provider",
         kind: "files | sqlite | kosmonaut",
         default: "sqlite",
