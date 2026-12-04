@@ -5253,17 +5253,30 @@ source = "windows"
             return false;
         }
         // This window owns the tmux window's size: tmux follows its area.
-        wait_for(
-            any,
-            ws,
-            cx,
-            "the tmux window sized to the workspace",
-            |w, _| {
-                let shown = w.active_window().map(|x| (x.width, x.height));
-                w.area.is_some() && shown == w.area
-            },
-        )
-        .await;
+        // A wait that runs out says both sizes, since this one has failed
+        // under load with nothing to go on.
+        let sizes =
+            |w: &Workspace, _: &gpui::App| (w.active_window().map(|x| (x.width, x.height)), w.area);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let seen = read(any, ws, cx, sizes);
+            if matches!(seen, Some((shown, Some(area))) if shown == Some(area)) {
+                break;
+            }
+            if Instant::now() > deadline {
+                crate::stalled(
+                    any,
+                    cx,
+                    &format!(
+                        "never saw: the tmux window sized to the workspace (tmux's window and the painted area: {seen:?})"
+                    ),
+                )
+                .await;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+        }
         let area = read(any, ws, cx, |w, _| w.area)
             .flatten()
             .unwrap_or_default();
