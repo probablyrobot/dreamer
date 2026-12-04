@@ -261,10 +261,10 @@ add it once, in any of these ways; they all run the same installer
   stays as it was.
 - **From the palette:** "Add Dreamer Web".
 - **From a shell:** `dream web install` ([cli.md](cli.md#dreamer-web)).
-- **With Dreamer itself:** the install script's `--web`
-  ([install.md](install.md#web-pages-in-panes)).
+- **With Dreamer itself:** the install script adds it unless you pass
+  `--no-web` ([install.md](install.md#web-pages-in-panes)).
 
-Nothing is downloaded until you choose one of these, unless
+Dreamer itself downloads nothing until you choose one of these, unless
 `web.component` is `auto` ([settings.md](settings.md#dreamer-web)):
 
 | `web.component` | What Dreamer does when Dreamer Web is missing |

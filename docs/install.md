@@ -63,9 +63,9 @@ sh install.sh
 | `--prefix DIR` | Install under `DIR` instead of `~/.local` |
 | `--app-dir DIR` | macOS: where `Dreamer.app` goes |
 | `--enable-service` | Linux: also start `dreamerd` as a systemd user service |
-| `--web` | Also add Dreamer Web, which web panes need ([below](#web-pages-in-panes)) |
+| `--no-web` | Do not add Dreamer Web, which web panes need ([below](#web-pages-in-panes)); on an update, leave an installed one as it is |
+| `--web` | Add Dreamer Web with `--from` too, and fail if it cannot be added |
 | `--web-from SRC` | Add Dreamer Web from its archive, an unpacked copy, or an address |
-| `--no-web` | On an update, leave an installed Dreamer Web as it is |
 | `--uninstall` | Remove what the script installed |
 
 Pass options after `sh -s --`:
@@ -199,9 +199,17 @@ See [Extensions](extensions.md) and [the app protocol](app-protocol.md).
 
 ## Web pages in panes
 
-Web panes need Dreamer Web, a Chromium component that is installed apart
-from the app so the app stays small. Dreamer offers to add it the first
-time you open a web pane. You can also run:
+Web panes need Dreamer Web, a Chromium component that is kept apart from
+the app so the app stays small. The install script adds it in the same
+run (about 150 MB to download) on the systems that have one. To leave it
+out:
+
+```sh
+curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh -s -- --no-web
+```
+
+Without it, Dreamer offers to add it the first time you open a web pane.
+You can also run:
 
 ```sh
 dream web install
@@ -209,17 +217,18 @@ dream web status
 dream web remove
 ```
 
-The install script adds it in the same run with `--web`:
-
-```sh
-curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh -s -- --web
-```
-
-`--web-from SRC` adds it from an archive, an unpacked copy, or an address
-you already have, and `DREAMER_WEB=1` is the same as `--web`. Dreamer Web
-is made for one Dreamer version, so an update (the script again, or
-`dream update`) brings an installed one up to date as well; `--no-web` or
-`DREAMER_WEB=0` leaves it as it is. `--uninstall` removes it too.
+- **If it cannot be added**, the script says so and Dreamer is installed
+  all the same. With `--web` the script fails instead.
+- **With `--from FILE`** the script downloads nothing you did not ask
+  for: pass `--web`, or `--web-from SRC` with an archive, an unpacked
+  copy, or an address you already have.
+- **`DREAMER_WEB=1`** is the same as `--web`, and `DREAMER_WEB=0` as
+  `--no-web`.
+- **Updates.** Dreamer Web is made for one Dreamer version, so an update
+  (the script again, or `dream update`) brings an installed one up to
+  date, and adds it if it is missing; `--no-web` leaves things as they
+  are.
+- **`--uninstall`** removes it too.
 
 It is available for macOS (Apple Silicon) and Linux (x86-64). The x86-64
 Linux packages (tarball, `.deb`, `.rpm`, and Arch) are built with web
