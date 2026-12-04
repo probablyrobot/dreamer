@@ -15,12 +15,15 @@
 #   --app-dir DIR      macOS: where Dreamer.app goes (default: /Applications
 #                      if you can write there, else ~/Applications)
 #   --enable-service   Linux: also enable the dreamerd systemd user service
-#   --web              also add Dreamer Web, the Chromium component that
-#                      web panes need (about 150 MB to download; macOS on
-#                      Apple Silicon and Linux on x86-64)
+#   --no-web           do not add Dreamer Web, the Chromium component that
+#                      web panes need, and on an update leave an installed
+#                      one as it is. Without this the script adds it
+#                      (about 150 MB to download) where there is one:
+#                      macOS on Apple Silicon and Linux on x86-64
+#   --web              add Dreamer Web with --from too, and fail when it
+#                      cannot be added
 #   --web-from SRC     add Dreamer Web from SRC instead of downloading it:
 #                      its archive, an unpacked copy, or an address
-#   --no-web           on an update, do not bring Dreamer Web up to date
 #   --uninstall        remove what this script installed
 #
 # Environment: DREAMER_VERSION, DREAMER_PREFIX and DREAMER_APP_DIR mirror
@@ -52,8 +55,9 @@ APP_DIR="${DREAMER_APP_DIR:-}"
 FROM=""
 SERVICE=0
 UNINSTALL=0
-# Dreamer Web: 1 adds it, 0 leaves it alone, `keep` (found below) brings
-# the one that is installed up to date.
+# Dreamer Web: 1 adds it and fails when that fails, 0 leaves it alone;
+# when neither was said, `keep` (found below) brings an installed one up
+# to date and `default` adds it where there is one.
 WEB="${DREAMER_WEB:-}"
 WEB_FROM=""
 WEB_FAILED=0
@@ -177,13 +181,19 @@ if [ -z "$WEB" ] && [ -x "$PREFIX/bin/dream" ] \
   && "$PREFIX/bin/dream" web status >/dev/null 2>&1; then
   WEB=keep
 fi
+# Not said, and none installed: added where there is one. An install from
+# a file you already have downloads nothing it was not asked for.
+if [ -z "$WEB" ]; then
+  if [ -n "$FROM" ] || [ "$TRIPLE" = aarch64-unknown-linux-gnu ]; then WEB=0; else WEB=default; fi
+fi
 
 # Add Dreamer Web with the version just installed. Asked for and failed,
-# the script fails at its end; an update that could not bring it along
-# only says so, since web panes offer to add it.
+# the script fails at its end; otherwise a failure is only said, since
+# web panes offer to add it.
 add_web() {
   case "$WEB" in
     1) say "adding Dreamer Web (Chromium, for web panes)" ;;
+    default) say "adding Dreamer Web (Chromium, for web panes; --no-web leaves it out)" ;;
     keep) say "bringing Dreamer Web up to date with this version" ;;
     *) return 0 ;;
   esac
@@ -195,8 +205,10 @@ add_web() {
   if [ "$WEB" = 1 ]; then
     WEB_FAILED=1
     say "Dreamer is installed, but Dreamer Web could not be added (see above)"
-  else
+  elif [ "$WEB" = keep ]; then
     say "Dreamer Web could not be brought up to date (see above); web panes offer to add it"
+  else
+    say "Dreamer is installed; Dreamer Web could not be added (see above), and web panes offer to add it"
   fi
   say "to try again: $PREFIX/bin/dream web install"
 }

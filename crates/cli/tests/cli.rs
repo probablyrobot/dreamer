@@ -1979,28 +1979,40 @@ fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() 
         std::fs::set_permissions(&uname, std::fs::Permissions::from_mode(0o755)).expect("mode");
     }
     let prefix = cli.root.join("prefix");
+    let releases = cli.root.join("releases");
     let run = |no_restart: bool, more: &[&str]| {
         let mut c = Command::new("sh");
         c.arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../packaging/install.sh"
-        ))
-        .arg("--from")
-        .arg(&tarball)
-        .arg("--prefix")
-        .arg(&prefix)
-        .args(more)
-        .env_clear()
-        .env("HOME", cli.root.join("home"))
-        .env(
-            "PATH",
-            format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", tools.display()),
-        )
-        .env("DREAMER_RUNTIME_DIR", cli.root.join("rt"))
-        .env("DREAMER_STATE_DIR", cli.root.join("st"))
-        .env("DREAMER_DATA_DIR", cli.root.join("data"))
-        .env("DREAMER_CONFIG_DIR", cli.root.join("config"))
-        .env("DREAMER_FORBID_DEFAULT_TMUX", "1");
+        ));
+        // `--version` downloads the release (from this test's own
+        // directory); otherwise the tarball is installed as a file.
+        if !more.contains(&"--version") {
+            c.arg("--from").arg(&tarball);
+        }
+        c.env_clear()
+            .env(
+                "DREAMER_RELEASES_URL",
+                format!("file://{}", releases.display()),
+            )
+            .env(
+                "DREAMER_WEB_URL",
+                format!("file://{}/no-dreamer-web.tar.gz", cli.root.display()),
+            );
+        c.arg("--prefix")
+            .arg(&prefix)
+            .args(more)
+            .env("HOME", cli.root.join("home"))
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", tools.display()),
+            )
+            .env("DREAMER_RUNTIME_DIR", cli.root.join("rt"))
+            .env("DREAMER_STATE_DIR", cli.root.join("st"))
+            .env("DREAMER_DATA_DIR", cli.root.join("data"))
+            .env("DREAMER_CONFIG_DIR", cli.root.join("config"))
+            .env("DREAMER_FORBID_DEFAULT_TMUX", "1");
         if no_restart {
             c.env("DREAMER_NO_RESTART", "1");
         }
@@ -2015,7 +2027,8 @@ fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() 
     let install = |no_restart: bool| {
         let (ok, text) = run(no_restart, &[]);
         assert!(ok, "{text}");
-        // Dreamer Web is not installed here and was not asked for.
+        // Dreamer Web is not installed here, and an install from a file
+        // downloads nothing it was not asked for.
         assert!(!text.contains("Dreamer Web"), "{text}");
         text
     };
@@ -2054,6 +2067,41 @@ fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() 
     // Told to leave it alone, it does.
     let (ok, said) = run(true, &["--no-web"]);
     assert!(ok && !said.contains("Dreamer Web"), "{said}");
+
+    // A downloaded release adds Dreamer Web without being asked where
+    // there is one (not on ARM64 Linux). Here it cannot be fetched: that
+    // is said, and Dreamer is installed all the same.
+    if std::path::Path::new("/usr/bin/curl").exists() {
+        let arch = std::env::consts::ARCH;
+        let name = format!("dreamer-{arch}-unknown-linux-gnu.tar.gz");
+        let dir = releases.join("download/v9.9.9");
+        std::fs::create_dir_all(&dir).expect("release dir");
+        std::fs::copy(&tarball, dir.join(&name)).expect("copy");
+        let summed = Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "cd '{}' && (sha256sum {name} 2>/dev/null || shasum -a 256 {name}) > {name}.sha256",
+                dir.display()
+            ))
+            .status()
+            .expect("sha256");
+        assert!(summed.success());
+        let (ok, said) = run(true, &["--version", "9.9.9"]);
+        assert!(ok, "{said}");
+        assert!(said.contains("installed 9.9.9"), "{said}");
+        if arch == "x86_64" {
+            for want in [
+                "adding Dreamer Web (Chromium, for web panes; --no-web leaves it out)",
+                "Dreamer is installed; Dreamer Web could not be added",
+            ] {
+                assert!(said.contains(want), "no {want:?} in:\n{said}");
+            }
+        } else {
+            assert!(!said.contains("Dreamer Web"), "{said}");
+        }
+        let (ok, said) = run(true, &["--version", "9.9.9", "--no-web"]);
+        assert!(ok && !said.contains("Dreamer Web"), "{said}");
+    }
     assert!(cli.run(&["shutdown"]).status.success());
 }
 
