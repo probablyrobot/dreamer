@@ -3896,6 +3896,9 @@ pub(crate) enum InstallSmoke {
     /// A copy already on the system (one the gate offers in a private
     /// directory), used in place with no download.
     System,
+    /// Another Dreamer version's component in the data directory (Dreamer
+    /// was updated): replaced with this version's at the start, unasked.
+    Stale,
 }
 
 impl InstallSmoke {
@@ -3905,8 +3908,9 @@ impl InstallSmoke {
             Some("later") => Ok(InstallSmoke::Later),
             Some("remembered") => Ok(InstallSmoke::Remembered),
             Some("system") => Ok(InstallSmoke::System),
+            Some("stale") => Ok(InstallSmoke::Stale),
             other => Err(format!(
-                "--smoke-web-install takes offer, later, remembered, or system, not {other:?}"
+                "--smoke-web-install takes offer, later, remembered, system, or stale, not {other:?}"
             )),
         }
     }

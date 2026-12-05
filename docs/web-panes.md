@@ -317,7 +317,8 @@ add it once, in any of these ways; they all run the same installer
   `--no-web` ([install.md](install.md#web-pages-in-panes)).
 
 Dreamer itself downloads nothing until you choose one of these, unless
-`web.component` is `auto` ([settings.md](settings.md#dreamer-web)):
+`web.component` is `auto` ([settings.md](settings.md#dreamer-web)). Once
+it is added it follows Dreamer: see [Kept up to date](#kept-up-to-date).
 
 | `web.component` | What Dreamer does when Dreamer Web is missing |
 | --- | --- |
@@ -334,6 +335,25 @@ directory (`~/.local/share/dreamer/web` unless `DREAMER_DATA_DIR` or
 `XDG_DATA_HOME` says otherwise). See [cli.md](cli.md#dreamer-web) for
 installing from an archive or directory you already have, `dream web status`,
 and `dream web remove`.
+
+### Kept up to date
+
+Dreamer Web is made for one Dreamer version, and an older one draws
+nothing. So once you have added it, it is updated with Dreamer and you are
+not asked again:
+
+- **`dream update` and the install script** replace it with the new
+  version's in the same run ([install.md](install.md#web-pages-in-panes)).
+- **The desktop, when it starts,** looks at the installed Dreamer Web. If
+  it is another version's (Dreamer was updated some other way: a `.deb`,
+  `.rpm` or pacman package, a new app copied over the old one, or an
+  update run with `--no-web`), the desktop downloads and installs its own
+  version's at once, the same way as an install. A web pane opened
+  meanwhile shows the progress and then its page. If that fails (no
+  network, say), web panes say why and offer **Try again**, and the old
+  component stays where it was.
+- **`web.component: never`** turns this off: nothing is downloaded, and
+  web panes say Dreamer Web is turned off.
 
 - **Where it downloads from.** The release of your Dreamer version, unless
   `DREAMER_WEB_URL` (first) or `web.url` in `dreamer.yaml` names another

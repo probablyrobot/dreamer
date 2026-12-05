@@ -269,7 +269,9 @@ dream web remove
 - **Updates.** Dreamer Web is made for one Dreamer version, so an update
   (the script again, or `dream update`) brings an installed one up to
   date, and adds it if it is missing; `--no-web` leaves things as they
-  are.
+  are. The desktop also checks when it starts, and replaces an installed
+  one that is for another version
+  ([web-panes.md](web-panes.md#kept-up-to-date)).
 - **`--uninstall`** removes it too.
 
 It is available for macOS (Apple Silicon) and Linux (x86-64). The x86-64

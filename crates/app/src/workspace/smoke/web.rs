@@ -2046,7 +2046,14 @@ pub(crate) async fn install(
         |w, _| !w.pane_ids().is_empty(),
     )
     .await;
-    if web_component::check(&web_component::installed_dir()) != web_component::State::Missing {
+    let found = web_component::check(&web_component::installed_dir());
+    if how == InstallSmoke::Stale {
+        // Looked at before the start's own install replaced it, or after:
+        // either another version's, or already this one's.
+        if found == web_component::State::Missing {
+            fail("this check needs another version's Dreamer Web in the data directory");
+        }
+    } else if found != web_component::State::Missing {
         fail(&format!(
             "Dreamer Web is already in the data directory ({}): this check needs an empty one",
             web_component::installed_dir().display()
@@ -2096,6 +2103,7 @@ pub(crate) async fn install(
             waiting_pane(any, &ws, cx).await
         }
         InstallSmoke::System => system_copy(any, &ws, cx).await,
+        InstallSmoke::Stale => stale(any, &ws, cx).await,
     };
 
     // The session as it was, for the next run.
@@ -2430,6 +2438,71 @@ async fn system_copy(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut 
     .flatten()
     .unwrap_or_else(|| fail("the web pane went away"));
     loads(any, ws, cx, pane, "a web pane, from the copy in place").await;
+    pane
+}
+
+/// A start with another Dreamer version's component in the data directory
+/// (the gate wrote its manifest there), after "Later" at an earlier start:
+/// the desktop replaces it with this version's without offering anything,
+/// and a web page loads with it. The web pane opened.
+async fn stale(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncApp) -> u32 {
+    use crate::webcomp::{self, Status};
+    let deadline = Instant::now() + INSTALL;
+    loop {
+        let (looked, status, offer) =
+            cx.update(|_| (webcomp::looked(), webcomp::status(), webcomp::offered()));
+        if let Some(offer) = offer {
+            fail(&format!(
+                "the start offered Dreamer Web ({offer:?}) instead of updating the one installed"
+            ));
+        }
+        match status {
+            Status::Ready if looked => break,
+            Status::Failed(why) => fail(&format!(
+                "the start could not bring Dreamer Web up to this version: {why}"
+            )),
+            _ if Instant::now() > deadline => fail(&format!(
+                "another version's Dreamer Web was not replaced within {} s (status {status:?})",
+                INSTALL.as_secs()
+            )),
+            _ => {}
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+    let dir = web_component::installed_dir();
+    let now = web_component::check(&dir);
+    let web_component::State::Ready(manifest) = &now else {
+        fail(&format!(
+            "the desktop says Dreamer Web is ready, and {} holds {now:?}",
+            dir.display()
+        ));
+    };
+    let path = wait_answer(cx, "later").await;
+    println!(
+        "smoke: web install: another version's Dreamer Web was replaced with {} at the start, unasked (the answer in {} was Later)",
+        manifest.version,
+        path.display()
+    );
+    open_page(any, ws, cx);
+    wait_long(
+        any,
+        ws,
+        cx,
+        "a web pane",
+        Duration::from_secs(30),
+        |w, _| w.panes.values().any(|v| v.web_pane().is_some()),
+    )
+    .await;
+    let pane = read(any, ws, cx, |w, _| {
+        w.panes
+            .iter()
+            .find_map(|(id, v)| v.web_pane().is_some().then_some(*id))
+    })
+    .flatten()
+    .unwrap_or_else(|| fail("the web pane went away"));
+    loads(any, ws, cx, pane, "a web pane, after the update").await;
     pane
 }
 
