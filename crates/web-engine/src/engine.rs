@@ -140,6 +140,10 @@ mod handlers {
                 // decides this itself.
                 if browser {
                     force_srgb(cl);
+                    // A login challenge comes to the page's request
+                    // handler, which answers only a host's proxy, and
+                    // never to a prompt of Chromium's own.
+                    cl.append_switch(Some(&CefString::from("disable-chrome-login-prompt")));
                 }
             }
             fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -1184,7 +1188,9 @@ pub fn profile_ready(
 fn route(context: &RequestContext, via: &crate::Via) -> Result<(), String> {
     let set = |name: &str, value: &mut Value| -> Result<(), String> {
         let name = CefString::from(name);
-        let mut why = CefString::default();
+        // Chromium refuses the call itself when it has nowhere to write
+        // its reason, which an empty string is not.
+        let mut why = CefString::from("no reason given");
         if context.set_preference(Some(&name), Some(value), Some(&mut why)) == 1 {
             return Ok(());
         }
@@ -1207,7 +1213,9 @@ fn route(context: &RequestContext, via: &crate::Via) -> Result<(), String> {
     }
     let mut proxy = Some(proxy);
     let v = value_create().ok_or("Chromium made no value")?;
-    v.set_dictionary(proxy.as_mut());
+    if v.set_dictionary(proxy.as_mut()) != 1 {
+        return Err("Chromium made no value for the proxy setting".into());
+    }
     let mut v = v;
     set("proxy", &mut v)?;
     // WebRTC would otherwise send media over UDP from this machine.

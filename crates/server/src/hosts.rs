@@ -554,7 +554,12 @@ impl Hosts {
         let mut others: Vec<api::HostStatus> = hosts
             .values()
             .filter(|h| !profiles.iter().any(|p| p.name == h.name))
-            .map(|h| h.status())
+            .map(|h| {
+                // Its profile is gone, or it never had one: not proxied.
+                let mut s = h.status();
+                s.pages_through_host = false;
+                s
+            })
             .collect();
         others.sort_by(|a, b| a.name.cmp(&b.name));
         list.extend(others);

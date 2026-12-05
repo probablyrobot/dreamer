@@ -113,6 +113,10 @@ its own `localhost`.
   ([settings.md](settings.md#what-a-host-connects-to)) bounds what loads.
   A refused address shows the host's answer in the page: its name and
   the setting.
+- **Login challenges.** Chromium hands every HTTP login challenge to the
+  desktop, which answers exactly one: the host's proxy on 127.0.0.1. A
+  site that asks for HTTP authentication (a 401 with `WWW-Authenticate`)
+  gets no answer and no prompt, in any web pane.
 - **TLS.** An https page's connection is between Chromium and the site;
   neither daemon can read it. Plain http is readable by both, as by any
   proxy.

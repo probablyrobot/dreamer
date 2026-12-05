@@ -1044,7 +1044,12 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
             .env("DREAMER_CONFIG_DIR", root.join("config"))
             .env("DREAMER_DATA_DIR", root.join("data"))
             .env(web_component::SYSTEM_DIRS_ENV, "")
-            .env("DREAMER_FORBID_DEFAULT_TMUX", "1");
+            .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+            // The daemon the first run starts serves them all, the run
+            // in a host's window too: it reaches hosts only through the
+            // stand-in.
+            .env("DREAMER_SSH", &ssh)
+            .env("DREAMER_TEST_BACKOFF_MS", "200");
         c
     };
     // Dreamer Web added at a first start, `how`, with the data directory
@@ -1097,9 +1102,9 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
                     "--host".as_ref(),
                     "devbox".as_ref(),
                 ]);
-                through
-                    .env("DREAMER_SSH", &ssh)
-                    .env("DREAMER_TEST_BACKOFF_MS", "200");
+                // Its window is a host's: kept apart, so the runs after
+                // it open this machine's.
+                through.env("DREAMER_DESKTOP_STATE_DIR", root.join("desktop-host"));
                 then(Ok(r), through)
             }),
         other => other,
