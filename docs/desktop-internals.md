@@ -192,7 +192,7 @@ step, and `gate linux-desktop` runs it on each backend. It checks that:
 - with a refreshing display, the palette opens from its shortcut and
   Escape closes it;
 - a tab click switches the tmux window and shows only its pane.
-- the palette opens the sidebar, the sidebar switches the window to a
+- the palette opens the sidebar, the window switches to a
   second session, and the arrangement is saved;
 - New Window opens a second window on a session that did not exist
   before, the first window keeps its session, and both windows are saved.
@@ -210,7 +210,10 @@ are reported as not run and the step as `not_run`.
 
 The `remote` gate stage (macOS) and the Linux desktop gate run
 `dreamer --smoke-remote --host devbox` against a second isolated tmux and
-daemon behind a stand-in `ssh`.
+daemon behind a stand-in `ssh`. It types on the host, disconnects and
+reconnects it under the window, then switches the same window to this
+machine's tmux and back to the host through the place strip's action,
+and types on the host again.
 
 ### Images of panes
 

@@ -122,7 +122,7 @@ questions in a visible connection instead:
   asks the coordinator to reconnect; on failure SSH's message stays on
   screen and the host stays as it was. `--wait` waits for Enter before
   ending.
-- In the desktop, clicking such a host in the sidebar, or "Verify host in a
+- In the desktop, clicking such a host in the place strip or the sidebar, or "Verify host in a
   terminal…" in the palette, opens a local tmux window running that
   command, so the prompt appears in an ordinary pane.
 

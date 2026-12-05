@@ -35,6 +35,10 @@ pub struct DesktopState {
     pub sidebar: bool,
     /// Window origin and size in logical pixels.
     pub bounds: Option<[f32; 4]>,
+    /// The remote host the window shows, by its name; none for this
+    /// machine's own tmux.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -256,6 +260,21 @@ mod tests {
         assert_eq!(load_desktop(&path), Some(vec![a, b]));
         std::fs::write(&path, "version: 99\nwindows: []\n").expect("write");
         assert_eq!(load_desktop(&path), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_window_on_a_host_is_saved_with_it_and_older_files_are_local() {
+        let dir = temp("host");
+        let path = dir.join("desktop.yaml");
+        let local = saved(3, 1, "logs");
+        let mut remote = saved(7, 0, "main");
+        remote.host = Some("devbox".into());
+        save_desktop(&path, &[local.clone(), remote.clone()]).expect("save");
+        assert_eq!(load_desktop(&path), Some(vec![local, remote]));
+        // A file written before windows could show hosts has no `host`.
+        let text = std::fs::read_to_string(&path).expect("read");
+        assert_eq!(text.matches("host:").count(), 1, "{text}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
