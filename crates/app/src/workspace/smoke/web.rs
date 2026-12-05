@@ -961,8 +961,22 @@ async fn app_page(
             break;
         }
         if Instant::now() > deadline {
+            // What the page is, for a failure that comes and goes: no
+            // answer at all means the script did not run or threw.
+            let loaded = with_view(any, ws, cx, pane, |v| v.load_status());
+            let at = eval(any, ws, cx, pane, "location.href").await;
+            let ready = eval(any, ws, cx, pane, "document.readyState").await;
+            let node = eval(
+                any,
+                ws,
+                cx,
+                pane,
+                "String(document.getElementById('status'))",
+            )
+            .await;
             fail(&format!(
-                "the web app's page never listed the panes: {shown:?}"
+                "the web app's page never listed the panes: {shown:?} (load status \
+                 {loaded:?}, at {at:?}, document {ready:?}, #status {node:?})"
             ));
         }
         cx.background_executor()
