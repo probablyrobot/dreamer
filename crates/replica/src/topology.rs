@@ -319,6 +319,9 @@ impl Owner {
         // A host's link state, checked once a second: its topology stays
         // shown while it reconnects, marked stale.
         let mut host_check = tokio::time::interval(Duration::from_secs(1));
+        // The windows another client sizes, and which client, as last said.
+        let mut follows: std::collections::HashMap<u32, Option<u64>> =
+            std::collections::HashMap::new();
         // Revisions start over when the daemon restarts; take its first.
         *seen = 0;
         self.publish(first, seen);
@@ -364,10 +367,26 @@ impl Owner {
                         });
                         // A follower's request is answered, not refused:
                         // an error is a request that went nowhere.
-                        if let Err(e) = self.via.call(&c, size).await {
-                            eprintln!(
+                        match self.via.call(&c, size).await {
+                            Err(e) => eprintln!(
                                 "dreamer: tmux window @{window} was not sized to {cols}x{rows}: {e}"
-                            );
+                            ),
+                            // Said once per owner: who sizes the window
+                            // when this view does not.
+                            Ok(Response::TmuxSizeWindow(r))
+                                if !r.applied && follows.insert(window, r.owner_client) != Some(r.owner_client) =>
+                            {
+                                eprintln!(
+                                    "dreamer: tmux window @{window} is sized by client {:?}, not this view (client {})",
+                                    r.owner_client, self.client
+                                );
+                            }
+                            Ok(Response::TmuxSizeWindow(r)) => {
+                                if r.applied {
+                                    follows.remove(&window);
+                                }
+                            }
+                            Ok(_) => {}
                         }
                     }
                     Some(Command::Drawer(request)) => {

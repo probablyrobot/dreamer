@@ -215,6 +215,30 @@ fn forwarded(url: &str, via: &replica::Via, through: bool) -> Option<(String, u1
     Some((host.to_owned(), port))
 }
 
+/// The place after (or before) `now` among this machine and `hosts`, in
+/// that order and around at the ends; `None` when there is nowhere else.
+/// A host no longer listed steps as this machine does.
+fn place_after(now: &replica::Via, hosts: &[String], next: bool) -> Option<replica::Via> {
+    if hosts.is_empty() {
+        return None;
+    }
+    let count = hosts.len() + 1;
+    let at = now
+        .host()
+        .and_then(|h| hosts.iter().position(|n| n == h))
+        .map_or(0, |i| i + 1);
+    let to = if next {
+        (at + 1) % count
+    } else {
+        (at + count - 1) % count
+    };
+    let via = match to {
+        0 => replica::Via::Local,
+        i => replica::Via::Host(hosts[i - 1].clone()),
+    };
+    (via != *now).then_some(via)
+}
+
 pub(crate) struct Workspace {
     /// The daemon's tmux options, for the fallback attach command.
     daemon_args: Vec<String>,
@@ -1287,6 +1311,24 @@ impl Workspace {
                 }
                 None
             }
+            C::ShowHost => {
+                if let Some(name) = name {
+                    let via = match name.as_str() {
+                        "local" => replica::Via::Local,
+                        _ => replica::Via::Host(name),
+                    };
+                    self.switch_place(via, window, cx);
+                }
+                None
+            }
+            C::NextPlace => {
+                self.step_place(true, window, cx);
+                None
+            }
+            C::PreviousPlace => {
+                self.step_place(false, window, cx);
+                None
+            }
             C::ReconnectHost => {
                 if let (Some(name), Some(h)) = (name, self.hosts_feed()) {
                     h.reconnect(&name);
@@ -1949,6 +1991,16 @@ impl Workspace {
             });
         }
         out
+    }
+
+    /// Show the place after (or before) this one in this window, in the
+    /// place strip's order: this machine, then each host; around at the
+    /// ends. Nothing with no host.
+    fn step_place(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let names: Vec<String> = self.host_list().into_iter().map(|h| h.name).collect();
+        if let Some(via) = place_after(&self.via, &names, next) {
+            self.switch_place(via, window, cx);
+        }
     }
 
     /// Show another place in this window: this machine's tmux, or a host's
@@ -3443,6 +3495,14 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|ws, _: &crate::keymap::PreviousTab, window, cx| {
                     ws.run_command(crate::palette::Command::PreviousWindow, None, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|ws, _: &crate::keymap::NextPlace, window, cx| {
+                ws.run_command(crate::palette::Command::NextPlace, None, window, cx)
+            }))
+            .on_action(
+                cx.listener(|ws, _: &crate::keymap::PreviousPlace, window, cx| {
+                    ws.run_command(crate::palette::Command::PreviousPlace, None, window, cx)
                 }),
             )
             // Any key closes the context menu; Escape goes no further.
@@ -6148,6 +6208,31 @@ fn server_age(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_step_through_this_machine_and_the_hosts_and_around() {
+        use replica::Via;
+        let hosts = ["devbox".to_owned(), "quark".to_owned()];
+        let host = |n: &str| Via::Host(n.to_owned());
+        assert_eq!(place_after(&Via::Local, &hosts, true), Some(host("devbox")));
+        assert_eq!(
+            place_after(&host("devbox"), &hosts, true),
+            Some(host("quark"))
+        );
+        assert_eq!(place_after(&host("quark"), &hosts, true), Some(Via::Local));
+        assert_eq!(place_after(&Via::Local, &hosts, false), Some(host("quark")));
+        assert_eq!(
+            place_after(&host("devbox"), &hosts, false),
+            Some(Via::Local)
+        );
+        // A host the daemon no longer lists steps as this machine does.
+        assert_eq!(
+            place_after(&host("gone"), &hosts, true),
+            Some(host("devbox"))
+        );
+        // Nowhere else to go.
+        assert_eq!(place_after(&Via::Local, &[], true), None);
+    }
 
     #[test]
     fn a_new_window_asks_for_a_new_session_with_the_default_shell_at_home() {
