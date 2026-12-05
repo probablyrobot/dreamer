@@ -206,10 +206,11 @@ fn web_drawn<'a>(p: &'a api::Pane, via: &replica::Via) -> Option<&'a str> {
 }
 
 /// The host and port a page in a host's session is forwarded from: a page
-/// on that host's loopback. `None` for a local pane, and for any other
-/// page.
-fn forwarded(url: &str, via: &replica::Via) -> Option<(String, u16)> {
-    let host = via.host()?;
+/// on that host's loopback. `None` for a local pane, for any other page,
+/// and on a host whose pages all load through it (`through`): there a
+/// page keeps its address, whatever port it moves to.
+fn forwarded(url: &str, via: &replica::Via, through: bool) -> Option<(String, u16)> {
+    let host = via.host().filter(|_| !through)?;
     let port = workspace_config::browser::loopback_port(url)?;
     Some((host.to_owned(), port))
 }
@@ -978,6 +979,7 @@ impl Workspace {
                     workspace: None,
                     tags: Vec::new(),
                     reconnect: Default::default(),
+                    pages: Default::default(),
                 });
             profile.name = name;
             profile.destination = destination;
@@ -2387,12 +2389,13 @@ impl Workspace {
         if let Some(url) = web_drawn(p, &self.via) {
             let (url, ws) = (url.to_owned(), cx.entity().downgrade());
             let kept = (p.title.clone(), p.web_scroll_x, p.web_scroll_y);
-            let forward = forwarded(&url, &self.via);
+            let host = self.via.host().map(str::to_owned);
+            let port = workspace_config::browser::loopback_port(&url);
             let socket = self.socket.clone();
             let view = cx.new(|cx| {
                 let mut w = crate::web::WebPane::new(pane, url.clone(), kept, None, ws, window, cx);
-                if let Some((host, port)) = forward {
-                    w.forward_from(host, port, socket, cx);
+                if let Some(host) = host {
+                    w.reach_from(host, port, socket, cx);
                 }
                 w
             });
@@ -2586,6 +2589,14 @@ impl Workspace {
             }
         }
         let current = self.current.clone();
+        // Whether this window's host loads its pages through itself, as
+        // the hosts feed last said. (A view asks the daemon itself before
+        // it loads anything; this only decides whether a view is kept.)
+        let through = self.via.host().is_some_and(|h| {
+            self.host_list()
+                .iter()
+                .any(|s| s.name == h && s.pages_through_host)
+        });
         // A view that no longer fits its pane goes: the pane's program
         // became an app host, or its app went away.
         let fits = |id: &u32, view: &PaneView| {
@@ -2596,8 +2607,8 @@ impl Workspace {
                     let page = web_drawn(p, &self.via);
                     app_drawn(p, &self.via) == view.app()
                         && page.is_some() == view.web().is_some()
-                        && page.and_then(|u| forwarded(u, &self.via))
-                            == view.web().and_then(|u| forwarded(u, &self.via))
+                        && page.and_then(|u| forwarded(u, &self.via, through))
+                            == view.web().and_then(|u| forwarded(u, &self.via, through))
                 })
         };
         // A web pane's address in tmux changed: its page follows (it
@@ -2615,7 +2626,7 @@ impl Workspace {
             // (and forward) instead.
             if let (PaneView::Web { view, url }, Some(now)) = (view, now)
                 && url != now
-                && forwarded(url, &self.via) == forwarded(now, &self.via)
+                && forwarded(url, &self.via, through) == forwarded(now, &self.via, through)
             {
                 now.clone_into(url);
                 view.update(cx, |w, _| w.follow(now));
@@ -4021,6 +4032,17 @@ pub(crate) fn smoke_remote(
 ) {
     let (any, ws) = window;
     cx.spawn(async move |cx| smoke::remote(any, ws, cx).await)
+        .detach();
+}
+
+/// Run the web smoke's host checks in a window opened with [`open_via`].
+#[cfg(feature = "web")]
+pub(crate) fn smoke_web_host(
+    cx: &mut gpui::App,
+    window: (gpui::AnyWindowHandle, gpui::WeakEntity<Workspace>),
+) {
+    let (any, ws) = window;
+    cx.spawn(async move |cx| smoke::web::host(any, ws, cx).await)
         .detach();
 }
 

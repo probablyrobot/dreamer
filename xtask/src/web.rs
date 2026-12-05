@@ -868,6 +868,13 @@ const INSPECT_CHECKS: usize = 5;
 ///   in place with no offer and no download, and a page loads with it.
 const INSTALL_CHECKS: usize = 14;
 
+/// The checks of pages through a host the web smoke reports (`smoke: web
+/// host:`), in a window of a stand-in host whose profile says `pages:
+/// host`: a page loads through the host's proxy in the host's own browser
+/// profile; and the host, set to allow only its loopback, refuses an
+/// address beyond it, which the page shows.
+const HOST_CHECKS: usize = 2;
+
 /// The name the smoke's agent sends the form.
 const SENT_NAME: &str = "Ada Lovelace";
 
@@ -966,6 +973,65 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
     if !started.success() {
         return Err("could not start an isolated tmux server".into());
     }
+    // A "host" for the pages loaded through one: a second isolated tmux
+    // server and daemon with private directories, reached only through a
+    // stand-in `ssh` that runs the remote command in a shell, as sshd
+    // does. Its own settings let its daemon connect to its loopback only.
+    let far = format!("dreamer-gate-web-far-{pid}");
+    let ssh = root.join("ssh");
+    let far_made = std::fs::create_dir_all(root.join("far/config"))
+        .and_then(|()| {
+            std::fs::write(
+                root.join("far/config/dreamer.yaml"),
+                "remote:\n  outbound: loopback\n",
+            )
+        })
+        .and_then(|()| {
+            std::fs::write(
+                &ssh,
+                format!(
+                    "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\n\
+                     export DREAMER_RUNTIME_DIR='{rt}' DREAMER_STATE_DIR='{st}'\n\
+                     export DREAMER_CONFIG_DIR='{config}' DREAMER_DATA_DIR='{data}'\n\
+                     export DREAMER_FORBID_DEFAULT_TMUX=1 DREAMER_DAEMON='{daemon}'\n\
+                     exec /bin/sh -c \"exec $3\"\n",
+                    rt = root.join("far/rt").display(),
+                    st = root.join("far/st").display(),
+                    config = root.join("far/config").display(),
+                    data = root.join("far/data").display(),
+                    daemon = app.join("Contents/MacOS/dreamerd").display(),
+                ),
+            )
+        })
+        .and_then(|()| std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)))
+        .map_err(|e| format!("the stand-in host: {e}"));
+    let far_started = far_made.and_then(|()| {
+        Command::new(&tmux)
+            .args(["-L", &far, "-f", "/dev/null", "new-session", "-d"])
+            .args(["-s", "main", "-x", "120", "-y", "36"])
+            .arg("env PS1='$ ' /bin/sh")
+            .status()
+            .map_err(|e| format!("{tmux}: {e}"))
+    });
+    match far_started {
+        Ok(s) if s.success() => {}
+        other => {
+            let _ = Command::new(&tmux)
+                .args(["-L", &socket, "kill-server"])
+                .status();
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(match other {
+                Err(e) => e,
+                Ok(_) => "could not start the stand-in host's tmux server".into(),
+            });
+        }
+    }
+    let tmux_path = crate::util::which(&tmux).unwrap_or_else(|| PathBuf::from(&tmux));
+    let hosts_yaml = format!(
+        "hosts:\n  - name: devbox\n    destination: devbox\n    dream: '{}'\n    tmux: '{}'\n    tmux_socket: '{far}'\n    pages: host\n",
+        app.join("Contents/MacOS/dream").display(),
+        tmux_path.display(),
+    );
     let host = site::start()?;
     let dreamer = |first: &[&std::ffi::OsStr]| {
         let mut c = Command::new(app.join("Contents/MacOS/dreamer"));
@@ -978,7 +1044,12 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
             .env("DREAMER_CONFIG_DIR", root.join("config"))
             .env("DREAMER_DATA_DIR", root.join("data"))
             .env(web_component::SYSTEM_DIRS_ENV, "")
-            .env("DREAMER_FORBID_DEFAULT_TMUX", "1");
+            .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+            // The daemon the first run starts serves them all, the run
+            // in a host's window too: it reaches hosts only through the
+            // stand-in.
+            .env("DREAMER_SSH", &ssh)
+            .env("DREAMER_TEST_BACKOFF_MS", "200");
         c
     };
     // Dreamer Web added at a first start, `how`, with the data directory
@@ -1021,6 +1092,24 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
     let result = then(result, install("system", "data-system", "desktop-system"));
     let result = then(result, dreamer(&["--smoke-web".as_ref(), out.as_os_str()]));
     let result = then(result, dreamer(&["--smoke-web-restart".as_ref()]));
+    // Pages through a host, in a window of the host's: its profile is
+    // written only now, so the runs before have no host.
+    let result = match result {
+        Ok(r) if r.status.success() => std::fs::write(root.join("config/hosts.yaml"), &hosts_yaml)
+            .and_then(|()| {
+                let mut through = dreamer(&[
+                    "--smoke-web-host".as_ref(),
+                    "--host".as_ref(),
+                    "devbox".as_ref(),
+                ]);
+                // Its window is a host's: kept apart, so the runs after
+                // it open this machine's.
+                through.env("DREAMER_DESKTOP_STATE_DIR", root.join("desktop-host"));
+                then(Ok(r), through)
+            }),
+        other => other,
+    };
+    let _ = std::fs::remove_file(root.join("config/hosts.yaml"));
     // `web.color`, a run for each: Chromium takes it as it starts. The
     // configuration is written before each run starts.
     let color = |mode: &str| dreamer(&["--smoke-web-color".as_ref(), out.join(mode).as_os_str()]);
@@ -1037,15 +1126,20 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
             .and_then(|()| then(Ok(r), color("display"))),
         other => other,
     };
-    if let Some(pid) = std::fs::read_to_string(root.join("rt/dreamerd.lock"))
-        .ok()
-        .and_then(|s| s.trim().parse::<u32>().ok())
-    {
-        let _ = Command::new("kill").arg(pid.to_string()).status();
+    for lock in ["rt/dreamerd.lock", "far/rt/dreamerd.lock"] {
+        if let Some(pid) = std::fs::read_to_string(root.join(lock))
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+        {
+            let _ = Command::new("kill").arg(pid.to_string()).status();
+        }
     }
-    let _ = Command::new(&tmux)
-        .args(["-L", &socket, "kill-server"])
-        .status();
+    for socket in [&socket, &far] {
+        let _ = Command::new(&tmux)
+            .args(["-L", socket, "kill-server"])
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
     let _ = std::fs::remove_dir_all(&root);
     let result = result.map_err(|e| format!("dreamer: {e}"))?;
     let mut lines: Vec<String> = String::from_utf8_lossy(&result.stdout)
@@ -1154,6 +1248,16 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
     if browser < BROWSER_CHECKS {
         return Err(format!(
             "the web smoke passed {browser} of {BROWSER_CHECKS} browser checks\n{}",
+            lines.join("\n")
+        ));
+    }
+    let through = lines
+        .iter()
+        .filter(|l| l.starts_with("smoke: web host:"))
+        .count();
+    if through < HOST_CHECKS {
+        return Err(format!(
+            "the web smoke passed {through} of {HOST_CHECKS} checks of pages through a host\n{}",
             lines.join("\n")
         ));
     }

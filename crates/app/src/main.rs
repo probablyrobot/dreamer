@@ -1870,6 +1870,9 @@ struct Args {
     host: Option<String>,
     /// The remote smoke (with `host`).
     remote: bool,
+    /// The web pane smoke's run in a host's window (with `host`): pages
+    /// through the host.
+    web_host: bool,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -1915,6 +1918,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 a.smoke = true;
                 a.workspace = true;
                 a.web_restart = true;
+            }
+            "--smoke-web-host" => {
+                a.smoke = true;
+                a.workspace = true;
+                a.web_host = true;
             }
             "--smoke-web-install" => {
                 a.smoke = true;
@@ -2129,6 +2137,8 @@ fn main() -> ExitCode {
                     workspace::Start::Saved(None),
                 ) {
                     Ok(w) if args.remote => workspace::smoke_remote(cx, w),
+                    #[cfg(feature = "web")]
+                    Ok(w) if args.web_host => workspace::smoke_web_host(cx, w),
                     Ok(_) => {}
                     Err(e) => {
                         eprintln!("error: {e}");
@@ -2138,8 +2148,8 @@ fn main() -> ExitCode {
                 cx.activate(true);
                 return;
             }
-            if args.remote {
-                eprintln!("error: --smoke-remote needs --host NAME");
+            if args.remote || args.web_host {
+                eprintln!("error: --smoke-remote and --smoke-web-host need --host NAME");
                 std::process::exit(2);
             }
             let run = match (args.restore, args.clipboard, &args.web) {

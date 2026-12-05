@@ -1242,6 +1242,31 @@ async fn a_proxy_loads_pages_from_the_host_under_its_secret_and_the_hosts_rule()
     let e = proxy(&agent).await.expect_err("no web.proxy");
     assert!(e.to_string().contains("hosts.proxy"), "{e}");
 
+    // Nor does the owner, until the host's profile says its pages load
+    // through it.
+    let e = proxy(&c).await.expect_err("no `pages: host`");
+    assert!(e.to_string().contains("pages: host"), "{e}");
+    let config = two.root.join("config");
+    std::fs::create_dir_all(&config).expect("config dir");
+    std::fs::write(
+        config.join("hosts.yaml"),
+        "hosts:\n  - {name: devbox, destination: devbox, pages: host}\n",
+    )
+    .expect("hosts.yaml");
+    let Response::HostsList(l) = c
+        .call(Request::HostsList(api::Empty {}))
+        .await
+        .expect("list")
+    else {
+        panic!("list");
+    };
+    assert!(
+        l.hosts
+            .iter()
+            .any(|h| h.name == "devbox" && h.pages_through_host),
+        "{l:?}"
+    );
+
     let p = proxy(&c).await.expect("proxy");
     assert_eq!(p.user, "dreamer");
     assert_eq!(p.secret.len(), 64, "a 256-bit secret, as hex");

@@ -140,6 +140,10 @@ mod handlers {
                 // decides this itself.
                 if browser {
                     force_srgb(cl);
+                    // A login challenge comes to the page's request
+                    // handler, which answers only a host's proxy, and
+                    // never to a prompt of Chromium's own.
+                    cl.append_switch(Some(&CefString::from("disable-chrome-login-prompt")));
                 }
             }
             fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -196,9 +200,7 @@ mod handlers {
                 Some(DreamerLifeSpan::new(self.shared.clone()))
             }
             fn request_handler(&self) -> Option<RequestHandler> {
-                self.shared
-                    .app
-                    .is_some()
+                (self.shared.app.is_some() || self.shared.via.is_some())
                     .then(|| DreamerRequests::new(self.shared.clone()))
             }
             fn download_handler(&self) -> Option<DownloadHandler> {
@@ -385,7 +387,8 @@ mod handlers {
     }
 
     // An app's page: where it may navigate, and what its own origin
-    // serves (its package's files, its bridge).
+    // serves (its package's files, its bridge). A page of a remote host:
+    // the secret its proxy asks for.
     wrap_request_handler! {
         pub struct DreamerRequests {
             shared: Arc<Shared>,
@@ -409,6 +412,33 @@ mod handlers {
                 if let Ok(mut b) = self.shared.blocked.lock() {
                     b.push(url);
                 }
+                1
+            }
+            fn auth_credentials(
+                &self,
+                _browser: Option<&mut Browser>,
+                _origin_url: Option<&CefString>,
+                is_proxy: i32,
+                host: Option<&CefString>,
+                port: i32,
+                _realm: Option<&CefString>,
+                _scheme: Option<&CefString>,
+                callback: Option<&mut AuthCallback>,
+            ) -> i32 {
+                // Only the host's proxy is answered, and only by this:
+                // a site's own login prompt stays cancelled, and no other
+                // proxy is ever given the secret.
+                let (Some(via), Some(callback)) = (self.shared.via.as_ref(), callback) else {
+                    return 0;
+                };
+                let asking = host.map(ToString::to_string).unwrap_or_default();
+                if is_proxy == 0 || asking != "127.0.0.1" || port != i32::from(via.port) {
+                    return 0;
+                }
+                callback.cont(
+                    Some(&CefString::from(via.user.as_str())),
+                    Some(&CefString::from(via.secret.as_str())),
+                );
                 1
             }
             fn resource_request_handler(
@@ -806,6 +836,8 @@ struct Shared {
     replies: Mutex<HashMap<i32, Reply>>,
     /// The app whose page this is, if it is one.
     app: Option<crate::AppPage>,
+    /// The proxy the page loads through, for a page of a remote host.
+    via: Option<crate::Via>,
     /// Navigations refused (an app's page, outside its origins), in order.
     blocked: Mutex<Vec<String>>,
     /// Whether the page may ask to save downloads.
@@ -1050,12 +1082,16 @@ pub fn run_subprocess() -> i32 {
 }
 
 /// The directory, in Chromium's profile directory, of the profile a page
-/// opens in: app `app`'s own (`app-<app>`), or the browser's. Chromium
+/// opens in: app `app`'s own (`app-<app>`), remote host `host`'s
+/// (`host-<host>`), or the browser's. Chromium
 /// makes a profile only directly inside its root (any deeper directory
 /// is refused), so the profiles sit side by side there.
-fn profile_name(app: Option<&str>) -> Result<String, String> {
+fn profile_name(app: Option<&str>, host: Option<&str>) -> Result<String, String> {
     let Some(app) = app else {
-        return Ok(crate::browser::PROFILE.to_owned());
+        return Ok(match host {
+            Some(host) => crate::browser::host_profile(host),
+            None => crate::browser::PROFILE.to_owned(),
+        });
     };
     let plain = !app.is_empty()
         && app
@@ -1124,17 +1160,18 @@ fn profile(name: &str) -> Result<(RequestContext, Arc<ProfileReady>), String> {
 }
 
 /// Whether the profile a page of app `app` (or, without one, a browser
-/// page) opens in is ready for it. If not, Chromium is making it now, and
+/// page, of remote host `host` if one is named) opens in is ready for it. If not, Chromium is making it now, and
 /// `ready` runs (on the main thread, from [`do_work`]) once it is: open the
 /// page then. [`WebView::open`] refuses a page whose profile is not ready.
 pub fn profile_ready(
     app: Option<&str>,
+    host: Option<&str>,
     ready: impl FnOnce() + Send + 'static,
 ) -> Result<bool, String> {
     if !started() {
         return Err("Chromium is not running".into());
     }
-    let (_, r) = profile(&profile_name(app)?)?;
+    let (_, r) = profile(&profile_name(app, host)?)?;
     let mut waiting = r.waiting.lock().map_err(|_| "a profile's lock")?;
     // Checked under the lock the initializer takes, so `ready` is never
     // left behind.
@@ -1143,6 +1180,50 @@ pub fn profile_ready(
     }
     waiting.push(Box::new(ready));
     Ok(false)
+}
+
+/// Send everything profile `context` loads through `via`, and nothing
+/// around it. An error when Chromium does not take a setting: the page
+/// must not open then, or it would load from this machine.
+fn route(context: &RequestContext, via: &crate::Via) -> Result<(), String> {
+    let set = |name: &str, value: &mut Value| -> Result<(), String> {
+        let name = CefString::from(name);
+        // Chromium refuses the call itself when it has nowhere to write
+        // its reason, which an empty string is not.
+        let mut why = CefString::from("no reason given");
+        if context.set_preference(Some(&name), Some(value), Some(&mut why)) == 1 {
+            return Ok(());
+        }
+        Err(format!(
+            "Chromium did not take the setting `{name}` for pages of {}: {why}",
+            via.host
+        ))
+    };
+    let text = |s: &str| -> Result<Value, String> {
+        let v = value_create().ok_or("Chromium made no value")?;
+        v.set_string(Some(&CefString::from(s)));
+        Ok(v)
+    };
+    let proxy = dictionary_value_create().ok_or("Chromium made no value")?;
+    for (key, value) in crate::browser::proxy_preference(via) {
+        proxy.set_string(
+            Some(&CefString::from(key)),
+            Some(&CefString::from(value.as_str())),
+        );
+    }
+    let mut proxy = Some(proxy);
+    let v = value_create().ok_or("Chromium made no value")?;
+    if v.set_dictionary(proxy.as_mut()) != 1 {
+        return Err("Chromium made no value for the proxy setting".into());
+    }
+    let mut v = v;
+    set("proxy", &mut v)?;
+    // WebRTC would otherwise send media over UDP from this machine.
+    set(
+        "webrtc.ip_handling_policy",
+        &mut text("disable_non_proxied_udp")?,
+    )?;
+    Ok(())
 }
 
 /// One page, drawn by Chromium in a surface of its own over a rectangle of
@@ -1172,21 +1253,32 @@ impl WebView {
     /// thread, the main thread): that it took focus, for example on a
     /// click, a status line, find results. With `app`, the page is the
     /// app's: in its own profile, held to its origins, and with the bridge
-    /// on its own origin. Without, it is the browser ([`crate::browser`]).
+    /// on its own origin. Without, it is the browser ([`crate::browser`]);
+    /// with `via`, the browser for a remote host's pages: in that host's
+    /// profile, where every request goes through the host.
     pub fn open(
         window: &(impl HasWindowHandle + HasDisplayHandle),
         rect: Rect,
         url: &str,
         app: Option<crate::AppPage>,
+        via: Option<crate::Via>,
         on_event: impl Fn(crate::Event) + Send + Sync + 'static,
     ) -> Result<WebView, String> {
         if !started() {
             return Err("Chromium is not running".into());
         }
         let surface = platform::Surface::new(window, rect)?;
-        let (context, ready) = profile(&profile_name(app.as_ref().map(|a| a.app.as_str()))?)?;
+        // An app's page is the app's own, never a host's.
+        let via = via.filter(|_| app.is_none());
+        let (context, ready) = profile(&profile_name(
+            app.as_ref().map(|a| a.app.as_str()),
+            via.as_ref().map(|v| v.host.as_str()),
+        )?)?;
         if !ready.done.load(Ordering::Acquire) {
             return Err("the page's browser profile is not ready yet".into());
+        }
+        if let Some(via) = &via {
+            route(&context, via)?;
         }
         let mut context = Some(context);
         let script = app.as_ref().map(crate::AppPage::bridge_script);
@@ -1195,6 +1287,7 @@ impl WebView {
             on_event: Mutex::new(Some(Box::new(on_event))),
             may_download: crate::browser::downloads_allowed(app.as_ref()),
             app,
+            via,
             render: surface.render_handler(),
             ..Shared::default()
         });
