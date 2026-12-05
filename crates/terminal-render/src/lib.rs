@@ -255,15 +255,25 @@ thread_local! {
 }
 
 /// GPU-ready images by (engine, image id, generation): an unchanged image
-/// is never converted or uploaded again. Entries the current frame no longer uses
-/// are dropped after the paint and their atlas tiles released, so replaced
-/// and deleted images, and everything from a replaced engine (whose
-/// generations are new), go at once.
+/// is never converted or uploaded again.
+///
+/// Every pane paints through this one cache, so a paint may only judge
+/// the images of the engines it drew: of those, what it did not use (a
+/// replaced or deleted image) goes at once. Everything of an engine that
+/// no paint has drawn for [`TEXTURE_IDLE`] goes too: a closed pane, a tab
+/// left behind, an engine a checkpoint replaced (whose ids are new), and
+/// a pane whose last image was deleted.
 #[derive(Default)]
 struct TextureCache {
     entries: std::collections::HashMap<(u64, u32, u64), Arc<RenderImage>>,
     used: std::collections::HashSet<(u64, u32, u64)>,
+    /// When each engine's images were last drawn.
+    drawn: std::collections::HashMap<u64, std::time::Instant>,
 }
+
+/// How long an engine's textures are kept after its images were last
+/// drawn.
+const TEXTURE_IDLE: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl TextureCache {
     fn get(
@@ -288,19 +298,35 @@ impl TextureCache {
         Some(t)
     }
 
-    /// Drop what this paint did not use and free its atlas tiles.
-    fn end_paint(&mut self, window: &mut Window) {
+    /// A pane's paint ended at `now`: take out what is no longer shown.
+    fn sweep(&mut self, now: std::time::Instant) -> Vec<Arc<RenderImage>> {
         let used = std::mem::take(&mut self.used);
+        for key in &used {
+            self.drawn.insert(key.0, now);
+        }
+        self.drawn
+            .retain(|_, at| now.saturating_duration_since(*at) < TEXTURE_IDLE);
         let stale: Vec<_> = self
             .entries
             .keys()
-            .filter(|k| !used.contains(k))
+            .filter(|k| match self.drawn.get(&k.0) {
+                // This paint drew the engine and not this image.
+                Some(at) if *at == now => !used.contains(k),
+                Some(_) => false,
+                None => true,
+            })
             .copied()
             .collect();
-        for key in stale {
-            if let Some(t) = self.entries.remove(&key) {
-                let _ = window.drop_image(t);
-            }
+        stale
+            .into_iter()
+            .filter_map(|key| self.entries.remove(&key))
+            .collect()
+    }
+
+    /// Drop what is no longer shown and free its atlas tiles.
+    fn end_paint(&mut self, window: &mut Window) {
+        for t in self.sweep(std::time::Instant::now()) {
+            let _ = window.drop_image(t);
         }
     }
 }
@@ -1405,6 +1431,72 @@ mod tests {
     }
 
     use terminal_core::{ImageLayer, ImagePixels, ImagePlacement};
+
+    fn pixels(engine: u64, id: u32, generation: u64) -> ImagePixels {
+        ImagePixels {
+            engine,
+            id,
+            generation,
+            width: 2,
+            height: 2,
+            rgba: vec![0; 16].into(),
+        }
+    }
+
+    /// One paint of a pane showing `images`, ended at `now`: the uploads it
+    /// made and the textures it freed.
+    fn paint_of(
+        cache: &mut TextureCache,
+        images: &[ImagePixels],
+        now: std::time::Instant,
+    ) -> (usize, usize) {
+        let mut stats = PaintStats::default();
+        for i in images {
+            cache.get(i, &mut stats).expect("texture");
+        }
+        (stats.image_uploads, cache.sweep(now).len())
+    }
+
+    #[test]
+    fn panes_keep_each_other_s_textures_and_stale_ones_are_freed() {
+        let mut cache = TextureCache::default();
+        let start = std::time::Instant::now();
+        let at = |ms: u64| start + std::time::Duration::from_millis(ms);
+        let (a, b) = ([pixels(1, 1, 1)], [pixels(2, 1, 1)]);
+
+        // Two panes with an image each, painted in turn frame after
+        // frame: each uploads once, and neither frees the other's.
+        assert_eq!(paint_of(&mut cache, &a, at(0)), (1, 0));
+        assert_eq!(paint_of(&mut cache, &b, at(1)), (1, 0));
+        for frame in 1..5 {
+            assert_eq!(paint_of(&mut cache, &a, at(frame * 16)), (0, 0));
+            assert_eq!(paint_of(&mut cache, &b, at(frame * 16 + 1)), (0, 0));
+        }
+
+        // A replaced image (a new generation) frees the old texture in
+        // the same paint.
+        assert_eq!(paint_of(&mut cache, &[pixels(1, 1, 2)], at(100)), (1, 1));
+
+        // A checkpoint replaces pane 1's state: a new engine, the same
+        // image id and generation. It is uploaded, never taken from the
+        // old engine's texture, which goes once that engine is not drawn.
+        let restored = [pixels(3, 1, 2)];
+        assert_eq!(paint_of(&mut cache, &restored, at(116)), (1, 0));
+        assert_eq!(paint_of(&mut cache, &b, at(117)), (0, 0));
+        assert_eq!(paint_of(&mut cache, &restored, at(1000)), (0, 0));
+        assert_eq!(paint_of(&mut cache, &b, at(1001)), (0, 0));
+        assert_eq!(paint_of(&mut cache, &b, at(2150)), (0, 1));
+        assert_eq!(paint_of(&mut cache, &restored, at(2151)), (0, 0));
+
+        // The view of pane 2 goes away and comes back later (a tab left
+        // and shown again): its texture is freed, then made again.
+        assert_eq!(paint_of(&mut cache, &restored, at(4300)), (0, 1));
+        assert_eq!(paint_of(&mut cache, &b, at(4301)), (1, 0));
+
+        // A pane whose images are all deleted paints none, and theirs go.
+        assert_eq!(paint_of(&mut cache, &[], at(6400)), (0, 2));
+        assert!(cache.entries.is_empty() && cache.drawn.is_empty());
+    }
 
     fn placement(col: i32, row: i32, w: u32, h: u32, src: (u32, u32, u32, u32)) -> ImagePlacement {
         ImagePlacement {
