@@ -28,6 +28,9 @@ const TAB_STRIP: f32 = if cfg!(target_os = "macos") {
 } else {
     30.0
 };
+/// Height of the window strip at the bottom: the session's tmux windows
+/// and the status.
+const WINDOW_STRIP: f32 = 26.0;
 /// Room for the macOS window buttons at the strip's left.
 const TITLE_BUTTONS: f32 = if cfg!(target_os = "macos") { 78.0 } else { 0.0 };
 /// How far in from a window's edge a press resizes it, when the window has
@@ -219,7 +222,7 @@ pub(crate) struct Workspace {
     tmux_hint: Option<bool>,
     /// The local daemon's tmux, or a host through its coordinator.
     pub(crate) via: replica::Via,
-    /// The local daemon's remote hosts, while the sidebar shows them.
+    /// The local daemon's remote hosts, for the place strip and sidebar.
     hosts: Option<Arc<replica::hosts::HostsFeed>>,
     topology: Arc<TopologyFeed>,
     socket: PathBuf,
@@ -399,6 +402,44 @@ impl Workspace {
             drawer_focus: None,
             drawer_back: None,
         }
+    }
+
+    /// The workspace of `window`, showing `via`: its saved arrangement, and
+    /// the window's moves and activation followed.
+    #[allow(clippy::too_many_arguments)]
+    fn fresh(
+        cx: &mut Context<Self>,
+        window: &mut Window,
+        topology: Arc<TopologyFeed>,
+        socket: PathBuf,
+        daemon_args: Vec<String>,
+        via: replica::Via,
+        store: Option<Arc<DesktopStore>>,
+        key: u64,
+        saved: Option<DesktopState>,
+    ) -> Workspace {
+        let mut ws = Workspace::new(cx, topology, socket, daemon_args);
+        ws.via = via;
+        ws.with_state(store, key, saved);
+        // Remember where the window is.
+        ws._bounds = Some(cx.observe_window_bounds(window, |ws, window, cx| {
+            let b = window.bounds();
+            ws.window_moved(
+                [
+                    f32::from(b.origin.x),
+                    f32::from(b.origin.y),
+                    f32::from(b.size.width),
+                    f32::from(b.size.height),
+                ],
+                cx,
+            );
+        }));
+        ws._activation = Some(cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                crate::prefix::refresh(cx);
+            }
+        }));
+        ws
     }
 
     /// Once: when Dreamer drives its own tmux server and the user's default
@@ -1560,6 +1601,7 @@ impl Workspace {
             session_name: session.map(|s| s.name.clone()),
             sidebar: self.sidebar,
             bounds: self.bounds,
+            host: self.via.host().map(str::to_owned),
         })
     }
 
@@ -1647,12 +1689,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Keep a hosts feed while the sidebar is open, and redraw on news.
+    /// Keep a hosts feed, and redraw on news.
     fn follow_hosts(&mut self, cx: &mut Context<Self>) {
-        if !self.sidebar {
-            self.hosts = None;
-            return;
-        }
         if self.hosts.is_some() {
             return;
         }
@@ -1664,7 +1702,7 @@ impl Workspace {
         cx.spawn(async move |ws, cx| {
             while feed.wake.recv().await.is_ok() {
                 let alive = ws.update(cx, |ws, cx| {
-                    // A newer feed replaced this one, or the sidebar closed.
+                    // A newer feed replaced this one.
                     let current = ws.hosts.as_ref().is_some_and(|h| Arc::ptr_eq(h, &feed));
                     cx.notify();
                     current
@@ -1748,6 +1786,194 @@ impl Workspace {
         }
     }
 
+    /// Whether the place strip is drawn. It is the title bar on macOS and
+    /// on a window with no decorations; under a system title bar it shows
+    /// only when there is somewhere else to go.
+    fn place_strip_shown(&self) -> bool {
+        let bare = crate::live::with(|l| l.decorations).unwrap_or_default()
+            == workspace_config::Decorations::None;
+        cfg!(target_os = "macos")
+            || bare
+            || !self.host_list().is_empty()
+            || self.sessions().len() > 1
+    }
+
+    /// The sessions a window can show: the holding session of hidden
+    /// drawers is never one.
+    fn sessions(&self) -> Vec<api::Session> {
+        self.current
+            .as_ref()
+            .map(|t| t.sessions.iter().filter(|s| !s.holding).cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The hosts the local daemon knows, as last read.
+    fn host_list(&self) -> Vec<api::HostStatus> {
+        self.hosts
+            .as_ref()
+            .and_then(|f| f.list())
+            .map(|l| l.hosts)
+            .unwrap_or_default()
+    }
+
+    /// The place strip's tabs: `local` and every host with its state (only
+    /// when the daemon knows a host), then the sessions of the one in view.
+    /// A click shows that place in this window; with Cmd (Ctrl on Linux)
+    /// held, a host opens in a window of its own.
+    fn place_tabs(&self, t: crate::theme::Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let mut out: Vec<gpui::AnyElement> = Vec::new();
+        let tab = |id: gpui::ElementId, here: bool| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .border_b_2()
+                .border_color(if here {
+                    c(t.accent)
+                } else {
+                    gpui::transparent_black().into()
+                })
+                .text_color(if here { c(t.text) } else { c(t.muted) })
+                .hover(|s| s.text_color(c(t.text)))
+                // A tab press is not a window drag.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        };
+        let hosts = self.host_list();
+        if !hosts.is_empty() {
+            out.push(
+                tab("place-local".into(), self.via == replica::Via::Local)
+                    .child("local")
+                    .on_click(cx.listener(|ws, _, window, cx| {
+                        ws.switch_place(replica::Via::Local, window, cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        for (i, h) in hosts.into_iter().enumerate() {
+            let look = host_look(&h, &t);
+            let here = self.via.host() == Some(h.name.as_str());
+            let name = h.name.clone();
+            let needs = look.needs;
+            out.push(
+                tab(("place-host", i).into(), here)
+                    .child(div().text_color(c(look.color)).child(look.mark))
+                    .child(h.name.clone())
+                    .children(look.word.map(|w| div().text_color(c(t.faint)).child(w)))
+                    .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
+                        let local = ws.via == replica::Via::Local;
+                        match needs {
+                            Some(Needs::Verify) if local => ws.verify_host(&name, cx),
+                            Some(Needs::Install) if local => ws.install_on_host(&name, cx),
+                            _ if ev.modifiers().platform => ws.open_host(&name, cx),
+                            _ => ws.switch_place(replica::Via::Host(name.clone()), window, cx),
+                        }
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let sessions = self.sessions();
+        if !out.is_empty() && !sessions.is_empty() {
+            out.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .px_1()
+                    .text_color(c(t.faint))
+                    .child("›")
+                    .into_any_element(),
+            );
+        }
+        let alone = sessions.len() == 1;
+        for s in sessions {
+            let id = s.id;
+            let here = Some(id) == self.session;
+            out.push(if alone {
+                // The only session: said, with nothing to switch to.
+                div()
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .text_color(c(t.muted))
+                    .child(s.name)
+                    .into_any_element()
+            } else {
+                tab(("place-session", id as usize).into(), here)
+                    .child(s.name)
+                    .on_click(
+                        cx.listener(move |ws, _, window, cx| ws.switch_session(id, window, cx)),
+                    )
+                    .into_any_element()
+            });
+        }
+        out
+    }
+
+    /// Show another place in this window: this machine's tmux, or a host's
+    /// (connected first unless it is live). The window keeps its position
+    /// and its entry in the saved arrangement; its panes, feeds and
+    /// session are those of the new place.
+    pub(crate) fn switch_place(
+        &mut self,
+        via: replica::Via,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if via == self.via {
+            return;
+        }
+        let launch = client::Launch::new(self.daemon_args.clone());
+        if let replica::Via::Host(name) = &via {
+            replica::hosts::connect_once(launch.clone(), name.clone());
+        }
+        let socket = self.socket.clone();
+        let daemon_args = self.daemon_args.clone();
+        let (store, key) = (self.store.clone(), self.state_key);
+        let saved = DesktopState {
+            sidebar: self.sidebar,
+            bounds: self.bounds,
+            host: via.host().map(str::to_owned),
+            ..DesktopState::default()
+        };
+        let any = window.window_handle();
+        // Replacing the window's root from inside its own update would
+        // drop this entity while it is borrowed.
+        window.defer(cx, move |window, cx| {
+            let topology = match TopologyFeed::start_via(socket.clone(), via.clone(), Some(launch))
+            {
+                Ok(t) => Arc::new(t),
+                Err(e) => {
+                    eprintln!("dreamer: cannot follow the tmux topology: {e}");
+                    return;
+                }
+            };
+            let feed = topology.clone();
+            let local = via == replica::Via::Local;
+            let services = socket.clone();
+            let ws = window.replace_root(cx, |window, cx| {
+                Workspace::fresh(
+                    cx,
+                    window,
+                    feed,
+                    socket,
+                    daemon_args,
+                    via,
+                    store,
+                    key,
+                    Some(saved),
+                )
+            });
+            let focus = ws.read(cx).focus.clone();
+            window.focus(&focus, cx);
+            follow_topology(any, ws, topology, cx);
+            if local {
+                local_services(any, services, cx);
+            }
+        });
+    }
+
     /// The sidebar's hosts: each with its state; a click opens a window on
     /// it (connecting first). Nothing when the daemon knows no hosts.
     /// Installed packages' sidebar entries, and what was refused.
@@ -1821,7 +2047,6 @@ impl Workspace {
         }
         let mut out: Vec<gpui::AnyElement> = vec![
             div()
-                .mt_2()
                 .text_color(c(t.faint))
                 .child("Hosts")
                 .into_any_element(),
@@ -1880,13 +2105,15 @@ impl Workspace {
                     .child(div().text_color(c(color)).child(mark))
                     .child(div().text_color(c(t.text)).child(h.name.clone()))
                     .child(div().text_color(c(t.faint)).child(word))
-                    .on_click(cx.listener(move |ws, _, _, cx| {
+                    .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
                         if needs_user {
                             ws.verify_host(&name, cx);
                         } else if needs_install {
                             ws.install_on_host(&name, cx);
-                        } else {
+                        } else if ev.modifiers().platform {
                             ws.open_host(&name, cx);
+                        } else {
+                            ws.switch_place(replica::Via::Host(name.clone()), window, cx);
                         }
                     }))
                     .into_any_element(),
@@ -2042,8 +2269,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A sidebar restored open shows hosts too.
-        if self.sidebar && self.hosts.is_none() {
+        // The place strip shows the hosts.
+        if self.hosts.is_none() {
             self.follow_hosts(cx);
         }
         if let Opening::Pane(pane, since) = self.opening {
@@ -2588,9 +2815,9 @@ impl Render for Workspace {
                 }
             }
         };
-        // The tab strip, in the terminal's own background so it reads as
-        // part of the same surface; on macOS, or with no decorations, it is
-        // the title bar.
+        // The place strip, in the terminal's own background so it reads as
+        // part of the same surface: the hosts, and the sessions of the one
+        // in view. On macOS, or with no decorations, it is the title bar.
         let bare = crate::live::with(|l| l.decorations).unwrap_or_default()
             == workspace_config::Decorations::None;
         let strip = div()
@@ -2632,6 +2859,23 @@ impl Render for Workspace {
                         }
                     })
             })
+            .children(self.place_tabs(t, cx))
+            .child(div().flex_1());
+        // The window strip, at the bottom where tmux has its own: the
+        // session's windows, then whatever is not normal.
+        let windows = div()
+            .id("window-strip")
+            .h(px(WINDOW_STRIP))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .gap_1()
+            .px_2()
+            .bg(c(t.background))
+            .border_t_1()
+            .border_color(c(t.divider))
+            .text_size(px(12.0))
             .children(tabs.into_iter().map(|w| {
                 let id = w.id;
                 let is_active = Some(id) == active;
@@ -2642,7 +2886,7 @@ impl Render for Workspace {
                     .flex()
                     .items_center()
                     .px_2()
-                    .border_b_2()
+                    .border_t_2()
                     .border_color(if is_active {
                         c(t.accent)
                     } else {
@@ -2651,8 +2895,6 @@ impl Render for Workspace {
                     .text_color(if is_active { c(t.text) } else { c(t.muted) })
                     .hover(|s| s.text_color(c(t.text)))
                     .child(format!("{}:{}", w.index, w.name))
-                    // A tab press is not a window drag.
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |ws, _, window, cx| ws.click_tab(id, window, cx)))
             }))
             .child(div().flex_1())
@@ -2711,14 +2953,12 @@ impl Render for Workspace {
                     }),
             );
 
-        // The sidebar, on demand: sessions, the shown one highlighted.
+        // The sidebar, on demand: the hosts in full, and what installed
+        // packages put there. Sessions are in the place strip.
         let sidebar = self.sidebar.then(|| {
-            let sessions: Vec<api::Session> = self
-                .current
-                .as_ref()
-                .map(|t| t.sessions.iter().filter(|s| !s.holding).cloned().collect())
-                .unwrap_or_default();
-            let shown = self.session;
+            let hosts = self.hosts_section(t, cx);
+            let apps = self.apps_section(t, cx);
+            let empty = hosts.is_empty() && apps.is_empty();
             div()
                 .w(px(180.0))
                 .h_full()
@@ -2728,23 +2968,13 @@ impl Render for Workspace {
                 .p_2()
                 .bg(c(t.surface))
                 .text_size(px(12.0))
-                .child(div().text_color(c(t.faint)).child("Sessions"))
-                .children(sessions.into_iter().map(|s| {
-                    let id = s.id;
-                    let here = Some(id) == shown;
-                    div()
-                        .id(("session", id as usize))
-                        .px_2()
-                        .rounded_sm()
-                        .text_color(if here { c(t.text) } else { c(t.muted) })
-                        .when(here, |d| d.bg(c(t.selected)))
-                        .child(s.name)
-                        .on_click(
-                            cx.listener(move |ws, _, window, cx| ws.switch_session(id, window, cx)),
-                        )
+                .children(empty.then(|| {
+                    div().text_color(c(t.faint)).child(
+                        "No hosts or apps yet. \"Add a host profile…\" in the palette adds a host.",
+                    )
                 }))
-                .children(self.hosts_section(t, cx))
-                .children(self.apps_section(t, cx))
+                .children(hosts)
+                .children(apps)
         });
 
         // Panes at their tmux cell rectangles, in canonical cells scaled to
@@ -3175,7 +3405,7 @@ impl Render for Workspace {
                     cx.notify();
                 }
             }))
-            .child(strip)
+            .children(self.place_strip_shown().then_some(strip))
             .child(
                 div()
                     .flex()
@@ -3196,6 +3426,7 @@ impl Render for Workspace {
                     )
                     .children(self.panel.clone()),
             )
+            .child(windows)
             .children((self.tmux_hint == Some(true)).then(|| {
                 div()
                     .flex()
@@ -3679,9 +3910,64 @@ pub(crate) fn open_saved(
     let mut first = Some((smoke, open_at_start));
     for w in windows {
         let (smoke, open_at_start) = first.take().unwrap_or_default();
-        open(cx, launch.clone(), smoke, open_at_start, Start::Saved(w))?;
+        // A window that showed a host shows it again, connected first.
+        let via = match w.as_ref().and_then(|w| w.host.clone()) {
+            Some(host) => {
+                replica::hosts::connect_once(launch.clone(), host.clone());
+                replica::Via::Host(host)
+            }
+            None => replica::Via::Local,
+        };
+        open_via(
+            cx,
+            launch.clone(),
+            via,
+            smoke,
+            open_at_start,
+            Start::Saved(w),
+        )?;
     }
     Ok(())
+}
+
+/// What a window on this machine's own tmux brings up, once per process:
+/// the follower of tmux's paste buffers and the server of pane images.
+fn local_services(any: gpui::AnyWindowHandle, socket: PathBuf, cx: &mut gpui::App) {
+    // tmux's paste buffers: one follower per process, for the local
+    // daemon. A copy in tmux reaches the clipboard when the settings say
+    // so, under the same rule as a program's clipboard write.
+    if crate::TMUX_BUFFERS.get().is_none()
+        && let Ok(b) = replica::clipboard::TmuxBuffers::start(socket.clone())
+    {
+        let copied = b.copied.clone();
+        let _ = crate::TMUX_BUFFERS.set(b);
+        crate::prefix::refresh(cx);
+        cx.spawn(async move |cx| {
+            while let Ok(text) = copied.recv().await {
+                let _ = cx.update_window(any, |_, window, cx| {
+                    use workspace_config::ClipboardWrite;
+                    let (from, write) =
+                        crate::live::with(|l| (l.clipboard_tmux.from_tmux(), l.clipboard))
+                            .unwrap_or((false, ClipboardWrite::Deny));
+                    let allowed = from
+                        && match write {
+                            ClipboardWrite::Deny => false,
+                            ClipboardWrite::Allow => true,
+                            ClipboardWrite::Focused => {
+                                window.is_window_active() || crate::clip::in_memory()
+                            }
+                        };
+                    if allowed {
+                        crate::clip::write(cx, text);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+    // Images of panes for `dream app preview --png`: one server per
+    // process, for the local daemon.
+    crate::capture::serve(socket, cx);
 }
 
 /// The local topology feed, started when the process starts so the
@@ -3728,11 +4014,7 @@ pub(crate) fn open_via(
     // The saved arrangement. A smoke run uses one only in a private
     // directory it was given, never the user's. A host's window does not
     // save one: the arrangement is the local tmux's.
-    let store = if via == replica::Via::Local {
-        store()
-    } else {
-        None
-    };
+    let store = store();
     let key = NEXT_KEY.fetch_add(1, Ordering::Relaxed);
     let (saved, new_session) = match start {
         Start::Saved(s) => (s, false),
@@ -3791,9 +4073,17 @@ pub(crate) fn open_via(
                     decorate(window, decorations);
                 }
                 let ws = cx.new(|cx| {
-                    let mut ws = Workspace::new(cx, t, socket, daemon_args);
-                    ws.via = via.clone();
-                    ws.with_state(store, key, saved);
+                    let mut ws = Workspace::fresh(
+                        cx,
+                        window,
+                        t,
+                        socket,
+                        daemon_args,
+                        via.clone(),
+                        store,
+                        key,
+                        saved,
+                    );
                     if new_session {
                         ws.opening = Opening::Asked;
                     }
@@ -3807,26 +4097,6 @@ pub(crate) fn open_via(
                 });
                 let focus = ws.read(cx).focus.clone();
                 window.focus(&focus, cx);
-                // Remember where the window is.
-                ws.update(cx, |ws, cx| {
-                    ws._bounds = Some(cx.observe_window_bounds(window, |ws, window, cx| {
-                        let b = window.bounds();
-                        ws.window_moved(
-                            [
-                                f32::from(b.origin.x),
-                                f32::from(b.origin.y),
-                                f32::from(b.size.width),
-                                f32::from(b.size.height),
-                            ],
-                            cx,
-                        );
-                    }));
-                    ws._activation = Some(cx.observe_window_activation(window, |_, window, cx| {
-                        if window.is_window_active() {
-                            crate::prefix::refresh(cx);
-                        }
-                    }));
-                });
                 ws
             },
         )
@@ -3873,43 +4143,8 @@ pub(crate) fn open_via(
             }
         });
     }
-    // tmux's paste buffers: one follower per process, for the local
-    // daemon. A copy in tmux reaches the clipboard when the settings say
-    // so, under the same rule as a program's clipboard write.
-    if via == replica::Via::Local
-        && crate::TMUX_BUFFERS.get().is_none()
-        && let Ok(b) = replica::clipboard::TmuxBuffers::start(socket_for_buffers.clone())
-    {
-        let copied = b.copied.clone();
-        let _ = crate::TMUX_BUFFERS.set(b);
-        crate::prefix::refresh(cx);
-        cx.spawn(async move |cx| {
-            while let Ok(text) = copied.recv().await {
-                let _ = cx.update_window(any, |_, window, cx| {
-                    use workspace_config::ClipboardWrite;
-                    let (from, write) =
-                        crate::live::with(|l| (l.clipboard_tmux.from_tmux(), l.clipboard))
-                            .unwrap_or((false, ClipboardWrite::Deny));
-                    let allowed = from
-                        && match write {
-                            ClipboardWrite::Deny => false,
-                            ClipboardWrite::Allow => true,
-                            ClipboardWrite::Focused => {
-                                window.is_window_active() || crate::clip::in_memory()
-                            }
-                        };
-                    if allowed {
-                        crate::clip::write(cx, text);
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-    // Images of panes for `dream app preview --png`: one server per
-    // process, for the local daemon.
     if via == replica::Via::Local {
-        crate::capture::serve(socket_for_buffers.clone(), cx);
+        local_services(any, socket_for_buffers.clone(), cx);
     }
     // The GUI benchmark (`cargo xtask bench gui`): measures this window.
     if via == replica::Via::Local
@@ -4178,6 +4413,70 @@ mod smoke {
         .await;
         println!(
             "smoke: reconnecting resumed the window, and typing reached the host again: BACK-5"
+        );
+        // The place strip: this window shows this machine's tmux, then the
+        // host again. Each switch replaces the window's workspace.
+        let switch = |cx: &mut AsyncApp, ws: &WeakEntity<Workspace>, via: replica::Via| {
+            let _ = cx.update_window(any, |_, window, cx| {
+                if let Some(ws) = ws.upgrade() {
+                    ws.update(cx, |w, cx| w.switch_place(via, window, cx));
+                }
+            });
+        };
+        let shown = |cx: &mut AsyncApp| {
+            cx.update_window(any, |_, window, _| {
+                window.root::<Workspace>().flatten().map(|w| w.downgrade())
+            })
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| fail("the window has no workspace"))
+        };
+        switch(cx, &ws, replica::Via::Local);
+        let deadline_at = Instant::now() + deadline;
+        let ws = loop {
+            let now = shown(cx);
+            if read(any, &now, cx, |w, _| w.via == replica::Via::Local) == Some(true) {
+                break now;
+            }
+            if Instant::now() > deadline_at {
+                fail("never saw: the window's workspace replaced by the local one");
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+        };
+        wait_long(any, &ws, cx, "this machine's panes", deadline, |w, cx| {
+            !w.pane_ids().is_empty()
+                && panes_following(w, cx)
+                && !first_pane_has_line(w, cx, "BACK-5")
+        })
+        .await;
+        println!("smoke: the place strip showed this machine's tmux in the same window");
+        switch(cx, &ws, replica::Via::Host(host.clone()));
+        let deadline_at = Instant::now() + deadline;
+        let ws = loop {
+            let now = shown(cx);
+            if read(any, &now, cx, |w, _| w.via.host() == Some(host.as_str())) == Some(true) {
+                break now;
+            }
+            if Instant::now() > deadline_at {
+                fail("never saw: the window's workspace replaced by the host's");
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+        };
+        wait_long(any, &ws, cx, "the host's pane again", deadline, |w, cx| {
+            panes_following(w, cx) && first_pane_has_line(w, cx, "BACK-5")
+        })
+        .await;
+        type_into_first(any, &ws, cx, "echo AGAIN-$((4+4))");
+        wait_long(any, &ws, cx, "AGAIN-8", deadline, |w, cx| {
+            first_pane_has_line(w, cx, "AGAIN-8")
+        })
+        .await;
+        println!(
+            "smoke: and host `{host}` again, with its pane's content, and typing reached it: AGAIN-8"
         );
         profiles(any, &ws, cx).await;
         themes(any, &ws, cx).await;
@@ -4485,8 +4784,9 @@ mod smoke {
         .await;
         println!("smoke: a tab click switched the tmux window, and only its pane is shown");
 
-        // The sidebar from the palette, and another session in this window;
-        // the arrangement is saved.
+        // The sidebar from the palette, and another session in this window
+        // (what a click on its tab in the place strip does); the
+        // arrangement is saved.
         palette(any, &ws, cx, "toggle sidebar");
         wait_for(any, &ws, cx, "the sidebar", |w, _| w.sidebar).await;
         let other = read(any, &ws, cx, |w, _| {
@@ -4527,7 +4827,7 @@ mod smoke {
                 .await;
         }
         println!(
-            "smoke: the sidebar switched the window to session `other`, and the arrangement was saved"
+            "smoke: the palette opened the sidebar, the window switched to session `other`, and the arrangement was saved"
         );
         let name = second_window(any, &ws, cx).await;
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -5682,6 +5982,59 @@ pub(crate) fn dividers(panes: &[api::Pane]) -> Vec<Divider> {
 
 /// A theme in miniature: its background, holding its foreground and six
 /// ANSI colors (red to cyan) as dots.
+/// What a host's tab asks of the user before it can be shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    /// SSH has a question: an unknown host key, or a passphrase.
+    Verify,
+    /// The host has no server, or one of another version.
+    Install,
+}
+
+/// How a host is drawn in the place strip: its state as a mark and a
+/// color, a word when it is not live, and what a click must do first.
+struct HostLook {
+    mark: &'static str,
+    color: u32,
+    word: Option<String>,
+    needs: Option<Needs>,
+}
+
+fn host_look(h: &api::HostStatus, t: &crate::theme::Theme) -> HostLook {
+    let state = api::LinkState::try_from(h.state).unwrap_or(api::LinkState::Unspecified);
+    let failure = (state == api::LinkState::Failed)
+        .then(|| api::HostFailure::try_from(h.failure).ok())
+        .flatten();
+    let needs = match failure {
+        Some(api::HostFailure::Auth | api::HostFailure::HostKey) => Some(Needs::Verify),
+        Some(api::HostFailure::NotInstalled | api::HostFailure::Incompatible) => {
+            Some(Needs::Install)
+        }
+        _ => None,
+    };
+    let (mark, color, word) = match state {
+        api::LinkState::Live => ("●", t.accent, None),
+        api::LinkState::Connecting => ("◐", t.warning, Some("connecting".to_owned())),
+        api::LinkState::Failed => (
+            "○",
+            t.danger,
+            Some(match (needs, h.next_retry_unix_ms) {
+                (Some(Needs::Verify), _) => "verify".to_owned(),
+                (Some(Needs::Install), _) => "install".to_owned(),
+                (None, Some(_)) => format!("retrying ({})", h.attempts),
+                (None, None) => "failed".to_owned(),
+            }),
+        ),
+        api::LinkState::Closed | api::LinkState::Unspecified => ("○", t.faint, None),
+    };
+    HostLook {
+        mark,
+        color,
+        word,
+        needs,
+    }
+}
+
 fn swatch(s: &'static terminal_ghostty::core::schemes::Scheme) -> gpui::Div {
     let hex = |c: terminal_ghostty::core::Rgb| {
         gpui::rgb((u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b))

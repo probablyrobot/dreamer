@@ -33,6 +33,7 @@ const SCENE: Scene = Scene {
     after: &[],
     app: None,
     web: None,
+    hosts: &[],
 };
 
 /// The longest a save may take to show in the preview pane.

@@ -41,7 +41,8 @@ Keys are written macOS first, then Linux. Every command is also in the
 | Open a tab (a tmux window) | Cmd-T or Ctrl-Shift-T |
 | Switch tabs | Click a tab, Cmd-Shift-] and Cmd-Shift-[, or Ctrl-Shift-PageDown and Ctrl-Shift-PageUp |
 | Open a window (a new session) | Cmd-N or Ctrl-Shift-N |
-| Switch sessions | Cmd-Shift-S or Ctrl-Shift-S opens the [sidebar](#sidebar-status-and-the-saved-arrangement); click a session |
+| Switch sessions | Click the session in the [place strip](#workspace) at the top |
+| Switch to another machine | Click its host in the place strip ([Remote hosts](#remote-hosts)) |
 | Close a window, keeping its programs | Cmd-W or Ctrl-Shift-W |
 | Copy and paste | Select with the mouse, then Cmd-C or Ctrl-Shift-C; Cmd-V or Ctrl-Shift-V pastes ([input.md](input.md#selection-and-copy)) |
 | Scroll back | The wheel, or Shift-PageUp and Shift-PageDown ([input.md](input.md#scrolling)) |
@@ -57,10 +58,25 @@ tmux's own prefix keys work too ([input.md](input.md#tmuxs-prefix-and-copy-mode)
 
 ## Workspace
 
-A workspace window shows one tmux session:
-- **Tab strip.** A narrow strip lists the session's windows as
-  `index:name`. The active one is highlighted. Clicking a tab runs
-  `select-window`.
+A workspace window shows one place: a tmux session, on this machine or
+on a remote host. What you are in reads from the top of the window down:
+host, session, then the panes, with the session's windows listed under
+them where tmux lists its own.
+
+- **Place strip.** The strip at the top says where the window is. When
+  the daemon knows a remote host (a profile, or one you connected), it
+  lists `local` and every host with its state, then the sessions of the
+  one in view; with no hosts it lists only the sessions. The place in
+  view is highlighted. Clicking a session shows it in this window (this
+  is local: it does not switch any tmux client). Clicking a host shows
+  that machine's tmux in this window ([Remote hosts](#remote-hosts)). On
+  macOS, and with `window.decorations: none`, the strip is the title bar.
+  Under a system title bar it is drawn only when there is more than one
+  place to choose from.
+- **Tab strip.** A narrow strip at the bottom lists the session's windows
+  as `index:name`. The active one is highlighted. Clicking a tab runs
+  `select-window`. Its right side says what is not normal
+  ([below](#sidebar-status-and-the-saved-arrangement)).
 - **Panes.** The active window's panes are drawn in tmux's layout. tmux
   is authoritative for geometry: each pane has the columns and rows
   tmux gave it. tmux leaves one cell between neighbouring panes; Dreamer
@@ -155,9 +171,10 @@ the coordinator show none: the host's events are not relayed.
 ## Sidebar, status, and the saved arrangement
 
 - **Sidebar.** Cmd-Shift-S on macOS, Ctrl-Shift-S on Linux, or "Toggle
-  sidebar (sessions and hosts)" in the palette opens or closes a narrow
-  sidebar listing the tmux server's sessions. Clicking one shows it in
-  this window. This is local: it does not switch any tmux client.
+  sidebar (hosts and apps)" in the palette opens or closes a narrow
+  sidebar with every host's state in full and what installed packages
+  put there ([Contributions](#contributions)). Sessions are in the place
+  strip.
 - **Status.** The tab strip says something only when something is not
   normal: "connecting…", "reconnecting: why", "could not start dreamerd:
   why" (see [daemon.md](daemon.md#files)), or "N panes catching up"
@@ -178,8 +195,9 @@ the coordinator show none: the host's events are not relayed.
   palette lists them. After a save, a restore or an approval from the
   palette it says how that went, until the palette opens again.
   Ordinary unsaved changes are not shown.
-- **Saved arrangement.** Every open window is remembered: the session it
-  shows, whether its sidebar is open, and where it was on screen. The next
+- **Saved arrangement.** Every open window is remembered: the host and
+  session it shows, whether its sidebar is open, and where it was on
+  screen. A window that showed a host connects to it again. The next
   launch opens all of them again, each on its own session. A window you
   close is not reopened, unless it was the last one open; quitting keeps
   them all. The list is kept in `desktop.yaml` in the desktop state
@@ -284,7 +302,7 @@ is still a few keystrokes away.
 | Cut, select all (in a [web pane](#web-panes) only) | Cmd-X, Cmd-A | Ctrl-Shift-X, Ctrl-Shift-A |
 | Find in the focused pane | Cmd-F | Ctrl-Shift-F |
 | Command palette | Cmd-Shift-P | Ctrl-Shift-P |
-| Sessions sidebar | Cmd-Shift-S | Ctrl-Shift-S |
+| Sidebar | Cmd-Shift-S | Ctrl-Shift-S |
 | Harness drawer: show, focus, or hide | Cmd-J | Ctrl-Shift-J |
 | New harness drawer | Cmd-Shift-J | Ctrl-Alt-Shift-J |
 | Zoom the focused pane | Cmd-Shift-Enter | Ctrl-Shift-Enter |
@@ -305,7 +323,7 @@ The macOS menu bar is short:
   Others, Show All, Quit Dreamer.
 - **Shell:** New Window, New Tab, Split Right, Split Down, Close Window.
 - **Edit:** Copy, Paste, Find….
-- **View:** Command Palette, Sessions Sidebar, Harness Drawer, Zoom Pane,
+- **View:** Command Palette, Sidebar, Harness Drawer, Zoom Pane,
   Bigger, Smaller, Actual Size, Enter Full Screen.
 - **Window:** Minimize, Zoom, Next Tab, Previous Tab, Bring All to Front,
   and the list of open windows, which macOS keeps.
@@ -367,17 +385,24 @@ coordinator over SSH ([remote.md](remote.md)). Topology, pane output,
 typing, pastes, and actions go through the same local connection, routed
 with `hosts.watch`, `hosts.subscribe`, and `hosts.call`.
 
-- **Sidebar.** With the sidebar open, a Hosts section lists every profile
-  and connected host with its state: live, connecting, retrying (with the
-  attempt count), the failure kind (auth, host key, …), disconnected, or
-  not connected. Clicking a host connects it unless it is live and opens a
-  window on it. A host that failed on authentication or its host key says
-  "click to verify": the click opens a local tmux window running
+- **Place strip.** Every profile and connected host has a tab beside
+  `local`, with a mark for its state: `●` live, `◐` connecting, `○` not
+  connected or failed. A host that is not live also says why in a word:
+  connecting, retrying (with the attempt count), verify, install, or
+  failed. Clicking a host connects it unless it is live and shows its
+  tmux in this window; clicking `local` comes back. The window stays
+  where it is: only its panes, windows and sessions change. With Cmd held
+  (Ctrl on Linux) the host opens in a window of its own instead.
+- **A host that needs you.** A host that failed on authentication or its
+  host key says "verify": the click opens a local tmux window running
   `dream hosts verify NAME`, where SSH asks its questions
   ([remote.md](remote.md#first-connection)). A host whose server is
-  missing or does not match this version says "click to install"
-  ([remote.md](remote.md#installing-a-server)). The list is read once a
-  second, and only while the sidebar is open.
+  missing or does not match this version says "install"
+  ([remote.md](remote.md#installing-a-server)). Both work from a window
+  that shows `local`.
+- **Sidebar.** Its Hosts section lists the same hosts with the state in
+  full (the failure kind: auth, host key, …) and the same clicks. The
+  list is read once a second.
 - **Palette.** "Open host…", "Reconnect host…", "Verify host in a
   terminal (host key, passphrase)…", "Install or update the server on a
   host…", and "Disconnect host…" take the host's name. Disconnecting
@@ -390,9 +415,7 @@ with `hosts.watch`, `hosts.subscribe`, and `hosts.call`.
   checkpoint when its daemon kept running) and typing works again. Input
   sent while the host is down is dropped, never replayed later.
 - **Title.** The window title starts with the host's name.
-- **What differs from a local window.** A host's window saves no
-  arrangement (the saved arrangement belongs to the local tmux). The
-  fallback attach command for floating panes and tmux modes is not offered
+- **What differs from a local window.** The fallback attach command for floating panes and tmux modes is not offered
   yet, because a local `tmux attach` cannot reach a remote server.
 
 **Profiles.** "Add a host profile…", "Edit a host profile…", and "Remove a
@@ -580,7 +603,7 @@ Escape closes.
 | Zoom or unzoom pane | Toggles zoom |
 | Harness drawer: show, focus, or hide | As Cmd-J ([the harness drawer](#the-harness-drawer)) |
 | New harness drawer (ends the running harness)… | Destructive: a second Enter starts a fresh harness in the drawer |
-| Toggle sidebar (sessions and hosts) | Opens or closes the [sidebar](#sidebar-status-and-the-saved-arrangement) |
+| Toggle sidebar (hosts and apps) | Opens or closes the [sidebar](#sidebar-status-and-the-saved-arrangement) |
 | Open host…, Reconnect host…, Verify host in a terminal…, Install or update the server on a host…, Disconnect host…, Add, Edit, and Remove a host profile… | See [Remote hosts](#remote-hosts) |
 | Close view (programs keep running) | Closes this desktop window only; tmux and every program keep running |
 | Kill pane (ends its program)…, Kill window (ends its programs)… | Destructive. Shown in red; the first Enter only asks, a second Enter runs it, and Backspace backs out |

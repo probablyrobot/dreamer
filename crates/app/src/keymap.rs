@@ -255,7 +255,7 @@ fn menus() -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             MenuItem::action("Command Palette", CommandPalette),
-            MenuItem::action("Sessions Sidebar", ToggleSidebar),
+            MenuItem::action("Sidebar", ToggleSidebar),
             MenuItem::action("Harness Drawer", ToggleDrawer),
             MenuItem::action("Zoom Pane", ZoomPane),
             MenuItem::separator(),

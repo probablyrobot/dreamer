@@ -177,7 +177,7 @@ impl Command {
             Command::CloseView => "Close view (programs keep running)",
             Command::KillPane => "Kill pane (ends its program)…",
             Command::KillWindow => "Kill window (ends its programs)…",
-            Command::ToggleSidebar => "Toggle sidebar (sessions and hosts)",
+            Command::ToggleSidebar => "Toggle sidebar (hosts and apps)",
             Command::ToggleDrawer => "Harness drawer: show, focus, or hide",
             Command::NewDrawer => "New harness drawer (ends the running harness)…",
             Command::OpenHost => "Open host…",

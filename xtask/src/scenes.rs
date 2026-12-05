@@ -37,6 +37,9 @@ pub(crate) struct Scene {
     /// A web page opened in a new pane once the app is up (`dream web
     /// open`): the scene needs the app built with web panes.
     pub(crate) web: Option<&'static str>,
+    /// Host profiles written to the scene's `hosts.yaml`: listed in the
+    /// place strip, never connected.
+    pub(crate) hosts: &'static [&'static str],
 }
 
 const SCENES: &[Scene] = &[
@@ -49,6 +52,7 @@ const SCENES: &[Scene] = &[
         after: &[],
         app: None,
         web: None,
+        hosts: &[],
     },
     Scene {
         name: "theme-switch",
@@ -62,6 +66,7 @@ const SCENES: &[Scene] = &[
         after: &[],
         app: None,
         web: None,
+        hosts: &[],
     },
     Scene {
         name: "dense-splits",
@@ -78,20 +83,36 @@ const SCENES: &[Scene] = &[
         after: &[],
         app: None,
         web: None,
+        hosts: &[],
     },
     Scene {
-        name: "sidebar-open",
-        what: "the sessions sidebar open, with three sessions",
+        name: "sessions",
+        what: "three sessions in the place strip, two windows in the window strip",
         setup: &[
             &["new-session", "-d", "-s", "logs", SH],
             &["new-session", "-d", "-s", "build", SH],
             &["new-window", "-t", "main", "-n", "editor", SH],
         ],
         type_all: Some("echo session $(tmux display -p '#S' 2>/dev/null)"),
-        args: &["--open-sidebar"],
+        args: &[],
         after: &[],
         app: None,
         web: None,
+        hosts: &[],
+    },
+    Scene {
+        name: "hosts",
+        what: "two host profiles beside `local` in the place strip, two sessions, two windows",
+        setup: &[
+            &["new-session", "-d", "-s", "logs", SH],
+            &["new-window", "-t", "main", "-n", "editor", SH],
+        ],
+        type_all: Some("echo session $(tmux display -p '#S' 2>/dev/null)"),
+        args: &[],
+        after: &[],
+        app: None,
+        web: None,
+        hosts: &["devbox", "build-farm"],
     },
     Scene {
         name: "command-palette",
@@ -102,6 +123,7 @@ const SCENES: &[Scene] = &[
         after: &[],
         app: None,
         web: None,
+        hosts: &[],
     },
     Scene {
         name: "error-state",
@@ -112,6 +134,7 @@ const SCENES: &[Scene] = &[
         after: &[&["copy-mode", "-t", "%1"]],
         app: None,
         web: None,
+        hosts: &[],
     },
     Scene {
         name: "app-components",
@@ -122,6 +145,7 @@ const SCENES: &[Scene] = &[
         after: &[],
         app: Some(COMPONENTS_APP),
         web: None,
+        hosts: &[],
     },
     Scene {
         name: "web-pane",
@@ -132,6 +156,7 @@ const SCENES: &[Scene] = &[
         after: &[],
         app: None,
         web: Some(WEB_PAGE),
+        hosts: &[],
     },
 ];
 
@@ -318,6 +343,17 @@ pub(crate) fn launch_on(
                 &[("DREAMER_DATA_DIR", data.clone().into_os_string())],
             )?;
         }
+    }
+    if !scene.hosts.is_empty() {
+        // `.invalid` never resolves, and a profile is not connected until
+        // asked.
+        let profiles: String = scene
+            .hosts
+            .iter()
+            .map(|h| format!("  - name: {h}\n    destination: {h}.invalid\n"))
+            .collect();
+        std::fs::write(config.join("hosts.yaml"), format!("hosts:\n{profiles}"))
+            .map_err(|e| format!("hosts.yaml: {e}"))?;
     }
     let mut app = Command::new(crate::util::cargo_target(root).join("debug/dreamer"));
     if x11 {
