@@ -44,6 +44,10 @@ gpui::actions!(
         /// The session's next or previous tmux window.
         NextTab,
         PreviousTab,
+        /// The next or previous place in this window: this machine, then
+        /// each remote host.
+        NextPlace,
+        PreviousPlace,
         /// Copy the focused pane's selection.
         Copy,
         /// Paste into the focused pane (bracketed when the program asked).
@@ -130,6 +134,16 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut!(BringAllToFront, None, None),
     shortcut!(NextTab, Some("cmd-}"), Some("ctrl-shift-pagedown")),
     shortcut!(PreviousTab, Some("cmd-{"), Some("ctrl-shift-pageup")),
+    shortcut!(
+        NextPlace,
+        Some("ctrl-cmd-]"),
+        Some("ctrl-alt-shift-pagedown")
+    ),
+    shortcut!(
+        PreviousPlace,
+        Some("ctrl-cmd-["),
+        Some("ctrl-alt-shift-pageup")
+    ),
     shortcut!(Copy, Some("cmd-c"), Some("ctrl-shift-c")),
     shortcut!(Paste, Some("cmd-v"), Some("ctrl-shift-v")),
     shortcut!(CommandPalette, Some("cmd-shift-p"), Some("ctrl-shift-p")),
@@ -271,6 +285,9 @@ fn menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Next Tab", NextTab),
             MenuItem::action("Previous Tab", PreviousTab),
+            MenuItem::separator(),
+            MenuItem::action("Next Host", NextPlace),
+            MenuItem::action("Previous Host", PreviousPlace),
             MenuItem::separator(),
             MenuItem::action("Bring All to Front", BringAllToFront),
         ]),

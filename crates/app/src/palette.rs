@@ -39,6 +39,10 @@ pub(crate) enum Command {
     ToggleDrawer,
     NewDrawer,
     OpenHost,
+    /// Show a host (or `local`) in this window.
+    ShowHost,
+    NextPlace,
+    PreviousPlace,
     ReconnectHost,
     VerifyHost,
     InstallOnHost,
@@ -85,7 +89,7 @@ pub(crate) enum Command {
     Contributed(u16),
 }
 
-pub(crate) const ALL: [Command; 56] = [
+pub(crate) const ALL: [Command; 59] = [
     Command::AllowApproval,
     Command::AlwaysApproval,
     Command::DenyApproval,
@@ -104,6 +108,9 @@ pub(crate) const ALL: [Command; 56] = [
     Command::ToggleDrawer,
     Command::NewDrawer,
     Command::OpenHost,
+    Command::ShowHost,
+    Command::NextPlace,
+    Command::PreviousPlace,
     Command::ReconnectHost,
     Command::VerifyHost,
     Command::InstallOnHost,
@@ -180,7 +187,10 @@ impl Command {
             Command::ToggleSidebar => "Toggle sidebar (hosts and apps)",
             Command::ToggleDrawer => "Harness drawer: show, focus, or hide",
             Command::NewDrawer => "New harness drawer (ends the running harness)…",
-            Command::OpenHost => "Open host…",
+            Command::OpenHost => "Open host in a new window…",
+            Command::ShowHost => "Show host here… (or local)",
+            Command::NextPlace => "Next host (or this machine)",
+            Command::PreviousPlace => "Previous host (or this machine)",
             Command::ReconnectHost => "Reconnect host…",
             Command::AddHost => "Add a host profile…",
             Command::EditHost => "Edit a host profile…",
@@ -256,6 +266,7 @@ impl Command {
             Command::RenameWindow
                 | Command::EnvSave
                 | Command::OpenHost
+                | Command::ShowHost
                 | Command::ReconnectHost
                 | Command::VerifyHost
                 | Command::InstallOnHost

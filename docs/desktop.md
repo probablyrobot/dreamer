@@ -297,6 +297,7 @@ is still a few keystrokes away.
 | Split down | Cmd-Shift-D | Ctrl-Shift-E |
 | Close window | Cmd-W | Ctrl-Shift-W |
 | Next tab, previous tab | Cmd-Shift-], Cmd-Shift-[ | Ctrl-Shift-PageDown, Ctrl-Shift-PageUp |
+| Next host, previous host (this machine is one of them) | Ctrl-Cmd-], Ctrl-Cmd-[ | Ctrl-Alt-Shift-PageDown, Ctrl-Alt-Shift-PageUp |
 | Copy the selection | Cmd-C | Ctrl-Shift-C |
 | Paste | Cmd-V | Ctrl-Shift-V |
 | Cut, select all (in a [web pane](#web-panes) only) | Cmd-X, Cmd-A | Ctrl-Shift-X, Ctrl-Shift-A |
@@ -403,9 +404,14 @@ with `hosts.watch`, `hosts.subscribe`, and `hosts.call`.
 - **Sidebar.** Its Hosts section lists the same hosts with the state in
   full (the failure kind: auth, host key, …) and the same clicks. The
   list is read once a second.
-- **Palette.** "Open host…", "Reconnect host…", "Verify host in a
-  terminal (host key, passphrase)…", "Install or update the server on a
-  host…", and "Disconnect host…" take the host's name. Disconnecting
+- **Keys.** Next host and Previous host (Ctrl-Cmd-] and Ctrl-Cmd-[;
+  Ctrl-Alt-Shift-PageDown and PageUp on Linux; also in the Window menu)
+  show the next place in this window, in the place strip's order: this
+  machine, then each host, and around. "Show host here…" in the palette
+  takes a host's name, or `local`.
+- **Palette.** "Open host in a new window…", "Reconnect host…", "Verify
+  host in a terminal (host key, passphrase)…", "Install or update the
+  server on a host…", and "Disconnect host…" take the host's name. Disconnecting
   closes SSH; the host's daemon, tmux, and programs keep running.
 - **Launch.** `dreamer --host NAME` opens a window on that host,
   connecting it first.
@@ -609,7 +615,8 @@ Escape closes.
 | Harness drawer: show, focus, or hide | As Cmd-J ([the harness drawer](#the-harness-drawer)) |
 | New harness drawer (ends the running harness)… | Destructive: a second Enter starts a fresh harness in the drawer |
 | Toggle sidebar (hosts and apps) | Opens or closes the [sidebar](#sidebar-status-and-the-saved-arrangement) |
-| Open host…, Reconnect host…, Verify host in a terminal…, Install or update the server on a host…, Disconnect host…, Add, Edit, and Remove a host profile… | See [Remote hosts](#remote-hosts) |
+| Show host here… (or local), Next host, Previous host | Show another place in this window: see [Remote hosts](#remote-hosts) |
+| Open host in a new window…, Reconnect host…, Verify host in a terminal…, Install or update the server on a host…, Disconnect host…, Add, Edit, and Remove a host profile… | See [Remote hosts](#remote-hosts) |
 | Close view (programs keep running) | Closes this desktop window only; tmux and every program keep running |
 | Kill pane (ends its program)…, Kill window (ends its programs)… | Destructive. Shown in red; the first Enter only asks, a second Enter runs it, and Backspace backs out |
 | Show or hide decorations in this pane (filter marks) | Switches drawing [decorations](#decorations) for the focused pane, in this window |
