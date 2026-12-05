@@ -394,6 +394,12 @@ with `hosts.watch`, `hosts.subscribe`, and `hosts.call`.
   tmux in this window; clicking `local` comes back. The window stays
   where it is: only its panes, windows and sessions change. With Cmd held
   (Ctrl on Linux) the host opens in a window of its own instead.
+- **A colour per host.** A window that shows a host draws its lines in
+  that host's colour instead of the accent: the line under its tab in the
+  place strip, the line on the active window's tab, and the focused
+  pane's frame. The colour is one of the scheme's cyan, magenta, green and
+  yellow, picked by the host's name, so a host keeps its colour and two
+  hosts can share one. A window on this machine keeps the accent.
 - **A host that needs you.** A host that failed on authentication or its
   host key says "verify": the click opens a local tmux window running
   `dream hosts verify NAME`, where SSH asks its questions

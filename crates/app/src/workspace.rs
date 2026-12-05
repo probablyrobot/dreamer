@@ -1904,7 +1904,9 @@ impl Workspace {
     /// held, a host opens in a window of its own.
     fn place_tabs(&self, t: crate::theme::Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let mut out: Vec<gpui::AnyElement> = Vec::new();
-        let tab = |id: gpui::ElementId, here: bool| {
+        // The place shown is underlined in its own colour: the accent for
+        // this machine, the host's colour for a host.
+        let tab = |id: gpui::ElementId, here: bool, host: Option<&str>| {
             div()
                 .id(id)
                 .flex()
@@ -1914,7 +1916,7 @@ impl Workspace {
                 .px_2()
                 .border_b_2()
                 .border_color(if here {
-                    c(t.accent)
+                    c(t.place(host).0)
                 } else {
                     gpui::transparent_black().into()
                 })
@@ -1926,7 +1928,7 @@ impl Workspace {
         let hosts = self.host_list();
         if !hosts.is_empty() {
             out.push(
-                tab("place-local".into(), self.via == replica::Via::Local)
+                tab("place-local".into(), self.via == replica::Via::Local, None)
                     .child("local")
                     .on_click(cx.listener(|ws, _, window, cx| {
                         ws.switch_place(replica::Via::Local, window, cx)
@@ -1940,7 +1942,7 @@ impl Workspace {
             let name = h.name.clone();
             let needs = look.needs;
             out.push(
-                tab(("place-host", i).into(), here)
+                tab(("place-host", i).into(), here, Some(h.name.as_str()))
                     .child(div().text_color(c(look.color)).child(look.mark))
                     .child(h.name.clone())
                     .children(look.word.map(|w| div().text_color(c(t.faint)).child(w)))
@@ -1982,7 +1984,7 @@ impl Workspace {
                     .child(s.name)
                     .into_any_element()
             } else {
-                tab(("place-session", id as usize).into(), here)
+                tab(("place-session", id as usize).into(), here, self.via.host())
                     .child(s.name)
                     .on_click(
                         cx.listener(move |ws, _, window, cx| ws.switch_session(id, window, cx)),
@@ -2964,6 +2966,7 @@ impl Render for Workspace {
             .child(div().flex_1());
         // The window strip, at the bottom where tmux has its own: the
         // session's windows, then whatever is not normal.
+        let (place_line, _) = t.place(self.via.host());
         let windows = div()
             .id("window-strip")
             .h(px(WINDOW_STRIP))
@@ -2981,7 +2984,8 @@ impl Render for Workspace {
                 let id = w.id;
                 let is_active = Some(id) == active;
                 // A plain label; the active one in full text color with
-                // an accent line under it, like the focused pane's edge.
+                // a line over it in the place's colour, like the focused
+                // pane's edge.
                 div()
                     .id(("tab", id as usize))
                     .flex()
@@ -2989,7 +2993,7 @@ impl Render for Workspace {
                     .px_2()
                     .border_t_2()
                     .border_color(if is_active {
-                        c(t.accent)
+                        c(place_line)
                     } else {
                         gpui::transparent_black().into()
                     })
@@ -3088,6 +3092,7 @@ impl Render for Workspace {
         let zoomed = w.as_ref().is_some_and(|w| w.zoomed);
         let unsupported = w.as_ref().is_some_and(|w| !w.layout_supported);
         let focused = self.focused;
+        let (_, place_frame) = t.place(self.via.host());
         // Zooming means something only with more than one pane.
         let zoomable = zoomed || self.visible().len() > 1;
         // Panes in a tmux-drawn mode: marked, with the attach command.
@@ -3171,7 +3176,7 @@ impl Render for Workspace {
                         .h(px(at.height))
                         // Which pane has focus matters only among several.
                         .when(Some(id) == focused && !zoomed && zoomable && !quiet, |d| {
-                            d.border_1().border_color(c(t.focus))
+                            d.border_1().border_color(c(place_frame))
                         })
                         .group("pane")
                         .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
