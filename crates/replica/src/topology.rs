@@ -362,7 +362,13 @@ impl Owner {
                             client: self.client,
                             ..api::SizeWindow::default()
                         });
-                        let _ = self.via.call(&c, size).await;
+                        // A follower's request is answered, not refused:
+                        // an error is a request that went nowhere.
+                        if let Err(e) = self.via.call(&c, size).await {
+                            eprintln!(
+                                "dreamer: tmux window @{window} was not sized to {cols}x{rows}: {e}"
+                            );
+                        }
                     }
                     Some(Command::Drawer(request)) => {
                         // The outcome arrives as a topology change.

@@ -342,6 +342,11 @@ struct Drag {
     throttling: bool,
 }
 
+/// How long after a size request tmux's answer is looked at, and how many
+/// times an unanswered request is sent again.
+const SIZE_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
+const SIZE_RETRIES: u8 = 3;
+
 /// Smallest pane a drag may leave, in cells.
 const MIN_PANE: u32 = 2;
 /// At most one resize per this interval while dragging.
@@ -695,7 +700,7 @@ impl Workspace {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(150))
                 .await;
-            let _ = this.update(cx, |ws, _| {
+            let _ = this.update(cx, |ws, cx| {
                 ws.size_pending = false;
                 let (Some((cols, rows)), Some(window)) =
                     (ws.area, ws.active_window().map(|w| w.id))
@@ -705,6 +710,39 @@ impl Workspace {
                 if ws.requested != Some((window, cols, rows)) {
                     ws.requested = Some((window, cols, rows));
                     ws.topology.size_window(window, cols, rows);
+                    ws.check_size(window, cols, rows, SIZE_RETRIES, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A size was asked for once and is not asked for again while this
+    /// view keeps it, so a request that tmux never applied (it failed, or
+    /// came before tmux knew the window) would leave the window at the
+    /// size it was made with. A moment later, if this is still the size
+    /// wanted and tmux still shows another, ask again, at most `left`
+    /// times: a view that does not own the window's size asks in vain,
+    /// and must not keep asking.
+    fn check_size(&mut self, window: u32, cols: u32, rows: u32, left: u8, cx: &mut Context<Self>) {
+        if left == 0 {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SIZE_CHECK).await;
+            let _ = this.update(cx, |ws, cx| {
+                let shown = ws
+                    .current
+                    .as_ref()
+                    .and_then(|t| t.windows.iter().find(|w| w.id == window))
+                    .map(|w| (w.width, w.height));
+                let wanted = ws.requested == Some((window, cols, rows));
+                if wanted && shown.is_some_and(|s| s != (cols, rows)) {
+                    eprintln!(
+                        "dreamer: tmux window @{window} is still {shown:?}, not the {cols}x{rows} asked for; asking again"
+                    );
+                    ws.topology.size_window(window, cols, rows);
+                    ws.check_size(window, cols, rows, left - 1, cx);
                 }
             });
         })
