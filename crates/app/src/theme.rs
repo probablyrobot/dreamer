@@ -121,6 +121,26 @@ pub(crate) fn for_window(_window: &Window) -> Theme {
         .unwrap_or_else(|| for_scheme(terminal_core::schemes::default()))
 }
 
+impl Theme {
+    /// The colours that say where a window is: the line under its place
+    /// tab and its active window tab, and the focused pane's hairline.
+    /// This machine has the accent; a host has one of the scheme's four
+    /// other hues, picked by its name, so the same host is the same
+    /// colour every time and a host's window is told from a local one.
+    pub(crate) fn place(&self, host: Option<&str>) -> (u32, u32) {
+        let Some(host) = host else {
+            return (self.accent, self.focus);
+        };
+        let hues = [self.kind, self.keyword, self.string, self.number];
+        // FNV-1a: stable across runs and machines, unlike the std hasher.
+        let hash = host.bytes().fold(0x811c_9dc5_u32, |h, b| {
+            (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+        });
+        let line = hues[(hash >> 16) as usize % hues.len()];
+        (line, mix(self.background, line, 0.5))
+    }
+}
+
 fn hex(c: terminal_core::Rgb) -> u32 {
     (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b)
 }
@@ -310,6 +330,28 @@ mod tests {
             assert_eq!(t.keyword, hex(s.ansi[5]), "{}", t.name);
             assert_eq!(t.number, hex(s.ansi[3]), "{}", t.name);
             assert_eq!(t.kind, hex(s.ansi[6]), "{}", t.name);
+        }
+    }
+
+    #[test]
+    fn a_host_has_its_own_colour_and_this_machine_the_accent() {
+        for t in [DARK, LIGHT] {
+            assert_eq!(t.place(None), (t.accent, t.focus));
+            let (line, frame) = t.place(Some("devbox"));
+            assert_eq!(
+                t.place(Some("devbox")),
+                (line, frame),
+                "the same every time"
+            );
+            assert_ne!(line, t.accent, "{}", t.name);
+            assert_ne!(frame, t.focus, "{}", t.name);
+            // Hosts are spread over more than one colour.
+            let seen: std::collections::BTreeSet<u32> =
+                ["devbox", "quark", "build", "db", "edge", "lab"]
+                    .iter()
+                    .map(|h| t.place(Some(h)).0)
+                    .collect();
+            assert!(seen.len() >= 3, "{}: {seen:x?}", t.name);
         }
     }
 
