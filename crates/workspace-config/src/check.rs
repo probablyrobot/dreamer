@@ -388,6 +388,14 @@ pub const SCHEMA: &[Key] = &[
         live: true,
     },
     Key {
+        path: "remote.outbound",
+        kind: "any | loopback | list of names, addresses and ranges",
+        default: "any",
+        doc: "What this machine's daemon may connect to when another machine's Dreamer shows this machine's web pages through it. `loopback` keeps it to this machine's own ports. A list allows the loopback and what its rules match: a name (`*` stands for any run of characters), an address, or a range such as 10.0.0.0/8, each optionally with :PORT.",
+        example: "['*.corp.example', '10.0.0.0/8']",
+        live: true,
+    },
+    Key {
         path: "tmux.server",
         kind: "dreamer | default | socket name",
         default: "dreamer",

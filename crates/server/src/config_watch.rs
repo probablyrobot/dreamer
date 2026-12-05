@@ -197,6 +197,20 @@ async fn apply(state: &Arc<State>) {
             }
         });
     }
+    {
+        let mut outbound = state.outbound.write().unwrap_or_else(|e| e.into_inner());
+        if *outbound != settings.remote.outbound {
+            log::info(format!(
+                "configuration applied: for another machine's Dreamer this daemon connects to {} (remote.outbound)",
+                match settings.remote.outbound.describe() {
+                    "any" => "anything this machine reaches",
+                    "loopback" => "its own loopback only",
+                    _ => "its own loopback and what the list allows",
+                }
+            ));
+            *outbound = settings.remote.outbound.clone();
+        }
+    }
     let policy = tiers(&settings.tiers);
     {
         let mut current = state.tiers.lock().await;

@@ -324,27 +324,49 @@ impl Host {
             })));
     }
 
-    /// Open a stream to `port` on the host's loopback over the live link,
-    /// and route its data. The host sends nothing until given credit.
-    async fn open_stream(&self, port: u16) -> Result<crate::forward::Link, String> {
+    /// Open a stream to `target` on the host over the live link, and
+    /// route its data. The host sends nothing until given credit.
+    async fn open_stream(
+        &self,
+        target: crate::forward::Target,
+    ) -> Result<crate::forward::Link, crate::forward::OpenError> {
+        use crate::forward::{OpenError, Target};
+        let failed = |why: String| OpenError {
+            refused: false,
+            why,
+        };
         let (client, link, _) = self
             .client()
-            .ok_or_else(|| format!("host `{}` is not connected", self.name))?;
+            .ok_or_else(|| failed(format!("host `{}` is not connected", self.name)))?;
+        let (host, port) = match target {
+            Target::Loopback(port) => (None, port),
+            Target::Named(host, port) => (Some(host), port),
+        };
         let opened = client
             .call(api::Request::ForwardOpen(api::ForwardOpen {
                 port: u32::from(port),
+                host,
             }))
             .await;
         let stream = match opened {
             Ok(api::Response::ForwardOpen(s)) => s.stream,
-            Ok(_) => return Err("a reply to another method".into()),
-            Err(e) => return Err(format!("host `{}` port {port}: {e}", self.name)),
+            Ok(_) => return Err(failed("a reply to another method".into())),
+            Err(client::ClientError::Rpc(e)) if e.code == code::FORBIDDEN => {
+                return Err(OpenError {
+                    refused: true,
+                    why: format!("host `{}`: {}", self.name, e.message),
+                });
+            }
+            Err(client::ClientError::Rpc(e)) => {
+                return Err(failed(format!("host `{}`: {}", self.name, e.message)));
+            }
+            Err(e) => return Err(failed(format!("host `{}` port {port}: {e}", self.name))),
         };
         let (tx, data) = tokio::sync::mpsc::unbounded_channel();
         {
             let mut routes = lock(&self.routes);
             if routes.link != link {
-                return Err(format!("host `{}`: the link ended", self.name));
+                return Err(failed(format!("host `{}`: the link ended", self.name)));
             }
             routes.streams.insert(stream, tx);
         }
@@ -602,11 +624,23 @@ impl Hosts {
             .filter(|p| *p != 0)
             .ok_or_else(|| RpcError::new(code::INVALID_PARAMS, "a port from 1 to 65535"))?;
         let host = self.get(&p.name).await?;
-        let open: crate::forward::Opener = Arc::new(move || {
+        let open: crate::forward::Opener = Arc::new(move |target| {
             let host = host.clone();
-            Box::pin(async move { host.open_stream(port).await })
+            Box::pin(async move { host.open_stream(target).await })
         });
         self.forwards.hold(&p.name, port, conn, open).await
+    }
+
+    /// Hold the proxy through a host for connection `conn`: a port on this
+    /// machine's loopback whose connections leave from the host's daemon,
+    /// each to the name its request gives, over the host's current link.
+    pub async fn proxy(&self, p: api::HostProxy, conn: u64) -> Result<api::HostProxied, RpcError> {
+        let host = self.get(&p.name).await?;
+        let open: crate::forward::Opener = Arc::new(move |target| {
+            let host = host.clone();
+            Box::pin(async move { host.open_stream(target).await })
+        });
+        self.forwards.hold_proxy(&p.name, conn, open).await
     }
 
     pub async fn disconnect(&self, name: &str) -> Result<api::HostStatus, RpcError> {

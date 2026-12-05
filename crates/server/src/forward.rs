@@ -1,18 +1,23 @@
-//! Forwards (`web.forward`): a port on a remote host's own loopback,
-//! reached from a port on this machine's loopback through the SSH
+//! Forwards (`web.forward`) and proxies (`web.proxy`): a remote host's
+//! pages, reached from a port on this machine's loopback through the SSH
 //! connection the coordinator already holds. No new SSH connection, and
 //! nothing listens on any network: this file is the only product code
-//! that touches TCP, and only on the loopback (`cargo xtask policy`
-//! checks both).
+//! that touches TCP. It binds only the loopback, and connects only to
+//! the loopback or, on the host, to an address its `remote.outbound`
+//! setting permitted (`cargo xtask policy` checks both).
 //!
 //! - **The coordinator** ([`Forwards`]): `hosts.forward` binds an
-//!   ephemeral port on 127.0.0.1. Each connection accepted there becomes a
-//!   stream on the host's link (`forward.open`). Holds are counted per host
-//!   port: the listener, and every connection through it, closes with the
-//!   last hold, and a client connection's holds go when it closes.
-//! - **The host** ([`Streams`]): `forward.open` connects to its own
-//!   loopback port for the coordinator's connection; its streams close
-//!   with that connection.
+//!   ephemeral port on 127.0.0.1 for one port of the host's loopback.
+//!   `hosts.proxy` binds one that speaks HTTP proxy, for any address the
+//!   host may reach; every request there must carry the proxy's secret.
+//!   Each connection accepted becomes a stream on the host's link
+//!   (`forward.open`). Holds are counted per listener: it, and every
+//!   connection through it, closes with the last hold, and a client
+//!   connection's holds go when it closes.
+//! - **The host** ([`Streams`]): `forward.open` connects, for the
+//!   coordinator's connection, to its own loopback port or to the name it
+//!   is given, resolved here and checked against `remote.outbound`; its
+//!   streams close with that connection.
 //!
 //! Flow control. Data from the host's port is read only within the credit
 //! the coordinator gives (`forward.ack`) as it passes data on, at most
@@ -24,7 +29,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -37,6 +42,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
+use workspace_config::outbound::Outbound;
 
 /// Bytes of a stream's incoming data that may be on the way at once.
 pub const WINDOW: u32 = 128 << 10;
@@ -60,11 +66,19 @@ struct Stream {
     tasks: [AbortHandle; 2],
 }
 
-/// One connection's streams to this host's loopback ports.
+/// `remote.outbound` as last read, shared with every connection.
+pub type OutboundRule = Arc<std::sync::RwLock<Outbound>>;
+
+/// How long a connection to a name may take.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// One connection's streams from this host: to its loopback ports, and
+/// to what `remote.outbound` permits.
 pub struct Streams {
     /// The connection's lowest lane: encoded `Bulk` records.
     lane: mpsc::Sender<Vec<u8>>,
     open: Mutex<HashMap<u64, Stream>>,
+    outbound: OutboundRule,
 }
 
 fn gone(stream: u64) -> RpcError {
@@ -72,29 +86,34 @@ fn gone(stream: u64) -> RpcError {
 }
 
 impl Streams {
-    pub fn new(lane: mpsc::Sender<Vec<u8>>) -> Streams {
+    pub fn new(lane: mpsc::Sender<Vec<u8>>, outbound: OutboundRule) -> Streams {
         Streams {
             lane,
             open: Mutex::default(),
+            outbound,
         }
     }
 
-    /// Connect to `port` on this host's loopback: 127.0.0.1, else ::1.
+    /// Connect to `port` on this host's loopback (127.0.0.1, else ::1),
+    /// or with a `host` to that name, as `remote.outbound` allows.
     pub async fn open(&self, p: api::ForwardOpen) -> Result<api::ForwardStream, RpcError> {
         let port = u16::try_from(p.port)
             .ok()
             .filter(|p| *p != 0)
             .ok_or_else(|| RpcError::new(code::INVALID_PARAMS, "a port from 1 to 65535"))?;
-        let tcp = match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
-            Ok(s) => s,
-            Err(e4) => TcpStream::connect((Ipv6Addr::LOCALHOST, port))
-                .await
-                .map_err(|_| {
-                    RpcError::new(
-                        code::UNAVAILABLE,
-                        format!("nothing answers on port {port} of this host's loopback: {e4}"),
-                    )
-                })?,
+        let tcp = match p.host.as_deref() {
+            Some(name) => self.connect_named(name, port).await?,
+            None => match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
+                Ok(s) => s,
+                Err(e4) => TcpStream::connect((Ipv6Addr::LOCALHOST, port))
+                    .await
+                    .map_err(|_| {
+                        RpcError::new(
+                            code::UNAVAILABLE,
+                            format!("nothing answers on port {port} of this host's loopback: {e4}"),
+                        )
+                    })?,
+            },
         };
         let _ = tcp.set_nodelay(true);
         let id = STREAM_IDS.fetch_add(1, Ordering::Relaxed) + 1;
@@ -112,6 +131,60 @@ impl Streams {
             },
         );
         Ok(api::ForwardStream { stream: id })
+    }
+
+    /// Resolve `name` here and connect to the first of its addresses that
+    /// `remote.outbound` permits and that answers. The rule is asked about
+    /// each resolved address, so a name cannot lead where it would refuse.
+    async fn connect_named(&self, name: &str, port: u16) -> Result<TcpStream, RpcError> {
+        let name = name
+            .strip_prefix('[')
+            .and_then(|n| n.strip_suffix(']'))
+            .unwrap_or(name);
+        let rule = self
+            .outbound
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let found: Vec<SocketAddr> = tokio::net::lookup_host((name, port))
+            .await
+            .map_err(|e| {
+                RpcError::new(
+                    code::UNAVAILABLE,
+                    format!("this host cannot find `{name}`: {e}"),
+                )
+            })?
+            .collect();
+        let mut last = None;
+        let mut any = false;
+        for addr in found {
+            if !rule.permits(name, addr.ip(), port) {
+                continue;
+            }
+            any = true;
+            let permitted = addr;
+            match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(permitted)).await {
+                Ok(Ok(tcp)) => return Ok(tcp),
+                Ok(Err(e)) => last = Some(e.to_string()),
+                Err(_) => last = Some("timed out".to_owned()),
+            }
+        }
+        if !any {
+            return Err(RpcError::new(
+                code::FORBIDDEN,
+                format!(
+                    "this host's remote.outbound ({}) does not allow {name}:{port}",
+                    rule.describe()
+                ),
+            ));
+        }
+        Err(RpcError::new(
+            code::UNAVAILABLE,
+            format!(
+                "{name}:{port} did not answer this host: {}",
+                last.unwrap_or_default()
+            ),
+        ))
     }
 
     /// Queue bytes for the port; waits while [`QUEUED`] chunks are waiting.
@@ -239,14 +312,40 @@ pub struct Link {
     pub data: mpsc::UnboundedReceiver<api::ForwardData>,
 }
 
-/// Opens a stream to the forwarded port on the host's current link.
-pub type Opener =
-    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<Link, String>> + Send>> + Send + Sync>;
+/// Where on the host a stream goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// A port on the host's own loopback.
+    Loopback(u16),
+    /// A name or address the host resolves, and a port.
+    Named(String, u16),
+}
+
+/// Why a stream could not be opened: the host refused the target
+/// (`remote.outbound`), or it could not be reached.
+#[derive(Debug)]
+pub struct OpenError {
+    pub refused: bool,
+    pub why: String,
+}
+
+/// Opens a stream to a target on the host's current link.
+pub type Opener = Arc<
+    dyn Fn(Target) -> Pin<Box<dyn Future<Output = Result<Link, OpenError>> + Send>> + Send + Sync,
+>;
+
+/// The key of a host's proxy among its listeners: no forward has port 0.
+const PROXY: u16 = 0;
+
+/// The user name a proxy's requests give with its secret.
+pub const PROXY_USER: &str = "dreamer";
 
 struct Listener {
     local_port: u16,
     holds: usize,
     task: JoinHandle<()>,
+    /// A proxy's secret.
+    secret: Option<Arc<str>>,
 }
 
 struct Hold {
@@ -262,19 +361,18 @@ struct Holds {
 }
 
 impl Holds {
-    fn add(&mut self, key: (String, u16), conn: u64) -> api::HostForwarded {
+    /// A new hold of the listener at `key`: its id, the local port, and a
+    /// proxy's secret.
+    fn add(&mut self, key: (String, u16), conn: u64) -> (u64, u32, Option<Arc<str>>) {
         let l = self
             .listeners
             .get_mut(&key)
             .expect("a listener for the hold");
         l.holds += 1;
-        let local_port = u32::from(l.local_port);
+        let (local_port, secret) = (u32::from(l.local_port), l.secret.clone());
         self.next += 1;
         self.holds.insert(self.next, Hold { key, conn });
-        api::HostForwarded {
-            forward: self.next,
-            local_port,
-        }
+        (self.next, local_port, secret)
     }
 
     /// Drop hold `id`. With the last hold of a port its listener task is
@@ -288,10 +386,16 @@ impl Holds {
         }
         let l = self.listeners.remove(&h.key)?;
         l.task.abort();
-        crate::log::info(format!(
-            "forward: closed 127.0.0.1:{} to `{}` port {}",
-            l.local_port, h.key.0, h.key.1
-        ));
+        crate::log::info(match h.key.1 {
+            PROXY => format!(
+                "proxy: closed 127.0.0.1:{} through `{}`",
+                l.local_port, h.key.0
+            ),
+            port => format!(
+                "forward: closed 127.0.0.1:{} to `{}` port {port}",
+                l.local_port, h.key.0
+            ),
+        });
         Some(l.task)
     }
 }
@@ -318,6 +422,37 @@ impl Forwards {
         conn: u64,
         open: Opener,
     ) -> Result<api::HostForwarded, RpcError> {
+        let (forward, local_port, _) = self.listen(name, port, conn, open).await?;
+        Ok(api::HostForwarded {
+            forward,
+            local_port,
+        })
+    }
+
+    /// Hold the proxy through host `name` for connection `conn`, starting
+    /// its listener (and making its secret) if it has none.
+    pub async fn hold_proxy(
+        &self,
+        name: &str,
+        conn: u64,
+        open: Opener,
+    ) -> Result<api::HostProxied, RpcError> {
+        let (forward, local_port, secret) = self.listen(name, PROXY, conn, open).await?;
+        Ok(api::HostProxied {
+            forward,
+            local_port,
+            user: PROXY_USER.to_owned(),
+            secret: secret.map(|s| s.to_string()).unwrap_or_default(),
+        })
+    }
+
+    async fn listen(
+        &self,
+        name: &str,
+        port: u16,
+        conn: u64,
+        open: Opener,
+    ) -> Result<(u64, u32, Option<Arc<str>>), RpcError> {
         let key = (name.to_owned(), port);
         {
             let mut h = lock(&self.inner);
@@ -325,6 +460,10 @@ impl Forwards {
                 return Ok(h.add(key, conn));
             }
         }
+        let secret = match port {
+            PROXY => Some(Arc::<str>::from(new_secret()?)),
+            _ => None,
+        };
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .map_err(|e| RpcError::new(code::INTERNAL, format!("no loopback port: {e}")))?;
@@ -335,16 +474,18 @@ impl Forwards {
         let mut h = lock(&self.inner);
         // Another hold may have started one meanwhile: share it.
         if !h.listeners.contains_key(&key) {
-            crate::log::info(format!(
-                "forward: 127.0.0.1:{local_port} to `{name}` port {port}"
-            ));
-            let task = tokio::spawn(accept(listener, open));
+            crate::log::info(match port {
+                PROXY => format!("proxy: 127.0.0.1:{local_port} through `{name}`"),
+                _ => format!("forward: 127.0.0.1:{local_port} to `{name}` port {port}"),
+            });
+            let task = tokio::spawn(accept(listener, open, port, secret.clone()));
             h.listeners.insert(
                 key.clone(),
                 Listener {
                     local_port,
                     holds: 0,
                     task,
+                    secret,
                 },
             );
         }
@@ -389,17 +530,24 @@ impl Forwards {
 
 /// Accept on the listener until its last hold goes (the task is aborted,
 /// and with it every connection through it).
-async fn accept(listener: TcpListener, open: Opener) {
+async fn accept(listener: TcpListener, open: Opener, port: u16, secret: Option<Arc<str>>) {
+    // What a proxy's requests must say in `Proxy-Authorization`.
+    let expected =
+        secret.map(|s| format!("Basic {}", base64(format!("{PROXY_USER}:{s}").as_bytes())));
     let mut pipes = JoinSet::new();
     loop {
         tokio::select! {
             a = listener.accept() => match a {
                 Ok((tcp, _)) => {
                     let open = open.clone();
+                    let expected = expected.clone();
                     pipes.spawn(async move {
-                        match open().await {
-                            Ok(link) => pipe(tcp, link).await,
-                            Err(e) => crate::log::warn(format!("forward: {e}")),
+                        match expected {
+                            Some(expected) => proxied(tcp, open, &expected).await,
+                            None => match open(Target::Loopback(port)).await {
+                                Ok(link) => pipe(tcp, link, Vec::new()).await,
+                                Err(e) => crate::log::warn(format!("forward: {}", e.why)),
+                            },
                         }
                     });
                 }
@@ -438,9 +586,235 @@ impl Drop for Open {
     }
 }
 
+/// A random secret for a proxy: 32 bytes from the system, as hex. There
+/// is no fallback: without them there is no proxy.
+fn new_secret() -> Result<String, RpcError> {
+    use std::io::Read as _;
+    let mut b = [0u8; 32];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .map_err(|e| RpcError::new(code::INTERNAL, format!("no random bytes for a proxy: {e}")))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// Standard base64, padded.
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = u32::from(c[0]) << 16
+            | u32::from(*c.get(1).unwrap_or(&0)) << 8
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            out.push(if i <= c.len() {
+                ABC[(n >> shift) as usize & 63] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// Whether two strings are equal, in time that depends only on their
+/// lengths.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// The most a proxy request's head may be.
+const HEAD_MAX: usize = 16 << 10;
+/// How long a proxy request's head may take to arrive.
+const HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A proxy request's head, parsed: where it goes, and what to send there
+/// first.
+#[derive(Debug, PartialEq, Eq)]
+enum Asked {
+    /// `CONNECT host:port`: a tunnel; `first` is what followed the head.
+    Tunnel {
+        host: String,
+        port: u16,
+        first: Vec<u8>,
+    },
+    /// `GET http://host/path`: the request, rewritten for the origin.
+    Plain {
+        host: String,
+        port: u16,
+        first: Vec<u8>,
+    },
+}
+
+/// Parse a proxy request's head (`head` ends with the blank line; `rest`
+/// is what was read after it). `Err` is the status line to answer with.
+fn parse_head(head: &str, rest: &[u8], expected: &str) -> Result<Asked, &'static str> {
+    const BAD: &str = "400 Bad Request";
+    let mut lines = head.split("\r\n");
+    let mut request = lines.next().unwrap_or_default().split(' ');
+    let (Some(method), Some(target), Some(version), None) = (
+        request.next(),
+        request.next(),
+        request.next(),
+        request.next(),
+    ) else {
+        return Err(BAD);
+    };
+    if !version.starts_with("HTTP/1.") {
+        return Err(BAD);
+    }
+    let headers: Vec<(&str, &str)> = lines
+        .filter(|l| !l.is_empty())
+        .map(|l| l.split_once(':').map(|(n, v)| (n.trim(), v.trim())))
+        .collect::<Option<_>>()
+        .ok_or(BAD)?;
+    let authorized = headers
+        .iter()
+        .any(|(n, v)| n.eq_ignore_ascii_case("proxy-authorization") && same(v, expected));
+    if !authorized {
+        return Err("407 Proxy Authentication Required");
+    }
+    let split = |authority: &str, default: Option<u16>| -> Option<(String, u16)> {
+        // `[v6]:port`, `host:port`, or `host`.
+        let (host, port) = match authority.strip_prefix('[') {
+            Some(v6) => {
+                let (host, after) = v6.split_once(']')?;
+                (host, after.strip_prefix(':'))
+            }
+            None => match authority.rsplit_once(':') {
+                Some((h, p)) => (h, Some(p)),
+                None => (authority, None),
+            },
+        };
+        let port = match port {
+            Some(p) => p.parse::<u16>().ok().filter(|p| *p != 0)?,
+            None => default?,
+        };
+        (!host.is_empty()).then(|| (host.to_owned(), port))
+    };
+    if method.eq_ignore_ascii_case("CONNECT") {
+        let (host, port) = split(target, None).ok_or(BAD)?;
+        return Ok(Asked::Tunnel {
+            host,
+            port,
+            first: rest.to_vec(),
+        });
+    }
+    // Absolute-form, for plain http only: the origin gets origin-form,
+    // without the proxy's own headers, and is asked to close after this
+    // response, so the next request (perhaps for another site) comes on a
+    // new connection and is checked again.
+    let after = target
+        .get(..7)
+        .filter(|s| s.eq_ignore_ascii_case("http://"))
+        .map(|_| &target[7..])
+        .ok_or(BAD)?;
+    let (authority, path) = match after.find(['/', '?']) {
+        Some(at) => (&after[..at], &after[at..]),
+        None => (after, "/"),
+    };
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    let (host, port) = split(authority, Some(80)).ok_or(BAD)?;
+    let slash = if path.starts_with('?') { "/" } else { "" };
+    let mut first = format!("{method} {slash}{path} {version}\r\n");
+    for (n, v) in headers {
+        let hop = [
+            "proxy-authorization",
+            "proxy-connection",
+            "connection",
+            "keep-alive",
+        ]
+        .iter()
+        .any(|h| n.eq_ignore_ascii_case(h));
+        if !hop {
+            first.push_str(&format!("{n}: {v}\r\n"));
+        }
+    }
+    first.push_str("Connection: close\r\n\r\n");
+    let mut first = first.into_bytes();
+    first.extend_from_slice(rest);
+    Ok(Asked::Plain { host, port, first })
+}
+
+/// Answer a proxy request that goes no further.
+async fn refuse(tcp: &mut TcpStream, status: &str, why: &str) {
+    let challenge = if status.starts_with("407") {
+        "Proxy-Authenticate: Basic realm=\"dreamer\"\r\n"
+    } else {
+        ""
+    };
+    let body = format!("{why}\n");
+    let _ = tcp
+        .write_all(
+            format!(
+                "HTTP/1.1 {status}\r\n{challenge}Content-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await;
+    let _ = tcp.shutdown().await;
+}
+
+/// One connection to a host's proxy: read the request's head, require the
+/// secret, open the stream on the host, and carry the rest.
+async fn proxied(mut tcp: TcpStream, open: Opener, expected: &str) {
+    let mut buf = Vec::with_capacity(1024);
+    let read = async {
+        let mut chunk = [0u8; 2048];
+        loop {
+            if let Some(at) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                return Some(at + 4);
+            }
+            if buf.len() >= HEAD_MAX {
+                return None;
+            }
+            match tcp.read(&mut chunk).await {
+                Ok(0) | Err(_) => return None,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+    };
+    let Ok(Some(end)) = tokio::time::timeout(HEAD_TIMEOUT, read).await else {
+        return;
+    };
+    let Ok(head) = std::str::from_utf8(&buf[..end]) else {
+        return refuse(&mut tcp, "400 Bad Request", "the request did not read").await;
+    };
+    let asked = match parse_head(head, &buf[end..], expected) {
+        Ok(a) => a,
+        Err(status) => {
+            let why = if status.starts_with("407") {
+                "this proxy is for Dreamer's own pages"
+            } else {
+                "the request did not read as a proxy request"
+            };
+            return refuse(&mut tcp, status, why).await;
+        }
+    };
+    let (host, port, first, tunnel) = match asked {
+        Asked::Tunnel { host, port, first } => (host, port, first, true),
+        Asked::Plain { host, port, first } => (host, port, first, false),
+    };
+    match open(Target::Named(host, port)).await {
+        Ok(link) => {
+            if tunnel
+                && tcp
+                    .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                    .await
+                    .is_err()
+            {
+                return;
+            }
+            pipe(tcp, link, first).await;
+        }
+        Err(e) if e.refused => refuse(&mut tcp, "403 Forbidden", &e.why).await,
+        Err(e) => refuse(&mut tcp, "502 Bad Gateway", &e.why).await,
+    }
+}
+
 /// Carry one local connection over its stream until both directions end,
-/// or either side fails.
-async fn pipe(tcp: TcpStream, link: Link) {
+/// or either side fails. `first` goes to the host before anything read.
+async fn pipe(tcp: TcpStream, link: Link, first: Vec<u8>) {
     let Link {
         client,
         stream,
@@ -459,6 +833,17 @@ async fn pipe(tcp: TcpStream, link: Link) {
     let (mut rd, mut wr) = tcp.into_split();
     let up_client = client.clone();
     let up = open.up.insert(tokio::spawn(async move {
+        for part in first.chunks(CHUNK) {
+            let w = api::ForwardData {
+                stream,
+                data: part.to_vec(),
+                eof: false,
+                error: None,
+            };
+            if !call(&up_client, api::Request::ForwardWrite(w)).await {
+                return;
+            }
+        }
         let mut buf = vec![0u8; CHUNK];
         loop {
             let (data, eof) = match rd.read(&mut buf).await {
@@ -499,5 +884,103 @@ async fn pipe(tcp: TcpStream, link: Link) {
     };
     if finished {
         let _ = up.await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXPECTED: &str = "Basic ZHJlYW1lcjpzM2NyZXQ=";
+
+    #[test]
+    fn base64_is_the_standard_one() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"dreamer:s3cret"), &EXPECTED[6..]);
+    }
+
+    #[test]
+    fn a_request_without_the_secret_is_challenged_whatever_it_asks() {
+        for head in [
+            "CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n\r\n",
+            "CONNECT example.org:443 HTTP/1.1\r\nProxy-Authorization: Basic ZHJlYW1lcjp3cm9uZw==\r\n\r\n",
+            "GET http://example.org/ HTTP/1.1\r\nProxy-Authorization: Bearer x\r\n\r\n",
+        ] {
+            assert_eq!(
+                parse_head(head, b"", EXPECTED),
+                Err("407 Proxy Authentication Required"),
+                "{head}"
+            );
+        }
+        assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "abcd"));
+    }
+
+    #[test]
+    fn connect_names_the_tunnel_and_keeps_what_followed() {
+        let head =
+            format!("CONNECT [fd00::7]:8443 HTTP/1.1\r\nproxy-authorization: {EXPECTED}\r\n\r\n");
+        assert_eq!(
+            parse_head(&head, b"\x16\x03", EXPECTED),
+            Ok(Asked::Tunnel {
+                host: "fd00::7".into(),
+                port: 8443,
+                first: vec![0x16, 0x03],
+            })
+        );
+        for bad in [
+            "CONNECT example.org HTTP/1.1",
+            "CONNECT :443 HTTP/1.1",
+            "CONNECT a:0 HTTP/1.1",
+            "CONNECT a:1 HTTP/2",
+        ] {
+            let head = format!("{bad}\r\nProxy-Authorization: {EXPECTED}\r\n\r\n");
+            assert_eq!(
+                parse_head(&head, b"", EXPECTED),
+                Err("400 Bad Request"),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_plain_request_is_rewritten_for_the_origin_without_the_proxys_headers() {
+        let head = format!(
+            "POST http://user@wiki.corp.example:8080/a/b?c=d HTTP/1.1\r\nHost: wiki.corp.example:8080\r\nProxy-Authorization: {EXPECTED}\r\nProxy-Connection: keep-alive\r\nConnection: keep-alive\r\nContent-Length: 2\r\n\r\n"
+        );
+        let Ok(Asked::Plain { host, port, first }) = parse_head(&head, b"hi", EXPECTED) else {
+            panic!("not a plain request");
+        };
+        assert_eq!((host.as_str(), port), ("wiki.corp.example", 8080));
+        assert_eq!(
+            String::from_utf8(first).expect("text"),
+            "POST /a/b?c=d HTTP/1.1\r\nHost: wiki.corp.example:8080\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi"
+        );
+        // No path, and a query with no path.
+        for (target, line) in [
+            ("http://example.org", "GET / HTTP/1.1"),
+            ("HTTP://example.org?x=1", "GET /?x=1 HTTP/1.1"),
+        ] {
+            let head = format!("GET {target} HTTP/1.1\r\nProxy-Authorization: {EXPECTED}\r\n\r\n");
+            let Ok(Asked::Plain { host, port, first }) = parse_head(&head, b"", EXPECTED) else {
+                panic!("{target}");
+            };
+            assert_eq!((host.as_str(), port), ("example.org", 80));
+            assert!(
+                String::from_utf8(first).expect("text").starts_with(line),
+                "{target}"
+            );
+        }
+        // Origin-form and other schemes are not proxy requests.
+        for target in ["/index.html", "ftp://example.org/", "https://example.org/"] {
+            let head = format!("GET {target} HTTP/1.1\r\nProxy-Authorization: {EXPECTED}\r\n\r\n");
+            assert_eq!(
+                parse_head(&head, b"", EXPECTED),
+                Err("400 Bad Request"),
+                "{target}"
+            );
+        }
     }
 }

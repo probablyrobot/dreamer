@@ -346,6 +346,12 @@ fn run(args: Args) -> Result<ExitCode, String> {
             pastes: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             leases: crate::leases::Leases::default(),
             approvals: crate::approvals::Approvals::default(),
+            // A file that does not read may have narrowed it: until it
+            // reads, only the loopback.
+            outbound: Arc::new(std::sync::RwLock::new(match &settings {
+                Ok(s) => s.remote.outbound.clone(),
+                Err(_) => workspace_config::outbound::Outbound::Loopback,
+            })),
             terminal: tokio::sync::Mutex::new(match &settings {
                 Ok(s) => {
                     let d = config_watch::defaults(s);

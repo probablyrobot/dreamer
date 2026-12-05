@@ -2684,6 +2684,10 @@
     },
     "ForwardOpen": {
       "fields": {
+        "host": {
+          "repeated": false,
+          "type": "string"
+        },
         "port": {
           "repeated": false,
           "type": "u32"
@@ -2825,6 +2829,34 @@
           "type": "HostStatus"
         },
         "profiles_error": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "HostProxied": {
+      "fields": {
+        "forward": {
+          "repeated": false,
+          "type": "u64"
+        },
+        "local_port": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "secret": {
+          "repeated": false,
+          "type": "string"
+        },
+        "user": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "HostProxy": {
+      "fields": {
+        "name": {
           "repeated": false,
           "type": "string"
         }
@@ -6581,6 +6613,7 @@
     "hosts.install": "InstallParams",
     "hosts.install_plan": "InstallPlanParams",
     "hosts.list": "Empty",
+    "hosts.proxy": "HostProxy",
     "hosts.reconnect": "HostRef",
     "hosts.subscribe": "HostSubscribe",
     "hosts.unforward": "HostForwardRef",
@@ -6923,5 +6956,5 @@
       }
     }
   },
-  "version": "1.85"
+  "version": "1.86"
 }

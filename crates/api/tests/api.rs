@@ -548,6 +548,9 @@ impl Service for Fixed {
     async fn hosts_forward(&self, _: api::HostForward) -> Result<api::HostForwarded, RpcError> {
         Ok(api::HostForwarded::default())
     }
+    async fn hosts_proxy(&self, _: api::HostProxy) -> Result<api::HostProxied, RpcError> {
+        Ok(api::HostProxied::default())
+    }
     async fn hosts_unforward(&self, _: api::HostForwardRef) -> Result<api::Empty, RpcError> {
         Ok(api::Empty::default())
     }

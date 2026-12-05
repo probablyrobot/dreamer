@@ -20,6 +20,7 @@ pub mod edit;
 pub mod env;
 pub mod extensions;
 pub mod hosts;
+pub mod outbound;
 pub mod pins;
 mod plan;
 mod schema;

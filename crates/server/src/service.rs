@@ -190,6 +190,9 @@ pub struct State {
     pub leases: crate::leases::Leases,
     /// Panes each connection created, and actions waiting for approval.
     pub approvals: crate::approvals::Approvals,
+    /// `remote.outbound` in force: what `forward.open` may connect to for
+    /// a coordinator. Changed live by the configuration (`config_watch`).
+    pub outbound: crate::forward::OutboundRule,
     /// The terminal defaults in force (theme, cursor). The terminal's
     /// colors are the daemon's to set: it owns the canonical mirrors, and
     /// views get them through checkpoints. Changed live by the
@@ -2088,6 +2091,11 @@ impl api::Service for DaemonService {
     async fn hosts_forward(&self, p: api::HostForward) -> Result<api::HostForwarded, RpcError> {
         let caller = crate::leases::caller().ok_or_else(|| for_a_connection("hosts.forward"))?;
         self.0.hosts.forward(p, caller.conn).await
+    }
+
+    async fn hosts_proxy(&self, p: api::HostProxy) -> Result<api::HostProxied, RpcError> {
+        let caller = crate::leases::caller().ok_or_else(|| for_a_connection("hosts.proxy"))?;
+        self.0.hosts.proxy(p, caller.conn).await
     }
 
     async fn hosts_unforward(&self, p: api::HostForwardRef) -> Result<api::Empty, RpcError> {

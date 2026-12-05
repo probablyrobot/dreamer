@@ -40,6 +40,12 @@ pub const INSPECT_WEB: &str = "web.inspect";
 /// `docs/grants.md`.
 pub const FORWARD_WEB: &str = "web.forward";
 
+/// Not a method: the grant entry that lets a connection load pages
+/// through a connected host (`hosts.proxy`), to any address the host's
+/// own `remote.outbound` setting lets its daemon connect to. See
+/// `docs/grants.md`.
+pub const PROXY_WEB: &str = "web.proxy";
+
 /// Not a method: the grant entry that lets an app's pages save downloads,
 /// each after the user chooses Save in the pane, to the configured
 /// folder. The user's own web panes (the browser) have it; an app has it

@@ -54,6 +54,7 @@ authority (for example `dream mcp --pane %3`), never gain it.
 | `terminal.mirrors`, `daemon.diagnostics`, `daemon.set_diagnostics`, `daemon.shutdown`, `tmux.prefix_key` (it runs whatever the user bound to the key), every `hosts.*` method | `all_panes` |
 | `hosts.forward`, `hosts.unforward` | `web.forward` in the grant (never the methods by name) and `all_panes`; see [Reaching a host's loopback](#reaching-a-hosts-loopback) |
 | `hosts.call` of `web.open` or `web.navigate` at a loopback address | Also `web.forward` |
+| `hosts.proxy` | `web.proxy` in the grant (never the method by name) and `all_panes`; see [Loading pages through a host](#loading-pages-through-a-host). `hosts.unforward` gives back its hold too |
 | `forward.open`, `forward.write`, `forward.ack`, `forward.close` | The owner grant: they are the coordinator's, on the host's daemon |
 | Metadata and the caller's own state (`tmux.topology`, `tmux.watch`, `terminal.list`, `daemon.version`, `actions.get`, `terminal.unsubscribe`, …) | Only the method |
 | `approvals.list`, `approvals.answer` | The owner grant: an agent never answers its own approvals |
@@ -387,6 +388,23 @@ entry, `web.forward`:
   `hosts.forward`.
 - **Apps.** An app holds it only when its manifest's `capabilities` list
   `web.forward`. An agent session holds it only when its grant lists it.
+
+### Loading pages through a host
+
+`hosts.proxy` ([remote.md](remote.md#pages-through-a-host)) lets its
+caller reach whatever a host's daemon may connect to, which can be a
+whole private network. It takes its own grant entry, `web.proxy`:
+
+- **Not a method, and not `web.forward`.** Listing `hosts.proxy` by name
+  (or `hosts.*`) allows nothing, and `web.forward` reaches a host's
+  loopback only. `web.proxy` (or `web.*`) allows `hosts.proxy`, with
+  `all_panes` like every `hosts.*` method.
+- **The owner may.** The owner grant has it.
+- **The host has the last word.** What the proxy reaches is bounded by
+  `remote.outbound` on the host, whoever asks.
+- **Apps and agents.** An app holds it only when its manifest's
+  `capabilities` list `web.proxy`; an agent session only when its grant
+  lists it.
 
 ### `fetch` in script apps
 
