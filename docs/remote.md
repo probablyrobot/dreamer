@@ -316,7 +316,8 @@ existing SSH connection ([desktop.md](web-panes.md#pages-of-a-remote-host)).
   connections through the forward close, and new ones use the next link.
 - **Terminal output first.** Data from the host travels only within the
   credit the coordinator gives as it passes data on (`forward.ack`, at most
-  128 KiB per stream), as bulk records that the host's daemon writes only
+  2 MiB per stream; a host older than 0.18.0 caps it at 128 KiB, about
+  10 MiB/s for one download at 10 ms round trip), as bulk records that the host's daemon writes only
   when no terminal record, reply, or other frame is waiting. Data to the
   host goes one 16 KiB `forward.write` at a time per stream. A busy
   forward therefore never queues terminal records behind it; what remains
