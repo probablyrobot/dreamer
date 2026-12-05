@@ -115,7 +115,8 @@ its effects are discarded, then the continuation is fed:
 | `history_limit` | Mirror scrollback line limit |
 
 `pane_output_generation` is recorded with each bootstrap as evidence. It is
-not a byte cursor and is not needed for the boundary.
+not a byte cursor and is not needed for the boundary; it is read a second
+time to detect a hook that waited ([below](#hooks-that-wait-inside-the-capture-line)).
 
 ## State that cannot be reconstructed
 
@@ -181,7 +182,7 @@ Not yet tested:
 - Resize *during* bootstrap.
 - Panes in copy mode or with a tmux-generated mode active.
 
-## Known limitation: hooks that wait inside the capture line
+## Hooks that wait inside the capture line
 
 Phase 2 relies on tmux running the whole line without reading pane output.
 A hook the user configured on one of its commands breaks that if the hook
@@ -190,7 +191,15 @@ waits: for example `set-hook -g after-capture-pane 'run-shell "sleep 0.3"'`
 pane's output into its grid, so lines that scroll from the screen into
 history between the history capture and the screen capture are in neither.
 With a pane printing a line every 2 ms, a 0.3 s wait lost 114 lines of
-history (Linux x86-64, tmux 3.8). Bootstrap does not detect this.
+history (Linux x86-64, tmux 3.8).
+
+Bootstrap detects this and fails with `CaptureFailed` instead of making a
+mirror with a gap. The line ends by asking for `pane_output_generation`
+again, after the continue; it equals the value in the state at the start of
+the line unless tmux read the pane in between
+(`a_hook_that_waits_during_capture_is_refused_not_mirrored_with_a_gap`).
+While such a hook is set, the pane cannot be mirrored: use `run-shell -b`
+in the hook, or remove it. A hook that does not wait changes nothing.
 
 ## Quiescence, retries, and failure
 
