@@ -40,6 +40,9 @@ const STATE_FORMAT: &str = "#{pane_width}|#{pane_height}|#{history_size}|#{alter
 
 const STATE_FIELDS: usize = 30;
 
+/// Asked for again at the end of the capture line.
+const GENERATION_FORMAT: &str = "#{pane_output_generation}";
+
 /// Pane state reported by tmux at capture time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneState {
@@ -279,9 +282,10 @@ pub fn bootstrap_pane(
         format!("capture-pane -p -e -J -N -a -q -t {t}"),
         format!("capture-pane -p -P -C -t {t}"),
         format!("refresh-client -A {}", quote(&format!("{target}:continue"))),
+        format!("display-message -p -t {t} {}", quote(GENERATION_FORMAT)),
     ]
     .join(" ; ");
-    const EXPECTED: usize = 6;
+    const EXPECTED: usize = 7;
     client.send(&line)?;
     let mut responses: Vec<Response> = Vec::with_capacity(EXPECTED);
     let mut continuation: Vec<u8> = Vec::new();
@@ -361,7 +365,8 @@ pub fn phase1_found(pane: PaneId, responses: &[Response]) -> bool {
 }
 
 /// Phase 2 as one batch (one line, run by tmux without yielding): state,
-/// history, screen, saved screen, pending bytes, and continue.
+/// history, screen, saved screen, pending bytes, continue, and the output
+/// generation again ([`parse_captures`] says why).
 pub fn phase2_batch(pane: PaneId) -> Batch {
     let t = pane.to_string();
     let capture = || TmuxCommand::new("capture-pane").flag("-p");
@@ -401,6 +406,12 @@ pub fn phase2_batch(pane: PaneId) -> Batch {
         )
         .push(capture().flag("-P").flag("-C").opt("-t", &t))
         .push(resume_command(pane))
+        .push(
+            TmuxCommand::new("display-message")
+                .flag("-p")
+                .opt("-t", &t)
+                .format(GENERATION_FORMAT),
+        )
 }
 
 /// Resume a paused pane for this client.
@@ -417,11 +428,18 @@ pub fn pane_output_command(pane: PaneId, on: bool) -> TmuxCommand {
     TmuxCommand::new("refresh-client").opt("-A", format!("{pane}:{state}"))
 }
 
-/// Turn phase 2's six responses into the pane state and its captures.
+/// Turn phase 2's seven responses into the pane state and its captures.
+///
+/// tmux runs the line without reading the pane, so the output generation
+/// it reports last equals the one in the state it reported first. If a
+/// hook on one of the line's commands waited (`run-shell` without `-b`),
+/// tmux read output meanwhile: lines that scrolled away between two of
+/// the captures are in neither, and what it read before the continue was
+/// never sent. The generation then differs and the capture is refused.
 pub fn parse_captures(responses: &[Response]) -> Result<(PaneState, Captures), BootstrapError> {
-    if responses.len() < 5 {
+    if responses.len() < 7 {
         return Err(BootstrapError::State(format!(
-            "{} capture responses, expected 6",
+            "{} capture responses, expected 7",
             responses.len()
         )));
     }
@@ -431,6 +449,18 @@ pub fn parse_captures(responses: &[Response]) -> Result<(PaneState, Captures), B
         .map(|l| String::from_utf8_lossy(l).into_owned())
         .unwrap_or_default();
     let state = PaneState::parse(&state_line).map_err(BootstrapError::State)?;
+    let after = responses[6]
+        .body
+        .first()
+        .map(|l| String::from_utf8_lossy(l).into_owned())
+        .unwrap_or_default();
+    if after.trim().parse::<u64>().ok() != Some(state.output_generation) {
+        return Err(BootstrapError::CaptureFailed(format!(
+            "tmux read the pane's output while capturing it (output generation {} then {}); a tmux hook that waits on capture-pane, display-message or refresh-client does this",
+            state.output_generation,
+            after.trim()
+        )));
+    }
     let mut pending = Vec::new();
     for line in &responses[4].body {
         unescape(line, &mut pending)

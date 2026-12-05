@@ -521,3 +521,35 @@ fn a_pane_killed_between_pause_and_capture_fails_cleanly() {
     let mut b = bootstrap(&mut client, other);
     assert_matches_tmux(&server, &other.to_string(), &mut b.engine);
 }
+
+/// A hook the user set that waits on one of the capture line's commands
+/// lets tmux read the pane between the captures, which loses lines. The
+/// capture is refused instead; without the hook the pane bootstraps.
+#[test]
+fn a_hook_that_waits_during_capture_is_refused_not_mirrored_with_a_gap() {
+    let script = "i=0; while :; do i=$((i+1)); echo \"line $i\"; sleep 0.002; done";
+    let (server, mut client, pane) = start(40, 10, script);
+    std::thread::sleep(Duration::from_millis(200));
+    server
+        .run_checked(&[
+            "set-hook",
+            "-g",
+            "after-capture-pane",
+            "run-shell 'sleep 0.3'",
+        ])
+        .expect("hook");
+    let err = bootstrap_pane(&mut client, pane, TIMEOUT).expect_err("a waiting hook");
+    eprintln!("[waiting hook] {err}");
+    assert!(
+        matches!(&err, tmux_backend::BootstrapError::CaptureFailed(why) if why.contains("hook")),
+        "{err}"
+    );
+    // The pane was resumed, and the same client bootstraps it once the
+    // hook is gone.
+    server
+        .run_checked(&["set-hook", "-gu", "after-capture-pane"])
+        .expect("unset");
+    let b = bootstrap(&mut client, pane);
+    report("after the hook", &b);
+    assert!(b.captures.history.len() > 50, "the pane kept printing");
+}
