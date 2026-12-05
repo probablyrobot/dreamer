@@ -47,10 +47,10 @@ by the `matrix` gate stage's fixtures (`crates/terminal-render/fixtures`).
   refused (`crates/terminal-ghostty/tests/images.rs`, the `image-*.vt`
   fixtures). They are not claimed through tmux, which needs
   `allow-passthrough` and has no test here.
-- **The Kitty keyboard protocol** is only partly there. Keys are encoded
-  with the flags a program pushes, but nothing answers the flags query, so
-  a program that asks before enabling the protocol (many do) keeps the
-  legacy encoding. See the input table below.
+- **The Kitty keyboard protocol** is not used. tmux keeps no Kitty
+  keyboard flags, so keys are encoded as tmux would send them even after
+  a program pushes flags, and nothing answers the flags query. See the
+  input table below.
 - **Sixel graphics and OSC 4 palette queries** have no tested path through
   tmux 3.8.
 
