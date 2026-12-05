@@ -414,6 +414,11 @@ with `hosts.watch`, `hosts.subscribe`, and `hosts.call`.
   When the host comes back, panes resume from the host's journal (no new
   checkpoint when its daemon kept running) and typing works again. Input
   sent while the host is down is dropped, never replayed later.
+- **Web pages.** A web pane in a host's window is drawn here. With
+  `pages: host` in the host's profile, everything it loads goes through
+  the host; otherwise only the host's own loopback does
+  ([web-panes.md](web-panes.md#pages-of-a-remote-host)). The profile form
+  does not show the key: write it in `hosts.yaml`.
 - **Title.** The window title starts with the host's name.
 - **What differs from a local window.** The fallback attach command for floating panes and tmux modes is not offered
   yet, because a local `tmux attach` cannot reach a remote server.

@@ -259,6 +259,7 @@ pub fn srgb_to(
 
 pub mod browser;
 pub mod site;
+pub use browser::Via;
 pub use site::{AppPage, BridgeCall};
 
 #[cfg(all(feature = "engine", any(target_os = "macos", target_os = "linux")))]

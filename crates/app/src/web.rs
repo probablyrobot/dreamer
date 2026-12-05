@@ -76,6 +76,7 @@ use gpui::{
     RenderImage, StatefulInteractiveElement as _, Styled, StyledImage as _, Subscription,
     WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
+use replica::forward::Route;
 use web_engine::Edit;
 
 use crate::theme::c;
@@ -339,13 +340,14 @@ fn found_text(found: Option<(u32, u32)>, query: &str) -> String {
     }
 }
 
-/// A page on a remote host's loopback, reached through a forward
-/// (`hosts.forward`): the host, the page's port there, and, once the
-/// forward is up, the port on this machine's loopback that reaches it.
+/// A page in a remote host's session: the host, the page's port there
+/// when it is on the host's loopback, and, once the daemon has said, how
+/// it loads: through the host's proxy (`hosts.proxy`), through a forward
+/// to that port (`hosts.forward`), or from this machine.
 pub(crate) struct Forward {
     pub(crate) host: String,
-    remote: u16,
-    local: Option<u16>,
+    remote: Option<u16>,
+    route: Option<Route>,
     _held: replica::forward::Held,
 }
 
@@ -454,49 +456,76 @@ impl WebPane {
         }
     }
 
-    /// Reach the page, on port `port` of remote host `host`'s loopback,
-    /// through a forward from the daemon at `socket`. The page opens once
-    /// the forward is up.
-    pub(crate) fn forward_from(
+    /// The page is in remote host `host`'s session (on port `port` of its
+    /// loopback, if it is there): ask the daemon at `socket` how it loads,
+    /// and hold what that needs. The page opens once that is known, and
+    /// not at all if it cannot be.
+    pub(crate) fn reach_from(
         &mut self,
         host: String,
-        port: u16,
+        port: Option<u16>,
         socket: std::path::PathBuf,
         cx: &mut Context<Self>,
     ) {
         let (held, rx) = match replica::forward::hold(socket, host.clone(), port) {
             Ok(h) => h,
             Err(e) => {
-                self.problem = Some(format!("No forward to port {port} on {host}: {e}"));
+                self.problem = Some(format!("No way to pages on {host}: {e}"));
                 return;
             }
         };
         self.forward = Some(Forward {
             host: host.clone(),
             remote: port,
-            local: None,
+            route: None,
             _held: held,
         });
         cx.spawn(async move |this, cx| {
             let got = rx
                 .recv()
                 .await
-                .unwrap_or_else(|_| Err("the forward ended".into()));
+                .unwrap_or_else(|_| Err("the daemon's connection ended".into()));
             let _ = this.update(cx, |w, cx| {
                 match got {
-                    Ok(local) => {
+                    Ok(route) => {
                         if let Some(f) = &mut w.forward {
-                            f.local = Some(local);
+                            f.route = Some(route);
                         }
                     }
                     Err(e) => {
-                        w.problem = Some(format!("No forward to port {port} on {host}: {e}"));
+                        w.problem = Some(match port {
+                            Some(port) => format!("No way to port {port} on {host}: {e}"),
+                            None => format!("No way to pages on {host}: {e}"),
+                        });
                     }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// The host whose proxy the page's requests go through, if they do
+    /// (for the smoke).
+    #[cfg(feature = "web")]
+    pub(crate) fn through(&self) -> Option<String> {
+        self.via().map(|v| v.host)
+    }
+
+    /// The proxy the page's requests go through, for a page of a host
+    /// whose pages load through it.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    fn via(&self) -> Option<web_engine::Via> {
+        let f = self.forward.as_ref()?;
+        match f.route.as_ref()? {
+            Route::Proxy { port, user, secret } => Some(web_engine::Via {
+                host: f.host.clone(),
+                port: *port,
+                user: user.clone(),
+                secret: secret.clone(),
+            }),
+            _ => None,
+        }
     }
 
     /// The address Chromium loads for `url`: through the forward when it
@@ -506,8 +535,8 @@ impl WebPane {
         use workspace_config::browser::{loopback_port, on_port};
         match &self.forward {
             Some(Forward {
-                remote,
-                local: Some(local),
+                remote: Some(remote),
+                route: Some(Route::Port(local)),
                 ..
             }) if loopback_port(url) == Some(*remote) => {
                 on_port(url, *local).unwrap_or_else(|| url.to_owned())
@@ -523,8 +552,8 @@ impl WebPane {
         use workspace_config::browser::{loopback_port, on_port};
         match &self.forward {
             Some(Forward {
-                remote,
-                local: Some(local),
+                remote: Some(remote),
+                route: Some(Route::Port(local)),
                 ..
             }) if loopback_port(url) == Some(*local) => {
                 on_port(url, *remote).unwrap_or_else(|| url.to_owned())
@@ -1211,7 +1240,9 @@ impl WebPane {
         }
         let (tx, rx) = async_channel::bounded::<()>(1);
         let app = self.app.as_ref().map(|a| a.app.as_str());
-        match web_engine::profile_ready(app, move || {
+        let via = self.via();
+        let host = via.as_ref().map(|v| v.host.as_str());
+        match web_engine::profile_ready(app, host, move || {
             let _ = tx.try_send(());
         }) {
             Ok(true) => true,
@@ -1254,8 +1285,8 @@ impl WebPane {
             height: f32::from(bounds.size.height),
             scale: window.scale_factor(),
         };
-        // A page through a forward opens once the forward is up.
-        let forwarding = self.forward.as_ref().is_some_and(|f| f.local.is_none());
+        // A page in a host's session opens once it is known how it loads.
+        let forwarding = self.forward.as_ref().is_some_and(|f| f.route.is_none());
         if self.view.is_none() && (forwarding || !self.profile_ready(cx)) {
             return;
         }
@@ -1282,7 +1313,8 @@ impl WebPane {
             .detach();
             let app = self.app.clone();
             let url = self.load_url(&self.url);
-            match web_engine::WebView::open(window, rect, &url, app, move |e| {
+            let via = self.via();
+            match web_engine::WebView::open(window, rect, &url, app, via, move |e| {
                 let _ = tx.try_send(e);
             }) {
                 Ok(v) => {
@@ -1608,7 +1640,10 @@ impl Render for WebPane {
             .text_size(px(12.0))
             .text_color(c(t.muted))
             .child(match &self.forward {
-                Some(f) => format!("web: {} on {}", shorten(&self.url, 200), f.host),
+                Some(f) if f.remote.is_some() || matches!(f.route, Some(Route::Proxy { .. })) => {
+                    format!("web: {} on {}", shorten(&self.url, 200), f.host)
+                }
+                Some(_) => format!("web: {}", shorten(&self.url, 200)),
                 None => format!("web: {}", shorten(&self.url, 200)),
             })
             .children(

@@ -124,6 +124,8 @@ struct Config {
     tags: Vec<String>,
     workspace: Option<String>,
     profile: bool,
+    /// The profile says `pages: host`.
+    pages: bool,
 }
 
 impl From<&HostProfile> for Config {
@@ -140,6 +142,7 @@ impl From<&HostProfile> for Config {
             tags: p.tags.clone(),
             workspace: p.workspace.clone(),
             profile: true,
+            pages: p.pages == workspace_config::hosts::Pages::Host,
         }
     }
 }
@@ -455,6 +458,7 @@ fn status_of(name: &str, c: &Config, link: Option<&Link>) -> api::HostStatus {
         tags: c.tags.clone(),
         workspace: c.workspace.clone(),
         profile: c.profile,
+        pages_through_host: c.pages,
         ..api::HostStatus::default()
     };
     if let Some(l) = link {
@@ -513,6 +517,13 @@ fn profile(name: &str) -> Result<HostProfile, RpcError> {
         })
 }
 
+/// Whether hosts.yaml says the pages in host `name`'s windows load through
+/// it (`pages: host`). The file is the one place that says so: a host
+/// connected without a profile is never proxied.
+pub fn pages_through(name: &str) -> bool {
+    profile(name).is_ok_and(|p| p.pages == workspace_config::hosts::Pages::Host)
+}
+
 impl Hosts {
     pub fn new(events: Arc<crate::events::Events>) -> Hosts {
         Hosts {
@@ -531,10 +542,14 @@ impl Hosts {
         };
         let mut list = Vec::new();
         for p in &profiles {
-            list.push(match hosts.get(&p.name) {
+            let mut s = match hosts.get(&p.name) {
                 Some(h) => h.status(),
                 None => status_of(&p.name, &Config::from(p), None),
-            });
+            };
+            // As the file says now, also for a host connected before an
+            // edit.
+            s.pages_through_host = p.pages == workspace_config::hosts::Pages::Host;
+            list.push(s);
         }
         let mut others: Vec<api::HostStatus> = hosts
             .values()
@@ -635,6 +650,15 @@ impl Hosts {
     /// machine's loopback whose connections leave from the host's daemon,
     /// each to the name its request gives, over the host's current link.
     pub async fn proxy(&self, p: api::HostProxy, conn: u64) -> Result<api::HostProxied, RpcError> {
+        if !pages_through(&p.name) {
+            return Err(RpcError::new(
+                code::FORBIDDEN,
+                format!(
+                    "pages are not loaded through `{0}`: its profile in hosts.yaml does not say `pages: host`",
+                    p.name
+                ),
+            ));
+        }
         let host = self.get(&p.name).await?;
         let open: crate::forward::Opener = Arc::new(move |target| {
             let host = host.clone();

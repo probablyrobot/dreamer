@@ -142,6 +142,15 @@ fn opens_loopback(c: &api::HostCall) -> bool {
     workspace_config::browser::loopback_port(&url).is_some()
 }
 
+/// The host a `hosts.call` opens or navigates a page on, if it does.
+fn page_on(c: &api::HostCall) -> Option<&str> {
+    matches!(
+        Request::decode(&c.method, &c.payload),
+        Ok(Request::WebOpen(_) | Request::WebNavigate(_))
+    )
+    .then_some(c.name.as_str())
+}
+
 /// Whether `wanted` is within `current`: a connection may give up
 /// authority, never gain it. The reason when it is not.
 pub fn within(current: &api::Grant, wanted: &api::Grant) -> Result<(), String> {
@@ -251,7 +260,7 @@ impl Grant {
     /// the expiry. The request is already decoded for its own method.
     #[cfg(test)]
     pub fn check(&self, method: &str, request: &Request) -> Result<(), RpcError> {
-        self.check_at(method, request, now_ms(), |_| false)
+        self.check_at(method, request, now_ms(), |_| false, |_| false)
     }
 
     /// As [`Grant::check`], with the panes the connection created (`owns`)
@@ -262,7 +271,7 @@ impl Grant {
         request: &Request,
         owns: impl Fn(u32) -> bool,
     ) -> Result<(), RpcError> {
-        self.check_at(method, request, now_ms(), owns)
+        self.check_at(method, request, now_ms(), owns, crate::hosts::pages_through)
     }
 
     fn check_at(
@@ -271,6 +280,8 @@ impl Grant {
         request: &Request,
         now: u64,
         owns: impl Fn(u32) -> bool,
+        // Whether a host's pages load through it (`pages: host`).
+        through: impl Fn(&str) -> bool,
     ) -> Result<(), RpcError> {
         let g = &self.0;
         if g.owner {
@@ -284,14 +295,28 @@ impl Grant {
                 "`{method}` is not in this connection's grant"
             )));
         }
+        // A page on a host: through the host when its profile says so
+        // (its loopback included), otherwise only its loopback is the
+        // host's, through a forward.
         if let Request::HostsCall(c) = request
-            && opens_loopback(c)
-            && !self.method_allowed(api::FORWARD_WEB)
+            && page_on(c).is_some()
         {
-            return Err(forbidden(format!(
-                "a page at a host's loopback address needs `{}` in this connection's grant",
-                api::FORWARD_WEB
-            )));
+            if !self.method_allowed(api::PROXY_WEB) && through(&c.name) {
+                return Err(forbidden(format!(
+                    "a page on `{}`, whose pages load through it, needs `{}` in this connection's grant",
+                    c.name,
+                    api::PROXY_WEB
+                )));
+            }
+            if opens_loopback(c)
+                && !self.method_allowed(api::FORWARD_WEB)
+                && !self.method_allowed(api::PROXY_WEB)
+            {
+                return Err(forbidden(format!(
+                    "a page at a host's loopback address needs `{}` in this connection's grant",
+                    api::FORWARD_WEB
+                )));
+            }
         }
         if g.all_panes {
             return Ok(());
@@ -489,6 +514,20 @@ mod tests {
         );
         assert!(!narrow(&["hosts.forward"], &[]).method_allowed("hosts.forward"));
         assert!(Grant::owner().check("hosts.forward", &forward).is_ok());
+        // On a host whose pages load through it, any page is the host's
+        // to fetch: `web.proxy`, which `web.forward` does not stand for.
+        let through = |g: &Grant, url: &str| {
+            g.check_at("hosts.call", &page(url), 0, |_| false, |h| h == "devbox")
+        };
+        for url in ["https://example.com/", "localhost:3000"] {
+            let e = through(&agent, url).expect_err("no web.proxy");
+            assert!(e.message.contains("web.proxy"), "{e}");
+        }
+        let mut proxying = narrow(&["hosts.*", "web.open", api::PROXY_WEB], &[]);
+        proxying.0.all_panes = true;
+        for url in ["https://example.com/", "localhost:3000"] {
+            assert!(through(&proxying, url).is_ok(), "{url}");
+        }
     }
 
     #[test]
@@ -504,11 +543,11 @@ mod tests {
         let mut g = narrow(&["terminal.read"], &[3]);
         g.0.expires_unix_ms = Some(1_000);
         assert!(
-            g.check_at("terminal.read", &read(3), 999, |_| false)
+            g.check_at("terminal.read", &read(3), 999, |_| false, |_| false)
                 .is_ok()
         );
         let e = g
-            .check_at("terminal.read", &read(3), 1_000, |_| false)
+            .check_at("terminal.read", &read(3), 1_000, |_| false, |_| false)
             .expect_err("expired");
         assert!(e.message.contains("expired"), "{e}");
     }

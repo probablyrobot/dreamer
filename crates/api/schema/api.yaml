@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 86 }
+version: { major: 1, minor: 87 }
 package: dreamer.v1
 
 types:
@@ -893,6 +893,7 @@ types:
       - { n: 14, name: tags, type: string, repeated: true }
       - { n: 15, name: workspace, type: string, optional: true }
       - { n: 16, name: profile, type: bool, doc: "Defined in hosts.yaml." }
+      - { n: 17, name: pages_through_host, type: bool, doc: "Its profile says `pages: host`: the web pages in its windows load through it (hosts.proxy)." }
 
   - message: HostList
     doc: Every profile in hosts.yaml and every other host connected since the daemon started.

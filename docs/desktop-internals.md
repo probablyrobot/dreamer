@@ -380,6 +380,19 @@ configuration directories:
   is a `smoke: web inspect:` line, and the gate wants all five, the site
   must have got the form with the name typed, and the screenshot must be
   mostly the form's `#3fa34d`;
+- then [pages through a host](web-panes.md#pages-of-a-remote-host), in a
+  run of the desktop in a host's window (`dreamer --smoke-web-host --host
+  devbox`). The "host" is a second isolated tmux server and daemon with
+  private directories, reached only through a stand-in `ssh`; its profile
+  says `pages: host`, and its own `dreamer.yaml` says `remote.outbound:
+  loopback`. A page of the test site must load through the host's proxy
+  in the host's own browser profile (the site sees no login, though the
+  browser's profile has one from the runs before), and an address beyond
+  the host's loopback (`http://192.0.2.1/`, which no machine has) must
+  show the host's refusal naming its setting. Each passed check is a
+  `smoke: web host:` line, and the gate wants both. The stand-in host is
+  this machine, so a site only another machine can reach is not part of
+  the check;
 - then [page colors](settings.md#web-page-colors), in two more runs of
   the desktop (`dreamer --smoke-web-color DIR`), since Chromium takes
   `web.color` as it starts: the gate writes `web.color: srgb`, then

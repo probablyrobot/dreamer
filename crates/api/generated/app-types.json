@@ -2912,6 +2912,10 @@
           "repeated": false,
           "type": "u64"
         },
+        "pages_through_host": {
+          "repeated": false,
+          "type": "bool"
+        },
         "profile": {
           "repeated": false,
           "type": "bool"
@@ -6956,5 +6960,5 @@
       }
     }
   },
-  "version": "1.86"
+  "version": "1.87"
 }

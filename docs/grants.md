@@ -400,6 +400,14 @@ whole private network. It takes its own grant entry, `web.proxy`:
   loopback only. `web.proxy` (or `web.*`) allows `hosts.proxy`, with
   `all_panes` like every `hosts.*` method.
 - **The owner may.** The owner grant has it.
+- **Only where the user said so.** `hosts.proxy` is refused, for the
+  owner too, unless the host's profile says `pages: host`
+  ([remote.md](remote.md#profiles)).
+- **Pages on such a host.** There the desktop loads every page of a web
+  pane through the host, so `hosts.call` with `web.open` or
+  `web.navigate` on that host needs `web.proxy` as well, whatever the
+  address (the host's loopback included, for which `web.forward` is not
+  asked then).
 - **The host has the last word.** What the proxy reaches is bounded by
   `remote.outbound` on the host, whoever asks.
 - **Apps and agents.** An app holds it only when its manifest's

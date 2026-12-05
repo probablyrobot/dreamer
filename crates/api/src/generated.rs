@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 86;
+pub const PROTOCOL_MINOR: u32 = 87;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3118,6 +3118,9 @@ pub struct HostStatus {
     /// Defined in hosts.yaml.
     #[prost(bool, tag = "16")]
     pub profile: bool,
+    /// Its profile says `pages: host`: the web pages in its windows load through it (hosts.proxy).
+    #[prost(bool, tag = "17")]
+    pub pages_through_host: bool,
 }
 
 /// Every profile in hosts.yaml and every other host connected since the daemon started.

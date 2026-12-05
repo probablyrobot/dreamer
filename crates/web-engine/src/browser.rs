@@ -85,9 +85,87 @@ pub const NAVIGATION_SCRIPT: &str = r#"(() => {
   }, { passive: true });
 })()"#;
 
+/// The proxy the pages of a remote host's windows load through
+/// (`hosts.proxy`): every request of such a page leaves from the host.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Via {
+    /// The host, as its profile names it: its pages have a browser
+    /// profile of their own.
+    pub host: String,
+    /// The proxy's port on this machine's 127.0.0.1.
+    pub port: u16,
+    pub user: String,
+    /// What the proxy asks of every request. Given to Chromium's network
+    /// stack when the proxy challenges, never to a page.
+    pub secret: String,
+}
+
+impl std::fmt::Debug for Via {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Via")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The directory name of the browser profile for the pages of host
+/// `host`: cookies and logins for a name on one host's network are never
+/// sent through another host, or from this machine. A host's name is any
+/// text; what is not a lowercase letter, a digit, or `-` is written as
+/// `_` and its bytes in hex, so two names never share a directory, also
+/// where file names ignore case.
+pub fn host_profile(host: &str) -> String {
+    let mut name = String::from("host-");
+    for c in host.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' {
+            name.push(c);
+        } else {
+            let mut bytes = [0; 4];
+            for b in c.encode_utf8(&mut bytes).bytes() {
+                name.push_str(&format!("_{b:02x}"));
+            }
+        }
+    }
+    name
+}
+
+/// Chromium's proxy preference for pages loaded through `via`: its port
+/// for every scheme, and the loopback too (`<-loopback>`: Chromium
+/// otherwise loads `localhost` itself, which here would be this machine's
+/// and not the host's).
+pub fn proxy_preference(via: &Via) -> [(&'static str, String); 3] {
+    [
+        ("mode", "fixed_servers".to_owned()),
+        ("server", format!("http://127.0.0.1:{}", via.port)),
+        ("bypass_list", "<-loopback>".to_owned()),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::{NAVIGATION_SCRIPT, download_refused, downloads_allowed};
+
+    #[test]
+    fn a_hosts_profile_is_its_own_whatever_the_host_is_called() {
+        use super::host_profile;
+        assert_eq!(host_profile("devbox-2"), "host-devbox-2");
+        assert_eq!(host_profile("Dev box"), "host-_44ev_20box");
+        assert_eq!(host_profile("a/../b"), "host-a_2f_2e_2e_2fb");
+        assert_ne!(host_profile("a_62"), host_profile("ab"));
+        assert_ne!(host_profile("é"), host_profile("e"));
+        // A secret is never in what is printed of it.
+        let via = super::Via {
+            host: "devbox".into(),
+            port: 4000,
+            user: "dreamer".into(),
+            secret: "s3cret".into(),
+        };
+        assert!(!format!("{via:?}").contains("s3cret"));
+        let p = super::proxy_preference(&via);
+        assert_eq!(p[1], ("server", "http://127.0.0.1:4000".to_owned()));
+        assert_eq!(p[2].1, "<-loopback>");
+    }
 
     #[test]
     fn the_browser_may_ask_to_save_a_download_and_an_app_only_with_the_capability() {

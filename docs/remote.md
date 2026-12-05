@@ -359,20 +359,27 @@ network, and no second SSH connection is made.
   connection until `hosts.unforward` or until it closes, one listener
   per host shared by its holds, the same credit per stream, and terminal
   output always first on the link.
+- **The profile decides whether there is one.** `hosts.proxy` is refused
+  for a host whose profile in `hosts.yaml` does not say `pages: host`
+  ([Profiles](#profiles)), whoever asks: sending a pane's traffic through
+  another machine is something the user wrote down. A host connected
+  with a destination and no profile is never proxied. `hosts.list`
+  reports the key as `pages_through_host`.
 - **Grants.** The owner may. A narrow grant needs `web.proxy`
   ([grants.md](grants.md#loading-pages-through-a-host)); `web.forward`
   does not include it.
 
-The desktop does not use the proxy yet: a web pane in a host's window
-still loads addresses beyond the host's loopback from this machine.
+The desktop's web panes in such a host's window load every page this way
+([web-panes.md](web-panes.md#pages-of-a-remote-host)).
 
 `crates/server/tests/hosts.rs` loads a page through a proxy behind a
 stand-in SSH, as a plain request and through a tunnel, byte for byte;
 checks that a request without the secret, or with another, gets 407; that
 a port nobody listens on gets 502; that `remote.outbound: loopback` and a
 list that leaves the target out get 403 while the loopback still loads;
-that a connection with `web.forward` alone is refused; and that the
-listener closes with its last hold and the next has a new secret.
+that a connection with `web.forward` alone is refused, and the owner too
+until the profile says `pages: host`; and that the listener closes with
+its last hold and the next has a new secret.
 
 `crates/server/tests/hosts.rs` forwards a port through a stand-in SSH:
 four 8 MiB pages at once arrive byte for byte while terminal echoes on
@@ -396,7 +403,13 @@ hosts:
     workspace: default            # optional workspace namespace
     tags: [work, linux]           # optional, for grouping
     reconnect: auto               # auto (default) or manual
+    pages: local                  # local (default) or host: where its windows' web pages load from
 ```
+
+`pages: host` sends every request of the web panes in that host's
+windows through the host ([Pages through a host](#pages-through-a-host));
+`local` loads them from this machine, except a page on the host's own
+loopback, which is reached through a [forward](#forwards).
 
 Profiles hold no credentials. Unknown keys and invalid values are errors
 with the file, line, and column; `hosts.list` reports such an error in

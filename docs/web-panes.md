@@ -83,11 +83,59 @@ web panes yet.
 ## Pages of a remote host
 
 A web pane in a remote host's window shows its page here too, on this
-machine. A page on the host's own loopback (`http://localhost:3000`,
-`127.0.0.1`, `[::1]`) is reached through a forward over the SSH
-connection the coordinator already holds
-([remote.md](remote.md#forwards)): no new SSH connection, and nothing
-listening on any network.
+machine. Where the page loads from is the host's profile's choice
+(`pages` in `hosts.yaml`, [remote.md](remote.md#profiles)). Either way
+the bytes use the SSH connection the coordinator already holds: no new
+SSH connection, and nothing listening on any network.
+
+### `pages: host`: everything through the host
+
+Every request of the pane leaves from the host's daemon
+([remote.md](remote.md#pages-through-a-host)), so the page is the page
+as the host sees it: a site on its network, a name only its DNS knows,
+its own `localhost`.
+
+- **Addresses.** A page keeps its real address, `http://localhost:3000/`
+  included: nothing is translated. Names are looked up on the host; a
+  name only this machine knows does not load.
+- **How.** The desktop asks the local daemon for the host's proxy
+  (`hosts.proxy`) and gives it to Chromium for that host's pages only,
+  the loopback included. Chromium answers the proxy's challenge with the
+  secret from the desktop; a page never sees it. If the daemon does not
+  say how a host's page loads, or Chromium does not take the proxy, the
+  page is not opened: it is never loaded from this machine instead.
+- **A browser profile per host.** These pages have a profile of their
+  own for each host (`host-NAME` beside the browser's), so cookies and
+  logins for a name on one host's network are never sent through another
+  host or from this machine. A login in the browser's own profile is not
+  there, and the other way round.
+- **What the host allows.** The host's `remote.outbound`
+  ([settings.md](settings.md#what-a-host-connects-to)) bounds what loads.
+  A refused address shows the host's answer in the page: its name and
+  the setting.
+- **TLS.** An https page's connection is between Chromium and the site;
+  neither daemon can read it. Plain http is readable by both, as by any
+  proxy.
+- **While the host is away.** Requests fail until the link is back; load
+  the page again then.
+- **Not through the host.** WebRTC media (it would leave from this
+  machine over UDP, so it is off in a host's profile), and HTTP/3
+  (Chromium uses TCP through a proxy). `file:` pages are not drawn, as
+  below.
+- **Who may.** The desktop holds the owner grant. An agent or app that
+  opens or loads a page on such a host needs `web.proxy` in its grant
+  ([grants.md](grants.md#loading-pages-through-a-host)).
+- **Lifetime.** The pane holds the proxy while its page is held; the
+  host's listener closes when no pane holds it.
+
+Speed is bounded by the SSH link, and terminal output always goes first
+on it. It was not measured.
+
+### `pages: local` (the default): only the host's loopback
+
+A page on the host's own loopback (`http://localhost:3000`, `127.0.0.1`,
+`[::1]`) is reached through a forward ([remote.md](remote.md#forwards)).
+Any other address loads from this machine.
 
 - **Addresses.** Chromium loads the page from the forward's port on this
   machine's 127.0.0.1 (`http://localhost:49731/` for the host's

@@ -22,6 +22,18 @@ pub enum Reconnect {
     Manual,
 }
 
+/// Where the web pages in a host's windows load from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pages {
+    /// From this machine, except a page on the host's own loopback, which
+    /// is reached through a forward.
+    #[default]
+    Local,
+    /// Every request leaves from the host, over its SSH connection.
+    Host,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostProfile {
@@ -46,6 +58,8 @@ pub struct HostProfile {
     pub tags: Vec<String>,
     #[serde(default)]
     pub reconnect: Reconnect,
+    #[serde(default)]
+    pub pages: Pages,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -182,6 +196,9 @@ pub fn render_hosts(header: &str, profiles: &[HostProfile]) -> String {
         if p.reconnect == Reconnect::Manual {
             out.push_str("    reconnect: manual\n");
         }
+        if p.pages == Pages::Host {
+            out.push_str("    pages: host\n");
+        }
     }
     out
 }
@@ -260,6 +277,7 @@ mod tests {
     workspace: default
     tags: [work, linux]
     reconnect: manual
+    pages: host
   - name: pi
     destination: pi
 ",
@@ -270,6 +288,10 @@ mod tests {
         assert_eq!(hosts[0].reconnect, Reconnect::Manual);
         assert_eq!(hosts[0].tags, ["work", "linux"]);
         assert_eq!(hosts[1].reconnect, Reconnect::Auto);
+        assert_eq!(
+            (hosts[0].pages, hosts[1].pages),
+            (Pages::Host, Pages::Local)
+        );
         assert_eq!(parse_hosts("", None).expect("empty"), []);
     }
 
@@ -294,6 +316,7 @@ mod tests {
             workspace: None,
             tags: vec!["lab".into(), "a, b".into()],
             reconnect: Reconnect::Manual,
+            pages: Pages::Host,
         };
         put_host(&path, tricky.clone(), None).expect("add");
         let text = std::fs::read_to_string(&path).expect("read");

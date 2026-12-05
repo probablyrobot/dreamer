@@ -2474,6 +2474,103 @@ pub(crate) async fn restart(any: AnyWindowHandle, ws: WeakEntity<Workspace>, cx:
     cx.update(|cx| cx.quit());
 }
 
+/// An address no machine has (TEST-NET-1): the host's daemon is asked for
+/// it and refuses, before anything is connected to.
+const BEYOND: &str = "http://192.0.2.1/";
+
+/// `dreamer --smoke-web-host --host NAME`, in a process of its own, in a
+/// window of host NAME, whose profile says `pages: host` and whose own
+/// daemon allows only its loopback (`remote.outbound: loopback`): the
+/// test site's page loads through the host's proxy, in the host's own
+/// browser profile (the site sees no login, though the browser's profile
+/// has one from the runs before); and an address beyond the host's
+/// loopback is answered by the host's refusal, which names its setting.
+/// Each passed check is a `smoke: web host:` line.
+pub(crate) async fn host(any: AnyWindowHandle, ws: WeakEntity<Workspace>, cx: &mut AsyncApp) {
+    wait_long(
+        any,
+        &ws,
+        cx,
+        "the host's session with its pane",
+        Duration::from_secs(30),
+        |w, _| !w.pane_ids().is_empty(),
+    )
+    .await;
+    let name = read(any, &ws, cx, |w, _| w.via.host().map(str::to_owned))
+        .flatten()
+        .unwrap_or_else(|| fail("the window is not a host's"));
+    let site = site();
+    // A page of the host: once it loaded, its pane, and the host whose
+    // proxy it went through.
+    let opened = async |cx: &mut AsyncApp, url: String, what: &str| -> (u32, Option<String>) {
+        let first: Option<u32> = read(any, &ws, cx, |w, _| w.pane_ids().first().copied()).flatten();
+        let _ = cx.update_window(any, |_, _, cx| {
+            let _ = ws.update(cx, |w, _| {
+                w.topology.web_open(api::WebOpen {
+                    url: url.clone(),
+                    pane: first,
+                    ..api::WebOpen::default()
+                });
+            });
+        });
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let found = read(any, &ws, cx, |w, cx| {
+                w.panes.iter().find_map(|(id, v)| {
+                    let p = v.web_pane()?.read(cx);
+                    if p.url != url {
+                        return None;
+                    }
+                    if let Some(problem) = p.not_drawn() {
+                        return Some(Err(problem));
+                    }
+                    p.view.as_ref()?.load_status()?;
+                    Some(Ok((*id, p.through())))
+                })
+            })
+            .flatten();
+            match found {
+                Some(Ok(p)) => return p,
+                Some(Err(e)) => fail(&format!("{what}: {e}")),
+                None => {}
+            }
+            if Instant::now() > deadline {
+                crate::stalled(any, cx, &format!("never saw: {what}")).await;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(100))
+                .await;
+        }
+    };
+    let (pane, through) = opened(cx, format!("http://{site}/who"), "the host's page").await;
+    if through.as_deref() != Some(name.as_str()) {
+        fail(&format!(
+            "the page in {name}'s window loads through {through:?}, not its proxy"
+        ));
+    }
+    let title = wait_title(any, &ws, cx, pane, "who ", "the host's page").await;
+    if title != "who out" {
+        fail(&format!(
+            "the host's page was sent the browser profile's login ({title:?})"
+        ));
+    }
+    println!(
+        "smoke: web host: a page in {name}'s window loaded through {name}'s proxy, in a profile of its own ({title})"
+    );
+    let (pane, _) = opened(cx, BEYOND.to_owned(), "the host's refusal").await;
+    let said = "document.body && document.body.innerText.includes('remote.outbound') \
+                ? 'refused' : String(document.body && document.body.innerText).slice(0, 200)";
+    if let Err(e) = wait_value(any, &ws, cx, pane, said, "refused").await {
+        fail(&format!(
+            "an address beyond {name}'s loopback was not refused by {name}: {e}"
+        ));
+    }
+    println!(
+        "smoke: web host: {name}, which allows only its loopback, refused {BEYOND} and the page says so"
+    );
+    cx.update(|cx| cx.quit());
+}
+
 /// The color page: sRGB's red over its top half, Display P3's red (beyond
 /// sRGB) over its bottom half. Its title counts animation frames as
 /// [`PAGE`]'s does.
