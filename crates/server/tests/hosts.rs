@@ -1142,6 +1142,246 @@ async fn a_forward_reaches_the_hosts_loopback_and_closes_with_its_last_hold() {
     }
 }
 
+/// Send `request` to 127.0.0.1:`port` and read until the other side
+/// closes.
+async fn exchange(port: u32, request: &[u8]) -> Vec<u8> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port as u16))
+        .await
+        .expect("the proxy's port");
+    s.write_all(request).await.expect("request");
+    let mut all = Vec::new();
+    let _ = s.read_to_end(&mut all).await;
+    all
+}
+
+/// The status line of a response.
+fn status(response: &[u8]) -> String {
+    String::from_utf8_lossy(response)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// What follows a response's head.
+fn body_of(response: &[u8]) -> &[u8] {
+    response
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map_or(&[][..], |at| &response[at + 4..])
+}
+
+async fn proxy(c: &Client) -> Result<api::HostProxied, client::ClientError> {
+    match c
+        .call(Request::HostsProxy(api::HostProxy {
+            name: "devbox".into(),
+        }))
+        .await?
+    {
+        Response::HostsProxy(p) => Ok(p),
+        _ => panic!("proxy"),
+    }
+}
+
+/// `Proxy-Authorization` for a proxy's user and secret.
+fn authorization(p: &api::HostProxied) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes = format!("{}:{}", p.user, p.secret).into_bytes();
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = u32::from(c[0]) << 16
+            | u32::from(*c.get(1).unwrap_or(&0)) << 8
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            out.push(if i <= c.len() {
+                ABC[(n >> shift) as usize & 63] as char
+            } else {
+                '='
+            });
+        }
+    }
+    format!("Proxy-Authorization: Basic {out}\r\n")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_proxy_loads_pages_from_the_host_under_its_secret_and_the_hosts_rule() {
+    let two = Two::new();
+    let c = two.client().await;
+    assert_eq!(
+        connect_devbox(&two, &c).await.state,
+        api::LinkState::Live as i32
+    );
+    // The "host" is this machine: a page on its loopback, asked for by
+    // name through the host's daemon.
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("server");
+    let port = server.local_addr().expect("addr").port();
+    let mut body = Vec::with_capacity(1 << 20);
+    let mut x = 0x9e37_79b9_u32;
+    while body.len() < 1 << 20 {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        body.extend_from_slice(&x.to_le_bytes());
+    }
+    let body = std::sync::Arc::new(body);
+    tokio::spawn(serve(server, body.clone()));
+
+    // A connection that may forward loopback ports may not proxy.
+    let agent = two.client().await;
+    let _ = agent
+        .call(Request::GrantsNarrow(api::Grant {
+            methods: vec!["hosts.*".into(), "web.forward".into()],
+            all_panes: true,
+            ..api::Grant::default()
+        }))
+        .await
+        .expect("narrow");
+    let e = proxy(&agent).await.expect_err("no web.proxy");
+    assert!(e.to_string().contains("hosts.proxy"), "{e}");
+
+    let p = proxy(&c).await.expect("proxy");
+    assert_eq!(p.user, "dreamer");
+    assert_eq!(p.secret.len(), 64, "a 256-bit secret, as hex");
+    let auth = authorization(&p);
+    match outside_address() {
+        Some(ip) => assert!(
+            tokio::net::TcpStream::connect((ip, p.local_port as u16))
+                .await
+                .is_err(),
+            "the proxy answers on {ip}"
+        ),
+        None => println!("no address besides the loopback: outside reach not checked"),
+    }
+
+    // Without the secret, or with another, nothing is opened.
+    let plain = |auth: &str| {
+        format!("GET http://localhost:{port}/ HTTP/1.1\r\nHost: localhost:{port}\r\n{auth}\r\n")
+    };
+    let connect = |target: &str| format!("CONNECT {target} HTTP/1.1\r\n{auth}\r\n");
+    for bad in [
+        plain(""),
+        plain("Proxy-Authorization: Basic ZHJlYW1lcjp3cm9uZw==\r\n"),
+        format!("CONNECT localhost:{port} HTTP/1.1\r\n\r\n"),
+    ] {
+        let r = exchange(p.local_port, bad.as_bytes()).await;
+        assert!(status(&r).contains(" 407 "), "{}", status(&r));
+        assert!(
+            String::from_utf8_lossy(&r).contains("Proxy-Authenticate: Basic"),
+            "a challenge"
+        );
+    }
+
+    // A plain request, and a tunnel: the page, byte for byte.
+    let r = exchange(p.local_port, plain(&auth).as_bytes()).await;
+    assert!(status(&r).contains(" 200 "), "{}", status(&r));
+    assert!(
+        body_of(&r) == body.as_slice(),
+        "the page through a plain request"
+    );
+    let mut through = connect(&format!("localhost:{port}")).into_bytes();
+    through.extend_from_slice(b"GET / HTTP/1.0\r\n\r\n");
+    let r = exchange(p.local_port, &through).await;
+    assert!(
+        status(&r).contains(" 200 Connection established"),
+        "{}",
+        status(&r)
+    );
+    // The tunnel's own answer, then the origin's response inside it.
+    let inner = body_of(&r);
+    assert!(status(inner).contains(" 200 "), "{}", status(inner));
+    assert!(
+        body_of(inner) == body.as_slice(),
+        "the page through a tunnel"
+    );
+
+    // Nothing listening there: said, not hung.
+    let r = exchange(p.local_port, connect("localhost:1").as_bytes()).await;
+    assert!(status(&r).contains(" 502 "), "{}", status(&r));
+
+    // The host's own rule. An address of this machine that is not the
+    // loopback stands in for "elsewhere on the host's network".
+    match outside_address() {
+        None => println!("no address besides the loopback: remote.outbound not checked"),
+        Some(ip) => {
+            let outside = tokio::net::TcpListener::bind((ip, 0))
+                .await
+                .expect("outside");
+            let far = format!("{}", outside.local_addr().expect("addr"));
+            tokio::spawn(serve(outside, std::sync::Arc::new(b"outside".to_vec())));
+            let ask = || async {
+                let mut through = connect(&far).into_bytes();
+                through.extend_from_slice(b"GET / HTTP/1.0\r\n\r\n");
+                exchange(p.local_port, &through).await
+            };
+            let r = ask().await;
+            assert!(
+                status(&r).contains(" 200 "),
+                "any by default: {}",
+                status(&r)
+            );
+            assert_eq!(body_of(body_of(&r)), b"outside");
+            // Both daemons read this directory; the rule is the host's.
+            let settings = two.root.join("config/dreamer.yaml");
+            let until = |want: &'static str| {
+                let ask = &ask;
+                async move {
+                    let deadline = Instant::now() + Duration::from_secs(20);
+                    loop {
+                        let r = ask().await;
+                        if status(&r).contains(want) {
+                            return r;
+                        }
+                        assert!(
+                            Instant::now() < deadline,
+                            "never answered {want}: {}",
+                            status(&r)
+                        );
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+            };
+            std::fs::write(&settings, "remote:\n  outbound: loopback\n").expect("settings");
+            let r = until(" 403 ").await;
+            let why = String::from_utf8_lossy(body_of(&r)).into_owned();
+            assert!(
+                why.contains("devbox") && why.contains("remote.outbound (loopback)"),
+                "{why}"
+            );
+            // Its own loopback is still reached.
+            let r = exchange(p.local_port, plain(&auth).as_bytes()).await;
+            assert!(status(&r).contains(" 200 "), "{}", status(&r));
+            std::fs::write(&settings, format!("remote:\n  outbound: ['{ip}']\n"))
+                .expect("settings");
+            until(" 200 ").await;
+            std::fs::write(&settings, "remote:\n  outbound: ['192.0.2.0/24']\n").expect("settings");
+            until(" 403 ").await;
+        }
+    }
+
+    // A second hold shares the listener and its secret; the port closes
+    // with the last.
+    let again = proxy(&c).await.expect("second hold");
+    assert_eq!((again.local_port, &again.secret), (p.local_port, &p.secret));
+    for hold in [p.forward, again.forward] {
+        assert!(accepting(p.local_port).await);
+        c.call(Request::HostsUnforward(api::HostForwardRef {
+            forward: hold,
+        }))
+        .await
+        .expect("unforward");
+    }
+    assert!(
+        !accepting(p.local_port).await,
+        "the proxy closed with its last hold"
+    );
+    // A new one has a new secret.
+    let fresh = proxy(&c).await.expect("a new proxy");
+    assert_ne!(fresh.secret, p.secret);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn screen_frames_pass_through_the_coordinator_across_switches_and_a_cut_link() {
     const FRAMES: &str = wire::feature::TERMINAL_FRAMES;

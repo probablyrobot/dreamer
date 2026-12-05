@@ -232,7 +232,7 @@ pub async fn connection_as(
         id: CONNECTIONS.fetch_add(1, Ordering::Relaxed) + 1,
         identity: Arc::new(std::sync::Mutex::new(identity)),
         bucket: Arc::default(),
-        streams: Arc::new(crate::forward::Streams::new(lane)),
+        streams: Arc::new(crate::forward::Streams::new(lane, state.outbound.clone())),
     };
     let service = DaemonService(state.clone());
     loop {

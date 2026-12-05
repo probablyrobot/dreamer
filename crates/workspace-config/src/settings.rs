@@ -33,6 +33,7 @@ pub struct Settings {
     pub web: WebSettings,
     pub render: RenderSettings,
     pub env: EnvSettings,
+    pub remote: RemoteSettings,
     pub tmux: TmuxSettings,
     /// Panes added across a side of every new window (`pinned:`).
     pub pinned: Vec<crate::pins::Pin>,
@@ -83,6 +84,13 @@ pub struct EnvSettings {
     /// Save the environment when Dreamer itself changes it (an app
     /// installed, a theme picked). Hand edits wait for `dream env save`.
     pub autosave: bool,
+}
+
+/// What this machine's daemon does for a coordinator on another machine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteSettings {
+    /// What it may connect to when it loads a page for a coordinator.
+    pub outbound: crate::outbound::Outbound,
 }
 
 impl Default for EnvSettings {
@@ -692,6 +700,7 @@ impl Default for Settings {
             web: WebSettings::default(),
             render: RenderSettings::default(),
             env: EnvSettings::default(),
+            remote: RemoteSettings::default(),
             tmux: TmuxSettings::default(),
             pinned: Vec::new(),
         }
@@ -730,6 +739,8 @@ struct File {
     #[serde(default)]
     env: EnvFile,
     #[serde(default)]
+    remote: RemoteFile,
+    #[serde(default)]
     tmux: TmuxFile,
     pinned: Option<serde_norway::Value>,
 }
@@ -746,6 +757,13 @@ struct TmuxFile {
 #[serde(deny_unknown_fields)]
 struct EnvFile {
     autosave: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoteFile {
+    /// `any`, `loopback`, or a list of rules.
+    outbound: Option<serde_norway::Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1681,6 +1699,29 @@ pub fn parse_settings(text: &str, origin: Option<&Path>) -> Result<Settings, Con
     if let Some(c) = file.web.color {
         s.web.color = c;
     }
+    if let Some(v) = &file.remote.outbound {
+        use crate::outbound::{Outbound, Rule};
+        let bad = |why: String| error(origin, "remote.outbound", why);
+        s.remote.outbound = match (v.as_str(), v.as_sequence()) {
+            (Some("any"), _) => Outbound::Any,
+            (Some("loopback"), _) => Outbound::Loopback,
+            (_, Some(list)) => Outbound::Only(
+                list.iter()
+                    .map(|r| {
+                        r.as_str()
+                            .ok_or_else(|| "each rule is text".to_owned())
+                            .and_then(Rule::parse)
+                    })
+                    .collect::<Result<_, _>>()
+                    .map_err(bad)?,
+            ),
+            _ => {
+                return Err(bad(
+                    "must be `any`, `loopback`, or a list of names, addresses and ranges".into(),
+                ));
+            }
+        };
+    }
     if let Some(a) = file.env.autosave {
         s.env.autosave = a;
     }
@@ -2254,6 +2295,28 @@ mod tests {
         let e = parse_settings("window:\n  decorations: minimal\n", None).expect_err("bad");
         assert_eq!(e.line, Some(2), "{e}");
         assert!(e.message.contains("full"), "{e}");
+    }
+
+    #[test]
+    fn outbound_is_any_unless_narrowed() {
+        use crate::outbound::Outbound;
+        let out = |text: &str| parse_settings(text, None).map(|s| s.remote.outbound);
+        assert_eq!(Settings::default().remote.outbound, Outbound::Any);
+        assert_eq!(
+            out("remote:\n  outbound: loopback\n").expect("loopback"),
+            Outbound::Loopback
+        );
+        let listed = out("remote:\n  outbound: ['*.corp.example', '10.0.0.0/8']\n").expect("list");
+        assert!(listed.permits("git.corp.example", "172.16.0.1".parse().expect("ip"), 443));
+        assert!(!listed.permits("example.org", "93.184.216.34".parse().expect("ip"), 443));
+        for bad in [
+            "remote:\n  outbound: none\n",
+            "remote:\n  outbound: ['a b']\n",
+            "remote:\n  outbound: 3\n",
+        ] {
+            let e = out(bad).expect_err(bad).to_string();
+            assert!(e.contains("remote.outbound"), "{e}");
+        }
     }
 
     #[test]

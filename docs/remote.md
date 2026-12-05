@@ -52,10 +52,13 @@ SSH is the only way between hosts. Dreamer opens no network sockets of its
 own, so every byte between your machine and a host is SSH's
 encrypted, authenticated channel, under your own SSH configuration and
 keys. `cargo xtask policy` (the gate's first stage) fails if product code
-uses a TCP or UDP socket. The one exception is [forwards](#forwards):
-a listener on this machine's 127.0.0.1 and connections to a host's own
-loopback, both in `crates/server/src/forward.rs`, which the policy allows
-TCP only on the loopback. The HTTP client is allowed in two files only,
+uses a TCP or UDP socket. The one exception is a host's pages
+([forwards](#forwards) and [pages through a host](#pages-through-a-host)),
+all in `crates/server/src/forward.rs`. There the policy allows a listener
+only on this machine's 127.0.0.1, and a connection only to the loopback
+or, on the host, to an address the host's own `remote.outbound` setting
+allowed. Neither is a way between machines: the bytes still travel over
+the host's SSH session. The HTTP client is allowed in two files only,
 neither of which reaches a Dreamer host: app `fetch`
 ([dependency-baseline.md](dependency-baseline.md#http-client-fetch-in-script-apps)) and the
 `openai` memory embedder ([memory.md](memory.md#openai)), which runs only
@@ -320,6 +323,56 @@ existing SSH connection ([desktop.md](web-panes.md#pages-of-a-remote-host)).
   is SSH's own buffering of the data already in flight.
 - **Grants.** The owner may forward. A narrow grant needs `web.forward`
   ([grants.md](grants.md#reaching-a-hosts-loopback)).
+
+## Pages through a host
+
+A forward reaches one port of a host's own loopback. A proxy reaches
+whatever the host can: a site on its network, a name only its DNS knows.
+The requests travel over the host's existing SSH connection, as forward
+streams do, and leave from the host's daemon. Nothing listens on any
+network, and no second SSH connection is made.
+
+- **`hosts.proxy`** `{name}` returns a port on this machine's 127.0.0.1,
+  a user name, and a secret. The port speaks HTTP proxy: `CONNECT
+  host:port` for https and WebSockets, and absolute-form requests (`GET
+  http://host/path`) for plain http. Give it to a browser or to
+  `curl --proxy http://dreamer:SECRET@127.0.0.1:PORT`.
+- **The secret.** Any process on this machine can connect to a loopback
+  port, so every request must carry the secret in `Proxy-Authorization`
+  (Basic, with the user name returned). It is 256 random bits, made when
+  the host's listener starts, kept in memory, and given only to callers
+  of `hosts.proxy`. A request without it is answered 407 and opens
+  nothing. A new listener has a new secret.
+- **Names resolve on the host.** The host's daemon looks the name up with
+  the host's resolver and connects from there, so `localhost` is the
+  host's own.
+- **The host decides what it connects to.** `remote.outbound` in the
+  host's `dreamer.yaml` ([settings.md](settings.md#what-a-host-connects-to)):
+  `any` (the default), `loopback`, or a list. The rule is asked about
+  each address a name resolves to. A refused target is answered 403 with
+  the host's name and the setting; one that does not answer, 502.
+- **What the proxy can read.** A `CONNECT` tunnel carries TLS it cannot
+  read. A plain http request is read to send it on: the proxy's own
+  headers are removed, and the origin is asked to close after its
+  response, so each plain request is checked on a connection of its own.
+- **Holds, streams, and order.** As for a forward: held by the calling
+  connection until `hosts.unforward` or until it closes, one listener
+  per host shared by its holds, the same credit per stream, and terminal
+  output always first on the link.
+- **Grants.** The owner may. A narrow grant needs `web.proxy`
+  ([grants.md](grants.md#loading-pages-through-a-host)); `web.forward`
+  does not include it.
+
+The desktop does not use the proxy yet: a web pane in a host's window
+still loads addresses beyond the host's loopback from this machine.
+
+`crates/server/tests/hosts.rs` loads a page through a proxy behind a
+stand-in SSH, as a plain request and through a tunnel, byte for byte;
+checks that a request without the secret, or with another, gets 407; that
+a port nobody listens on gets 502; that `remote.outbound: loopback` and a
+list that leaves the target out get 403 while the loopback still loads;
+that a connection with `web.forward` alone is refused; and that the
+listener closes with its last hold and the next has a new secret.
 
 `crates/server/tests/hosts.rs` forwards a port through a stand-in SSH:
 four 8 MiB pages at once arrive byte for byte while terminal echoes on

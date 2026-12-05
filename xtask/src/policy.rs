@@ -6,9 +6,11 @@
 //!   through system OpenSSH, and the daemon listens only on owner-only Unix
 //!   sockets. Test code (a crate's `tests/`, `#[cfg(test)]` modules) and
 //!   xtask may, for example to run a local sshd. One file is the exception
-//!   ([`LOOPBACK_ONLY`]): forwards to a remote host's loopback ports, which
-//!   travel over the host's SSH connection. It may use TCP, and only on the
-//!   loopback: each of its binds and connects names `LOCALHOST`.
+//!   ([`LOOPBACK_ONLY`]): forwards and proxies for a remote host's pages,
+//!   which travel over the host's SSH connection. It may use TCP: each of
+//!   its binds names `LOCALHOST`, and each of its connects names
+//!   `LOCALHOST` or the address a host's `remote.outbound` rule allowed
+//!   (`permitted`).
 //! - The HTTP client (`ureq`) is used in two product files only
 //!   ([`HTTP_CLIENT_FILES`]): a script app's `fetch`, which checks every
 //!   request and redirect against the hosts the app's manifest lists,
@@ -129,8 +131,10 @@ const GRPC_CLIENT: &str = "tonic::";
 /// (`memory.kosmonaut.url`).
 const GRPC_CLIENT_FILE: &str = "crates/memory/src/kosmonaut/server.rs";
 
-/// The one product file that may use TCP (`web.forward`): it listens on
-/// this machine's loopback and connects to the host's, nothing else.
+/// The one product file that may use TCP (`web.forward`, `web.proxy`). It
+/// listens only on this machine's loopback. It connects to the loopback,
+/// or to the one address it names `permitted`: one of a host's own
+/// daemon's choosing, after its `remote.outbound` rule allowed it.
 const LOOPBACK_ONLY: &str = "crates/server/src/forward.rs";
 
 /// Every `.rs` file under each crate's `src/` (not `tests/`, `benches/`,
@@ -171,11 +175,18 @@ fn check_source(name: &str, text: &str) -> Vec<String> {
             continue;
         }
         if name == LOOPBACK_ONLY {
-            if (line.contains("::bind(") || line.contains("::connect("))
+            if line.contains("::bind(") && !line.contains("LOCALHOST") {
+                out.push(format!(
+                    "{name}:{}: forwards and proxies bind only the loopback (`Ipv4Addr::LOCALHOST`)",
+                    i + 1
+                ));
+            }
+            if line.contains("::connect(")
                 && !line.contains("LOCALHOST")
+                && !line.contains("::connect(permitted)")
             {
                 out.push(format!(
-                    "{name}:{}: forwards bind and connect only on the loopback (`Ipv4Addr::LOCALHOST`, `Ipv6Addr::LOCALHOST`)",
+                    "{name}:{}: connect only to the loopback (`Ipv4Addr::LOCALHOST`, `Ipv6Addr::LOCALHOST`) or to an address `remote.outbound` permitted (`::connect(permitted)`)",
                     i + 1
                 ));
             }
@@ -307,5 +318,11 @@ mod tests {
         assert_eq!(check_source("crates/x/src/f.rs", ok).len(), 3);
         let wide = "let l = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).await;\nlet s = TcpStream::connect(addr).await;\nlet u = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0));\n";
         assert_eq!(check_source(LOOPBACK_ONLY, wide).len(), 3);
+        // The host's outbound connection, to the address its rule allowed;
+        // a listener is never anywhere but the loopback.
+        let out = "let s = TcpStream::connect(permitted).await;\n";
+        assert!(check_source(LOOPBACK_ONLY, out).is_empty());
+        let listen = "let l = TcpListener::bind(permitted).await;\n";
+        assert_eq!(check_source(LOOPBACK_ONLY, listen).len(), 1);
     }
 }

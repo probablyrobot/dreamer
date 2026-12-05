@@ -121,6 +121,7 @@ fn targets(r: &Request) -> Targets {
         | Request::HostsUpgrade(_)
         | Request::HostsForward(_)
         | Request::HostsUnforward(_)
+        | Request::HostsProxy(_)
         | Request::ForwardOpen(_)
         | Request::ForwardWrite(_)
         | Request::ForwardAck(_)
@@ -224,8 +225,16 @@ impl Grant {
             return self.method_allowed(api::INSPECT_WEB);
         }
         // So is reaching a host's loopback ports.
-        if method == api::method::HOSTS_FORWARD || method == api::method::HOSTS_UNFORWARD {
+        // Giving a hold back is allowed to whoever could take one.
+        if method == api::method::HOSTS_FORWARD {
             return self.method_allowed(api::FORWARD_WEB);
+        }
+        if method == api::method::HOSTS_UNFORWARD {
+            return self.method_allowed(api::FORWARD_WEB) || self.method_allowed(api::PROXY_WEB);
+        }
+        // And loading pages through a host, to wherever it may connect.
+        if method == api::method::HOSTS_PROXY {
+            return self.method_allowed(api::PROXY_WEB);
         }
         self.0.owner
             || self.0.methods.iter().any(|m| {

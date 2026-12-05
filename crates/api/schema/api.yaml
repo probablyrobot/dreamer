@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 85 }
+version: { major: 1, minor: 86 }
 package: dreamer.v1
 
 types:
@@ -1006,14 +1006,36 @@ types:
     fields:
       - { n: 1, name: forward, type: u64 }
 
+  - message: HostProxy
+    doc: >-
+      A connected host to load web pages through (hosts.proxy): requests
+      travel over the host's SSH connection and leave from the host's
+      daemon, as its remote.outbound setting allows.
+    fields:
+      - { n: 1, name: name, type: string, doc: "The host." }
+
+  - message: HostProxied
+    doc: >-
+      A proxy held by the calling connection until hosts.unforward or
+      until the connection closes. Holds of one host share one listener,
+      closed when the last hold goes.
+    fields:
+      - { n: 1, name: forward, type: u64, doc: "This hold, for hosts.unforward." }
+      - { n: 2, name: local_port, type: u32, doc: "The port on this machine's 127.0.0.1 that speaks HTTP proxy (CONNECT and absolute-form requests)." }
+      - { n: 3, name: user, type: string, doc: "The user name every request must give in Proxy-Authorization (Basic)." }
+      - { n: 4, name: secret, type: string, doc: "The password to give with it: random, made for this host's listener, kept in memory only. A request without it is answered 407 and opens nothing." }
+
   - message: ForwardOpen
     doc: >-
-      A new stream to a port on this daemon's own loopback, for the
-      coordinator's connection (forward.open). Its data arrives as
-      `forward.data` bulk records, only as far as the caller's credit
-      (forward.ack) allows.
+      A new stream for the coordinator's connection (forward.open): to a
+      port on this daemon's own loopback, or with `host` to that name or
+      address, resolved here and connected to only as this daemon's
+      remote.outbound setting allows. Its data arrives as `forward.data`
+      bulk records, only as far as the caller's credit (forward.ack)
+      allows.
     fields:
       - { n: 1, name: port, type: u32 }
+      - { n: 2, name: host, type: string, optional: true, doc: "A name or address to connect to from this daemon; absent, its own loopback." }
 
   - message: ForwardStream
     fields:
@@ -2776,8 +2798,9 @@ methods:
   - { method: hosts.upgrade, params: UpgradeParams, result: UpgradeResult, mutation: true, doc: "Install the reviewed plan, restart the host's daemon on it (tmux keeps running), and reconnect." }
   - { method: hosts.call, params: HostCall, result: HostReply, mutation: true, doc: "Forward one typed call to a connected host's daemon." }
   - { method: hosts.forward, params: HostForward, result: HostForwarded, mutation: true, doc: "Reach a port on a connected host's loopback from a port on this machine's 127.0.0.1, over the host's SSH connection; held until hosts.unforward or the connection closes (needs web.forward in the grant)." }
-  - { method: hosts.unforward, params: HostForwardRef, result: Empty, mutation: true, doc: "Give up a hold from hosts.forward; the listener closes with its last hold." }
-  - { method: forward.open, params: ForwardOpen, result: ForwardStream, mutation: true, doc: "Open a stream to a port on this daemon's loopback (the coordinator's, owner only); data arrives as forward.data within the credit forward.ack gives." }
+  - { method: hosts.unforward, params: HostForwardRef, result: Empty, mutation: true, doc: "Give up a hold from hosts.forward or hosts.proxy; the listener closes with its last hold." }
+  - { method: hosts.proxy, params: HostProxy, result: HostProxied, mutation: true, doc: "Load web pages through a connected host: an HTTP proxy on this machine's 127.0.0.1 whose connections leave from the host's daemon, over the host's SSH connection; every request needs the secret returned; held until hosts.unforward or the connection closes (needs web.proxy in the grant)." }
+  - { method: forward.open, params: ForwardOpen, result: ForwardStream, mutation: true, doc: "Open a stream to a port on this daemon's loopback, or to a name and port as remote.outbound allows (the coordinator's, owner only); data arrives as forward.data within the credit forward.ack gives." }
   - { method: forward.write, params: ForwardData, result: Empty, mutation: true, doc: "Send bytes on a forward stream, or end its sending side (eof); answered once queued." }
   - { method: forward.ack, params: ForwardAck, result: Empty, mutation: true, doc: "Give a forward stream credit for this many more bytes of incoming data." }
   - { method: forward.close, params: ForwardStream, result: Empty, mutation: true, doc: "Close a forward stream in both directions." }

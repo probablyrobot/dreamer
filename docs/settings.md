@@ -532,6 +532,42 @@ env:
   autosave: false
 ```
 
+## What a host connects to
+
+When another machine's Dreamer shows this machine's web pages through it
+([remote.md](remote.md#pages-through-a-host)), this machine's daemon
+makes the connections. `remote.outbound` says where to:
+
+```yaml
+remote:
+  outbound: any          # the default: anything this machine can reach
+```
+
+| Value | The daemon connects to |
+| --- | --- |
+| `any` | Anything this machine reaches. Whoever can log in over SSH can already do that (`ssh -D`) |
+| `loopback` | This machine's own ports only |
+| a list | The loopback, and what a rule matches |
+
+A rule is a host name (`*` stands for any run of characters), an address,
+or a range, each optionally with `:PORT`:
+
+```yaml
+remote:
+  outbound:
+    - '*.corp.example'
+    - wiki
+    - 10.0.0.0/8
+    - 192.168.1.7:8080
+    - '[fd00::/8]:443'
+```
+
+A name rule is about the name asked for; an address or range is about
+the address it resolved to. The setting is read live. It is this
+machine's, so it is set on the host, not on the machine that looks at the
+pages. While `dreamer.yaml` does not read at a start, only the loopback
+is allowed.
+
 ## tmux server
 
 Dreamer drives its own tmux server, `tmux -L dreamer`, and starts it when

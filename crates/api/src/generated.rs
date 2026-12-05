@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 85;
+pub const PROTOCOL_MINOR: u32 = 86;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3313,12 +3313,43 @@ pub struct HostForwardRef {
     pub forward: u64,
 }
 
-/// A new stream to a port on this daemon's own loopback, for the coordinator's connection (forward.open). Its data arrives as `forward.data` bulk records, only as far as the caller's credit (forward.ack) allows.
+/// A connected host to load web pages through (hosts.proxy): requests travel over the host's SSH connection and leave from the host's daemon, as its remote.outbound setting allows.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HostProxy {
+    /// The host.
+    #[prost(string, tag = "1")]
+    pub name: String,
+}
+
+/// A proxy held by the calling connection until hosts.unforward or until the connection closes. Holds of one host share one listener, closed when the last hold goes.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HostProxied {
+    /// This hold, for hosts.unforward.
+    #[prost(uint64, tag = "1")]
+    pub forward: u64,
+    /// The port on this machine's 127.0.0.1 that speaks HTTP proxy (CONNECT and absolute-form requests).
+    #[prost(uint32, tag = "2")]
+    pub local_port: u32,
+    /// The user name every request must give in Proxy-Authorization (Basic).
+    #[prost(string, tag = "3")]
+    pub user: String,
+    /// The password to give with it: random, made for this host's listener, kept in memory only. A request without it is answered 407 and opens nothing.
+    #[prost(string, tag = "4")]
+    pub secret: String,
+}
+
+/// A new stream for the coordinator's connection (forward.open): to a port on this daemon's own loopback, or with `host` to that name or address, resolved here and connected to only as this daemon's remote.outbound setting allows. Its data arrives as `forward.data` bulk records, only as far as the caller's credit (forward.ack) allows.
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ForwardOpen {
     #[prost(uint32, tag = "1")]
     pub port: u32,
+    /// A name or address to connect to from this daemon; absent, its own loopback.
+    #[prost(string, optional, tag = "2")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -6844,6 +6875,7 @@ pub mod method {
     pub const HOSTS_CALL: &str = "hosts.call";
     pub const HOSTS_FORWARD: &str = "hosts.forward";
     pub const HOSTS_UNFORWARD: &str = "hosts.unforward";
+    pub const HOSTS_PROXY: &str = "hosts.proxy";
     pub const FORWARD_OPEN: &str = "forward.open";
     pub const FORWARD_WRITE: &str = "forward.write";
     pub const FORWARD_ACK: &str = "forward.ack";
@@ -7224,14 +7256,21 @@ pub const METHODS: &[MethodInfo] = &[
         params: "HostForwardRef",
         result: "Empty",
         mutation: true,
-        doc: "Give up a hold from hosts.forward; the listener closes with its last hold.",
+        doc: "Give up a hold from hosts.forward or hosts.proxy; the listener closes with its last hold.",
+    },
+    MethodInfo {
+        name: "hosts.proxy",
+        params: "HostProxy",
+        result: "HostProxied",
+        mutation: true,
+        doc: "Load web pages through a connected host: an HTTP proxy on this machine's 127.0.0.1 whose connections leave from the host's daemon, over the host's SSH connection; every request needs the secret returned; held until hosts.unforward or the connection closes (needs web.proxy in the grant).",
     },
     MethodInfo {
         name: "forward.open",
         params: "ForwardOpen",
         result: "ForwardStream",
         mutation: true,
-        doc: "Open a stream to a port on this daemon's loopback (the coordinator's, owner only); data arrives as forward.data within the credit forward.ack gives.",
+        doc: "Open a stream to a port on this daemon's loopback, or to a name and port as remote.outbound allows (the coordinator's, owner only); data arrives as forward.data within the credit forward.ack gives.",
     },
     MethodInfo {
         name: "forward.write",
@@ -7997,6 +8036,7 @@ pub enum Request {
     HostsCall(HostCall),
     HostsForward(HostForward),
     HostsUnforward(HostForwardRef),
+    HostsProxy(HostProxy),
     ForwardOpen(ForwardOpen),
     ForwardWrite(ForwardData),
     ForwardAck(ForwardAck),
@@ -8144,6 +8184,7 @@ impl Request {
             Self::HostsCall(_) => "hosts.call",
             Self::HostsForward(_) => "hosts.forward",
             Self::HostsUnforward(_) => "hosts.unforward",
+            Self::HostsProxy(_) => "hosts.proxy",
             Self::ForwardOpen(_) => "forward.open",
             Self::ForwardWrite(_) => "forward.write",
             Self::ForwardAck(_) => "forward.ack",
@@ -8292,6 +8333,7 @@ impl Request {
             Self::HostsCall(v) => ::prost::Message::encode_to_vec(v),
             Self::HostsForward(v) => ::prost::Message::encode_to_vec(v),
             Self::HostsUnforward(v) => ::prost::Message::encode_to_vec(v),
+            Self::HostsProxy(v) => ::prost::Message::encode_to_vec(v),
             Self::ForwardOpen(v) => ::prost::Message::encode_to_vec(v),
             Self::ForwardWrite(v) => ::prost::Message::encode_to_vec(v),
             Self::ForwardAck(v) => ::prost::Message::encode_to_vec(v),
@@ -8449,6 +8491,7 @@ impl Request {
             "hosts.call" => Ok(Self::HostsCall(::prost::Message::decode(bytes)?)),
             "hosts.forward" => Ok(Self::HostsForward(::prost::Message::decode(bytes)?)),
             "hosts.unforward" => Ok(Self::HostsUnforward(::prost::Message::decode(bytes)?)),
+            "hosts.proxy" => Ok(Self::HostsProxy(::prost::Message::decode(bytes)?)),
             "forward.open" => Ok(Self::ForwardOpen(::prost::Message::decode(bytes)?)),
             "forward.write" => Ok(Self::ForwardWrite(::prost::Message::decode(bytes)?)),
             "forward.ack" => Ok(Self::ForwardAck(::prost::Message::decode(bytes)?)),
@@ -8615,6 +8658,7 @@ impl Request {
             Self::HostsCall(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::HostsForward(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::HostsUnforward(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::HostsProxy(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ForwardOpen(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ForwardWrite(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ForwardAck(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -8770,6 +8814,7 @@ impl Request {
             "hosts.call" => Ok(Self::HostsCall(serde_json::from_value(value)?)),
             "hosts.forward" => Ok(Self::HostsForward(serde_json::from_value(value)?)),
             "hosts.unforward" => Ok(Self::HostsUnforward(serde_json::from_value(value)?)),
+            "hosts.proxy" => Ok(Self::HostsProxy(serde_json::from_value(value)?)),
             "forward.open" => Ok(Self::ForwardOpen(serde_json::from_value(value)?)),
             "forward.write" => Ok(Self::ForwardWrite(serde_json::from_value(value)?)),
             "forward.ack" => Ok(Self::ForwardAck(serde_json::from_value(value)?)),
@@ -8932,6 +8977,7 @@ pub enum Response {
     HostsCall(HostReply),
     HostsForward(HostForwarded),
     HostsUnforward(Empty),
+    HostsProxy(HostProxied),
     ForwardOpen(ForwardStream),
     ForwardWrite(Empty),
     ForwardAck(Empty),
@@ -9079,6 +9125,7 @@ impl Response {
             Self::HostsCall(_) => "hosts.call",
             Self::HostsForward(_) => "hosts.forward",
             Self::HostsUnforward(_) => "hosts.unforward",
+            Self::HostsProxy(_) => "hosts.proxy",
             Self::ForwardOpen(_) => "forward.open",
             Self::ForwardWrite(_) => "forward.write",
             Self::ForwardAck(_) => "forward.ack",
@@ -9227,6 +9274,7 @@ impl Response {
             Self::HostsCall(v) => ::prost::Message::encode_to_vec(v),
             Self::HostsForward(v) => ::prost::Message::encode_to_vec(v),
             Self::HostsUnforward(v) => ::prost::Message::encode_to_vec(v),
+            Self::HostsProxy(v) => ::prost::Message::encode_to_vec(v),
             Self::ForwardOpen(v) => ::prost::Message::encode_to_vec(v),
             Self::ForwardWrite(v) => ::prost::Message::encode_to_vec(v),
             Self::ForwardAck(v) => ::prost::Message::encode_to_vec(v),
@@ -9384,6 +9432,7 @@ impl Response {
             "hosts.call" => Ok(Self::HostsCall(::prost::Message::decode(bytes)?)),
             "hosts.forward" => Ok(Self::HostsForward(::prost::Message::decode(bytes)?)),
             "hosts.unforward" => Ok(Self::HostsUnforward(::prost::Message::decode(bytes)?)),
+            "hosts.proxy" => Ok(Self::HostsProxy(::prost::Message::decode(bytes)?)),
             "forward.open" => Ok(Self::ForwardOpen(::prost::Message::decode(bytes)?)),
             "forward.write" => Ok(Self::ForwardWrite(::prost::Message::decode(bytes)?)),
             "forward.ack" => Ok(Self::ForwardAck(::prost::Message::decode(bytes)?)),
@@ -9550,6 +9599,7 @@ impl Response {
             Self::HostsCall(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::HostsForward(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::HostsUnforward(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::HostsProxy(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ForwardOpen(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ForwardWrite(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::ForwardAck(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -9705,6 +9755,7 @@ impl Response {
             "hosts.call" => Ok(Self::HostsCall(serde_json::from_value(value)?)),
             "hosts.forward" => Ok(Self::HostsForward(serde_json::from_value(value)?)),
             "hosts.unforward" => Ok(Self::HostsUnforward(serde_json::from_value(value)?)),
+            "hosts.proxy" => Ok(Self::HostsProxy(serde_json::from_value(value)?)),
             "forward.open" => Ok(Self::ForwardOpen(serde_json::from_value(value)?)),
             "forward.write" => Ok(Self::ForwardWrite(serde_json::from_value(value)?)),
             "forward.ack" => Ok(Self::ForwardAck(serde_json::from_value(value)?)),
@@ -10010,12 +10061,17 @@ pub trait Service: Sync {
         &self,
         params: HostForward,
     ) -> impl ::core::future::Future<Output = Result<HostForwarded, RpcError>> + Send;
-    /// Give up a hold from hosts.forward; the listener closes with its last hold.
+    /// Give up a hold from hosts.forward or hosts.proxy; the listener closes with its last hold.
     fn hosts_unforward(
         &self,
         params: HostForwardRef,
     ) -> impl ::core::future::Future<Output = Result<Empty, RpcError>> + Send;
-    /// Open a stream to a port on this daemon's loopback (the coordinator's, owner only); data arrives as forward.data within the credit forward.ack gives.
+    /// Load web pages through a connected host: an HTTP proxy on this machine's 127.0.0.1 whose connections leave from the host's daemon, over the host's SSH connection; every request needs the secret returned; held until hosts.unforward or the connection closes (needs web.proxy in the grant).
+    fn hosts_proxy(
+        &self,
+        params: HostProxy,
+    ) -> impl ::core::future::Future<Output = Result<HostProxied, RpcError>> + Send;
+    /// Open a stream to a port on this daemon's loopback, or to a name and port as remote.outbound allows (the coordinator's, owner only); data arrives as forward.data within the credit forward.ack gives.
     fn forward_open(
         &self,
         params: ForwardOpen,
@@ -10628,6 +10684,7 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
             .hosts_unforward(p)
             .await
             .map(Response::HostsUnforward),
+        Request::HostsProxy(p) => service.hosts_proxy(p).await.map(Response::HostsProxy),
         Request::ForwardOpen(p) => service.forward_open(p).await.map(Response::ForwardOpen),
         Request::ForwardWrite(p) => service.forward_write(p).await.map(Response::ForwardWrite),
         Request::ForwardAck(p) => service.forward_ack(p).await.map(Response::ForwardAck),
