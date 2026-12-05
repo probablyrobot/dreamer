@@ -44,8 +44,12 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 use workspace_config::outbound::Outbound;
 
-/// Bytes of a stream's incoming data that may be on the way at once.
-pub const WINDOW: u32 = 128 << 10;
+/// Bytes of a stream's incoming data that may be on the way at once. One
+/// stream carries about this much per round trip of the link, so it
+/// bounds a single download: 128 KiB, the first value, held one to about
+/// 10 MiB/s at 10 ms where plain SSH carried 30 to 40. A host with the
+/// smaller value caps the credit it is given, so mixed versions work.
+pub const WINDOW: u32 = 2 << 20;
 /// The most one read or one `forward.write` carries.
 pub const CHUNK: usize = 16 << 10;
 /// Chunks queued per stream for the host's port.
