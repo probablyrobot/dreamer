@@ -22,6 +22,7 @@ web = ["web-engine/engine", "dep:futures-lite"]
 [dependencies]
 environment.workspace = true
 api.workspace = true
+platform.workspace = true
 app-model = { path = "../app-model" }
 view-tree.workspace = true
 async-channel = "2.5.0"

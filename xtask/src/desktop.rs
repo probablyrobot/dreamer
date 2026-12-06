@@ -236,6 +236,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             && again.status.success()
             && stdout.contains(&format!("smoke: backend {expected}"))
             && stdout.contains("smoke: dragging a divider resized pane")
+            && stdout.contains("smoke: a window's name was edited in its tab")
             && stdout.contains("smoke: a filter's mark was drawn")
             && stdout.contains("smoke: one app package showed the same rows")
             && stdout.contains("smoke: an installed package's palette command ran its action")

@@ -1722,6 +1722,7 @@ dependencies = [
  "dreamer-api",
  "dreamer-client",
  "dreamer-environment",
+ "dreamer-platform",
  "dreamer-terminal-ghostty",
  "dreamer-view-tree",
  "dreamer-web-component",

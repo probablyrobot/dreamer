@@ -65,11 +65,12 @@ them where tmux lists its own.
 
 - **Place strip.** The strip at the top says where the window is. When
   the daemon knows a remote host (a profile, or one you connected), it
-  lists `local` and every host with its state, then the sessions of the
-  one in view; with no hosts it lists only the sessions. The place in
-  view is highlighted. Clicking a session shows it in this window (this
+  lists this machine by its name and every host with its state, then the
+  sessions of the one in view; with no hosts it lists only the sessions.
+  The machine in view is a filled tab over a line in its colour, and its
+  session likewise. Clicking a session shows it in this window (this
   is local: it does not switch any tmux client); double-clicking one
-  asks for a new name for it, as "Rename session…" in the palette does.
+  [edits its name there](#renaming-in-place).
   A session nobody named has the machine's name (`quark`, then
   `quark-2`). Clicking a host shows
   that machine's tmux in this window ([Remote hosts](#remote-hosts)). On
@@ -77,9 +78,28 @@ them where tmux lists its own.
   Under a system title bar it is drawn only when there is more than one
   place to choose from.
 - **Tab strip.** A narrow strip at the bottom lists the session's windows
-  as `index:name`. The active one is highlighted. Clicking a tab runs
-  `select-window`. Its right side says what is not normal
-  ([below](#sidebar-status-and-the-saved-arrangement)).
+  as `index:name`. The active one is a filled tab. Clicking a tab runs
+  `select-window`; double-clicking one
+  [edits its name there](#renaming-in-place). Its right side says what
+  is not normal ([below](#sidebar-status-and-the-saved-arrangement)).
+
+### Renaming in place
+
+A session's name (top strip) and a window's name (bottom strip) are
+edited where they are shown, as a file's name is in the Finder:
+
+- **Start:** double-click the name, or run "Rename session…" or
+  "Rename window…" from the palette. The name becomes a field with all
+  of it selected.
+- **Type:** typing replaces the selection; an arrow key keeps the name
+  and moves in it. Backspace, Delete, Home, End, Select All and Paste
+  work as in any field.
+- **Keep or leave:** Return keeps the new name, and so does clicking
+  anywhere else. Escape leaves the name as it was. An empty name, or the
+  same one, changes nothing.
+
+A session's name cannot hold `.` or `:` (they address windows and panes
+in tmux), so those are not typed.
 - **Panes.** The active window's panes are drawn in tmux's layout. tmux
   is authoritative for geometry: each pane has the columns and rows
   tmux gave it. tmux leaves one cell between neighbouring panes; Dreamer
@@ -390,11 +410,11 @@ typing, pastes, and actions go through the same local connection, routed
 with `hosts.watch`, `hosts.subscribe`, and `hosts.call`.
 
 - **Place strip.** Every profile and connected host has a tab beside
-  `local`, with a mark for its state: `●` live, `◐` connecting, `○` not
-  connected or failed. A host that is not live also says why in a word:
+  this machine's, with a mark for its state: `●` live (in the host's
+  colour), `◐` connecting, `○` not connected or failed. A host that is not live also says why in a word:
   connecting, retrying (with the attempt count), verify, install, or
   failed. Clicking a host connects it unless it is live and shows its
-  tmux in this window; clicking `local` comes back. The window stays
+  tmux in this window; clicking this machine's tab comes back. The window stays
   where it is: only its panes, windows and sessions change. With Cmd held
   (Ctrl on Linux) the host opens in a window of its own instead.
 - **A colour per host.** A window that shows a host draws its lines in
@@ -409,7 +429,7 @@ with `hosts.watch`, `hosts.subscribe`, and `hosts.call`.
   ([remote.md](remote.md#first-connection)). A host whose server is
   missing or does not match this version says "install"
   ([remote.md](remote.md#installing-a-server)). Both work from a window
-  that shows `local`.
+  that shows this machine.
 - **Sidebar.** Its Hosts section lists the same hosts with the state in
   full (the failure kind: auth, host key, …) and the same clicks. The
   list is read once a second.
@@ -617,8 +637,8 @@ Escape closes.
 | --- | --- |
 | Split pane right, Split pane down | Splits the focused pane (`split_pane`) |
 | New tab (tmux window) | Adds a tmux window at the end of the session (`new_window`) |
-| Rename window… | Asks for a name, then renames the shown tmux window |
-| Rename session… | Asks for a name, then renames the shown tmux session: the name in the strip at the top. A name cannot hold `.` or `:` |
+| Rename window… | Opens the shown tmux window's name for editing in its tab ([in place](#renaming-in-place)) |
+| Rename session… | Opens the shown tmux session's name for editing in the strip at the top ([in place](#renaming-in-place)). A name cannot hold `.` or `:` |
 | Next tab, Previous tab (tmux window) | Switches tmux windows, wrapping around |
 | Focus next pane | Moves focus here and in tmux |
 | Zoom or unzoom pane | Toggles zoom |
