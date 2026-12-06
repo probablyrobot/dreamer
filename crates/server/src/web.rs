@@ -228,12 +228,19 @@ async fn place(state: &Arc<State>, p: api::WebOpen) -> Result<TmuxPaneId, RpcErr
         .refresh()
         .await
         .map_err(|e| RpcError::new(code::UNAVAILABLE, format!("cannot read tmux: {e}")))?;
+    // The page's window is shown: a page is loaded by the desktop that
+    // draws it. Beside a pane, only the user's own client moves the keys
+    // to it; an agent's or an app's page opens beside the work, and the
+    // keys stay in the pane they are being typed in.
     if let Some(window) = ep.tracker.inventory().panes.get(&pane).map(|p| p.window) {
         let _ = ops::select_window(conn, window).await;
     }
-    ops::select_pane(conn, pane)
-        .await
-        .map_err(|e| refused(&e))?;
+    let theirs = crate::leases::caller().is_none_or(|c| c.owner);
+    if theirs || p.pane.is_none() {
+        ops::select_pane(conn, pane)
+            .await
+            .map_err(|e| refused(&e))?;
+    }
     log::info(format!("web: opened a page in pane %{}", pane.0));
     Ok(pane)
 }

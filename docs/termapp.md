@@ -736,6 +736,15 @@ version 2 manifest with `[web]` and no view of its own (no `root`,
 `examples/apps/panes-web/` in the source tree is one: a page that lists
 the panes.
 
+An app whose whole view is a page (a web app, or a tree whose root is a
+`web` node) has the pane edge to edge in the desktop: no title row, no
+status row and no padding around the page, so a bar the page fixes to
+its bottom sits on the pane's bottom edge. Only a failure adds a line
+under it ("stale: ..." or "ended: ..."). In a terminal the same app
+keeps its frame and status line around the placeholder text
+(`[web: ADDRESS; open in Dreamer to see the page]`). For every app, a
+title or a status that is empty takes no row.
+
 ```toml
 schema_version = 2
 id = "local.panes-web"
