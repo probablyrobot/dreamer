@@ -70,6 +70,9 @@ mod bound;
 /// Rows drawn at most; a longer source shows the rows around the
 /// selection (a log, its newest rows).
 const MAX_ROWS: usize = 200;
+/// How many times a tree that is not there yet is asked for again, half a
+/// second apart, before the app is taken to have none.
+const TREE_RETRIES: u32 = 40;
 
 pub(crate) struct AppPanel {
     pub(crate) path: PathBuf,
@@ -1124,6 +1127,8 @@ async fn follow_pane(
         let mut mirror = view_tree::Mirror::default();
         let mut trees = next_tree(0, 0, Duration::ZERO);
         let mut follow_trees = true;
+        // How often a tree that is not there yet is asked for again.
+        let mut not_yet = 0u32;
         follower.reset();
         let lost = loop {
             let next_pushed = async {
@@ -1262,7 +1267,18 @@ async fn follow_pane(
                         set_ended(Some(e.message));
                         trees = next_tree(0, 0, Duration::from_secs(1));
                     }
-                    // A daemon without trees, or none for this pane yet.
+                    // None for this pane yet: an app whose host is slower
+                    // to register than this panel is to ask (a program it
+                    // has to start first) publishes its tree a moment
+                    // later. Asked again for a while, so the panel does
+                    // not stay on what it drew before the tree.
+                    Err(client::ClientError::Rpc(e))
+                        if e.code == api::code::NOT_FOUND && not_yet < TREE_RETRIES =>
+                    {
+                        not_yet += 1;
+                        trees = next_tree(0, 0, Duration::from_millis(500));
+                    }
+                    // A daemon without trees, or an app that has none.
                     Err(client::ClientError::Rpc(_)) => follow_trees = false,
                     Err(e) => break e.to_string(),
                 },

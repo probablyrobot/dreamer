@@ -391,7 +391,9 @@ Each pin has exactly one of:
 - **Closing it hides it in that window.** Close a pinned pane (`exit`,
   `kill-pane`, or the program ending) and it stays closed in that window;
   other windows keep theirs. `dream pin show NAME` adds it back to the
-  current window, and `dream pin hide NAME` closes it there.
+  current window, and `dream pin hide NAME` closes it there. Hiding a pin
+  and showing it again leaves the window's other panes the sizes they
+  had.
 - **Sizes.** A share (`30%`) scales with the window; a number of cells
   is put back when the window is resized (tmux alone would take a shrink
   from the last pane). Resize a pinned pane yourself, or move it away

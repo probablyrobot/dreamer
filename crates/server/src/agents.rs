@@ -38,6 +38,15 @@ pub struct Session {
     pub cwd: Option<String>,
     /// The user was told this session went stale; a new report clears it.
     pub stale_told: bool,
+    /// The pane its reports come from, once one was found.
+    pub pane: Option<u32>,
+}
+
+/// Whether a session in `state` is one whose silence means something: it
+/// was working, or waiting for permission. One that finished its turn has
+/// nothing to report until the user answers, however long that takes.
+fn can_go_stale(state: &str) -> bool {
+    matches!(state, "working" | "waiting_for_permission")
 }
 
 /// The state a report puts a session in; `None` keeps the current one.
@@ -86,9 +95,11 @@ fn run_of(hook_pid: u32, provider: &str) -> Option<(u32, u64)> {
 }
 
 impl Agents {
-    /// Record a report. Finding the run reads the process table, so it
-    /// happens once per session, off the async threads.
-    pub async fn report(&self, e: AgentEvent) {
+    /// Record a report made from pane `pane`: finding the run reads the
+    /// process table, so it happens once per session, off the async
+    /// threads. Returns whether the session
+    /// went to work with this report (from waiting, idle or new).
+    pub async fn report_from(&self, e: AgentEvent, pane: Option<u32>) -> bool {
         let key = (e.provider.clone(), e.session_id.clone());
         let known = self
             .sessions
@@ -106,7 +117,7 @@ impl Agents {
             }
         };
         let Ok(mut sessions) = self.sessions.lock() else {
-            return;
+            return false;
         };
         let s = sessions.entry(key).or_insert_with(|| Session {
             provider: e.provider.clone(),
@@ -116,11 +127,15 @@ impl Agents {
             last_unix_ms: 0,
             cwd: None,
             stale_told: false,
+            pane: None,
         });
         s.run = s.run.or(run);
+        s.pane = pane.or(s.pane);
+        let before = s.state;
         if let Some(st) = state_of(&e.event, e.detail.as_deref()) {
             s.state = st;
         }
+        let to_work = s.state == "working" && before != "working";
         s.last_unix_ms = now_ms();
         s.stale_told = false;
         if e.cwd.is_some() {
@@ -131,11 +146,13 @@ impl Agents {
             let cutoff = now_ms().saturating_sub(24 * 3600 * 1000);
             sessions.retain(|_, s| s.last_unix_ms > cutoff);
         }
+        to_work
     }
 
     /// Sessions that went stale since the last call: their reports stopped
-    /// before they ended. Each is returned once, as (provider, session).
-    pub fn newly_stale(&self) -> Vec<(String, String)> {
+    /// while they were working or waiting for permission. Each is returned
+    /// once, as (provider, session, pane).
+    pub fn newly_stale(&self) -> Vec<(String, String, Option<u32>)> {
         let Ok(mut sessions) = self.sessions.lock() else {
             return Vec::new();
         };
@@ -144,11 +161,11 @@ impl Agents {
         sessions
             .values_mut()
             .filter(|s| {
-                s.state != "ended" && !s.stale_told && now.saturating_sub(s.last_unix_ms) > limit
+                can_go_stale(s.state) && !s.stale_told && now.saturating_sub(s.last_unix_ms) > limit
             })
             .map(|s| {
                 s.stale_told = true;
-                (s.provider.clone(), s.session_id.clone())
+                (s.provider.clone(), s.session_id.clone(), s.pane)
             })
             .collect()
     }
@@ -172,7 +189,7 @@ impl Agents {
             })
             .max_by_key(|s| s.last_unix_ms)?
             .clone();
-        if s.state != "ended"
+        if can_go_stale(s.state)
             && now_ms().saturating_sub(s.last_unix_ms) > stale_after().as_millis() as u64
         {
             s.state = "stale";
@@ -197,5 +214,12 @@ mod tests {
         assert_eq!(state_of("Stop", None), Some("idle"));
         assert_eq!(state_of("SessionEnd", Some("logout")), Some("ended"));
         assert_eq!(state_of("FileChanged", None), None);
+    }
+
+    #[test]
+    fn only_a_busy_session_goes_stale() {
+        assert!(can_go_stale("working") && can_go_stale("waiting_for_permission"));
+        // A finished turn waits for the user, however long.
+        assert!(!can_go_stale("idle") && !can_go_stale("active") && !can_go_stale("ended"));
     }
 }

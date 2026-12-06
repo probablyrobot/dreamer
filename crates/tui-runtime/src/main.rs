@@ -60,7 +60,13 @@ fn main() -> ExitCode {
                     "id": m.id,
                     "version": m.version,
                     "title": m.title,
-                    "needs": { "methods": n.methods, "panes": n.panes, "all_panes": n.all_panes },
+                    "needs": {
+                        "methods": n.methods,
+                        "panes": n.panes,
+                        "all_panes": n.all_panes,
+                        // Variables it reads from the user's shell, by name.
+                        "env": m.process.as_ref().map(|p| p.env.clone()).unwrap_or_default(),
+                    },
                     // What keeps it from being installed; it still runs.
                     "identity": m.identity(),
                     "runs_here": m.runs_on(env!("CARGO_PKG_VERSION")).err(),

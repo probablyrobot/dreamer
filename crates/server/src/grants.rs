@@ -109,6 +109,7 @@ fn targets(r: &Request) -> Targets {
         | Request::AppsStart(_)
         | Request::AppsOpenWindow(_)
         | Request::AppsStop(_)
+        | Request::AppsRestart(_)
         | Request::DaemonShutdown(_)
         | Request::HostsConnect(_)
         | Request::HostsDisconnect(_)

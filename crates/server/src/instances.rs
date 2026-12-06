@@ -277,6 +277,34 @@ impl Instances {
         ));
     }
 
+    /// `apps.restart`: end the program of every running instance of app
+    /// `app_id` and start it again at once, from the package as it is
+    /// installed now. An instance keeps its name, its record and its view
+    /// panes, which show it again. The names started again.
+    pub fn restart_app(&self, app_id: &str) -> Vec<String> {
+        let Ok(running) = self.running.lock() else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = running
+            .iter()
+            .filter(|(_, s)| s.info.lock().is_ok_and(|i| i.app_id == app_id))
+            .map(|(name, s)| {
+                if let Ok(mut i) = s.info.lock() {
+                    i.problem = None;
+                }
+                s.again.notify_one();
+                name.clone()
+            })
+            .collect();
+        names.sort();
+        for n in &names {
+            log::info(format!(
+                "apps: instance {n} started again (its app was installed anew)"
+            ));
+        }
+        names
+    }
+
     /// `apps.stop`.
     pub fn stop(&self, state: &crate::service::State, instance: &str) -> Result<(), RpcError> {
         self.halt(state, instance)?;

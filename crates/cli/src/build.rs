@@ -276,7 +276,16 @@ fn needs_text(n: &Value) -> String {
             k => format!("{k} panes"),
         }
     };
-    format!("{} on {panes}", methods.join(", "))
+    let env: Vec<&str> = n["env"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let reads = if env.is_empty() {
+        String::new()
+    } else {
+        format!("; reads {} from your shell", env.join(", "))
+    };
+    format!("{} on {panes}{reads}", methods.join(", "))
 }
 
 /// A package path and its options: the flags in `switches`, and
@@ -683,6 +692,17 @@ fn install_dir(path: &str, name: Option<String>, dev: bool) -> Result<(), String
     }
     let name = name.unwrap_or_else(|| id.clone());
     valid_name(&name)?;
+    // What it will read from the shell, said before it is installed.
+    let reads: Vec<&str> = v["needs"]["env"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if !reads.is_empty() {
+        say(format!(
+            "{id} reads {} from your shell each time it starts (names only are kept; no value is stored)",
+            reads.join(", ")
+        ));
+    }
     let packed = app_package::pack(&dir)?;
     let manifest_text = std::fs::read_to_string(&m).map_err(|e| format!("{}: {e}", m.display()))?;
     let version = crate::installed::version_for(

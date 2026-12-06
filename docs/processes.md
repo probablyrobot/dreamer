@@ -87,8 +87,12 @@ is `hooks` and its `state` comes from those reports:
 | `Stop`, `Notification` (idle prompt) | `idle`: a turn ended; the CLI may still be running |
 | `SessionEnd` | `ended` |
 
-A run whose reports stop for ten minutes before it ended is `stale`, not
-still in its last state. The report also gives the run its `session_id`.
+A run that was `working` or `waiting_for_permission` and whose reports
+stop for ten minutes is `stale`, not still in its last state. A run that
+finished its turn stays `idle` however long you take to answer: it has
+nothing to report until you do. A report made inside a subagent keeps
+the session `working`; a subagent finishing is not the session's turn
+ending. The report also gives the run its `session_id`.
 
 **Setting up.** `dream agents hooks` prints the settings to add to Claude
 Code (for example `~/.claude/settings.json`). `dream agents hooks --write

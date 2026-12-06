@@ -373,6 +373,69 @@ fn start_script(
     })
 }
 
+/// What of the host's own environment a program is given: where things
+/// are, who the user is, the locale and the display, and how to reach the
+/// network. Nothing that could be somebody's secret.
+const BASE_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TERM",
+    "COLORTERM",
+    "LANG",
+    "TZ",
+    "TMPDIR",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    "SSH_AUTH_SOCK",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+];
+
+/// How long the user's shell may take to say what the named variables
+/// are.
+const SHELL_ENV_WAIT: Duration = Duration::from_secs(8);
+
+/// A program's environment: the base, the host's `LC_*`, `XDG_*` and
+/// `DREAMER_*` (never the launch ticket), and each name in `asked` as the
+/// user's shell has it now, else as the host has it.
+fn program_env(asked: &[String]) -> Vec<(String, String)> {
+    env_from(asked, &platform::shell_env(asked, SHELL_ENV_WAIT))
+}
+
+/// [`program_env`], with what the shell has `now`.
+fn env_from(
+    asked: &[String],
+    now: &std::collections::BTreeMap<String, String>,
+) -> Vec<(String, String)> {
+    let kept = |name: &str| {
+        BASE_ENV.contains(&name)
+            || name.starts_with("LC_")
+            || name.starts_with("XDG_")
+            || (name.starts_with("DREAMER_")
+                && name != "DREAMER_LAUNCH_ID"
+                && name != "DREAMER_LAUNCH_TICKET")
+    };
+    let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| kept(k)).collect();
+    for name in asked {
+        let value = now.get(name).cloned().or_else(|| std::env::var(name).ok());
+        // One the shell does not have is not set: the program says what
+        // it misses.
+        if let Some(v) = value {
+            env.retain(|(k, _)| k != name);
+            env.push((name.clone(), v));
+        }
+    }
+    env
+}
+
 /// Start the program and its I/O tasks.
 fn start_program(dir: &Path, m: &Manifest) -> Result<Running, String> {
     let spec = m.process.as_ref().ok_or("not a process app")?;
@@ -380,9 +443,12 @@ fn start_program(dir: &Path, m: &Manifest) -> Result<Running, String> {
     let mut child = tokio::process::Command::new(&prog)
         .args(spec.command.iter().skip(1))
         .current_dir(dir)
-        // The launch ticket is the host's; the program never sees it.
-        .env_remove("DREAMER_LAUNCH_ID")
-        .env_remove("DREAMER_LAUNCH_TICKET")
+        // Not the host's environment, which is the daemon's or tmux's
+        // from whenever that started: a base every program needs, and
+        // the variables the manifest names, as the user's shell has them
+        // now. The launch ticket is the host's; the program never sees it.
+        .env_clear()
+        .envs(program_env(&spec.env))
         .env("DREAMER_APP_PROTOCOL", PROTOCOL.to_string())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -1550,5 +1616,33 @@ exit 3
         );
         ran.expect("quit");
         let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
+    }
+
+    #[test]
+    fn a_program_gets_a_base_and_what_it_named_and_nothing_else_of_its_hosts() {
+        // Under `cargo test` the host's environment holds cargo's own
+        // variables: none of them is the program's.
+        assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+        let none = std::collections::BTreeMap::new();
+        let env = env_from(&[], &none);
+        let has = |env: &[(String, String)], k: &str| env.iter().any(|(n, _)| n == k);
+        assert!(has(&env, "PATH"));
+        assert!(!env.iter().any(|(k, _)| k.starts_with("CARGO")), "{env:?}");
+        assert!(!has(&env, "DREAMER_LAUNCH_TICKET"));
+
+        // A named one comes from the shell as it is now; one the shell
+        // lacks, from the host; one neither has is not set.
+        let mut now = std::collections::BTreeMap::new();
+        now.insert("API_KEY".to_owned(), "from-the-shell".to_owned());
+        let asked = [
+            "API_KEY".to_owned(),
+            "CARGO_MANIFEST_DIR".to_owned(),
+            "DREAMER_NO_SUCH_VARIABLE".to_owned(),
+        ];
+        let env = env_from(&asked, &now);
+        let value = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(value("API_KEY"), Some("from-the-shell"));
+        assert!(value("CARGO_MANIFEST_DIR").is_some());
+        assert_eq!(value("DREAMER_NO_SUCH_VARIABLE"), None);
     }
 }

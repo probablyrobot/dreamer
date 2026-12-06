@@ -433,9 +433,9 @@ fn run(args: Args) -> Result<ExitCode, String> {
             tokio::spawn(async move {
                 loop {
                     tokio::time::sleep(agents::Agents::stale_check_every()).await;
-                    for (provider, session) in s.agents.newly_stale() {
+                    for (provider, session, pane) in s.agents.newly_stale() {
                         s.notes
-                            .push(&provider, &session, None, notifications::kind::STALE, None);
+                            .push(&provider, &session, pane, notifications::kind::STALE, None);
                     }
                 }
             });

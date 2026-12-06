@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 88;
+pub const PROTOCOL_MINOR: u32 = 89;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3624,6 +3624,22 @@ pub struct AppInstanceRef {
     pub instance: String,
 }
 
+/// An app whose running instances are started again (apps.restart). Since API 1.89.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppRestart {
+    #[prost(string, tag = "1")]
+    pub app_id: String,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppRestarted {
+    /// The instances started again, by name.
+    #[prost(string, repeated, tag = "1")]
+    pub instances: Vec<String>,
+}
+
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LaunchedApp {
@@ -6937,6 +6953,7 @@ pub mod method {
     pub const APPS_OPEN_VIEW: &str = "apps.open_view";
     pub const APPS_OPEN_WINDOW: &str = "apps.open_window";
     pub const APPS_STOP: &str = "apps.stop";
+    pub const APPS_RESTART: &str = "apps.restart";
     pub const APPS_REGISTER: &str = "apps.register";
     pub const TERMINAL_LIST: &str = "terminal.list";
     pub const TERMINAL_WATCH: &str = "terminal.watch";
@@ -7651,6 +7668,13 @@ pub const METHODS: &[MethodInfo] = &[
         doc: "Stop an app instance; its trees are gone with it (owner only).",
     },
     MethodInfo {
+        name: "apps.restart",
+        params: "AppRestart",
+        result: "AppRestarted",
+        mutation: true,
+        doc: "End the program of every running instance of an app (a pinned app's, a window app's) and start it again from the package as installed now; each keeps its name and its view panes, which show it again (owner only). dream app install does this. Since API 1.89.",
+    },
+    MethodInfo {
         name: "apps.register",
         params: "RegisterApp",
         result: "Registration",
@@ -8098,6 +8122,7 @@ pub enum Request {
     AppsOpenView(AppViewOpen),
     AppsOpenWindow(OpenWindowApp),
     AppsStop(AppInstanceRef),
+    AppsRestart(AppRestart),
     AppsRegister(RegisterApp),
     TerminalList(TopologyParams),
     TerminalWatch(TerminalWatch),
@@ -8246,6 +8271,7 @@ impl Request {
             Self::AppsOpenView(_) => "apps.open_view",
             Self::AppsOpenWindow(_) => "apps.open_window",
             Self::AppsStop(_) => "apps.stop",
+            Self::AppsRestart(_) => "apps.restart",
             Self::AppsRegister(_) => "apps.register",
             Self::TerminalList(_) => "terminal.list",
             Self::TerminalWatch(_) => "terminal.watch",
@@ -8395,6 +8421,7 @@ impl Request {
             Self::AppsOpenView(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsOpenWindow(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsStop(v) => ::prost::Message::encode_to_vec(v),
+            Self::AppsRestart(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsRegister(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalList(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalWatch(v) => ::prost::Message::encode_to_vec(v),
@@ -8559,6 +8586,7 @@ impl Request {
             "apps.open_view" => Ok(Self::AppsOpenView(::prost::Message::decode(bytes)?)),
             "apps.open_window" => Ok(Self::AppsOpenWindow(::prost::Message::decode(bytes)?)),
             "apps.stop" => Ok(Self::AppsStop(::prost::Message::decode(bytes)?)),
+            "apps.restart" => Ok(Self::AppsRestart(::prost::Message::decode(bytes)?)),
             "apps.register" => Ok(Self::AppsRegister(::prost::Message::decode(bytes)?)),
             "terminal.list" => Ok(Self::TerminalList(::prost::Message::decode(bytes)?)),
             "terminal.watch" => Ok(Self::TerminalWatch(::prost::Message::decode(bytes)?)),
@@ -8720,6 +8748,7 @@ impl Request {
             Self::AppsOpenView(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsOpenWindow(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsStop(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AppsRestart(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsRegister(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalWatch(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -8878,6 +8907,7 @@ impl Request {
             "apps.open_view" => Ok(Self::AppsOpenView(serde_json::from_value(value)?)),
             "apps.open_window" => Ok(Self::AppsOpenWindow(serde_json::from_value(value)?)),
             "apps.stop" => Ok(Self::AppsStop(serde_json::from_value(value)?)),
+            "apps.restart" => Ok(Self::AppsRestart(serde_json::from_value(value)?)),
             "apps.register" => Ok(Self::AppsRegister(serde_json::from_value(value)?)),
             "terminal.list" => Ok(Self::TerminalList(serde_json::from_value(value)?)),
             "terminal.watch" => Ok(Self::TerminalWatch(serde_json::from_value(value)?)),
@@ -9039,6 +9069,7 @@ pub enum Response {
     AppsOpenView(AppViewOpened),
     AppsOpenWindow(AppWindowOpened),
     AppsStop(Empty),
+    AppsRestart(AppRestarted),
     AppsRegister(Registration),
     TerminalList(TerminalList),
     TerminalWatch(WatchResult),
@@ -9187,6 +9218,7 @@ impl Response {
             Self::AppsOpenView(_) => "apps.open_view",
             Self::AppsOpenWindow(_) => "apps.open_window",
             Self::AppsStop(_) => "apps.stop",
+            Self::AppsRestart(_) => "apps.restart",
             Self::AppsRegister(_) => "apps.register",
             Self::TerminalList(_) => "terminal.list",
             Self::TerminalWatch(_) => "terminal.watch",
@@ -9336,6 +9368,7 @@ impl Response {
             Self::AppsOpenView(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsOpenWindow(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsStop(v) => ::prost::Message::encode_to_vec(v),
+            Self::AppsRestart(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsRegister(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalList(v) => ::prost::Message::encode_to_vec(v),
             Self::TerminalWatch(v) => ::prost::Message::encode_to_vec(v),
@@ -9500,6 +9533,7 @@ impl Response {
             "apps.open_view" => Ok(Self::AppsOpenView(::prost::Message::decode(bytes)?)),
             "apps.open_window" => Ok(Self::AppsOpenWindow(::prost::Message::decode(bytes)?)),
             "apps.stop" => Ok(Self::AppsStop(::prost::Message::decode(bytes)?)),
+            "apps.restart" => Ok(Self::AppsRestart(::prost::Message::decode(bytes)?)),
             "apps.register" => Ok(Self::AppsRegister(::prost::Message::decode(bytes)?)),
             "terminal.list" => Ok(Self::TerminalList(::prost::Message::decode(bytes)?)),
             "terminal.watch" => Ok(Self::TerminalWatch(::prost::Message::decode(bytes)?)),
@@ -9661,6 +9695,7 @@ impl Response {
             Self::AppsOpenView(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsOpenWindow(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsStop(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AppsRestart(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsRegister(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalList(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::TerminalWatch(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -9819,6 +9854,7 @@ impl Response {
             "apps.open_view" => Ok(Self::AppsOpenView(serde_json::from_value(value)?)),
             "apps.open_window" => Ok(Self::AppsOpenWindow(serde_json::from_value(value)?)),
             "apps.stop" => Ok(Self::AppsStop(serde_json::from_value(value)?)),
+            "apps.restart" => Ok(Self::AppsRestart(serde_json::from_value(value)?)),
             "apps.register" => Ok(Self::AppsRegister(serde_json::from_value(value)?)),
             "terminal.list" => Ok(Self::TerminalList(serde_json::from_value(value)?)),
             "terminal.watch" => Ok(Self::TerminalWatch(serde_json::from_value(value)?)),
@@ -10341,6 +10377,11 @@ pub trait Service: Sync {
         &self,
         params: AppInstanceRef,
     ) -> impl ::core::future::Future<Output = Result<Empty, RpcError>> + Send;
+    /// End the program of every running instance of an app (a pinned app's, a window app's) and start it again from the package as installed now; each keeps its name and its view panes, which show it again (owner only). dream app install does this. Since API 1.89.
+    fn apps_restart(
+        &self,
+        params: AppRestart,
+    ) -> impl ::core::future::Future<Output = Result<AppRestarted, RpcError>> + Send;
     /// Trade a launch ticket for the app's narrow grant on this connection.
     fn apps_register(
         &self,
@@ -10791,6 +10832,7 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
             .await
             .map(Response::AppsOpenWindow),
         Request::AppsStop(p) => service.apps_stop(p).await.map(Response::AppsStop),
+        Request::AppsRestart(p) => service.apps_restart(p).await.map(Response::AppsRestart),
         Request::AppsRegister(p) => service.apps_register(p).await.map(Response::AppsRegister),
         Request::TerminalList(p) => service.terminal_list(p).await.map(Response::TerminalList),
         Request::TerminalWatch(p) => service.terminal_watch(p).await.map(Response::TerminalWatch),

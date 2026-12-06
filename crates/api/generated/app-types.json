@@ -1059,6 +1059,22 @@
         }
       }
     },
+    "AppRestart": {
+      "fields": {
+        "app_id": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
+    "AppRestarted": {
+      "fields": {
+        "instances": {
+          "repeated": true,
+          "type": "string"
+        }
+      }
+    },
     "AppRole": {
       "fields": {
         "pane": {
@@ -6572,6 +6588,7 @@
     "apps.publish": "AppViewPublish",
     "apps.publish_tree": "AppTreePublish",
     "apps.register": "RegisterApp",
+    "apps.restart": "AppRestart",
     "apps.start": "StartApp",
     "apps.stop": "AppInstanceRef",
     "apps.tree": "AppTreeQuery",
@@ -6964,5 +6981,5 @@
       }
     }
   },
-  "version": "1.88"
+  "version": "1.89"
 }

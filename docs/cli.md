@@ -140,7 +140,7 @@ in [termapp.md](termapp.md#building-an-app).
 
 | Command | Does |
 | --- | --- |
-| `dream app install PATH [--name NAME] [--dev]` | Check it, record its version, and install it. `PATH` is a folder or a `.dreamerapp` file |
+| `dream app install PATH [--name NAME] [--dev]` | Check it, record its version, and install it. `PATH` is a folder or a `.dreamerapp` file. Says which variables the app reads from your shell (`[process] env`), and starts its running instances (a pinned app's, a window app's) again with the new version |
 | `dream app install ID[@VERSION] [--name NAME]` | Install from the local registry: the newest version this Dreamer runs, or `VERSION` |
 | `dream app list` | Installed packages, and which differ from their package |
 | `dream app versions ID [--json]` | The versions the registry holds, which one is installed, and which are yanked |
