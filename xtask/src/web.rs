@@ -866,7 +866,10 @@ const INSPECT_CHECKS: usize = 5;
 /// - `system` (2), with the copy `later` added named as one on the system
 ///   and a download address that holds nothing: the first start links it
 ///   in place with no offer and no download, and a page loads with it.
-const INSTALL_CHECKS: usize = 14;
+/// - `stale` (2), with another version's component in the data directory
+///   and the desktop state where "Later" was answered: the start replaces
+///   it with this version's without offering, and a page loads with it.
+const INSTALL_CHECKS: usize = 16;
 
 /// The checks of pages through a host the web smoke reports (`smoke: web
 /// host:`), in a window of a stand-in host whose profile says `pages:
@@ -1090,6 +1093,32 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
     );
     let result = then(result, install("remembered", "data-again", "desktop-later"));
     let result = then(result, install("system", "data-system", "desktop-system"));
+    // Dreamer updated since Dreamer Web was added: the data directory
+    // holds another version's (its manifest is enough to be one), and the
+    // desktop state is the one where "Later" was answered.
+    let result = match result {
+        Ok(r) if r.status.success() => {
+            let web = root.join("data-stale/web");
+            std::fs::create_dir_all(&web)
+                .and_then(|()| {
+                    std::fs::set_permissions(
+                        root.join("data-stale"),
+                        std::fs::Permissions::from_mode(0o700),
+                    )
+                })
+                .and_then(|()| {
+                    std::fs::write(
+                        web.join(web_component::MANIFEST),
+                        format!(
+                            "{{\"cef\":\"1.0.0\",\"component\":\"dreamer-web\",\"target\":\"{}\",\"version\":\"0.0.1\"}}\n",
+                            web_component::TARGET.unwrap_or_default()
+                        ),
+                    )
+                })
+                .and_then(|()| then(Ok(r), install("stale", "data-stale", "desktop-later")))
+        }
+        other => other,
+    };
     let result = then(result, dreamer(&["--smoke-web".as_ref(), out.as_os_str()]));
     let result = then(result, dreamer(&["--smoke-web-restart".as_ref()]));
     // Pages through a host, in a window of the host's: its profile is

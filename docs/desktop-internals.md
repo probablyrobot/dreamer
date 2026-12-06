@@ -304,9 +304,13 @@ configuration directories:
     `DREAMER_WEB_URL` naming a directory with nothing in it, the first
     start must link `web/` to that copy, with no offer and no download,
     and a web page must load with it.
+  - `stale`: with another version's component in the data directory (its
+    manifest alone) and the desktop state where `later` was answered, the
+    start must replace it with this version's without offering anything,
+    and a web page must load with it.
 
   Each passed check is a `smoke: web install:` line, and the gate wants
-  all fourteen;
+  all sixteen;
 - the smoke opens a `data:` page beside the session's shell pane: one
   screen of `#2a6fdb`, then three screens of `#d9822b`, and a title that
   counts animation frames and reports the scroll position;

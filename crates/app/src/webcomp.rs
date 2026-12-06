@@ -45,8 +45,11 @@ use crate::theme::{Theme, c};
 pub(crate) enum Status {
     /// Ready to draw pages.
     Ready,
-    /// Not there; or there but another version's or not usable, and why.
+    /// Not there; or there but not usable, and why.
     Missing(Option<String>),
+    /// There, but another Dreamer version's (Dreamer was updated since it
+    /// was added), and what it is.
+    Stale(String),
     /// Being added.
     Adding(Step),
     /// The last try to add it failed, and why.
@@ -110,13 +113,14 @@ fn report(s: &Shared, mode: WebComponent) -> Option<api::WebComponentState> {
         Status::Ready => (W::Ready, None),
         Status::Adding(_) => (W::Adding, None),
         Status::Failed(why) => (W::Failed, Some(why.clone())),
-        Status::Missing(_) if mode == WebComponent::Never => (
+        Status::Missing(_) | Status::Stale(_) if mode == WebComponent::Never => (
             W::Off,
             Some(
                 "it is turned off in the desktop (web.component: never in dreamer.yaml)".to_owned(),
             ),
         ),
         Status::Missing(why) => (W::Missing, why.clone()),
+        Status::Stale(why) => (W::Missing, Some(why.clone())),
     };
     Some(api::WebComponentState {
         status: status as i32,
@@ -183,7 +187,8 @@ fn look() -> Status {
     match state {
         web_component::State::Ready(_) => Status::Ready,
         web_component::State::Missing => Status::Missing(None),
-        _ => Status::Missing(state.problem(&dir)),
+        web_component::State::Other(_) => Status::Stale(state.problem(&dir).unwrap_or_default()),
+        web_component::State::Broken(_) => Status::Missing(state.problem(&dir)),
     }
 }
 
@@ -195,7 +200,8 @@ pub(crate) fn look_now() -> bool {
     let now = look();
     let ready = with(|s| {
         match (&s.status, &now) {
-            (Status::Adding(_), _) | (Status::Failed(_), Status::Missing(_)) => {}
+            (Status::Adding(_), _) | (Status::Failed(_), Status::Missing(_) | Status::Stale(_)) => {
+            }
             _ => s.status = now,
         }
         s.looked = true;
@@ -298,8 +304,10 @@ fn answer(cx: &mut App, answer: &'static str) {
 
 /// At the desktop's start: look for the component off the UI thread; when
 /// it is missing, use a copy on the system in place, else (per
-/// `web.component`) add it or offer it once. With `never` it only looks,
-/// for the daemon to hear that it is not there.
+/// `web.component`) add it or offer it once. One that is there for another
+/// Dreamer version is brought up to this one without asking: adding it was
+/// the answer. With `never` it only looks, for the daemon to hear that it
+/// is not there.
 pub(crate) fn startup(cx: &mut App) {
     if !can_add() {
         return;
@@ -358,11 +366,13 @@ enum AtStart {
 
 /// What the start does with the component's status `now`, given
 /// `web.component` and whether the offer was answered at an earlier start
-/// (an answer, "Add" or "Later", is never asked again).
+/// (an answer, "Add" or "Later", is never asked again). Another version's
+/// component is replaced with this version's whatever was answered: it is
+/// there because it was added.
 fn at_start(now: &Status, mode: WebComponent, answered: bool) -> AtStart {
     match (now, mode) {
         (Status::Ready | Status::Adding(_), _) | (_, WebComponent::Never) => AtStart::Nothing,
-        (_, WebComponent::Auto) => AtStart::Add,
+        (Status::Stale(_), _) | (_, WebComponent::Auto) => AtStart::Add,
         (_, WebComponent::Ask) if answered => AtStart::Nothing,
         (_, WebComponent::Ask) => AtStart::Offer,
     }
@@ -471,10 +481,11 @@ pub(crate) fn in_pane_state() -> InPane {
     }
     match status() {
         Status::Ready => InPane::Nothing,
-        Status::Missing(_) if mode() == WebComponent::Never => InPane::Off,
+        Status::Missing(_) | Status::Stale(_) if mode() == WebComponent::Never => InPane::Off,
         Status::Missing(why) => InPane::Add(why.unwrap_or_else(|| {
             "Web pages need Dreamer Web (Chromium), which is added apart from Dreamer.".to_owned()
         })),
+        Status::Stale(why) => InPane::Add(why),
         Status::Adding(step) => InPane::Adding(step),
         Status::Failed(why) => InPane::Failed(why),
     }
@@ -557,7 +568,7 @@ mod tests {
     fn the_start_offers_only_what_is_missing_and_never_asks_twice() {
         let missing = [
             Status::Missing(None),
-            Status::Missing(Some("for another Dreamer".into())),
+            Status::Missing(Some("not usable".into())),
             Status::Failed("no network".into()),
         ];
         for now in &missing {
@@ -568,6 +579,18 @@ mod tests {
             assert_eq!(at_start(now, WebComponent::Auto, false), AtStart::Add);
             assert_eq!(at_start(now, WebComponent::Auto, true), AtStart::Add);
             assert_eq!(at_start(now, WebComponent::Never, false), AtStart::Nothing);
+        }
+        // Another Dreamer version's (Dreamer was updated): brought up to
+        // this version without asking, whatever was answered before,
+        // unless it is turned off.
+        let stale = Status::Stale("for Dreamer 0.17.3".into());
+        for answered in [false, true] {
+            assert_eq!(at_start(&stale, WebComponent::Ask, answered), AtStart::Add);
+            assert_eq!(at_start(&stale, WebComponent::Auto, answered), AtStart::Add);
+            assert_eq!(
+                at_start(&stale, WebComponent::Never, answered),
+                AtStart::Nothing
+            );
         }
         // There already (a copy on the system used in place counts), or
         // being added: nothing to offer or add.
