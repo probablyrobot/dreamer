@@ -691,6 +691,24 @@ async fn a_new_session_runs_the_default_shell_and_reports_its_first_pane() {
     let window = inv.panes[&domain::TmuxPaneId(pane)].window;
     let session = *inv.windows[&window].sessions.first().expect("session");
     assert_eq!(inv.sessions[&session].windows.len(), 1);
+    // Nobody named it: it has this machine's name, and the next one that
+    // name with a number, never tmux's own numbers.
+    let machine = platform::session_name(&platform::host_name(), |_| false);
+    assert_eq!(inv.sessions[&session].name, machine);
+    let r = actions
+        .submit(&mut h.ep, submit(Kind::NewSession(NewSession::default())))
+        .await
+        .expect("another session");
+    assert!(completed(&r).starts_with("created session $"), "{r:?}");
+    let inv = h.ep.tracker.inventory();
+    assert!(
+        inv.sessions
+            .values()
+            .any(|s| s.name == format!("{machine}-2")),
+        "{:?}",
+        inv.sessions.values().map(|s| &s.name).collect::<Vec<_>>()
+    );
+    let before = before + 1;
 
     // A name already taken is refused before anything reaches tmux.
     let taken = inv.sessions[&session].name.clone();

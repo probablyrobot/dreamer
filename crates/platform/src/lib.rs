@@ -399,3 +399,71 @@ mod tests {
         assert!(session_of(std::process::id()).is_some());
     }
 }
+
+/// This machine's name, as the system has it (`uname -n`): it may carry a
+/// domain. `localhost` when the system has none.
+pub fn host_name() -> String {
+    let name = rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .trim()
+        .to_owned();
+    if name.is_empty() {
+        "localhost".into()
+    } else {
+        name
+    }
+}
+
+/// The name for a tmux session nobody named, on the machine called `host`:
+/// the host's short name (up to its first `.`), with what a tmux session
+/// name cannot hold (`.` and `:`) or a shell would trip on turned into
+/// `-`; then `-2`, `-3`, ... while `taken` says the name is in use.
+pub fn session_name(host: &str, taken: impl Fn(&str) -> bool) -> String {
+    let short: String = host
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let base = if short.trim_matches('-').is_empty() {
+        "main".to_owned()
+    } else {
+        short
+    };
+    if !taken(&base) {
+        return base;
+    }
+    (2u32..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|n| !taken(n))
+        .unwrap_or(base)
+}
+
+#[cfg(test)]
+mod session_name_tests {
+    use super::session_name;
+
+    #[test]
+    fn a_session_is_named_after_the_machine_and_numbered_when_taken() {
+        assert_eq!(session_name("quark.local", |_| false), "quark");
+        assert_eq!(
+            session_name("Igors-MacBook-Pro.lan", |_| false),
+            "Igors-MacBook-Pro"
+        );
+        assert_eq!(session_name("build box:1", |_| false), "build-box-1");
+        assert_eq!(session_name("", |_| false), "main");
+        assert_eq!(session_name("quark", |n| n == "quark"), "quark-2");
+        assert_eq!(
+            session_name("quark", |n| n == "quark" || n == "quark-2"),
+            "quark-3"
+        );
+    }
+}

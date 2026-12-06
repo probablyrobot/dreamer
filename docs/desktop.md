@@ -68,7 +68,10 @@ them where tmux lists its own.
   lists `local` and every host with its state, then the sessions of the
   one in view; with no hosts it lists only the sessions. The place in
   view is highlighted. Clicking a session shows it in this window (this
-  is local: it does not switch any tmux client). Clicking a host shows
+  is local: it does not switch any tmux client); double-clicking one
+  asks for a new name for it, as "Rename session…" in the palette does.
+  A session nobody named has the machine's name (`quark`, then
+  `quark-2`). Clicking a host shows
   that machine's tmux in this window ([Remote hosts](#remote-hosts)). On
   macOS, and with `window.decorations: none`, the strip is the title bar.
   Under a system title bar it is drawn only when there is more than one
@@ -259,8 +262,8 @@ Enter.
 Each desktop window shows one tmux session, and windows behave as a
 terminal's do:
 - **New Window** (Cmd-N, Ctrl-Shift-N) opens another window on a **new
-  tmux session**: a fresh shell in your home directory, in a session tmux
-  names. It never reuses a session another window shows. The new window
+  tmux session**: a fresh shell in your home directory, in a session named
+  after the machine. It never reuses a session another window shows. The new window
   opens a little below and to the right of the active one.
 - **Tabs are tmux windows.** New Tab (Cmd-T) adds a tmux window to this
   window's session; Next Tab and Previous Tab switch between them.
@@ -615,6 +618,7 @@ Escape closes.
 | Split pane right, Split pane down | Splits the focused pane (`split_pane`) |
 | New tab (tmux window) | Adds a tmux window at the end of the session (`new_window`) |
 | Rename window… | Asks for a name, then renames the shown tmux window |
+| Rename session… | Asks for a name, then renames the shown tmux session: the name in the strip at the top. A name cannot hold `.` or `:` |
 | Next tab, Previous tab (tmux window) | Switches tmux windows, wrapping around |
 | Focus next pane | Moves focus here and in tmux |
 | Zoom or unzoom pane | Toggles zoom |

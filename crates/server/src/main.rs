@@ -507,12 +507,7 @@ async fn serve(listener: UnixListener, rpc: UnixListener, state: Arc<State>) -> 
 }
 
 pub(crate) fn host_name() -> String {
-    std::fs::read_to_string("/etc/hostname")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .or_else(|| std::env::var("HOST").ok())
-        .unwrap_or_else(|| "localhost".into())
+    platform::host_name()
 }
 
 #[cfg(test)]

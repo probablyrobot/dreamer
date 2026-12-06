@@ -38,7 +38,14 @@ dreamerd --version | --self-check
 Without a socket option, the daemon drives **Dreamer's own tmux server**,
 `tmux -L dreamer`, so the tmux you run in a terminal stays out of it.
 When that server is not running, or has no sessions, the daemon starts it
-with one session in your home folder. It reads `tmux.conf` in Dreamer's
+with one session in your home folder, named after the machine (its short
+host name, such as `quark`), so it is told from other machines' sessions
+in the desktop. A session created later with no name of its own is
+`quark-2`, then `quark-3`; a double click on the name in the desktop,
+"Rename session…" in its palette, or
+`tmux rename-session`, changes any of them. A server an earlier Dreamer
+started has its session `0` given the machine's name the first time this
+daemon attaches, and never again. It reads `tmux.conf` in Dreamer's
 configuration directory, which Dreamer writes with settings tuned for it
 when missing (or what `tmux.config` names; see
 [settings.md](settings.md#tmux-server)); the daemon reads that file into

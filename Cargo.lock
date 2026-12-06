@@ -2056,6 +2056,7 @@ version = "0.18.0"
 dependencies = [
  "dreamer-api",
  "dreamer-domain",
+ "dreamer-platform",
  "dreamer-tmux-backend",
  "serde_json",
  "tokio",
