@@ -503,20 +503,47 @@ fn shell_env_of(
     if names.is_empty() {
         return found;
     }
-    let child = std::process::Command::new(shell)
-        .args(["-i", "-l", "-c"])
+    // Asked as the shell a terminal starts, which reads both of the user's
+    // profiles; a shell that does not take those options (an older `dash`)
+    // is asked more plainly.
+    let asked: [&[&str]; 3] = [&["-i", "-l", "-c"], &["-l", "-c"], &["-c"]];
+    let Some(text) = asked
+        .iter()
+        .find_map(|options| shell_output(shell, options, MARK, timeout))
+    else {
+        return found;
+    };
+    // The mark is a line of its own. Some shells also export what they
+    // last ran (`_`), so the word alone can come up again further down.
+    for line in text.lines().skip_while(|line| line.trim_end() != MARK) {
+        if let Some((name, value)) = line.split_once('=')
+            && names.iter().any(|n| n == name)
+        {
+            found.insert(name.to_owned(), value.to_owned());
+        }
+    }
+    found
+}
+
+/// What `shell` prints for its environment after `mark`, started with
+/// `options`; nothing when it does not start, does not answer in `timeout`,
+/// or never prints the mark.
+fn shell_output(
+    shell: &std::ffi::OsStr,
+    options: &[&str],
+    mark: &str,
+    timeout: std::time::Duration,
+) -> Option<String> {
+    let mut child = std::process::Command::new(shell)
+        .args(options)
         // The mark comes after whatever the profile prints.
-        .arg(format!("echo {MARK}; exec /usr/bin/env"))
+        .arg(format!("echo {mark}; exec /usr/bin/env"))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else {
-        return found;
-    };
-    let Some(mut out) = child.stdout.take() else {
-        return found;
-    };
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut text = Vec::new();
@@ -526,18 +553,10 @@ fn shell_env_of(
     let text = rx.recv_timeout(timeout).unwrap_or_default();
     let _ = child.kill();
     let _ = child.wait();
-    let text = String::from_utf8_lossy(&text);
-    let Some((_, env)) = text.rsplit_once(MARK) else {
-        return found;
-    };
-    for line in env.lines() {
-        if let Some((name, value)) = line.split_once('=')
-            && names.iter().any(|n| n == name)
-        {
-            found.insert(name.to_owned(), value.to_owned());
-        }
-    }
-    found
+    let text = String::from_utf8_lossy(&text).into_owned();
+    text.lines()
+        .any(|line| line.trim_end() == mark)
+        .then_some(text)
 }
 
 #[cfg(test)]
