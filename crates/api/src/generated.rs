@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 87;
+pub const PROTOCOL_MINOR: u32 = 88;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -6116,7 +6116,7 @@ pub struct SystemUsage {
     pub sampling: bool,
 }
 
-/// Open a web page in a new tmux pane: a placeholder pane, marked as a web pane, whose rectangle desktops that can draw web pages fill with the page. With pane, the pane is split; otherwise a new window opens in session.
+/// Open a web page in a new tmux pane: a placeholder pane, marked as a web pane, whose rectangle desktops that can draw web pages fill with the page. With pane, the pane is split; with into, that pane becomes the web pane where it is; otherwise a new window opens in session.
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WebOpen {
@@ -6134,6 +6134,10 @@ pub struct WebOpen {
     #[prost(string, optional, tag = "4")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    /// Show the page in this existing pane instead, in place of its program, keeping the pane's place in its window (a workspace's `web:` pane). Not with pane. Since API 1.88.
+    #[prost(uint32, optional, tag = "6")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub into: Option<u32>,
     /// While Dreamer Web is not installed in a desktop that reports it (web.component) and is being added or offered there: how long to wait for it before failing; default 600000 (ten minutes), at most that. 0 returns as soon as the pane exists, as with no desktop running.
     #[prost(uint32, optional, tag = "5")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -7945,7 +7949,7 @@ pub const METHODS: &[MethodInfo] = &[
         params: "WebOpen",
         result: "WebOpened",
         mutation: true,
-        doc: "Open a web page in a new placeholder pane that desktops draw the page in (owner, or an agent at own or elsewhere, which asks before splitting a pane it did not create). While Dreamer Web is being added or offered in the desktop, waits until it is there (wait_ms); fails with PRECONDITION, the pane closed, when it is turned off, its install failed, the pane was closed, or the wait ran out.",
+        doc: "Open a web page in a new placeholder pane that desktops draw the page in, or in an existing pane (into), in place of its program (owner, or an agent at own or elsewhere, which asks before splitting or taking a pane it did not create). While Dreamer Web is being added or offered in the desktop, waits until it is there (wait_ms); fails with PRECONDITION, the pane closed, when it is turned off, its install failed, the pane was closed, or the wait ran out.",
     },
     MethodInfo {
         name: "web.component",
@@ -10544,7 +10548,7 @@ pub trait Service: Sync {
         &self,
         params: AppCall,
     ) -> impl ::core::future::Future<Output = Result<AppCallResult, RpcError>> + Send;
-    /// Open a web page in a new placeholder pane that desktops draw the page in (owner, or an agent at own or elsewhere, which asks before splitting a pane it did not create). While Dreamer Web is being added or offered in the desktop, waits until it is there (wait_ms); fails with PRECONDITION, the pane closed, when it is turned off, its install failed, the pane was closed, or the wait ran out.
+    /// Open a web page in a new placeholder pane that desktops draw the page in, or in an existing pane (into), in place of its program (owner, or an agent at own or elsewhere, which asks before splitting or taking a pane it did not create). While Dreamer Web is being added or offered in the desktop, waits until it is there (wait_ms); fails with PRECONDITION, the pane closed, when it is turned off, its install failed, the pane was closed, or the wait ran out.
     fn web_open(
         &self,
         params: WebOpen,

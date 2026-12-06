@@ -293,12 +293,19 @@ async fn act_of(state: &State, r: &Request) -> Result<Option<Act>, RpcError> {
                 format!("open the app {} in a new window", p.app_id),
             ),
         },
-        Request::WebOpen(p) => match p.pane {
-            Some(pane) => act(
+        Request::WebOpen(p) => match (p.into, p.pane) {
+            (Some(pane), _) => act(
+                vec![pane],
+                format!(
+                    "end the program in pane %{pane} and open {} there",
+                    address(&p.url)
+                ),
+            ),
+            (None, Some(pane)) => act(
                 vec![pane],
                 format!("split pane %{pane} to open {}", address(&p.url)),
             ),
-            None => act(
+            (None, None) => act(
                 Vec::new(),
                 format!("open {} in a new window", address(&p.url)),
             ),

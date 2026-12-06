@@ -801,3 +801,54 @@ async fn web_open_waits_for_dreamer_web_and_fails_cleanly_without_it() {
         }
     }
 }
+
+/// `into`: an existing pane becomes the web pane where it is (a
+/// workspace's `web:` pane), with no pane added.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_opens_in_an_existing_pane_in_place_of_its_program() {
+    let s = Setup::new();
+    let c = s.client().await;
+    let before = topology(&c).await;
+    let first = before.panes[0].id;
+    let pane = open(
+        &c,
+        api::WebOpen {
+            url: PAGE.into(),
+            into: Some(first),
+            wait_ms: Some(0),
+            ..api::WebOpen::default()
+        },
+    )
+    .await
+    .expect("web.open into");
+    assert_eq!(pane, first);
+    let after = topology(&c).await;
+    assert_eq!(after.panes.len(), before.panes.len(), "{after:?}");
+    let it = after.panes.iter().find(|p| p.id == first).expect("pane");
+    assert_eq!(it.web.as_deref(), Some(PAGE));
+
+    // Not with `pane`, and not a pane that is not there.
+    let both = open(
+        &c,
+        api::WebOpen {
+            url: PAGE.into(),
+            into: Some(first),
+            pane: Some(first),
+            ..api::WebOpen::default()
+        },
+    )
+    .await
+    .expect_err("refused");
+    assert!(both.message.contains("exclusive"), "{both:?}");
+    let none = open(
+        &c,
+        api::WebOpen {
+            url: PAGE.into(),
+            into: Some(9999),
+            ..api::WebOpen::default()
+        },
+    )
+    .await
+    .expect_err("no pane");
+    assert!(none.message.contains("no pane"), "{none:?}");
+}

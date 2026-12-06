@@ -177,6 +177,27 @@ async fn place(state: &Arc<State>, p: api::WebOpen) -> Result<TmuxPaneId, RpcErr
         background: true,
         ..Launch::default()
     };
+    if let Some(into) = p.into {
+        if p.pane.is_some() {
+            return Err(RpcError::new(
+                code::INVALID_PARAMS,
+                "`into` and `pane` are exclusive",
+            ));
+        }
+        // The pane where it is: marked first, so no desktop draws the
+        // placeholder as a terminal.
+        let pane = TmuxPaneId(into);
+        if !ep.tracker.inventory().panes.contains_key(&pane) {
+            return Err(RpcError::new(code::NOT_FOUND, format!("no pane %{into}")));
+        }
+        set_url(&ep.conn, pane, &url, "").await?;
+        ep.tracker
+            .refresh()
+            .await
+            .map_err(|e| RpcError::new(code::UNAVAILABLE, format!("cannot read tmux: {e}")))?;
+        log::info(format!("web: opened a page in pane %{into}, in place"));
+        return Ok(pane);
+    }
     let pane = match (p.pane, p.session) {
         (Some(target), _) => {
             ops::split_pane(

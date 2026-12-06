@@ -116,12 +116,7 @@ impl Composer<'_> {
         }
         let short = self.opts.host.split('.').next().unwrap_or_default();
         if let Some(url) = p.surface.strip_prefix("web:") {
-            // No workspace pane is a web page yet: its place is kept, and
-            // the address said.
-            key(&mut m, "title", url);
-            self.notes.push(format!(
-                "pane %{id}: the web page {url} is saved as a shell"
-            ));
+            key(&mut m, "web", url);
             self.count += 1;
             return Some(m);
         }
@@ -962,6 +957,29 @@ mod tests {
         };
         let saved = compose("s", &[window()], &panes, &procs, &apps, &quiet).expect("composed");
         assert!(!saved.text.contains("tail"), "{}", saved.text);
+    }
+
+    #[test]
+    fn a_web_pane_is_saved_with_its_address() {
+        let mut panes = HashMap::new();
+        panes.insert(
+            4,
+            PaneRow {
+                surface: "web:http://localhost:3000/".into(),
+                start: "dreamer-placeholder page".into(),
+                ..pane(40, "/home/me")
+            },
+        );
+        let w = Win {
+            layout: layout("200x50,0,0,4"),
+            ..window()
+        };
+        let saved =
+            compose("s", &[w], &panes, &Procs::new(), &Apps::default(), &opts()).expect("composed");
+        let file = workspace_config::parse(&saved.text, None).expect("a workspace file");
+        let one = &file.windows[0].panes.as_ref().expect("one pane")[0];
+        assert_eq!(one.web.as_deref(), Some("http://localhost:3000/"));
+        assert_eq!((one.shell.as_deref(), one.cwd.as_deref()), (None, None));
     }
 
     #[test]

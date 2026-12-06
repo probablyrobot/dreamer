@@ -101,4 +101,7 @@ pub struct NodeSpec {
     // Workspace files only.
     /// An installed pane app, run in this pane.
     pub app: Option<String>,
+    /// A web page, shown in this pane: a URL, or an address as typed into
+    /// a browser.
+    pub web: Option<String>,
 }

@@ -23,11 +23,19 @@ struct WindowApp {
     open: api::OpenWindowApp,
 }
 
-/// The apps a workspace runs, found and checked.
+/// A web pane: window index, pane slot, and the page's address.
+struct WebPane {
+    window: usize,
+    slot: PaneRef,
+    url: String,
+}
+
+/// The apps a workspace runs, found and checked, and the pages it shows.
 #[derive(Default)]
 pub struct Apps {
     panes: Vec<PaneApp>,
     windows: Vec<WindowApp>,
+    webs: Vec<WebPane>,
 }
 
 /// What a grant lets an app do, in one line.
@@ -66,6 +74,13 @@ pub fn find(plan: &Plan, file: &Path) -> Result<Apps, String> {
     let mut errors = Vec::new();
     let cwd = Some(plan.root.display().to_string());
     for (i, w) in plan.windows.iter().enumerate() {
+        for (slot, url) in &w.webs {
+            apps.webs.push(WebPane {
+                window: i,
+                slot: *slot,
+                url: url.clone(),
+            });
+        }
         if let Some(name) = &w.app {
             let dir = apps_dir.join(name);
             if !dir.join("app.toml").is_file() {
@@ -131,7 +146,7 @@ pub fn find(plan: &Plan, file: &Path) -> Result<Apps, String> {
 
 impl Apps {
     pub fn is_empty(&self) -> bool {
-        self.panes.is_empty() && self.windows.is_empty()
+        self.panes.is_empty() && self.windows.is_empty() && self.webs.is_empty()
     }
 
     /// What `dream workspace check` says for window `i` when it is a
@@ -150,6 +165,9 @@ impl Apps {
     /// What `dream workspace check` says for pane `slot` of window `i`
     /// when it runs a pane app.
     pub fn pane_line(&self, i: usize, slot: PaneRef) -> Option<String> {
+        if let Some(w) = self.webs.iter().find(|w| w.window == i && w.slot == slot) {
+            return Some(format!("web page {}", w.url));
+        }
         self.panes
             .iter()
             .find(|p| p.window == i && p.slot == slot)
@@ -190,6 +208,29 @@ impl Apps {
                 .await
                 .map_err(|e| format!("{}: {}", p.name, crate::daemon::explain(e)))?;
             println!("launched {} in pane %{}", p.name, pane.0);
+        }
+        for web in &self.webs {
+            let w = &plan.windows[web.window];
+            let Some(pane) = w
+                .declared
+                .iter()
+                .position(|r| *r == web.slot)
+                .and_then(|k| done.windows.get(web.window)?.1.get(k))
+            else {
+                return Err(format!("the pane for {} was not created", web.url));
+            };
+            let r = api::WebOpen {
+                url: web.url.clone(),
+                into: Some(pane.0),
+                // The page shows once a desktop can draw it; `up` does
+                // not wait for one.
+                wait_ms: Some(0),
+                ..api::WebOpen::default()
+            };
+            c.call(api::Request::WebOpen(r))
+                .await
+                .map_err(|e| format!("{}: {}", web.url, crate::daemon::explain(e)))?;
+            println!("opened {} in pane %{}", web.url, pane.0);
         }
         for w in &self.windows {
             let Some((placeholder, _)) = done.windows.get(w.window) else {
