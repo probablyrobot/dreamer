@@ -4823,3 +4823,56 @@ fn a_session_is_saved_and_restored_with_its_splits_folders_and_programs() {
             .contains("sleep 4321")
     );
 }
+
+/// A workspace's `web:` pane is a web pane in its place in the layout,
+/// and a saved session names the page again.
+#[test]
+fn a_workspace_opens_a_page_in_its_pane_and_saving_keeps_the_address() {
+    let cli = Cli::new();
+    let file = cli.root.join("pages.yaml");
+    std::fs::write(
+        &file,
+        "version: 1\nname: pages\nwindows:\n  - layout:\n      split: horizontal\n      panes:\n        - title: shell\n        - web: about:blank\n          size: 40%\n",
+    )
+    .expect("workspace");
+    let checked = cli.run(&["workspace", "check", &file.display().to_string()]);
+    let said = String::from_utf8_lossy(&checked.stdout).into_owned();
+    assert!(
+        checked.status.success() && said.contains("web page about:blank"),
+        "{checked:?}"
+    );
+    let said = cli.ok(&["workspace", "up", &file.display().to_string()]);
+    assert!(said.contains("opened about:blank in pane %"), "{said}");
+
+    let t = cli.topology();
+    let panes = t["panes"].as_array().expect("panes");
+    let pages: Vec<&serde_json::Value> = panes
+        .iter()
+        .filter(|p| p["web"].as_str() == Some("about:blank"))
+        .collect();
+    assert_eq!(pages.len(), 1, "{t}");
+    // In its place: the second pane of a window of two.
+    let window = &pages[0]["window"];
+    assert_eq!(
+        panes.iter().filter(|p| &p["window"] == window).count(),
+        2,
+        "{t}"
+    );
+    assert!(pages[0]["left"].as_u64().is_some_and(|x| x > 0), "{t}");
+
+    let saved = cli.ok(&["workspace", "save", "pages", "--print"]);
+    assert!(saved.contains("web: about:blank"), "{saved}");
+
+    // Not with a program of its own.
+    std::fs::write(
+        &file,
+        "version: 1\nwindows:\n  - panes:\n      - web: about:blank\n        run: ls\n",
+    )
+    .expect("workspace");
+    let refused = cli.run(&["workspace", "check", &file.display().to_string()]);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("a web pane shows the page"),
+        "{refused:?}"
+    );
+}
