@@ -1727,14 +1727,31 @@ impl api::Service for DaemonService {
             e.message.clone(),
             e.detail.clone(),
         );
-        self.0.agents.report(e).await;
+        let idle_prompt = e.event == "Notification" && detail.as_deref() == Some("idle_prompt");
+        let pane = pane_of_process(&self.0, hook).await;
+        if self.0.agents.report_from(e, pane).await {
+            // At work again: what waited for the user no longer does.
+            self.0.notes.answered(&provider, &session);
+        }
         if let Some(kind) = told {
-            let pane = pane_of_process(&self.0, hook).await;
-            // A session that ended says why; the rest say their message.
-            let text = message.or(detail.filter(|_| kind == crate::notifications::kind::ENDED));
-            self.0
-                .notes
-                .push(&provider, &session, pane, kind, text.as_deref());
+            use crate::notifications::kind as k;
+            // A session that ended says how, in words; the rest say their
+            // message.
+            let text = match kind {
+                k::ENDED => Some(crate::notifications::ended_text(detail.as_deref()).to_owned()),
+                _ => message,
+            };
+            if idle_prompt {
+                // "Waiting for your input" after a finished turn is that
+                // turn's notification, said again.
+                self.0
+                    .notes
+                    .waiting(&provider, &session, pane, text.as_deref());
+            } else {
+                self.0
+                    .notes
+                    .push(&provider, &session, pane, kind, text.as_deref());
+            }
         }
         Ok(api::Empty {})
     }
@@ -2271,6 +2288,12 @@ impl api::Service for DaemonService {
     ) -> Result<api::AppWindowOpened, RpcError> {
         crate::arrivals::app_allowed(&p.app_id)?;
         self.0.instances.open_window(&self.0, p).await
+    }
+
+    async fn apps_restart(&self, p: api::AppRestart) -> Result<api::AppRestarted, RpcError> {
+        Ok(api::AppRestarted {
+            instances: self.0.instances.restart_app(&p.app_id),
+        })
     }
 
     async fn apps_stop(&self, p: api::AppInstanceRef) -> Result<api::Empty, RpcError> {

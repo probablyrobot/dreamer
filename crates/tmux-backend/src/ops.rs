@@ -553,6 +553,11 @@ pub const VIEW: &str = "@dreamer_view";
 /// were added, hidden, or resized by the user in it.
 pub const WINDOW_PINS: &str = "@dreamer_pins";
 
+/// The window user option that holds the sizes a window's other panes had
+/// when a pin was hidden in it, so showing the pin puts them back:
+/// `PIN|%ID:COLSxROWS,...` entries joined by `;`.
+pub const WINDOW_PIN_SIZES: &str = "@dreamer_pin_sizes";
+
 /// A web pane's page scroll position as the desktop last reported it, in
 /// CSS pixels: `X Y`.
 pub const WEB_SCROLL: &str = "@dreamer_web_scroll";

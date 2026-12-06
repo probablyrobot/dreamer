@@ -148,7 +148,37 @@ pub(crate) fn deploy(name: &str, id: &str, version: &str, bytes: &[u8]) -> Resul
         dest.display()
     ));
     crate::env::autosave(&[&rel], &format!("Install app {name} {version}"));
+    restart_running(id);
     Ok(())
+}
+
+/// The instances of app `id` a running daemon keeps (a pinned app, a
+/// window app's) run the program they were started with: have them
+/// started again, from what is installed now. With no daemon running
+/// there is none.
+fn restart_running(id: &str) {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+    let restarted = rt.block_on(async {
+        let c = crate::daemon::connect().await.ok()?;
+        match c
+            .call(api::Request::AppsRestart(api::AppRestart {
+                app_id: id.to_owned(),
+            }))
+            .await
+        {
+            Ok(api::Response::AppsRestart(r)) => Some(r.instances),
+            // An older daemon: its instances keep the old program.
+            _ => None,
+        }
+    });
+    for name in restarted.unwrap_or_default() {
+        crate::build::say(format!("started {name} again with the new version"));
+    }
 }
 
 /// How an installed folder stands against its package.

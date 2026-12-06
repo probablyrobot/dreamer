@@ -161,7 +161,13 @@ Dreamer's pi extension ([mcp.md](mcp.md#app-tools)).
 
 An installed app that is running reloads itself when its files change,
 and an install replaces its files whole. A version that does not validate
-leaves the running one in place.
+leaves the running one in place. An app that runs as an instance with no
+pane of its own (a [pinned app](settings.md#pinned-panes), a window
+app) is started again by the install, `dream app rollback` included: the
+daemon ends its program and starts it from the new files under the same
+name (`apps.restart`), and the panes that show it show the new version
+with nothing to close or reopen. `dream app install` says which
+instances it started again.
 
 Events about a pane reach an app only when that pane is in its grant. A
 monitor of jobs, which run in their own panes, sets `all_panes = true`.
@@ -1212,11 +1218,32 @@ capabilities = ["process", "tmux.topology"]
 
 [process]
 command = ["./counter", "--fast"]   # the program and its arguments; no shell
+env = ["OPENAI_API_KEY"]            # variables it reads from your shell: names, never values
 ```
 
 - **The program.** A program with a `/` in it is relative to the package
   directory; a bare name is looked up on `PATH`. It runs in the package
-  directory, with the app host's environment minus the launch ticket.
+  directory.
+- **Its environment.** The program does not get the environment of
+  whatever started it (the daemon's, which is as old as the daemon). It
+  gets a base (`PATH`, `HOME`, `USER`, `SHELL`, `TERM`, the locale, the
+  display, `SSH_AUTH_SOCK`, the proxy variables, `XDG_*`, `DREAMER_*`
+  without the launch ticket) and the variables `env` names. Each named
+  variable is read from your shell every time the program starts or is
+  started again: an interactive login shell (`$SHELL -i -l`), so what
+  your profile and rc file export now is what the app gets; one the
+  shell does not have is not set.
+- **Keys and other secrets.** `env` is the way to give an app an API
+  key. Only the names are in the manifest. A value is read from your
+  shell when the program starts and passed to that program only: it is
+  not written to the package, to Dreamer's configuration directory (so
+  `dream env` never versions or publishes it), or to anything the daemon
+  keeps. `dream app check` and `dream app install` say which variables
+  an app reads. `dream app pack`, `install` and `publish` refuse a
+  package that carries a file of keys by its name (`.env` files are left
+  out as dot files; `prod.env`, `*.pem`, `*.key`, `credentials*`,
+  `secrets.*`, `id_rsa*` are refused unless `.dreamerignore` lists
+  them), so a published app cannot take them along.
 - **The capability.** A `[process]` without `process` in
   `capabilities` is refused with that reason, by `--check`, `dream app
   check` and `install`, and when the app is run. `process` is not an API

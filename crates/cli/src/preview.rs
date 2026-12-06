@@ -303,15 +303,33 @@ fn png(d: &DaemonArgs, path: &str, file: &Path, session_id: Option<u32>) -> Resu
         let pkg = prepare(path)?;
         warn(&pkg.problems);
         let c = session(d).await?;
-        let pane = match open_preview(&c, &pkg).await? {
-            Some(p) => p,
+        let (pane, opened) = match open_preview(&c, &pkg).await? {
+            Some(p) => (p, false),
             None => {
                 let p = launch(&c, &pkg, session_id).await?;
                 println!("opened a preview of {} in pane %{p}", pkg.id);
-                p
+                (p, true)
             }
         };
-        let got = capture(&c, pane, &file).await?;
+        let got = match capture(&c, pane, &file).await {
+            Ok(got) => got,
+            Err(e) => {
+                // A preview opened for an image that never came is not
+                // left behind; one that was open already stays.
+                if opened {
+                    let _ = c
+                        .call(Request::ActionsSubmit(api::SubmitAction {
+                            action: Some(api::Action {
+                                kind: Some(api::action::Kind::KillPane(api::KillPane { pane })),
+                            }),
+                            ..api::SubmitAction::default()
+                        }))
+                        .await;
+                    return Err(format!("{e} (the preview in pane %{pane} was closed)"));
+                }
+                return Err(e);
+            }
+        };
         println!(
             "wrote {} ({}x{}) from pane %{pane}",
             got.path, got.width, got.height

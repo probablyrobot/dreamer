@@ -47,6 +47,14 @@ pub fn hook(args: &[String]) -> ExitCode {
     let (Some(session_id), Some(event)) = (text("session_id"), text("hook_event_name")) else {
         return ExitCode::SUCCESS;
     };
+    // A report made inside a subagent carries the subagent's id. Its stop
+    // is not the session's turn ending, and what it says is not said to
+    // the user: the session goes on working.
+    if v.get("agent_id").is_some_and(|a| !a.is_null())
+        && matches!(event.as_str(), "Stop" | "Notification" | "SessionEnd")
+    {
+        return ExitCode::SUCCESS;
+    }
     let report = api::AgentEvent {
         provider: "claude".into(),
         detail: text("notification_type").or_else(|| text("reason")),

@@ -493,3 +493,83 @@ fn two_view_panes_show_one_view_and_a_key_in_either_reaches_the_app() {
         assert_eq!(i[0].state, "live");
     });
 }
+
+/// `apps.restart` (what `dream app install` asks for): an app's running
+/// instance is started again from the package as it is now, under the
+/// same name, so what shows it shows the new version.
+#[test]
+fn a_running_instance_is_started_again_from_the_package_as_installed_now() {
+    let s = setup();
+    let dir = s.root.join("pkg");
+    package(&dir);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        let Response::AppsStart(started) = c
+            .call(Request::AppsStart(api::StartApp {
+                app_id: "test.instance".into(),
+                grant: Some(api::Grant {
+                    methods: vec!["tmux.topology".into()],
+                    all_panes: true,
+                    ..api::Grant::default()
+                }),
+                argv: vec![
+                    APP.into(),
+                    "--instance".into(),
+                    dir.join("app.toml").display().to_string(),
+                ],
+                cwd: None,
+            }))
+            .await
+            .expect("start")
+        else {
+            panic!("not started");
+        };
+        let id = started.instance.clone();
+        view_until(&c, &id, "", "drew", |f, live| {
+            live && text(f, "panes").starts_with("panes ")
+        })
+        .await;
+        let old = instances(&c).await[0].pid.expect("its process");
+
+        // A new version of the package is put in its place.
+        package_of(
+            &dir,
+            MANIFEST,
+            &APP_TS.replace("\"panes \"", "\"v2 panes \""),
+        );
+        // Another app's instances are not this one's.
+        let Ok(Response::AppsRestart(none)) = c
+            .call(Request::AppsRestart(api::AppRestart {
+                app_id: "test.other".into(),
+            }))
+            .await
+        else {
+            panic!("restart of another app");
+        };
+        assert!(none.instances.is_empty(), "{none:?}");
+        let Ok(Response::AppsRestart(again)) = c
+            .call(Request::AppsRestart(api::AppRestart {
+                app_id: "test.instance".into(),
+            }))
+            .await
+        else {
+            panic!("restart");
+        };
+        assert_eq!(again.instances, vec![id.clone()]);
+        view_until(&c, &id, "", "drew the new version", |f, live| {
+            live && text(f, "panes").starts_with("v2 panes ")
+        })
+        .await;
+        let now = instances(&c).await;
+        assert_eq!(now.len(), 1, "the same instance, not another");
+        assert_ne!(now[0].pid, Some(old), "its program was started again");
+        // Started again on purpose, not after a failure.
+        assert_eq!(now[0].restarts, 0, "{now:?}");
+    });
+}

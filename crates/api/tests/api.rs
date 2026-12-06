@@ -272,6 +272,9 @@ impl Service for Fixed {
     async fn apps_stop(&self, _: api::AppInstanceRef) -> Result<api::Empty, RpcError> {
         Ok(api::Empty {})
     }
+    async fn apps_restart(&self, _: api::AppRestart) -> Result<api::AppRestarted, RpcError> {
+        Ok(api::AppRestarted::default())
+    }
     async fn system_usage(&self, _: api::SystemUsageRequest) -> Result<api::SystemUsage, RpcError> {
         Ok(api::SystemUsage::default())
     }

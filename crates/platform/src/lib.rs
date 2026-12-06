@@ -467,3 +467,101 @@ mod session_name_tests {
         );
     }
 }
+
+/// Whether `name` is an environment variable's name as a manifest may
+/// ask for it: letters, digits and `_`, not starting with a digit.
+pub fn env_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The values `names` have in the user's shell now: what an interactive
+/// login shell (`$SHELL -i -l`, so both the profile and the rc file are
+/// read) has in its environment, asked at most `timeout`. A name the
+/// shell does not export is left out; so is everything when the shell
+/// gives no answer. A value is its first line.
+///
+/// The values are returned to the caller and written nowhere.
+pub fn shell_env(
+    names: &[String],
+    timeout: std::time::Duration,
+) -> std::collections::BTreeMap<String, String> {
+    let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
+    shell_env_of(&shell, names, timeout)
+}
+
+/// [`shell_env`], asking `shell`.
+fn shell_env_of(
+    shell: &std::ffi::OsStr,
+    names: &[String],
+    timeout: std::time::Duration,
+) -> std::collections::BTreeMap<String, String> {
+    const MARK: &str = "__DREAMER_ENV__";
+    let mut found = std::collections::BTreeMap::new();
+    if names.is_empty() {
+        return found;
+    }
+    let child = std::process::Command::new(shell)
+        .args(["-i", "-l", "-c"])
+        // The mark comes after whatever the profile prints.
+        .arg(format!("echo {MARK}; exec /usr/bin/env"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return found;
+    };
+    let Some(mut out) = child.stdout.take() else {
+        return found;
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut out, &mut text);
+        let _ = tx.send(text);
+    });
+    let text = rx.recv_timeout(timeout).unwrap_or_default();
+    let _ = child.kill();
+    let _ = child.wait();
+    let text = String::from_utf8_lossy(&text);
+    let Some((_, env)) = text.rsplit_once(MARK) else {
+        return found;
+    };
+    for line in env.lines() {
+        if let Some((name, value)) = line.split_once('=')
+            && names.iter().any(|n| n == name)
+        {
+            found.insert(name.to_owned(), value.to_owned());
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod shell_env_tests {
+    use super::{env_name, shell_env_of};
+
+    #[test]
+    fn names_are_plain_and_values_come_from_the_shell_only_for_what_was_asked() {
+        assert!(env_name("OPENAI_API_KEY") && env_name("_x1"));
+        assert!(!env_name("") && !env_name("1A") && !env_name("A-B") && !env_name("A=B"));
+        // A plain shell, not the user's own with its profile: HOME is
+        // exported by every shell, and nothing else comes back.
+        let sh = std::ffi::OsStr::new("/bin/sh");
+        let wait = std::time::Duration::from_secs(20);
+        let got = shell_env_of(
+            sh,
+            &["HOME".to_owned(), "DREAMER_NO_SUCH_VARIABLE".to_owned()],
+            wait,
+        );
+        assert_eq!(got.keys().collect::<Vec<_>>(), ["HOME"]);
+        assert!(got["HOME"].starts_with('/'));
+        assert!(shell_env_of(sh, &[], wait).is_empty());
+        // A shell that is not there gives nothing, and no error.
+        let none = std::ffi::OsStr::new("/nonexistent/shell");
+        assert!(shell_env_of(none, &["HOME".to_owned()], wait).is_empty());
+    }
+}

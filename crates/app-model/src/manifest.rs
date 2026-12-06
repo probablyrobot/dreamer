@@ -218,6 +218,14 @@ pub struct ProcessSpec {
     /// it is relative to the package directory; else it is looked up on
     /// `PATH`.
     pub command: Vec<String>,
+    /// Environment variables the program is given, by name only: each is
+    /// read from the user's shell when the program starts (and again when
+    /// it is started again), and is never kept in the package, the
+    /// settings or the daemon's records. The program gets these, a small
+    /// base (`PATH`, `HOME`, the locale, ...), and nothing else of the
+    /// environment its host runs in.
+    #[serde(default)]
+    pub env: Vec<String>,
 }
 
 /// A script app's logic.
@@ -1775,6 +1783,13 @@ impl Manifest {
         }
         if p.command.iter().any(|a| a.contains('\0')) {
             errors.push("process.command: an argument holds a NUL".into());
+        }
+        for name in &p.env {
+            if !platform::env_name(name) {
+                errors.push(format!(
+                    "process.env: `{name}` is not a variable's name; give names only (letters, digits, _), never a value"
+                ));
+            }
         }
         let parts = [
             ("data", !self.data.is_empty()),

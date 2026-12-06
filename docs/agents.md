@@ -262,10 +262,24 @@ Dreamer collects what they tell you in one list:
 | `permission` | It is waiting for your permission |
 | `turn_end` | It finished its turn and is waiting for you |
 | `ended` | Its run ended |
-| `stale` | It stopped reporting without ending |
+| `stale` | It stopped reporting while working or waiting for permission |
 
 Each one names the harness, its session, the pane it runs in when it
 runs in one, and one line of text.
+
+The list holds what still needs you:
+
+- **One item per finished turn.** A turn's end reported twice is one
+  `turn_end`, and the harness's "waiting for your input" a minute later
+  is that same item, with those words, not a second one. A subagent
+  finishing is not a turn's end.
+- **Gone once answered.** When a session goes back to work, its
+  `turn_end`, `permission`, `notification` and `stale` items are dropped.
+  `ended` stays until you clear it.
+- **Never stale while it waits for you.** A session that finished its
+  turn is idle, not stale, however long it waits.
+- **In words.** An `ended` item says how: "closed by the user", "logged
+  out", "session cleared", or "ended".
 
 **Where they come from.** Claude Code reports through its hooks: run
 `dream agents hooks --write ~/.claude/settings.json` once

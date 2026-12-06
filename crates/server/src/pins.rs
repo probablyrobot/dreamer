@@ -605,8 +605,93 @@ pub async fn show(
             .unwrap_or_default();
         let entries = with_added(parse_entries(&listed), &pin.name, true);
         list_on(conn, w, &entries).await?;
+        restore_sizes(conn, inv, w, &pin.name).await;
     }
     Ok(pane)
+}
+
+/// A hidden pin, and the size each other pane of its window had then:
+/// `(pane, cols, rows)`.
+type KeptSizes = (String, Vec<(u32, u16, u16)>);
+
+/// The sizes kept for each pin hidden in a window, from the window's
+/// option: `(pin, [(pane, cols, rows)])`.
+fn parse_sizes(text: &str) -> Vec<KeptSizes> {
+    text.split(';')
+        .filter_map(|entry| {
+            let (pin, panes) = entry.split_once('|')?;
+            let panes = panes
+                .split(',')
+                .filter_map(|p| {
+                    let (id, size) = p.split_once(':')?;
+                    let (cols, rows) = size.split_once('x')?;
+                    Some((
+                        id.strip_prefix('%')?.parse().ok()?,
+                        cols.parse().ok()?,
+                        rows.parse().ok()?,
+                    ))
+                })
+                .collect();
+            Some((pin.to_owned(), panes))
+        })
+        .collect()
+}
+
+fn format_sizes(all: &[KeptSizes]) -> String {
+    all.iter()
+        .map(|(pin, panes)| {
+            let panes: Vec<String> = panes
+                .iter()
+                .map(|(id, c, r)| format!("%{id}:{c}x{r}"))
+                .collect();
+            format!("{pin}|{}", panes.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// Keep the sizes the window's other panes have now, for `restore_sizes`
+/// when pin `name` is shown again: closing its pane gives its room to a
+/// neighbour, and adding it back takes room from wherever tmux finds it.
+async fn keep_sizes(conn: &Connection, inv: &Inventory, w: TmuxWindowId, name: &str) {
+    let panes: Vec<(u32, u16, u16)> = inv
+        .panes
+        .iter()
+        .filter(|(_, p)| p.window == w && p.pin.is_none())
+        .map(|(id, p)| (id.0, p.cols, p.rows))
+        .collect();
+    if panes.is_empty() {
+        return;
+    }
+    let kept = ops::window_option(conn, w, ops::WINDOW_PIN_SIZES)
+        .await
+        .unwrap_or_default();
+    let mut all = parse_sizes(&kept);
+    all.retain(|(pin, _)| pin != name);
+    all.push((name.to_owned(), panes));
+    let _ = ops::set_window_option(conn, w, ops::WINDOW_PIN_SIZES, &format_sizes(&all)).await;
+}
+
+/// Give the window's panes the sizes they had when pin `name` was hidden
+/// (those that are still there), and forget them.
+async fn restore_sizes(conn: &Connection, inv: &Inventory, w: TmuxWindowId, name: &str) {
+    let Ok(kept) = ops::window_option(conn, w, ops::WINDOW_PIN_SIZES).await else {
+        return;
+    };
+    let mut all = parse_sizes(&kept);
+    let Some(at) = all.iter().position(|(pin, _)| pin == name) else {
+        return;
+    };
+    let (_, panes) = all.remove(at);
+    for (id, cols, rows) in panes {
+        let pane = TmuxPaneId(id);
+        if inv.panes.get(&pane).is_some_and(|p| p.window == w) {
+            // One a split no longer allows is left as tmux made it.
+            let _ =
+                ops::resize_pane(conn, pane, Some(u32::from(cols)), Some(u32::from(rows))).await;
+        }
+    }
+    let _ = ops::set_window_option(conn, w, ops::WINDOW_PIN_SIZES, &format_sizes(&all)).await;
 }
 
 /// Close `pin`'s pane in window `w` and list the pin there, so it is not
@@ -632,6 +717,9 @@ pub async fn hide(
     let entries = parse_entries(&listed);
     if !entries.iter().any(|e| e.name == name) && inv.windows.contains_key(&w) {
         list_on(conn, w, &with_added(entries, name, false)).await?;
+    }
+    if !panes.is_empty() {
+        keep_sizes(conn, inv, w, name).await;
     }
     for p in &panes {
         ops::kill_pane(conn, *p).await?;

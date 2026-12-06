@@ -455,3 +455,68 @@ async fn a_pinned_run_command_is_typed_as_written() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
+
+/// Hiding a pin and showing it again leaves the window's other panes the
+/// sizes they had: closing the pin's pane gives its room to a neighbour,
+/// and adding it back would take room from wherever tmux finds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn hiding_and_showing_a_pin_keeps_the_other_panes_sizes() {
+    let s = Setup::new(&format!(
+        "{BASE}pinned:\n  - {{exec: [sleep, '600'], name: meter, side: right, size: 20}}\n"
+    ));
+    let c = s.client().await;
+    topology(&c).await;
+    let w = s.window("work");
+    s.resize_window(w, 160);
+    let t = until(&c, "the pin in the window", |t| {
+        pinned(t, w, "meter").len() == 1
+    })
+    .await;
+    // Two panes of the user's, the first made narrow.
+    let first = t
+        .panes
+        .iter()
+        .find(|p| p.window == w && p.pin.is_none())
+        .expect("a pane")
+        .id;
+    s.tmux
+        .run_checked(&[
+            "split-window",
+            "-h",
+            "-d",
+            "-t",
+            &format!("%{first}"),
+            "/bin/sh",
+        ])
+        .expect("split");
+    s.resize_pane(first, 31);
+    let widths = |t: &api::Topology| -> Vec<(u32, u32)> {
+        let mut v: Vec<(u32, u32)> = t
+            .panes
+            .iter()
+            .filter(|p| p.window == w && p.pin.is_none())
+            .map(|p| (p.id, p.width))
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    let t = until(&c, "the narrow pane", |t| {
+        widths(t).len() == 2 && widths(t)[0].1 == 31
+    })
+    .await;
+    let before = widths(&t);
+
+    let request = || api::PinsRequest {
+        name: Some("meter".into()),
+        window: Some(w),
+        ..api::PinsRequest::default()
+    };
+    pins(&c, request(), false).await;
+    until(&c, "the pin hidden", |t| pinned(t, w, "meter").is_empty()).await;
+    pins(&c, request(), true).await;
+    let t = until(&c, "the pin back with the sizes as they were", |t| {
+        pinned(t, w, "meter").len() == 1 && widths(t) == before
+    })
+    .await;
+    assert_eq!(widths(&t), before);
+}

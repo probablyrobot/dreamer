@@ -95,6 +95,15 @@ pub fn pack(dir: &Path) -> Result<Packed, String> {
     if !found.iter().any(|(p, _)| p == MANIFEST) {
         return Err(format!("{}: no {MANIFEST}", dir.display()));
     }
+    // A package is passed around and published: a file that holds keys
+    // by its name is never taken along by accident.
+    if let Some((path, _)) = found.iter().find(|(p, _)| holds_secrets(p)) {
+        return Err(format!(
+            "{path}: looks like a file of keys or secrets, which a package must not carry; \
+             name the variables in app.toml (`[process] env = [...]`) instead, or list the \
+             file in {IGNORE_FILE} if it is not one"
+        ));
+    }
     let mut entries = Vec::with_capacity(found.len());
     for (path, file) in found {
         let meta = std::fs::metadata(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -117,6 +126,21 @@ pub fn pack(dir: &Path) -> Result<Packed, String> {
         files: entries.into_iter().map(|e| e.path).collect(),
         bytes,
     })
+}
+
+/// A file that by its name holds keys: an environment file, a private
+/// key, a credentials file.
+fn holds_secrets(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    name == "env"
+        || name.ends_with(".env")
+        || name.starts_with("env.")
+        || name.ends_with(".pem")
+        || name.ends_with(".key")
+        || name.starts_with("id_rsa")
+        || name.starts_with("id_ed25519")
+        || name.starts_with("credentials")
+        || name.starts_with("secrets.")
 }
 
 #[cfg(unix)]
