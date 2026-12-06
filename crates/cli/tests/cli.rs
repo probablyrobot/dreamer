@@ -4736,3 +4736,90 @@ fn a_closed_output_pipe_ends_dream_quietly() {
         .expect("dream");
     assert!(out.status.success() && !out.stdout.is_empty());
 }
+
+/// A running session is saved as a workspace file and brought up again
+/// from it: its split, each pane's folder, and the program in front.
+#[test]
+fn a_session_is_saved_and_restored_with_its_splits_folders_and_programs() {
+    let cli = Cli::new();
+    let (a, b) = (cli.root.join("left"), cli.root.join("right dir"));
+    std::fs::create_dir_all(&a).expect("a");
+    std::fs::create_dir_all(&b).expect("b");
+    let tmux = |args: &[&str]| cli.tmux.run_checked(args).expect("tmux");
+    let (a_s, b_s) = (a.display().to_string(), b.display().to_string());
+    tmux(&[
+        "new-session",
+        "-d",
+        "-s",
+        "work",
+        "-x",
+        "120",
+        "-y",
+        "40",
+        "-c",
+        &a_s,
+    ]);
+    tmux(&["split-window", "-h", "-t", "=work:", "-l", "30", "-c", &b_s]);
+    tmux(&["rename-window", "-t", "=work:", "code"]);
+    tmux(&["send-keys", "-t", "=work:", "sleep 4321", "Enter"]);
+    let panes = |format: &str| {
+        tmux(&["list-panes", "-s", "-t", "=work", "-F", format])
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    wait_until("the program is in front", 10, || {
+        panes("#{pane_current_command}").contains(&"sleep".to_owned())
+    });
+
+    let shown = cli.ok(&["workspace", "save", "work", "--print"]);
+    assert!(shown.contains("run: sleep 4321"), "{shown}");
+    assert!(shown.contains("name: code"), "{shown}");
+    assert!(!cli.root.join("config/workspaces/work.yaml").exists());
+    let said = cli.ok(&["workspace", "save", "work"]);
+    assert!(said.contains("1 window(s), 2 pane(s)"), "{said}");
+    let file = cli.root.join("config/workspaces/work.yaml");
+    let text = std::fs::read_to_string(&file).expect("saved");
+    assert!(text.contains("right dir"), "{text}");
+    let before = panes("#{pane_width}");
+
+    // Running: left as it is.
+    let said = cli.ok(&["workspace", "restore"]);
+    assert!(said.contains("is running"), "{said}");
+
+    tmux(&["kill-session", "-t", "=work"]);
+    cli.ok(&["workspace", "restore"]);
+    let folders = panes("#{pane_current_path}");
+    assert_eq!(folders.len(), 2, "{folders:?}");
+    assert!(folders[0].ends_with("/left"), "{folders:?}");
+    assert!(folders[1].ends_with("/right dir"), "{folders:?}");
+    assert_eq!(panes("#{window_name}")[0], "code");
+    wait_until("the program runs again", 10, || {
+        panes("#{pane_current_command}")[1] == "sleep"
+    });
+    // The same shares, whatever size the new session has.
+    let share = |v: &[String]| {
+        let w: Vec<i32> = v.iter().map(|w| w.parse().expect("width")).collect();
+        w[1] * 100 / (w[0] + w[1])
+    };
+    let after = panes("#{pane_width}");
+    assert!(
+        (share(&before) - share(&after)).abs() <= 2,
+        "{before:?} {after:?}"
+    );
+
+    // A file somebody wrote is not replaced.
+    std::fs::write(&file, "version: 1\nwindows:\n  - name: mine\n").expect("mine");
+    let refused = cli.on_tmux(&["workspace", "save", "work"]);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("--force"),
+        "{refused:?}"
+    );
+    cli.ok(&["workspace", "save", "work", "--force"]);
+    assert!(
+        std::fs::read_to_string(&file)
+            .expect("saved")
+            .contains("sleep 4321")
+    );
+}

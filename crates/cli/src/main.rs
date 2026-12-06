@@ -9,6 +9,8 @@
 //! dream workspace check <name|path>     validate a workspace and show its plan
 //! dream workspace up <name|path> [-L socket] [--tmux PATH]
 //!                                       create the workspace's tmux session
+//! dream workspace save [SESSION]...     write the running sessions as workspace files
+//! dream workspace restore [NAME]...     bring up saved workspaces whose sessions are gone
 //! dream version                       client and daemon versions
 //! dream status [--perf] [--json]        daemon process, socket, log, tmux endpoint
 //!                                       (and performance diagnostics)
@@ -70,6 +72,7 @@ mod update;
 mod usage;
 mod webcomp;
 mod workspace_apps;
+mod workspace_save;
 
 use std::process::ExitCode;
 
@@ -91,6 +94,9 @@ const USAGE: &str = "usage:
   dream workspace list
   dream workspace check <name|path>
   dream workspace up <name|path> [-L socket] [--tmux PATH]
+  dream workspace save [SESSION]... [--no-commands] [--print] [--force] [-L socket] [--tmux PATH]
+                                        (the running sessions, written as workspaces)
+  dream workspace restore [NAME]... [-L socket] [--tmux PATH]   (saved workspaces whose sessions are not running)
   dream version
   dream update [--check | --version V]   (install the latest release over this one)
   dream status [--perf] [--json]
@@ -183,6 +189,8 @@ fn main() -> ExitCode {
         ["config", "schema", "--json"] => config_schema(true),
         ["workspace", "check", target] => check(target),
         ["workspace", "up", target, rest @ ..] => up(target, rest),
+        ["workspace", "save", rest @ ..] => workspace_save::save(rest),
+        ["workspace", "restore", rest @ ..] => workspace_save::restore(rest),
         ["version"] => daemon::version(),
         ["status"] => daemon::status(false, false),
         ["status", "--json"] => daemon::status(true, false),
