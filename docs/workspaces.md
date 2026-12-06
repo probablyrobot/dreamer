@@ -56,15 +56,15 @@ split's share, and for each pane:
   started as a program (not a shell) is saved with that command as
   `shell:`. `--no-commands` saves places only;
 - **the app** in it (`app:`), and a window app as its window, when the
-  daemon runs.
+  daemon runs; **the page** of a web pane (`web:`).
 
 What is not saved: the text on screen and the scrollback, a shell's own
 state (variables, history, jobs in the background), and arguments that
 `ps` does not show as typed (quoting is lost, and of a pipeline only its
 first program is seen). Pinned panes, view panes and the drawer are
-Dreamer's and come back by themselves. A web pane is saved as a shell
-titled with its address. A window tmux names after its program keeps no
-name.
+Dreamer's and come back by themselves. A web pane is saved with its
+address (`web:`), not with where the page was scrolled to or what was
+typed into it. A window tmux names after its program keeps no name.
 
 A command line is saved as it was typed, with any password or token
 given as an argument: look at the file before you share it or
@@ -162,6 +162,7 @@ Use either `layout` or `panes`. With neither, the window has one shell.
 | `keep` | Keep the pane open after its process exits, to read its output. |
 | `size` | The pane's share of its split. |
 | `app` | An installed pane app, by its installed name, run in this pane with the grant it declares. Not with `exec`, `shell`, `run`, or `keep`. |
+| `web` | A [web page](web-panes.md) shown in this pane: a URL, or an address as typed into a browser (`localhost:3000`). Not with `exec`, `shell`, `run`, `keep`, or `app`. |
 
 Use at most one of `exec`, `shell`, and `run`; with none, the pane is your
 default shell.
@@ -194,6 +195,9 @@ windows:
   package declares, as `dream app launch` does: a pane app in its own pane
   (its place in the layout kept), a window app's window where the file
   puts it, in file order.
+- **Web pages too.** `web: ADDRESS` on a pane shows that page there, in
+  the pane's place in the layout; the desktop draws it, and other tmux
+  clients see the placeholder's text.
 - **The daemon launches them**, on the tmux server it drives: `up` reaches
   it (starting it if needed) before it creates the session. With `-L`,
   the daemon must drive that server.

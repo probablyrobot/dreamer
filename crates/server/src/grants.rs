@@ -48,7 +48,7 @@ fn targets(r: &Request) -> Targets {
             None => Targets::Everything,
         },
         // A page beside a pane splits it; else it gets a window of its own.
-        Request::WebOpen(p) => match p.pane {
+        Request::WebOpen(p) => match p.pane.or(p.into) {
             Some(pane) => Targets::Panes(vec![pane]),
             None => Targets::Everything,
         },

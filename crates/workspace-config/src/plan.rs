@@ -74,6 +74,9 @@ pub struct WindowPlan {
     /// In a workspace: the panes that run an installed pane app, by its
     /// name. Each starts as a shell until the app is launched in it.
     pub apps: BTreeMap<PaneRef, String>,
+    /// In a workspace: the panes that show a web page, by its address.
+    /// Each starts as a shell until the page is opened in it.
+    pub webs: BTreeMap<PaneRef, String>,
     /// In a workspace: the window is installed window app `app`'s. It is
     /// planned as one shell pane, which the app's window replaces.
     pub app: Option<String>,
@@ -317,6 +320,7 @@ fn window(
         views: BTreeMap::new(),
         roles: BTreeMap::new(),
         apps: BTreeMap::new(),
+        webs: BTreeMap::new(),
         app: None,
     };
     if let Some(app) = &w.app {
@@ -408,6 +412,7 @@ fn empty_node() -> NodeSpec {
         view: None,
         role: None,
         app: None,
+        web: None,
     }
 }
 
@@ -443,7 +448,8 @@ fn node(
             || n.keep
             || n.view.is_some()
             || n.role.is_some()
-            || n.app.is_some();
+            || n.app.is_some()
+            || n.web.is_some();
         if has_pane_fields {
             ctx.err(at, "a split cannot also have pane fields (exec, shell, run, cwd, env, title, focus, keep, view, role)");
         }
@@ -512,6 +518,20 @@ fn node(
             );
         }
         plan.apps.insert(slot, app.clone());
+    }
+    if let Some(web) = &n.web {
+        if ctx.window_app {
+            ctx.err(format!("{at}.web"), "`web` is for a workspace file");
+        } else if web.trim().is_empty() {
+            ctx.err(format!("{at}.web"), "`web` needs an address");
+        }
+        if n.exec.is_some() || n.shell.is_some() || n.run.is_some() || n.keep || n.app.is_some() {
+            ctx.err(
+                at,
+                "a web pane shows the page: no `exec`, `shell`, `run`, `keep`, or `app`",
+            );
+        }
+        plan.webs.insert(slot, web.clone());
     }
     let starts = [n.exec.is_some(), n.shell.is_some(), n.run.is_some()]
         .iter()
