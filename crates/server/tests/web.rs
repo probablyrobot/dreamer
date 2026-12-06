@@ -852,3 +852,62 @@ async fn a_page_opens_in_an_existing_pane_in_place_of_its_program() {
     .expect_err("no pane");
     assert!(none.message.contains("no pane"), "{none:?}");
 }
+
+/// A page an agent opens beside a pane does not take the keys: the pane
+/// that was active stays active. The user's own page is selected.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_s_page_opens_beside_a_pane_without_taking_the_keys_and_the_user_s_is_selected() {
+    let s = Setup::new();
+    let c = s.client().await;
+    let session = topology(&c).await.sessions[0].id;
+    let own = agent(&s, api::ActLevel::Own).await;
+    // The agent's own pane, in a tab of its own.
+    let first = open(
+        &own,
+        api::WebOpen {
+            url: PAGE.into(),
+            session: Some(session),
+            wait_ms: Some(0),
+            ..api::WebOpen::default()
+        },
+    )
+    .await
+    .expect("the agent's first page");
+    let active = |t: &api::Topology| {
+        let window = t.panes.iter().find(|p| p.id == first).map(|p| p.window);
+        t.panes
+            .iter()
+            .find(|p| Some(p.window) == window && p.active)
+            .map(|p| p.id)
+    };
+    assert_eq!(active(&topology(&c).await), Some(first));
+
+    let pane = open(
+        &own,
+        api::WebOpen {
+            url: PAGE.into(),
+            pane: Some(first),
+            wait_ms: Some(0),
+            ..api::WebOpen::default()
+        },
+    )
+    .await
+    .expect("the agent's web.open");
+    let t = topology(&c).await;
+    assert!(t.panes.iter().any(|p| p.id == pane && p.web.is_some()));
+    assert_eq!(active(&t), Some(first), "the agent's page took the keys");
+
+    let pane = open(
+        &c,
+        api::WebOpen {
+            url: PAGE.into(),
+            pane: Some(first),
+            wait_ms: Some(0),
+            ..api::WebOpen::default()
+        },
+    )
+    .await
+    .expect("the user's web.open");
+    let t = topology(&c).await;
+    assert_eq!(active(&t), Some(pane), "the user's page is selected");
+}

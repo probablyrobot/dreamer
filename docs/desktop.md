@@ -78,13 +78,17 @@ them where tmux lists its own.
   macOS, and with `window.decorations: none`, the strip is the title bar.
   Under a system title bar it is drawn only when there is more than one
   place to choose from.
-- **Tab strip.** A narrow strip at the bottom lists the session's windows
+- **Tab strip.** With more than one window in the session, or something
+  to say, a narrow strip at the bottom lists the session's windows
   by name, each with its tmux number small before it. The active one is
   a filled tab. Clicking a tab runs `select-window`; double-clicking one
   [edits its name there](#renaming-in-place); a right click opens its
   menu: Rename, New Tab, Split Right, Split Down, and Close Tab… (which
   asks first, since it ends the window's programs). Its right side says what
   is not normal ([below](#sidebar-status-and-the-saved-arrangement)).
+  With a single window and nothing to say the strip is not drawn, so the
+  terminals have its room; "Rename window…" in the palette then shows it
+  for the edit.
 
 ### Renaming in place
 

@@ -1535,28 +1535,34 @@ impl AppPanel {
             (Some(why), None) => format!("ended: {why}"),
             (None, _) => status,
         };
-        root.child(
+        // An app whose whole view is one page: the page has the pane, edge
+        // to edge, with no rows of the panel's around it. A row with
+        // nothing to say is not drawn for any app; an app that is stale
+        // or ended always says so.
+        let page = self.root_page().is_some();
+        let failed = ended.is_some();
+        root.children((!page && !title.is_empty()).then(|| {
             div()
                 .px_2()
                 .py_1()
                 .text_color(c(t.muted))
-                .child(SharedString::from(title)),
-        )
+                .child(SharedString::from(title))
+        }))
         .child(
             div()
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
-                .px_2()
+                .when(!page, |d| d.px_2())
                 .child(content),
         )
-        .child(
+        .children((failed || (!page && !status.is_empty())).then(|| {
             div()
                 .px_2()
                 .py_1()
                 .text_color(c(t.faint))
-                .child(SharedString::from(status)),
-        )
+                .child(SharedString::from(status))
+        }))
         .into_any_element()
     }
 

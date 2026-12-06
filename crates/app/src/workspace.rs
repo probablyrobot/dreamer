@@ -20,25 +20,25 @@ use workspace_config::desktop_state::{DesktopState, DesktopStore};
 use crate::theme::c;
 use crate::{Shell, Smoke, load_frame, term_font};
 
-/// Height of the tab strip.
-/// The tab strip's height. On macOS it is the title bar too: the window's
-/// buttons sit at its left, vertically centred.
+/// The place strip's height, kept low so the terminals have the window.
+/// On macOS it is the title bar too, at a title bar's height: the
+/// window's buttons sit at its left, vertically centred.
 const TAB_STRIP: f32 = if cfg!(target_os = "macos") {
-    34.0
+    28.0
 } else {
-    30.0
+    26.0
 };
 /// Height of the window strip at the bottom: the session's tmux windows
 /// and the status.
-const WINDOW_STRIP: f32 = 26.0;
+const WINDOW_STRIP: f32 = 22.0;
 /// Room for the macOS window buttons at the strip's left.
 const TITLE_BUTTONS: f32 = if cfg!(target_os = "macos") { 78.0 } else { 0.0 };
 /// How far in from a window's edge a press resizes it, when the window has
 /// no system frame (Linux, `window.decorations: none`).
 const RESIZE_EDGE: f32 = 5.0;
-/// Space between the window's edges and the panes, so text never touches
-/// the window frame.
-const PANE_INSET: f32 = 6.0;
+/// Space between the window's edges and the panes: just enough that text
+/// does not touch the window frame.
+const PANE_INSET: f32 = 2.0;
 /// Command palette rows shown at once; the list scrolls with the selection.
 const PALETTE_ROWS: usize = 12;
 /// The command palette's width, centred under the tab strip.
@@ -1105,7 +1105,7 @@ impl Workspace {
             .flex()
             .flex_row()
             .items_center()
-            .my(px(3.0))
+            .my(px(2.0))
             .px(px(5.0))
             .min_w(px(48.0))
             .rounded(px(4.0))
@@ -2103,7 +2103,7 @@ impl Workspace {
                 .items_center()
                 .gap_1()
                 .px_2()
-                .mt(px(3.0))
+                .mt(px(2.0))
                 .rounded_t(px(5.0))
                 .border_b_2()
                 .border_color(if here {
@@ -3220,80 +3220,25 @@ impl Render for Workspace {
             .child(div().flex_1());
         // The window strip, at the bottom where tmux has its own: the
         // session's windows, then whatever is not normal.
-        let (place_line, _) = t.place(self.via.host());
-        let windows = div()
-            .id("window-strip")
-            .font_family(UI_FONT)
-            .h(px(WINDOW_STRIP))
-            .flex_none()
+        let anything_said = self.contributed.outcome.is_some()
+            || !self.contributed.status.is_empty()
+            || status.is_some()
+            || server_age(&self.topology.age(), &t, entity.clone()).is_some()
+            || crate::approvals::strip(&t).is_some()
+            || crate::envview::strip(&t).is_some()
+            || crate::webcomp::offer(&t).is_some()
+            || crate::live::with(|l| l.refused.clone()).flatten().is_some();
+        let tab_count = tabs.len();
+        let naming_window = matches!(
+            self.rename.as_ref().map(|r| r.what),
+            Some(crate::rename::What::Window(_))
+        );
+        // What is not normal, said at the strip's right.
+        let said = div()
             .flex()
             .flex_row()
             .items_stretch()
             .gap_1()
-            .px_2()
-            .bg(c(t.background))
-            .border_t_1()
-            .border_color(c(t.divider))
-            .text_size(px(12.0))
-            .children(tabs.into_iter().map(|w| {
-                let id = w.id;
-                let is_active = Some(id) == active;
-                // A plain label; the active one in full text color with
-                // a line over it in the place's colour, like the focused
-                // pane's edge.
-                let naming = matches!(
-                    self.rename.as_ref().map(|r| r.what),
-                    Some(crate::rename::What::Window(n)) if n == id
-                );
-                let tab = div()
-                    .id(("tab", id as usize))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(5.0))
-                    .px_2()
-                    .mb(px(3.0))
-                    .rounded_b(px(5.0))
-                    .border_t_2()
-                    .border_color(if is_active {
-                        c(place_line)
-                    } else {
-                        gpui::transparent_black().into()
-                    })
-                    .when(is_active, |d| d.bg(c(t.selected)))
-                    .text_color(if is_active { c(t.text) } else { c(t.muted) })
-                    .hover(|s| s.text_color(c(t.text)));
-                // The window's number, as tmux counts it (the prefix and
-                // the digit selects it), small beside the name.
-                let number = div()
-                    .text_size(px(10.0))
-                    .text_color(c(t.faint))
-                    .child(w.index.to_string());
-                if naming {
-                    // The number stays; the name is the field.
-                    tab.child(number).child(self.rename_field(&t, cx))
-                } else {
-                    tab.child(number)
-                        .child(w.name)
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
-                                ws.click_tab(id, window, cx);
-                                ws.open_menu(MenuFor::Window(id), ev.position, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
-                            // A double click names it, where it is.
-                            if ev.click_count() == 2 {
-                                ws.start_rename(crate::rename::What::Window(id), window, cx);
-                            } else {
-                                ws.click_tab(id, window, cx);
-                            }
-                        }))
-                }
-            }))
-            .child(div().flex_1())
             .children(self.contributed.outcome.clone().map(|o| {
                 div()
                     .flex()
@@ -3348,6 +3293,84 @@ impl Render for Workspace {
                             .child(format!("dreamer.yaml not applied: {short}"))
                     }),
             );
+        let (place_line, _) = t.place(self.via.host());
+        let windows = div()
+            .id("window-strip")
+            .font_family(UI_FONT)
+            .h(px(WINDOW_STRIP))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .gap_1()
+            .px_2()
+            .bg(c(t.background))
+            .border_t_1()
+            .border_color(c(t.divider))
+            .text_size(px(12.0))
+            .children(tabs.into_iter().map(|w| {
+                let id = w.id;
+                let is_active = Some(id) == active;
+                // A plain label; the active one in full text color with
+                // a line over it in the place's colour, like the focused
+                // pane's edge.
+                let naming = matches!(
+                    self.rename.as_ref().map(|r| r.what),
+                    Some(crate::rename::What::Window(n)) if n == id
+                );
+                let tab = div()
+                    .id(("tab", id as usize))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .px_2()
+                    .mb(px(2.0))
+                    .rounded_b(px(5.0))
+                    .border_t_2()
+                    .border_color(if is_active {
+                        c(place_line)
+                    } else {
+                        gpui::transparent_black().into()
+                    })
+                    .when(is_active, |d| d.bg(c(t.selected)))
+                    .text_color(if is_active { c(t.text) } else { c(t.muted) })
+                    .hover(|s| s.text_color(c(t.text)));
+                // The window's number, as tmux counts it (the prefix and
+                // the digit selects it), small beside the name.
+                let number = div()
+                    .text_size(px(10.0))
+                    .text_color(c(t.faint))
+                    .child(w.index.to_string());
+                if naming {
+                    // The number stays; the name is the field.
+                    tab.child(number).child(self.rename_field(&t, cx))
+                } else {
+                    tab.child(number)
+                        .child(w.name)
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
+                                ws.click_tab(id, window, cx);
+                                ws.open_menu(MenuFor::Window(id), ev.position, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
+                            // A double click names it, where it is.
+                            if ev.click_count() == 2 {
+                                ws.start_rename(crate::rename::What::Window(id), window, cx);
+                            } else {
+                                ws.click_tab(id, window, cx);
+                            }
+                        }))
+                }
+            }))
+            .child(div().flex_1())
+            .child(said);
+        // With one window and nothing to say, the strip is not drawn: the
+        // terminals have its room.
+        let windows = (tab_count > 1 || anything_said || naming_window).then_some(windows);
 
         // The sidebar, on demand: the hosts in full, and what installed
         // packages put there. Sessions are in the place strip.
@@ -3835,7 +3858,7 @@ impl Render for Workspace {
                     )
                     .children(self.panel.clone()),
             )
-            .child(windows)
+            .children(windows)
             .children((self.tmux_hint == Some(true)).then(|| {
                 div()
                     .flex()

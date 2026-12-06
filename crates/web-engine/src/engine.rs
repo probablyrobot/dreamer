@@ -688,6 +688,17 @@ mod handlers {
             shared: Arc<Shared>,
         }
         impl FocusHandler {
+            // A page that loads asks for the keys (a new page, another
+            // address, a reload). That is not somebody choosing the pane:
+            // the keys stay where they are being typed. A click in the
+            // page, and the window giving it the keys, still do.
+            fn on_set_focus(
+                &self,
+                _browser: Option<&mut Browser>,
+                source: FocusSource,
+            ) -> ::std::os::raw::c_int {
+                ::std::os::raw::c_int::from(source == FocusSource::NAVIGATION)
+            }
             fn on_got_focus(&self, _browser: Option<&mut Browser>) {
                 self.shared.focused.store(true, Ordering::Relaxed);
                 self.shared.event(crate::Event::Focus);

@@ -239,6 +239,9 @@ covered like a web pane's. What is different:
   The desktop answers it only for frames on that origin, and passes each
   call to the daemon as `apps.call` for the pane, so it runs as the app,
   under the app's grant ([grants.md](grants.md#web-pages-of-apps)).
+- **The whole pane.** A page that is an app's whole view fills its pane
+  to the edges; the panel's title and status rows are not drawn around
+  it, except a line saying the app is stale or ended.
 - **Keys.** A web app's page takes the keys while its pane has the
   focus. In an app with other nodes, a click in the page gives it the
   keys, and a click on the rest of the app takes them back.
@@ -466,3 +469,18 @@ Chromium on its headless platform and SwiftShader). `--install` then
 installs it with the build's own `dream web install`; or run `dream web
 install target/web-bundle/dreamer-web` yourself. `dreamer` without it
 says in a web pane how to add it.
+
+## Who has the keys
+
+Opening or loading a page does not take the keyboard from where you are
+typing:
+
+- A page an agent or an app opens beside a pane (`browser_open`,
+  `web.open` from a narrowed grant) appears next to the work, and the
+  pane you were in stays selected. A page you open yourself
+  (`dream web open`, the palette) is selected. A page opened in a tab of
+  its own, or beside a pane in another tab, shows that tab: a page loads
+  in the window that draws it.
+- A page that loads, navigates or reloads does not take the keys either;
+  a click in the page does, and so does choosing its pane.
+
