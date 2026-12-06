@@ -484,6 +484,8 @@ input open to receive notifications from subscriptions.
 | `dream workspace list` | Workspace files, and whether each is valid |
 | `dream workspace check NAME\|PATH` | Validate a workspace and show its windows and panes, with the grant of each app it opens (`app:`); an app that is not installed is an error with the file and line |
 | `dream workspace up NAME\|PATH [-L socket] [--tmux PATH]` | Create the workspace's tmux session, launch its apps through the daemon, and print the `tmux attach` command for it |
+| `dream workspace save [SESSION]... [--no-commands] [--print] [--force] [-L socket] [--tmux PATH]` | Write every running session (or the ones named) as a workspace file named after it: windows, splits and their shares, and each pane's folder, title, foreground program and app. `--no-commands` leaves the programs out; `--print` shows the files instead of writing them. A file you wrote is not replaced without `--force` |
+| `dream workspace restore [NAME]... [-L socket] [--tmux PATH]` | Bring up every workspace `save` wrote (or the ones named) whose session is not running; a running session is left as it is |
 
 These work on workspace files and tmux directly, without the daemon. See
 [workspaces.md](workspaces.md).

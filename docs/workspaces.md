@@ -24,9 +24,56 @@ dream workspace check dreamer-dev # validate and show what would be created
 dream workspace up dreamer-dev    # create the session
 dream workspace up ./other.yaml   # a file anywhere
 dream workspace up ops -L work    # on the tmux server named "work"
+dream workspace save              # write the running sessions as workspaces
+dream workspace restore           # bring the saved ones up again
 ```
 
 `up` refuses to touch an existing session with the same name.
+
+## Saving what is running
+
+`dream workspace save` writes every running session as a workspace file,
+so the whole setup can be brought back after a restart, or on another
+machine:
+
+```sh
+dream workspace save              # every session, one file each
+dream workspace save quark ops    # only these sessions
+dream workspace save --print      # show the files instead of writing them
+dream workspace restore           # bring up every saved session that is not running
+dream workspace restore quark     # only this one
+```
+
+A saved file is an ordinary workspace file, named after its session, in
+`workspaces/`; `dream workspace up` and `check` read it like any other,
+and [`dream env save`](environment.md) versions it with the rest of the
+configuration. It holds, for each window, how it is split and each
+split's share, and for each pane:
+
+- **its folder** (`cwd`), and its title when a program or you set one;
+- **the program in its foreground** as `run:`, so `nvim src/main.rs` or
+  `npm run dev` is typed into the pane's shell again. A pane that was
+  started as a program (not a shell) is saved with that command as
+  `shell:`. `--no-commands` saves places only;
+- **the app** in it (`app:`), and a window app as its window, when the
+  daemon runs.
+
+What is not saved: the text on screen and the scrollback, a shell's own
+state (variables, history, jobs in the background), and arguments that
+`ps` does not show as typed (quoting is lost, and of a pipeline only its
+first program is seen). Pinned panes, view panes and the drawer are
+Dreamer's and come back by themselves. A web pane is saved as a shell
+titled with its address. A window tmux names after its program keeps no
+name.
+
+A command line is saved as it was typed, with any password or token
+given as an argument: look at the file before you share it or
+`dream env publish` it, or save with `--no-commands`.
+
+Saving again replaces the files `save` wrote, and never one you wrote
+(`--force` does); a saved file says so in its first lines, and removing
+them makes it yours. `restore` leaves a session that is running as it is,
+and with no names brings up only the files `save` wrote.
 
 ## Example
 

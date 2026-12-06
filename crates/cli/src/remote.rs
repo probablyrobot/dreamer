@@ -39,6 +39,23 @@ pub(crate) async fn session(d: &DaemonArgs) -> Result<Client, String> {
     Ok(c)
 }
 
+/// A daemon that already runs and drives the tmux server these options
+/// name (any, with none); never started for this.
+pub(crate) async fn running(d: &DaemonArgs) -> Option<Client> {
+    let mut c = crate::daemon::connect().await.ok()?;
+    if let Some(wanted) = wanted_socket(d) {
+        let Ok(Response::DaemonStatus(s)) =
+            call(&mut c, Request::DaemonStatus(api::Empty {})).await
+        else {
+            return None;
+        };
+        if s.endpoints.first().map(|e| e.socket.as_str()) != Some(wanted.as_str()) {
+            return None;
+        }
+    }
+    Some(c)
+}
+
 fn wanted_socket(d: &DaemonArgs) -> Option<String> {
     d.start.chunks(2).find_map(|kv| match kv {
         [k, v] if k == "--tmux-socket" => Some(format!("-L {v}")),
