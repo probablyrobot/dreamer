@@ -325,7 +325,7 @@ declare namespace Dreamer {
     cwd?: string;
   }
 
-  /** A new detached session with one window; it runs the default shell unless argv is given. tmux names it when `name` is absent. The record's `new_pane` is its first pane. */
+  /** A new detached session with one window; it runs the default shell unless argv is given. When `name` is absent it is named after the machine (its short host name, then `-2`, `-3`, ...). The record's `new_pane` is its first pane. */
   interface NewSession {
     name?: string;
     /** Exact program and arguments; never a shell string. */

@@ -142,7 +142,22 @@ impl Actions {
         rec.updated_unix_ms = now_ms();
         self.ledger.transition(&rec).map_err(ledger_error)?;
 
-        let sent = dispatch(&ep.conn, kind).await;
+        // A session nobody named is named after this machine, not with
+        // tmux's next number.
+        let named = match kind {
+            Kind::NewSession(a) if a.name.is_none() => {
+                let inventory = ep.tracker.inventory();
+                let name = platform::session_name(&platform::host_name(), |n| {
+                    inventory.sessions.values().any(|s| s.name == n)
+                });
+                Some(Kind::NewSession(api::NewSession {
+                    name: Some(name),
+                    ..a.clone()
+                }))
+            }
+            _ => None,
+        };
+        let sent = dispatch(&ep.conn, named.as_ref().unwrap_or(kind)).await;
         if self.hooks.abort_after_dispatch {
             std::process::abort();
         }

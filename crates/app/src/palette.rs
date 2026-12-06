@@ -28,6 +28,7 @@ pub(crate) enum Command {
     SplitDown,
     NewWindow,
     RenameWindow,
+    RenameSession,
     NextWindow,
     PreviousWindow,
     NextPane,
@@ -89,7 +90,7 @@ pub(crate) enum Command {
     Contributed(u16),
 }
 
-pub(crate) const ALL: [Command; 59] = [
+pub(crate) const ALL: [Command; 60] = [
     Command::AllowApproval,
     Command::AlwaysApproval,
     Command::DenyApproval,
@@ -97,6 +98,7 @@ pub(crate) const ALL: [Command; 59] = [
     Command::SplitDown,
     Command::NewWindow,
     Command::RenameWindow,
+    Command::RenameSession,
     Command::NextWindow,
     Command::PreviousWindow,
     Command::NextPane,
@@ -177,6 +179,7 @@ impl Command {
             Command::SplitDown => "Split pane down",
             Command::NewWindow => "New tab (tmux window)",
             Command::RenameWindow => "Rename window…",
+            Command::RenameSession => "Rename session…",
             Command::NextWindow => "Next tab (tmux window)",
             Command::PreviousWindow => "Previous tab (tmux window)",
             Command::NextPane => "Focus next pane",
@@ -264,6 +267,7 @@ impl Command {
         matches!(
             self,
             Command::RenameWindow
+                | Command::RenameSession
                 | Command::EnvSave
                 | Command::OpenHost
                 | Command::ShowHost

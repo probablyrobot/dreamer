@@ -113,15 +113,25 @@ impl EndpointConfig {
         if let Some(f) = &self.config_file {
             c.arg("-f").arg(f);
         }
+        // Its first session is named after this machine, not tmux's `0`:
+        // the name shows in the desktop's strip, beside other machines'.
+        let name = platform::session_name(&platform::host_name(), |_| false);
         // Marked as started by Dreamer: its first window is new to every
         // pin (`pins`).
         c.args([
             "new-session",
             "-d",
+            "-s",
+            name.as_str(),
             ";",
             "set-option",
             "-g",
             crate::pins::FRESH,
+            "1",
+            ";",
+            "set-option",
+            "-g",
+            NAMED,
             "1",
         ]);
         if let Some(home) = std::env::var_os("HOME") {
@@ -135,6 +145,54 @@ impl EndpointConfig {
             Ok(())
         } else {
             Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+        }
+    }
+
+    /// Dreamer's own server, started by a Dreamer that left its first
+    /// session with tmux's name `0`: that session is named after this
+    /// machine, once (`NAMED` marks the server, so a session somebody
+    /// names `0` afterwards keeps the name). Never any other server.
+    async fn name_own(&self) {
+        if !self.own {
+            return;
+        }
+        let out = self
+            .command()
+            .args([
+                "show-options",
+                "-gqv",
+                NAMED,
+                ";",
+                "list-sessions",
+                "-F",
+                "=#{session_name}",
+            ])
+            .output()
+            .await;
+        let Ok(out) = out else { return };
+        if !out.status.success() {
+            return;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        // The option's value comes first when set; every session's line
+        // starts with `=`.
+        if text.lines().next().is_some_and(|l| !l.starts_with('=')) {
+            return;
+        }
+        let names: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix('=')).collect();
+        let mut c = self.command();
+        if names.contains(&"0") {
+            let name = platform::session_name(&platform::host_name(), |n| names.contains(&n));
+            c.args(["rename-session", "-t", "=0", name.as_str(), ";"]);
+        }
+        c.args(["set-option", "-g", NAMED, "1"]);
+        if let Ok(o) = c.output().await
+            && !o.status.success()
+        {
+            log::warn(format!(
+                "tmux session not named: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ));
         }
     }
 
@@ -311,6 +369,7 @@ impl State {
             } else if chosen.is_some() {
                 // Running already, maybe started with another file.
                 cfg.apply_config().await;
+                cfg.name_own().await;
             }
             let Some(session) = chosen else {
                 return Err(unavailable(format!(
@@ -389,6 +448,10 @@ impl State {
         Ok(guard)
     }
 }
+
+/// Set on Dreamer's own tmux server once its first session has its name
+/// (`name_own`).
+const NAMED: &str = "@dreamer_named";
 
 /// One `list-sessions` row: id, attached clients, last activity (Unix
 /// seconds), then the name, which may hold spaces and so comes last.

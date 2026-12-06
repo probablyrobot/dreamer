@@ -952,6 +952,16 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Open the palette asking for the shown session's new name, starting
+    /// from the one it has.
+    fn name_session(&mut self, now: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette(window, cx);
+        if let Some(p) = self.palette.as_mut() {
+            p.stage =
+                crate::palette::Stage::Name(crate::palette::Command::RenameSession, now.to_owned());
+        }
+    }
+
     /// Open the palette on a form (editing a profile, or showing why a
     /// submit was refused).
     fn open_form(
@@ -1222,6 +1232,10 @@ impl Workspace {
             C::RenameWindow => win
                 .zip(name)
                 .map(|(window, name)| Kind::RenameWindow(api::RenameWindow { window, name })),
+            C::RenameSession => self
+                .session
+                .zip(name)
+                .map(|(session, name)| Kind::RenameSession(api::RenameSession { session, name })),
             C::NextWindow => step(1).map(|window| Kind::SelectWindow(api::SelectWindow { window })),
             C::PreviousWindow => {
                 step(-1).map(|window| Kind::SelectWindow(api::SelectWindow { window }))
@@ -1976,19 +1990,33 @@ impl Workspace {
             let here = Some(id) == self.session;
             out.push(if alone {
                 // The only session: said, with nothing to switch to.
+                // A double click names it.
+                let name = s.name.clone();
                 div()
+                    .id("place-session-only")
                     .flex()
                     .items_center()
                     .px_2()
                     .text_color(c(t.muted))
+                    .hover(|s| s.text_color(c(t.text)))
                     .child(s.name)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
+                        if ev.click_count() == 2 {
+                            ws.name_session(&name, window, cx);
+                        }
+                    }))
                     .into_any_element()
             } else {
+                let name = s.name.clone();
                 tab(("place-session", id as usize).into(), here, self.via.host())
                     .child(s.name)
-                    .on_click(
-                        cx.listener(move |ws, _, window, cx| ws.switch_session(id, window, cx)),
-                    )
+                    .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
+                        ws.switch_session(id, window, cx);
+                        if ev.click_count() == 2 {
+                            ws.name_session(&name, window, cx);
+                        }
+                    }))
                     .into_any_element()
             });
         }

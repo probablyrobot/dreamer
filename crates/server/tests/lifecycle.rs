@@ -618,6 +618,11 @@ fn unnamed_launch(d: &Dirs, yaml: &str) -> (Launch, PathBuf) {
     (launch, tmpdir)
 }
 
+/// What Dreamer calls a session nobody named, on this machine.
+fn machine_session() -> String {
+    platform::session_name(&platform::host_name(), |_| false)
+}
+
 /// ADR 0015: with no socket option, the daemon drives Dreamer's own
 /// server (`-L dreamer`), starting it, and never the default one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -634,7 +639,11 @@ async fn with_no_socket_the_daemon_starts_and_drives_its_own_tmux_server() {
         .env("TMUX_TMPDIR", &tmpdir)
         .status();
     match topology.expect("topology") {
-        Response::TmuxTopology(t) => assert_eq!(t.sessions.len(), 1, "{t:?}"),
+        Response::TmuxTopology(t) => {
+            assert_eq!(t.sessions.len(), 1, "{t:?}");
+            // Named after this machine, not tmux's `0`.
+            assert_eq!(t.sessions[0].name, machine_session());
+        }
         other => panic!("{other:?}"),
     }
     assert!(own.is_ok_and(|s| s.success()), "Dreamer's server ran");
@@ -683,6 +692,24 @@ async fn dreamer_s_own_server_reads_tmux_conf_from_the_configuration_directory()
     assert_eq!(tmux(&["show", "-sv", "escape-time"]), "0");
     assert_eq!(tmux(&["show", "-sv", "extended-keys"]), "on");
     assert_eq!(tmux(&["show", "-gv", "history-limit"]), "100000");
+    // The session that server left as tmux's `0` has this machine's name,
+    // once: named `0` again by somebody, it stays so.
+    let names = || tmux(&["list-sessions", "-F", "#{session_name}"]);
+    assert_eq!(names(), machine_session());
+    let _ = tmux(&["rename-session", "-t", &machine_session(), "0"]);
+    c.call(Request::DaemonShutdown(api::Empty {}))
+        .await
+        .expect("shutdown");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while d.socket().exists() {
+        assert!(Instant::now() < deadline, "the daemon never stopped");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (c, _) = ensure_running(&launch, "test").await.expect("ensure again");
+    c.call(Request::TmuxTopology(api::TopologyParams::default()))
+        .await
+        .expect("topology");
+    assert_eq!(names(), "0");
 
     // Saving an edit applies it.
     std::fs::write(&conf, format!("{written}set -g history-limit 4242\n")).expect("edit");
