@@ -266,9 +266,7 @@ impl Command {
     pub(crate) fn needs_name(self) -> bool {
         matches!(
             self,
-            Command::RenameWindow
-                | Command::RenameSession
-                | Command::EnvSave
+            Command::EnvSave
                 | Command::OpenHost
                 | Command::ShowHost
                 | Command::ReconnectHost
@@ -918,19 +916,23 @@ mod tests {
     }
 
     #[test]
-    fn rename_asks_for_a_name() {
+    fn rename_is_typed_where_the_name_is_and_other_names_in_the_palette() {
+        // Renaming asks nothing here: the name is edited in its place.
         let mut p = Palette::new();
         for c in "rename".chars() {
             p.type_char(c);
         }
-        assert_eq!(p.enter(), Decision::Stay);
+        assert_eq!(p.enter(), Decision::Run(Command::RenameWindow, None));
+
+        let mut p = Palette::new();
+        p.stage = Stage::Name(Command::OpenPanel, String::new());
         assert_eq!(p.enter(), Decision::Stay, "an empty name runs nothing");
         for c in "logs".chars() {
             p.type_char(c);
         }
         assert_eq!(
             p.enter(),
-            Decision::Run(Command::RenameWindow, Some("logs".into()))
+            Decision::Run(Command::OpenPanel, Some("logs".into()))
         );
     }
 }

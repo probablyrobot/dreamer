@@ -289,6 +289,14 @@ pub(crate) struct Workspace {
     /// The command palette while open, and where its keys go.
     pub(crate) palette: Option<crate::palette::Palette>,
     palette_focus: FocusHandle,
+    /// A session's or window's name being edited in its place, where its
+    /// keys go, and what ends it when the field loses them.
+    pub(crate) rename: Option<crate::rename::Rename>,
+    rename_focus: FocusHandle,
+    rename_blur: Option<gpui::Subscription>,
+    /// `--open-rename`: the shown session's name is opened for editing
+    /// once there is one (a reference scene).
+    rename_at_start: bool,
     /// The theme being previewed from the palette, and its pending write.
     theme_preview: Option<(&'static str, gpui::Task<()>)>,
     /// A press on the title bar's empty space: the next move drags the
@@ -409,6 +417,10 @@ impl Workspace {
             resizes_sent: 0,
             palette: None,
             palette_focus: cx.focus_handle(),
+            rename: None,
+            rename_focus: cx.focus_handle(),
+            rename_blur: None,
+            rename_at_start: false,
             theme_preview: None,
             title_drag: false,
             sidebar: false,
@@ -952,14 +964,159 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Open the palette asking for the shown session's new name, starting
-    /// from the one it has.
-    fn name_session(&mut self, now: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette(window, cx);
-        if let Some(p) = self.palette.as_mut() {
-            p.stage =
-                crate::palette::Stage::Name(crate::palette::Command::RenameSession, now.to_owned());
+    /// Edit a session's or a window's name where it is shown, all of it
+    /// selected. Return or a click elsewhere keeps the new name; Escape
+    /// the old one.
+    pub(crate) fn start_rename(
+        &mut self,
+        what: crate::rename::What,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::rename::What;
+        let name = match what {
+            What::Session(id) => self
+                .sessions()
+                .into_iter()
+                .find(|s| s.id == id)
+                .map(|s| s.name),
+            What::Window(id) => self
+                .current
+                .as_ref()
+                .and_then(|t| t.windows.iter().find(|w| w.id == id))
+                .map(|w| w.name.clone()),
+        };
+        let Some(name) = name else {
+            return;
+        };
+        self.palette = None;
+        self.rename = Some(crate::rename::Rename::new(what, &name));
+        window.focus(&self.rename_focus, cx);
+        // Keys going anywhere else end it, as a click away does.
+        self.rename_blur = Some(cx.on_blur(&self.rename_focus, window, |ws, window, cx| {
+            ws.end_rename(true, false, window, cx);
+        }));
+        cx.notify();
+    }
+
+    /// Close the name being edited: `keep` asks tmux for the new name;
+    /// `refocus` gives the keys back to the focused pane.
+    fn end_rename(
+        &mut self,
+        keep: bool,
+        refocus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::rename::What;
+        use api::action::Kind;
+        self.rename_blur = None;
+        let Some(r) = self.rename.take() else {
+            return;
+        };
+        if keep && let Some(name) = r.name() {
+            self.topology.act(match r.what {
+                What::Session(session) => Kind::RenameSession(api::RenameSession { session, name }),
+                What::Window(window) => Kind::RenameWindow(api::RenameWindow { window, name }),
+            });
         }
+        if refocus && let Some(view) = self.focused.and_then(|f| self.panes.get(&f)) {
+            let handle = view.focus(cx);
+            window.focus(&handle, cx);
+        }
+        cx.notify();
+    }
+
+    /// Type `text` into the open name field and keep it (smoke only).
+    pub(crate) fn rename_for_smoke(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(r) = self.rename.as_mut() {
+            r.insert(text);
+        }
+        self.end_rename(true, true, window, cx);
+    }
+
+    fn rename_key(&mut self, ev: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        let m = &k.modifiers;
+        let Some(r) = self.rename.as_mut() else {
+            return;
+        };
+        cx.stop_propagation();
+        match k.key.as_str() {
+            "escape" => return self.end_rename(false, true, window, cx),
+            "enter" => return self.end_rename(true, true, window, cx),
+            "backspace" => r.backspace(),
+            "delete" => r.delete(),
+            "left" => r.left(m.platform),
+            "right" => r.right(m.platform),
+            "home" | "up" => r.left(true),
+            "end" | "down" => r.right(true),
+            "a" if m.platform || m.control => r.select_all(),
+            "v" if m.platform || (m.control && m.shift) => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    r.insert(text.lines().next().unwrap_or_default());
+                }
+            }
+            _ => {
+                if !(m.control || m.platform || m.alt) {
+                    match &k.key_char {
+                        Some(text) => r.insert(text),
+                        // A key with no text of its own is its name.
+                        None if k.key.chars().count() == 1 => r.insert(&k.key),
+                        None => {}
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The field a name is edited in, where the name was: the text with
+    /// its selection or its cursor, in a focus ring.
+    fn rename_field(
+        &self,
+        t: &crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let (before, after, all) = self
+            .rename
+            .as_ref()
+            .map(crate::rename::Rename::shown)
+            .unwrap_or_default();
+        let caret = || div().w(px(1.0)).h(px(14.0)).bg(c(t.text));
+        div()
+            .id("rename")
+            .track_focus(&self.rename_focus)
+            .on_key_down(cx.listener(Self::rename_key))
+            // A press in the field is not a click on what is under it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .flex()
+            .flex_row()
+            .items_center()
+            .my(px(3.0))
+            .px(px(5.0))
+            .min_w(px(48.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(c(t.focus))
+            .bg(c(t.raised))
+            .text_color(c(t.text))
+            .child(if all {
+                div()
+                    .rounded(px(2.0))
+                    .bg(crate::theme::ca((t.accent << 8) | 0x66))
+                    .child(before)
+            } else {
+                div().child(before)
+            })
+            .children((!all).then(caret))
+            .child(after)
     }
 
     /// Open the palette on a form (editing a profile, or showing why a
@@ -1196,6 +1353,17 @@ impl Workspace {
         }
         let pane = self.focused;
         let win = self.active_window().map(|w| w.id);
+        // A name is typed where it is shown.
+        if name.is_none() {
+            let what = match cmd {
+                C::RenameWindow => win.map(crate::rename::What::Window),
+                C::RenameSession => self.session.map(crate::rename::What::Session),
+                _ => None,
+            };
+            if let Some(what) = what {
+                return self.start_rename(what, window, cx);
+            }
+        }
         let mut windows: Vec<(u32, u32)> = match (&self.current, self.session) {
             (Some(t), Some(s)) => t
                 .windows
@@ -1918,7 +2086,8 @@ impl Workspace {
     /// held, a host opens in a window of its own.
     fn place_tabs(&self, t: crate::theme::Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let mut out: Vec<gpui::AnyElement> = Vec::new();
-        // The place shown is underlined in its own colour: the accent for
+        // The place shown is a filled tab, as a selected item is anywhere
+        // on the system, over a line in its own colour: the accent for
         // this machine, the host's colour for a host.
         let tab = |id: gpui::ElementId, here: bool, host: Option<&str>| {
             div()
@@ -1928,12 +2097,15 @@ impl Workspace {
                 .items_center()
                 .gap_1()
                 .px_2()
+                .mt(px(3.0))
+                .rounded_t(px(5.0))
                 .border_b_2()
                 .border_color(if here {
                     c(t.place(host).0)
                 } else {
                     gpui::transparent_black().into()
                 })
+                .when(here, |d| d.bg(c(t.selected)))
                 .text_color(if here { c(t.text) } else { c(t.muted) })
                 .hover(|s| s.text_color(c(t.text)))
                 // A tab press is not a window drag.
@@ -1943,7 +2115,9 @@ impl Workspace {
         if !hosts.is_empty() {
             out.push(
                 tab("place-local".into(), self.via == replica::Via::Local, None)
-                    .child("local")
+                    // This machine by its name, marked in its colour.
+                    .child(div().text_color(c(t.place(None).0)).child("●"))
+                    .child(this_machine())
                     .on_click(cx.listener(|ws, _, window, cx| {
                         ws.switch_place(replica::Via::Local, window, cx)
                     }))
@@ -1951,7 +2125,12 @@ impl Workspace {
             );
         }
         for (i, h) in hosts.into_iter().enumerate() {
-            let look = host_look(&h, &t);
+            let mut look = host_look(&h, &t);
+            // A live host's mark is in the host's own colour, the one its
+            // window is drawn in.
+            if look.word.is_none() && look.needs.is_none() && look.mark == "●" {
+                look.color = t.place(Some(h.name.as_str())).0;
+            }
             let here = self.via.host() == Some(h.name.as_str());
             let name = h.name.clone();
             let needs = look.needs;
@@ -1985,13 +2164,27 @@ impl Workspace {
             );
         }
         let alone = sessions.len() == 1;
+        let naming = match self.rename.as_ref().map(|r| r.what) {
+            Some(crate::rename::What::Session(id)) => Some(id),
+            _ => None,
+        };
         for s in sessions {
             let id = s.id;
             let here = Some(id) == self.session;
+            if naming == Some(id) {
+                out.push(self.rename_field(&t, cx).into_any_element());
+                continue;
+            }
+            // A double click names it, where it is.
+            let rename = cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
+                if ev.click_count() == 2 {
+                    ws.start_rename(crate::rename::What::Session(id), window, cx);
+                } else {
+                    ws.switch_session(id, window, cx);
+                }
+            });
             out.push(if alone {
                 // The only session: said, with nothing to switch to.
-                // A double click names it.
-                let name = s.name.clone();
                 div()
                     .id("place-session-only")
                     .flex()
@@ -2001,22 +2194,12 @@ impl Workspace {
                     .hover(|s| s.text_color(c(t.text)))
                     .child(s.name)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
-                        if ev.click_count() == 2 {
-                            ws.name_session(&name, window, cx);
-                        }
-                    }))
+                    .on_click(rename)
                     .into_any_element()
             } else {
-                let name = s.name.clone();
                 tab(("place-session", id as usize).into(), here, self.via.host())
                     .child(s.name)
-                    .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
-                        ws.switch_session(id, window, cx);
-                        if ev.click_count() == 2 {
-                            ws.name_session(&name, window, cx);
-                        }
-                    }))
+                    .on_click(rename)
                     .into_any_element()
             });
         }
@@ -2878,6 +3061,13 @@ impl Render for Workspace {
         DRAWS.fetch_add(1, Ordering::Relaxed);
         let frame_logged = log_frame(false);
         self.sync_title(window, cx);
+        if self.rename_at_start
+            && let Some(session) = self.session
+            && self.sessions().iter().any(|s| s.id == session)
+        {
+            self.rename_at_start = false;
+            self.start_rename(crate::rename::What::Session(session), window, cx);
+        }
         // Chromium's views sit above everything drawn here: a page shows
         // only while its pane is on screen, and its snapshot while an
         // overlay is open. The overlay waits (drawn, but not seen) until
@@ -3014,21 +3204,43 @@ impl Render for Workspace {
                 // A plain label; the active one in full text color with
                 // a line over it in the place's colour, like the focused
                 // pane's edge.
-                div()
+                let naming = matches!(
+                    self.rename.as_ref().map(|r| r.what),
+                    Some(crate::rename::What::Window(n)) if n == id
+                );
+                let tab = div()
                     .id(("tab", id as usize))
                     .flex()
+                    .flex_row()
                     .items_center()
                     .px_2()
+                    .mb(px(3.0))
+                    .rounded_b(px(5.0))
                     .border_t_2()
                     .border_color(if is_active {
                         c(place_line)
                     } else {
                         gpui::transparent_black().into()
                     })
+                    .when(is_active, |d| d.bg(c(t.selected)))
                     .text_color(if is_active { c(t.text) } else { c(t.muted) })
-                    .hover(|s| s.text_color(c(t.text)))
-                    .child(format!("{}:{}", w.index, w.name))
-                    .on_click(cx.listener(move |ws, _, window, cx| ws.click_tab(id, window, cx)))
+                    .hover(|s| s.text_color(c(t.text)));
+                if naming {
+                    // The number stays; the name is the field.
+                    tab.gap_1()
+                        .child(format!("{}:", w.index))
+                        .child(self.rename_field(&t, cx))
+                } else {
+                    tab.child(format!("{}:{}", w.index, w.name))
+                        .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
+                            // A double click names it, where it is.
+                            if ev.click_count() == 2 {
+                                ws.start_rename(crate::rename::What::Window(id), window, cx);
+                            } else {
+                                ws.click_tab(id, window, cx);
+                            }
+                        }))
+                }
             }))
             .child(div().flex_1())
             .children(self.contributed.outcome.clone().map(|o| {
@@ -4298,6 +4510,7 @@ pub(crate) fn open_via(
             if open_at_start.iter().any(|o| o == "palette") {
                 ws.open_palette(window, cx);
             }
+            ws.rename_at_start = open_at_start.iter().any(|o| o == "rename");
         });
     }
     if via == replica::Via::Local {
@@ -4940,6 +5153,54 @@ mod smoke {
         )
         .await;
         println!("smoke: a tab click switched the tmux window, and only its pane is shown");
+
+        // A name is edited where it is: typing replaces it, Return keeps
+        // the new one, and Escape the old one.
+        let name_of = move |w: &Workspace| {
+            w.topology().and_then(|t| {
+                t.windows
+                    .iter()
+                    .find(|x| x.id == second)
+                    .map(|x| x.name.clone())
+            })
+        };
+        let keys = |cx: &mut AsyncApp, keys: &'static [&'static str]| {
+            let _ = cx.update_window(any, move |_, window, cx| {
+                for k in keys {
+                    if let Ok(ks) = gpui::Keystroke::parse(k) {
+                        window.dispatch_keystroke(ks, cx);
+                    }
+                }
+            });
+        };
+        for (typed, kept) in [
+            (&["d", "o", "n", "e", "enter"][..], "done"),
+            (&["x", "escape"][..], "done"),
+        ] {
+            let _ = cx.update_window(any, |_, window, cx| {
+                if let Some(ws) = ws.upgrade() {
+                    ws.update(cx, |w, cx| {
+                        w.start_rename(crate::rename::What::Window(second), window, cx)
+                    });
+                }
+            });
+            wait_for(any, &ws, cx, "the tab's name opened for editing", |w, _| {
+                w.rename.is_some()
+            })
+            .await;
+            keys(cx, typed);
+            wait_for(
+                any,
+                &ws,
+                cx,
+                "the name field closed and the name kept",
+                move |w, _| w.rename.is_none() && name_of(w).as_deref() == Some(kept),
+            )
+            .await;
+        }
+        println!(
+            "smoke: a window's name was edited in its tab: Return kept `done`, and Escape left it"
+        );
 
         // The sidebar from the palette, and another session in this window
         // (what a click on its tab in the place strip does); the
@@ -5648,8 +5909,27 @@ source = "windows"
             w.tab_count() == 3 && w.pane_ids().len() == 1
         })
         .await;
+        // The palette opens the name in its tab, where it is typed.
         palette(any, ws, cx, "rename window");
-        palette_more(any, ws, cx, "from-palette");
+        wait_for(
+            any,
+            ws,
+            cx,
+            "the tab's name opened from the palette",
+            |w, _| {
+                w.palette.is_none()
+                    && matches!(
+                        w.rename.as_ref().map(|r| r.what),
+                        Some(crate::rename::What::Window(_))
+                    )
+            },
+        )
+        .await;
+        let _ = cx.update_window(any, |_, window, cx| {
+            if let Some(ws) = ws.upgrade() {
+                ws.update(cx, |w, cx| w.rename_for_smoke("from-palette", window, cx));
+            }
+        });
         wait_for(
             any,
             ws,
@@ -6155,6 +6435,12 @@ struct HostLook {
     color: u32,
     word: Option<String>,
     needs: Option<Needs>,
+}
+
+/// This machine's name as the place strip says it: its short host name.
+fn this_machine() -> String {
+    let name = platform::host_name();
+    name.split('.').next().unwrap_or(name.as_str()).to_owned()
 }
 
 fn host_look(h: &api::HostStatus, t: &crate::theme::Theme) -> HostLook {

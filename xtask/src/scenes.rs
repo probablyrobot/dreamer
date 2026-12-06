@@ -115,6 +115,20 @@ const SCENES: &[Scene] = &[
         hosts: &["devbox", "build-farm"],
     },
     Scene {
+        name: "rename",
+        what: "the session's name being edited in its place in the place strip, all of it selected",
+        setup: &[
+            &["new-session", "-d", "-s", "logs", SH],
+            &["new-window", "-t", "main", "-n", "editor", SH],
+        ],
+        type_all: Some("echo session $(tmux display -p '#S' 2>/dev/null)"),
+        args: &["--open-rename"],
+        after: &[],
+        app: None,
+        web: None,
+        hosts: &["devbox"],
+    },
+    Scene {
         name: "command-palette",
         what: "the command palette open over two panes",
         setup: &[&["split-window", "-h", "-t", "main:0", SH]],

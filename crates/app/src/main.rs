@@ -35,6 +35,7 @@ mod macos_input;
 mod palette;
 mod panel;
 mod prefix;
+mod rename;
 mod theme;
 mod theme_pick;
 mod tmux_keys;
@@ -1895,6 +1896,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             // command palette showing.
             "--open-sidebar" => a.open.push("sidebar".into()),
             "--open-palette" => a.open.push("palette".into()),
+            "--open-rename" => a.open.push("rename".into()),
             "--smoke-workspace" => {
                 a.smoke = true;
                 a.workspace = true;
