@@ -67,8 +67,9 @@ them where tmux lists its own.
   the daemon knows a remote host (a profile, or one you connected), it
   lists this machine by its name and every host with its state, then the
   sessions of the one in view; with no hosts it lists only the sessions.
-  The machine in view is a filled tab over a line in its colour, and its
-  session likewise. Clicking a session shows it in this window (this
+  The machine in view is a filled tab over a line in its colour; its
+  session, one level down, has only the line. A right click on a session
+  opens its menu: Rename, New Window, New Tab. Clicking a session shows it in this window (this
   is local: it does not switch any tmux client); double-clicking one
   [edits its name there](#renaming-in-place).
   A session nobody named has the machine's name (`quark`, then
@@ -78,9 +79,11 @@ them where tmux lists its own.
   Under a system title bar it is drawn only when there is more than one
   place to choose from.
 - **Tab strip.** A narrow strip at the bottom lists the session's windows
-  as `index:name`. The active one is a filled tab. Clicking a tab runs
-  `select-window`; double-clicking one
-  [edits its name there](#renaming-in-place). Its right side says what
+  by name, each with its tmux number small before it. The active one is
+  a filled tab. Clicking a tab runs `select-window`; double-clicking one
+  [edits its name there](#renaming-in-place); a right click opens its
+  menu: Rename, New Tab, Split Right, Split Down, and Close Tab… (which
+  asks first, since it ends the window's programs). Its right side says what
   is not normal ([below](#sidebar-status-and-the-saved-arrangement)).
 
 ### Renaming in place
@@ -88,7 +91,8 @@ them where tmux lists its own.
 A session's name (top strip) and a window's name (bottom strip) are
 edited where they are shown, as a file's name is in the Finder:
 
-- **Start:** double-click the name, or run "Rename session…" or
+- **Start:** double-click the name, choose Rename from its right-click
+  menu, or run "Rename session…" or
   "Rename window…" from the palette. The name becomes a field with all
   of it selected.
 - **Type:** typing replaces the selection; an arrow key keeps the name

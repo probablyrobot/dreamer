@@ -297,6 +297,8 @@ pub(crate) struct Workspace {
     /// `--open-rename`: the shown session's name is opened for editing
     /// once there is one (a reference scene).
     rename_at_start: bool,
+    /// `--open-tab-menu`: the active tab's menu, likewise.
+    menu_at_start: bool,
     /// The theme being previewed from the palette, and its pending write.
     theme_preview: Option<(&'static str, gpui::Task<()>)>,
     /// A press on the title bar's empty space: the next move drags the
@@ -315,6 +317,8 @@ pub(crate) struct Workspace {
     opening: Opening,
     /// The pane context menu, open where it was asked for.
     menu: Option<gpui::Point<gpui::Pixels>>,
+    /// What the open context menu is about.
+    menu_for: MenuFor,
     bounds: Option<[f32; 4]>,
     _bounds: Option<gpui::Subscription>,
     /// Activation reads tmux's key options again (the prefix layer).
@@ -421,6 +425,7 @@ impl Workspace {
             rename_focus: cx.focus_handle(),
             rename_blur: None,
             rename_at_start: false,
+            menu_at_start: false,
             theme_preview: None,
             title_drag: false,
             sidebar: false,
@@ -430,6 +435,7 @@ impl Workspace {
             restored: false,
             opening: Opening::Ready,
             menu: None,
+            menu_for: MenuFor::Pane,
             bounds: None,
             _bounds: None,
             _activation: None,
@@ -2089,7 +2095,7 @@ impl Workspace {
         // The place shown is a filled tab, as a selected item is anywhere
         // on the system, over a line in its own colour: the accent for
         // this machine, the host's colour for a host.
-        let tab = |id: gpui::ElementId, here: bool, host: Option<&str>| {
+        let tab = |id: gpui::ElementId, here: bool, host: Option<&str>, machine: bool| {
             div()
                 .id(id)
                 .flex()
@@ -2105,7 +2111,9 @@ impl Workspace {
                 } else {
                     gpui::transparent_black().into()
                 })
-                .when(here, |d| d.bg(c(t.selected)))
+                // A machine is filled; its session, one level down, only
+                // has the line.
+                .when(here && machine, |d| d.bg(c(t.selected)))
                 .text_color(if here { c(t.text) } else { c(t.muted) })
                 .hover(|s| s.text_color(c(t.text)))
                 // A tab press is not a window drag.
@@ -2114,14 +2122,21 @@ impl Workspace {
         let hosts = self.host_list();
         if !hosts.is_empty() {
             out.push(
-                tab("place-local".into(), self.via == replica::Via::Local, None)
-                    // This machine by its name, marked in its colour.
-                    .child(div().text_color(c(t.place(None).0)).child("●"))
-                    .child(this_machine())
-                    .on_click(cx.listener(|ws, _, window, cx| {
+                tab(
+                    "place-local".into(),
+                    self.via == replica::Via::Local,
+                    None,
+                    true,
+                )
+                // This machine by its name, marked in its colour.
+                .child(div().text_color(c(t.place(None).0)).child("●"))
+                .child(this_machine())
+                .on_click(
+                    cx.listener(|ws, _, window, cx| {
                         ws.switch_place(replica::Via::Local, window, cx)
-                    }))
-                    .into_any_element(),
+                    }),
+                )
+                .into_any_element(),
             );
         }
         for (i, h) in hosts.into_iter().enumerate() {
@@ -2135,7 +2150,7 @@ impl Workspace {
             let name = h.name.clone();
             let needs = look.needs;
             out.push(
-                tab(("place-host", i).into(), here, Some(h.name.as_str()))
+                tab(("place-host", i).into(), here, Some(h.name.as_str()), true)
                     .child(div().text_color(c(look.color)).child(look.mark))
                     .child(h.name.clone())
                     .children(look.word.map(|w| div().text_color(c(t.faint)).child(w)))
@@ -2183,6 +2198,12 @@ impl Workspace {
                     ws.switch_session(id, window, cx);
                 }
             });
+            // A right click: what can be done with it.
+            let menu = cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
+                ws.switch_session(id, window, cx);
+                ws.open_menu(MenuFor::Session(id), ev.position, cx);
+                cx.stop_propagation();
+            });
             out.push(if alone {
                 // The only session: said, with nothing to switch to.
                 div()
@@ -2194,13 +2215,20 @@ impl Workspace {
                     .hover(|s| s.text_color(c(t.text)))
                     .child(s.name)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, menu)
                     .on_click(rename)
                     .into_any_element()
             } else {
-                tab(("place-session", id as usize).into(), here, self.via.host())
-                    .child(s.name)
-                    .on_click(rename)
-                    .into_any_element()
+                tab(
+                    ("place-session", id as usize).into(),
+                    here,
+                    self.via.host(),
+                    false,
+                )
+                .child(s.name)
+                .on_mouse_down(MouseButton::Right, menu)
+                .on_click(rename)
+                .into_any_element()
             });
         }
         out
@@ -3068,6 +3096,13 @@ impl Render for Workspace {
             self.rename_at_start = false;
             self.start_rename(crate::rename::What::Session(session), window, cx);
         }
+        if self.menu_at_start
+            && let Some(id) = self.active_window().map(|w| w.id)
+        {
+            self.menu_at_start = false;
+            let at = gpui::point(px(24.0), window.viewport_size().height - px(40.0));
+            self.open_menu(MenuFor::Window(id), at, cx);
+        }
         // Chromium's views sit above everything drawn here: a page shows
         // only while its pane is on screen, and its snapshot while an
         // overlay is open. The overlay waits (drawn, but not seen) until
@@ -3143,6 +3178,7 @@ impl Render for Workspace {
             == workspace_config::Decorations::None;
         let strip = div()
             .id("title-bar")
+            .font_family(UI_FONT)
             .h(px(TAB_STRIP))
             .flex_none()
             .flex()
@@ -3187,6 +3223,7 @@ impl Render for Workspace {
         let (place_line, _) = t.place(self.via.host());
         let windows = div()
             .id("window-strip")
+            .font_family(UI_FONT)
             .h(px(WINDOW_STRIP))
             .flex_none()
             .flex()
@@ -3213,6 +3250,7 @@ impl Render for Workspace {
                     .flex()
                     .flex_row()
                     .items_center()
+                    .gap(px(5.0))
                     .px_2()
                     .mb(px(3.0))
                     .rounded_b(px(5.0))
@@ -3225,13 +3263,26 @@ impl Render for Workspace {
                     .when(is_active, |d| d.bg(c(t.selected)))
                     .text_color(if is_active { c(t.text) } else { c(t.muted) })
                     .hover(|s| s.text_color(c(t.text)));
+                // The window's number, as tmux counts it (the prefix and
+                // the digit selects it), small beside the name.
+                let number = div()
+                    .text_size(px(10.0))
+                    .text_color(c(t.faint))
+                    .child(w.index.to_string());
                 if naming {
                     // The number stays; the name is the field.
-                    tab.gap_1()
-                        .child(format!("{}:", w.index))
-                        .child(self.rename_field(&t, cx))
+                    tab.child(number).child(self.rename_field(&t, cx))
                 } else {
-                    tab.child(format!("{}:{}", w.index, w.name))
+                    tab.child(number)
+                        .child(w.name)
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
+                                ws.click_tab(id, window, cx);
+                                ws.open_menu(MenuFor::Window(id), ev.position, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
                         .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
                             // A double click names it, where it is.
                             if ev.click_count() == 2 {
@@ -3312,6 +3363,7 @@ impl Render for Workspace {
                 .gap_1()
                 .p_2()
                 .bg(c(t.surface))
+                .font_family(UI_FONT)
                 .text_size(px(12.0))
                 .children(empty.then(|| {
                     div().text_color(c(t.faint)).child(
@@ -3593,6 +3645,7 @@ impl Render for Workspace {
                     div()
                         .track_focus(&self.palette_focus)
                         .on_key_down(cx.listener(Self::palette_key))
+                        .font_family(UI_FONT)
                         .w(px(PALETTE_WIDTH))
                         .p_2()
                         .rounded_md()
@@ -3700,8 +3753,10 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .bg(c(t.background))
-            // One type family for the whole window: the chrome uses the
-            // terminal's font at smaller sizes.
+            // What the window draws that is not a control of its own
+            // (terminals, app views, notices with commands) is in the
+            // terminal's font; the strips, the sidebar, menus and the
+            // palette set the system's (`UI_FONT`).
             .font_family(term_font().family)
             .text_color(c(t.text))
             .track_focus(&self.focus)
@@ -3876,20 +3931,65 @@ fn resize_edges() -> impl Iterator<Item = gpui::AnyElement> {
     })
 }
 
-/// The pane context menu's entries; `None` is a separator.
-fn menu_items() -> Vec<Option<(&'static str, Box<dyn gpui::Action>)>> {
+/// What a context menu is about: a pane, or a name in a strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum MenuFor {
+    #[default]
+    Pane,
+    Session(u32),
+    Window(u32),
+}
+
+/// What a context menu's entry does.
+enum MenuDo {
+    Action(Box<dyn gpui::Action>),
+    /// Edit the name in its place.
+    Rename(crate::rename::What),
+    /// A palette command that asks before it runs.
+    Confirm(crate::palette::Command),
+}
+
+/// The font of the window's own controls (strips, menus, the palette):
+/// the system's, as every other window's. Terminals, and what apps draw,
+/// keep the terminal's font.
+const UI_FONT: &str = ".SystemUIFont";
+
+/// A context menu's entries; `None` is a separator.
+fn menu_items(what: MenuFor) -> Vec<Option<(&'static str, MenuDo)>> {
     use crate::keymap as k;
-    vec![
-        Some(("Copy", Box::new(k::Copy))),
-        Some(("Paste", Box::new(k::Paste))),
-        None,
-        Some(("New Window", Box::new(k::NewWindow))),
-        Some(("New Tab", Box::new(k::NewTab))),
-        Some(("Split Right", Box::new(k::SplitRight))),
-        Some(("Split Down", Box::new(k::SplitDown))),
-        None,
-        Some(("Command Palette", Box::new(k::CommandPalette))),
-    ]
+    use crate::rename::What;
+    let action = |a: Box<dyn gpui::Action>| MenuDo::Action(a);
+    match what {
+        MenuFor::Pane => vec![
+            Some(("Copy", action(Box::new(k::Copy)))),
+            Some(("Paste", action(Box::new(k::Paste)))),
+            None,
+            Some(("New Window", action(Box::new(k::NewWindow)))),
+            Some(("New Tab", action(Box::new(k::NewTab)))),
+            Some(("Split Right", action(Box::new(k::SplitRight)))),
+            Some(("Split Down", action(Box::new(k::SplitDown)))),
+            None,
+            Some(("Command Palette", action(Box::new(k::CommandPalette)))),
+        ],
+        MenuFor::Session(id) => vec![
+            Some(("Rename", MenuDo::Rename(What::Session(id)))),
+            None,
+            Some(("New Window", action(Box::new(k::NewWindow)))),
+            Some(("New Tab", action(Box::new(k::NewTab)))),
+        ],
+        MenuFor::Window(id) => vec![
+            Some(("Rename", MenuDo::Rename(What::Window(id)))),
+            None,
+            Some(("New Tab", action(Box::new(k::NewTab)))),
+            Some(("Split Right", action(Box::new(k::SplitRight)))),
+            Some(("Split Down", action(Box::new(k::SplitDown)))),
+            None,
+            Some((
+                "Close Tab…",
+                MenuDo::Confirm(crate::palette::Command::KillWindow),
+            )),
+        ],
+    }
 }
 
 /// The context menu's width.
@@ -3915,7 +4015,30 @@ impl Workspace {
         if self.focused != Some(pane) {
             self.click_pane(pane, window, cx);
         }
-        self.menu = Some(ev.position);
+        self.open_menu(MenuFor::Pane, ev.position, cx);
+    }
+
+    /// Open the context menu for `what` at `at`.
+    fn open_menu(&mut self, what: MenuFor, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.menu_for = what;
+        self.menu = Some(at);
+        cx.notify();
+    }
+
+    /// Run a context menu's entry.
+    fn menu_do(&mut self, what: &MenuDo, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        match what {
+            MenuDo::Action(a) => window.dispatch_action(a.boxed_clone(), cx),
+            MenuDo::Rename(what) => self.start_rename(*what, window, cx),
+            MenuDo::Confirm(cmd) => {
+                // Asked in the palette, as when chosen there.
+                self.open_palette(window, cx);
+                if let Some(p) = self.palette.as_mut() {
+                    p.stage = crate::palette::Stage::Confirm(*cmd);
+                }
+            }
+        }
         cx.notify();
     }
 
@@ -3928,7 +4051,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let items = menu_items();
+        let items = menu_items(self.menu_for);
         let viewport = window.viewport_size();
         let height = items
             .iter()
@@ -3956,6 +4079,7 @@ impl Workspace {
                     .left(px(x.max(4.0)))
                     .top(px(y.max(4.0)))
                     .w(px(MENU_WIDTH))
+                    .font_family(UI_FONT)
                     .p_1()
                     .rounded_md()
                     .shadow_lg()
@@ -3965,14 +4089,17 @@ impl Workspace {
                     .text_size(px(12.0))
                     .text_color(c(t.text))
                     .children(items.into_iter().enumerate().map(|(i, item)| {
-                        let Some((label, action)) = item else {
+                        let Some((label, what)) = item else {
                             return div()
                                 .my(px(4.0))
                                 .h(px(1.0))
                                 .bg(c(t.divider))
                                 .into_any_element();
                         };
-                        let keys = crate::keymap::shortcut_label(&*action);
+                        let keys = match &what {
+                            MenuDo::Action(a) => crate::keymap::shortcut_label(&**a),
+                            _ => None,
+                        };
                         div()
                             .id(("menu-item", i))
                             .h(px(24.0))
@@ -3987,10 +4114,8 @@ impl Workspace {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |ws, _: &MouseDownEvent, window, cx| {
-                                    ws.menu = None;
-                                    window.dispatch_action(action.boxed_clone(), cx);
+                                    ws.menu_do(&what, window, cx);
                                     cx.stop_propagation();
-                                    cx.notify();
                                 }),
                             )
                             .into_any_element()
@@ -4511,6 +4636,7 @@ pub(crate) fn open_via(
                 ws.open_palette(window, cx);
             }
             ws.rename_at_start = open_at_start.iter().any(|o| o == "rename");
+            ws.menu_at_start = open_at_start.iter().any(|o| o == "tab-menu");
         });
     }
     if via == replica::Via::Local {

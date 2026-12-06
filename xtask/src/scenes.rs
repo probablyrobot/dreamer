@@ -129,6 +129,17 @@ const SCENES: &[Scene] = &[
         hosts: &["devbox"],
     },
     Scene {
+        name: "tab-menu",
+        what: "the menu of a window's tab, opened with a right click",
+        setup: &[&["new-window", "-t", "main", "-n", "editor", SH]],
+        type_all: Some("echo ready"),
+        args: &["--open-tab-menu"],
+        after: &[],
+        app: None,
+        web: None,
+        hosts: &[],
+    },
+    Scene {
         name: "command-palette",
         what: "the command palette open over two panes",
         setup: &[&["split-window", "-h", "-t", "main:0", SH]],
