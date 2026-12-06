@@ -3576,21 +3576,17 @@ impl Render for Workspace {
         let preview = self.drag.and_then(|drag| {
             let d = drag.divider;
             let zone = divider_zone(&d, &shown, &placed, cw, ch, gap)?;
-            // The gap's middle, moved by the cells the drag asks for.
-            let cells = drag.size as f32 - drag.from as f32;
-            let line = div().absolute().bg(c(t.accent));
-            Some(match d.axis {
-                Axis::Cols => line
-                    .left(px(zone.left + zone.width / 2.0 - 1.0 + cw * cells))
-                    .top(px(zone.top))
-                    .w(px(2.0))
-                    .h(px(zone.height)),
-                Axis::Rows => line
-                    .left(px(zone.left))
-                    .top(px(zone.top + zone.height / 2.0 - 1.0 + ch * cells))
-                    .w(px(zone.width))
-                    .h(px(2.0)),
-            })
+            let now = shown.iter().find(|p| p.id == d.pane)?;
+            let at = drag_line(&zone, d.axis, drag.size, now, cw, ch);
+            Some(
+                div()
+                    .absolute()
+                    .bg(c(t.accent))
+                    .left(px(at.left))
+                    .top(px(at.top))
+                    .w(px(at.width))
+                    .h(px(at.height)),
+            )
         });
         let palette = self.palette.clone().map(|p| {
             use crate::palette::Stage;
@@ -6467,6 +6463,30 @@ fn spans(items: &[(u32, u32, u32, u32)], cell: f32, gap: Option<f32>) -> Vec<(f3
         .collect()
 }
 
+/// The line shown while a divider is dragged: where the gap will be once
+/// its pane is `asked` cells. `zone` is the gap where it is drawn now and
+/// `now` the pane as tmux has it, so the line is ahead of the gap only by
+/// what tmux has not applied yet, and on it once it has.
+fn drag_line(zone: &Placed, axis: Axis, asked: u32, now: &api::Pane, cw: f32, ch: f32) -> Placed {
+    const THICK: f32 = 2.0;
+    match axis {
+        Axis::Cols => Placed {
+            left: zone.left + zone.width / 2.0 - THICK / 2.0
+                + cw * (asked as f32 - now.width as f32),
+            top: zone.top,
+            width: THICK,
+            height: zone.height,
+        },
+        Axis::Rows => Placed {
+            left: zone.left,
+            top: zone.top + zone.height / 2.0 - THICK / 2.0
+                + ch * (asked as f32 - now.height as f32),
+            width: zone.width,
+            height: THICK,
+        },
+    }
+}
+
 /// A divider's hit zone: the gap after its pane, widened to be easy to
 /// take hold of when the gap is thin. `panes` and `placed` are the panes
 /// the divider was made from and their places.
@@ -6872,5 +6892,54 @@ mod tests {
             divider_zone(&d[0], &panes, &grid, 10.0, 20.0, None),
             Some(at(490.0, 0.0, 10.0, 600.0))
         );
+    }
+
+    /// The line of a drag is where the gap will be: ahead of the gap by
+    /// what tmux has not applied yet, and on it once tmux has. (Counted
+    /// from the size the drag began at, it ran ahead by the whole drag
+    /// again as the panes followed.)
+    #[test]
+    fn a_drag_s_line_is_on_the_gap_once_tmux_has_resized() {
+        let pane = |id, left, width| api::Pane {
+            id,
+            left,
+            top: 0,
+            width,
+            height: 30,
+            ..api::Pane::default()
+        };
+        // %0 is dragged from 49 columns to 59.
+        let before = [pane(0, 0, 49), pane(1, 50, 50)];
+        let d = dividers(&before)[0];
+        let zone = |panes: &[api::Pane]| {
+            let placed = place_panes(panes, 10.0, 20.0, None);
+            divider_zone(&d, panes, &placed, 10.0, 20.0, None).expect("zone")
+        };
+        let middle = |z: &Placed| z.left + z.width / 2.0;
+        let line = drag_line(&zone(&before), Axis::Cols, 59, &before[0], 10.0, 20.0);
+        assert_eq!(middle(&line), middle(&zone(&before)) + 100.0);
+        // tmux applied part of it, then all of it: the line stays put.
+        let partly = [pane(0, 0, 54), pane(1, 55, 45)];
+        let l = drag_line(&zone(&partly), Axis::Cols, 59, &partly[0], 10.0, 20.0);
+        assert_eq!(middle(&l), middle(&line));
+        let after = [pane(0, 0, 59), pane(1, 60, 40)];
+        let l = drag_line(&zone(&after), Axis::Cols, 59, &after[0], 10.0, 20.0);
+        assert_eq!(middle(&l), middle(&zone(&after)));
+        assert_eq!(middle(&l), middle(&line));
+        // Rows the same way.
+        let tall = |id, top, height| api::Pane {
+            id,
+            left: 0,
+            top,
+            width: 80,
+            height,
+            ..api::Pane::default()
+        };
+        let rows = [tall(0, 0, 10), tall(1, 11, 10)];
+        let d = dividers(&rows)[0];
+        let placed = place_panes(&rows, 10.0, 20.0, None);
+        let z = divider_zone(&d, &rows, &placed, 10.0, 20.0, None).expect("zone");
+        let l = drag_line(&z, Axis::Rows, 7, &rows[0], 10.0, 20.0);
+        assert_eq!(l.top + l.height / 2.0, z.top + z.height / 2.0 - 60.0);
     }
 }
