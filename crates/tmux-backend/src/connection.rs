@@ -343,7 +343,12 @@ async fn reader(
                 return;
             }
         }
-        for event in out.drain(..) {
+        // What one read held goes to the owner in order. Notifications in
+        // a row (a burst of pane output is dozens of them) take their
+        // places in the queue together, so the owner is woken for the run
+        // and finds all of it waiting, not once for each.
+        let mut pending = out.drain(..).peekable();
+        while let Some(event) = pending.next() {
             let delivered = match event {
                 Event::Response(r) if attached && r.guard.flags & 1 == 0 => {
                     !report_unrequested || events.send(ConnEvent::Unrequested(r)).await.is_ok()
@@ -352,12 +357,30 @@ async fn reader(
                     attached = true;
                     responses.send(r).await.is_ok()
                 }
-                Event::Notification(n) => events.send(ConnEvent::Notification(n)).await.is_ok(),
+                Event::Notification(first) => {
+                    let mut run = vec![first];
+                    while run.len() < events.max_capacity()
+                        && let Some(Event::Notification(n)) =
+                            pending.next_if(|e| matches!(e, Event::Notification(_)))
+                    {
+                        run.push(n);
+                    }
+                    match events.reserve_many(run.len()).await {
+                        Ok(places) => {
+                            for (place, n) in places.zip(run) {
+                                place.send(ConnEvent::Notification(n));
+                            }
+                            true
+                        }
+                        Err(_) => false,
+                    }
+                }
             };
             if !delivered {
                 return;
             }
         }
+        drop(pending);
         if let Err(e) = parsed {
             break Some(e.to_string());
         }
