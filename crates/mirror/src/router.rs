@@ -47,6 +47,10 @@ const EVENT_BATCH: usize = 256;
 /// records per wake still removes nearly all of the per-record handoff.
 const BATCH_RECORDS: usize = 32;
 const BATCH_BYTES: usize = 64 << 10;
+/// The most bytes of output joined into one record. Well under a batch,
+/// so a batch still holds several records and a subscriber's frame stays
+/// small.
+const JOIN_BYTES: usize = 16 << 10;
 
 /// Subscription that reports pane process changes (respawns) as
 /// `%subscription-changed`; tmux checks it about once a second.
@@ -157,6 +161,33 @@ struct Staged {
     bytes: usize,
 }
 
+/// A map keyed by pane. Pane ids are small numbers tmux counts up, and
+/// the router looks several of these maps up for every piece of output:
+/// the id is spread by a multiplication instead of the default hash, which
+/// is made to resist chosen keys and costs far more.
+type PaneMap<V> = HashMap<TmuxPaneId, V, std::hash::BuildHasherDefault<IdHasher>>;
+
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl std::hash::Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0 ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        // Fibonacci hashing; the high bits, which the table uses, change
+        // with every id.
+        self.0 = (self.0 ^ u64::from(n)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
 pub(crate) struct Router {
     conn: Connection,
     events: mpsc::Receiver<ConnEvent>,
@@ -166,18 +197,18 @@ pub(crate) struct Router {
     tmux: Option<TmuxServerRef>,
     /// Each pane's current attach; output is tagged with it so a worker can
     /// drop output queued before a re-attach.
-    attaches: HashMap<TmuxPaneId, u32>,
+    attaches: PaneMap<u32>,
     /// Output waiting for room in a full worker lane, in order, with the
     /// memory it holds: the router itself never waits on one pane.
-    backlog: HashMap<TmuxPaneId, (Held, usize)>,
+    backlog: PaneMap<(Held, usize)>,
     /// Output decoded in this turn, per pane, with the generation and
     /// attach it follows and the memory it holds; handed to the workers as
     /// one batch per pane at the end of the turn.
-    staged: HashMap<TmuxPaneId, Staged>,
+    staged: PaneMap<Staged>,
     epoch: ConnectionEpoch,
     changes: watch::Sender<u64>,
-    flows: HashMap<TmuxPaneId, Flow>,
-    sizes: HashMap<TmuxPaneId, (u16, u16)>,
+    flows: PaneMap<Flow>,
+    sizes: PaneMap<(u16, u16)>,
     /// The Cold panes, shared with the host so a request can tell at once
     /// whether a pane needs waking.
     cold: crate::ColdSet,
@@ -186,7 +217,7 @@ pub(crate) struct Router {
     stale: crate::ColdSet,
     /// When each pane last became live after a re-attach or catch-up, to
     /// tell a pane that keeps outrunning its mirror.
-    live_since: HashMap<TmuxPaneId, tokio::time::Instant>,
+    live_since: PaneMap<tokio::time::Instant>,
     /// Panes being attached again because they outran their mirror.
     reattaching: std::collections::HashSet<TmuxPaneId>,
     /// Panes attaching now, and those waiting for a turn, in order.
@@ -202,7 +233,7 @@ pub(crate) struct Router {
     read_at: Option<(std::time::Instant, std::time::Instant)>,
     /// Diagnostics only: when input was last sent to each pane, until its
     /// next output is read.
-    inputs: HashMap<TmuxPaneId, std::time::Instant>,
+    inputs: PaneMap<std::time::Instant>,
     /// The session the main connection (`conn`, `events`) is attached to.
     primary: u32,
     /// How to attach a client to each other session; `None`: only the
@@ -215,10 +246,10 @@ pub(crate) struct Router {
     streams: mpsc::Receiver<Tagged>,
     streams_tx: mpsc::Sender<Tagged>,
     /// The sessions holding each pane's window (from the last sync).
-    homes: HashMap<TmuxPaneId, BTreeSet<u32>>,
+    homes: PaneMap<BTreeSet<u32>>,
     /// The session whose client each pane's current attach reads: the only
     /// client its output, pauses and sizes are taken from.
-    sources: HashMap<TmuxPaneId, u32>,
+    sources: PaneMap<u32>,
     /// Panes each client was told to send no output for.
     muted: HashMap<u32, HashSet<TmuxPaneId>>,
     /// Panes waiting for their session's client to attach.
@@ -262,31 +293,31 @@ impl Router {
             to_self,
             workers,
             tmux: None,
-            attaches: HashMap::new(),
-            backlog: HashMap::new(),
-            staged: HashMap::new(),
+            attaches: PaneMap::default(),
+            backlog: PaneMap::default(),
+            staged: PaneMap::default(),
             epoch,
             changes,
-            flows: HashMap::new(),
-            sizes: HashMap::new(),
+            flows: PaneMap::default(),
+            sizes: PaneMap::default(),
             cold: crate::ColdSet::default(),
             stale: crate::ColdSet::default(),
-            live_since: HashMap::new(),
+            live_since: PaneMap::default(),
             reattaching: std::collections::HashSet::new(),
             attaching: std::collections::HashSet::new(),
             queued: std::collections::VecDeque::new(),
             release_at: None,
             buffers: None,
             read_at: None,
-            inputs: HashMap::new(),
+            inputs: PaneMap::default(),
             primary: 0,
             sessions: None,
             clients,
             next_serial: 0,
             streams,
             streams_tx,
-            homes: HashMap::new(),
-            sources: HashMap::new(),
+            homes: PaneMap::default(),
+            sources: PaneMap::default(),
             muted: HashMap::new(),
             waiting: HashSet::new(),
         }
@@ -590,7 +621,7 @@ impl Router {
                 if let Some(placement) = placement
                     && self.sessions.is_some()
                 {
-                    self.homes = placement.homes;
+                    self.homes = placement.homes.into_iter().collect();
                     self.update_clients(&placement.sessions);
                 }
                 let wanted: HashMap<TmuxPaneId, PaneGeneration> = panes.into_iter().collect();
@@ -1264,8 +1295,7 @@ impl Router {
                             bytes: 0,
                         };
                     }
-                    s.records.push((record, at));
-                    s.bytes += cost;
+                    s.bytes += join_or_push(&mut s.records, record, at, cost);
                     if s.records.len() >= BATCH_RECORDS || s.bytes >= BATCH_BYTES {
                         self.flush_pane(pane);
                     }
@@ -1418,6 +1448,30 @@ impl Router {
 
 /// Memory a held record costs: its slot in the pane's queue plus the
 /// allocation holding its bytes, as the journal counts it.
+/// Stage `record` after `records`, a pane's output of this turn; returns
+/// the memory it adds. tmux hands output over about a kilobyte at a time:
+/// output that follows on from the pane's last staged output joins it, up
+/// to `JOIN_BYTES`, so a burst is one record to parse, publish and journal
+/// instead of dozens. The bytes and their order are the same; a resize
+/// between two pieces of output keeps them apart.
+fn join_or_push(
+    records: &mut Vec<(Record, Option<std::time::Instant>)>,
+    record: Record,
+    at: Option<std::time::Instant>,
+    cost: usize,
+) -> usize {
+    if let (Record::Bytes(more), Some((Record::Bytes(last), last_at))) =
+        (&record, records.last_mut())
+        && *last_at == at
+        && last.len() + more.len() <= JOIN_BYTES
+    {
+        last.extend_from_slice(more);
+        return more.len();
+    }
+    records.push((record, at));
+    cost
+}
+
 fn held_cost(r: &Record) -> usize {
     std::mem::size_of::<(Record, Option<std::time::Instant>)>() + crate::journal::heap_size(r)
 }
@@ -1426,5 +1480,57 @@ fn record_size(r: &Record) -> usize {
     match r {
         Record::Bytes(b) => b.len(),
         Record::Resize { .. } => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JOIN_BYTES, Record, join_or_push};
+
+    /// A burst of output becomes few records holding the same bytes in the
+    /// same order; a resize, and the size limit, keep records apart.
+    #[test]
+    fn output_in_a_row_joins_into_one_record_and_keeps_its_order() {
+        let mut staged = Vec::new();
+        let mut held = 0;
+        for piece in [&b"one "[..], b"two ", b"three"] {
+            held += join_or_push(&mut staged, Record::Bytes(piece.to_vec()), None, 100);
+        }
+        assert_eq!(staged.len(), 1);
+        assert!(matches!(&staged[0].0, Record::Bytes(b) if b == b"one two three"));
+        // The first cost what a record costs, the rest only their bytes.
+        assert_eq!(held, 100 + 4 + 5);
+
+        // Output after a resize is drawn at the new size: never joined to
+        // what came before it.
+        join_or_push(&mut staged, Record::Resize { cols: 80, rows: 24 }, None, 0);
+        join_or_push(&mut staged, Record::Bytes(b"after".to_vec()), None, 100);
+        join_or_push(&mut staged, Record::Bytes(b" it".to_vec()), None, 100);
+        assert_eq!(staged.len(), 3);
+        assert!(matches!(&staged[2].0, Record::Bytes(b) if b == b"after it"));
+
+        // Records read at different times (diagnostics) stay apart, and no
+        // record grows past the limit.
+        let later = Some(std::time::Instant::now());
+        join_or_push(&mut staged, Record::Bytes(b"x".to_vec()), later, 100);
+        assert_eq!(staged.len(), 4);
+        let mut big = Vec::new();
+        let kib = vec![b'k'; 1024];
+        for _ in 0..40 {
+            join_or_push(&mut big, Record::Bytes(kib.clone()), None, 100);
+        }
+        assert_eq!(big.len(), 3, "40 KiB in records of at most 16");
+        let all: Vec<u8> = big
+            .iter()
+            .flat_map(|(r, _)| match r {
+                Record::Bytes(b) => b.clone(),
+                Record::Resize { .. } => Vec::new(),
+            })
+            .collect();
+        assert_eq!(all.len(), 40 * 1024);
+        assert!(
+            big.iter()
+                .all(|(r, _)| matches!(r, Record::Bytes(b) if b.len() <= JOIN_BYTES))
+        );
     }
 }
