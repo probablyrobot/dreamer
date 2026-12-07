@@ -47,10 +47,13 @@ const EVENT_BATCH: usize = 256;
 /// records per wake still removes nearly all of the per-record handoff.
 const BATCH_RECORDS: usize = 32;
 const BATCH_BYTES: usize = 64 << 10;
-/// The most bytes of output joined into one record. Well under a batch,
-/// so a batch still holds several records and a subscriber's frame stays
-/// small.
-const JOIN_BYTES: usize = 16 << 10;
+/// The most bytes of output joined into one record. Kept near the size
+/// of tmux's own largest notification (about 2 KiB): queues that are
+/// bounded by a count of records (a tap's, a subscriber's, a worker's
+/// lane) then hold about what they held before, and a reader that stops
+/// is still told so after about as much output. Larger records measured
+/// no faster.
+const JOIN_BYTES: usize = 4 << 10;
 
 /// Subscription that reports pane process changes (respawns) as
 /// `%subscription-changed`; tmux checks it about once a second.
@@ -1519,7 +1522,7 @@ mod tests {
         for _ in 0..40 {
             join_or_push(&mut big, Record::Bytes(kib.clone()), None, 100);
         }
-        assert_eq!(big.len(), 3, "40 KiB in records of at most 16");
+        assert_eq!(big.len(), 10, "40 KiB in records of at most 4");
         let all: Vec<u8> = big
             .iter()
             .flat_map(|(r, _)| match r {
