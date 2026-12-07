@@ -871,20 +871,37 @@ impl MirrorHost {
 
     /// Every mirrored pane and its state.
     pub async fn status(&self) -> Vec<MirrorStatus> {
+        self.status_from(|_| true).await
+    }
+
+    /// [`status`](Self::status) of the mirrors on the workers `asked`
+    /// picks, by index. Every worker is asked at once: each answers
+    /// between two batches of output, and waiting for them one after
+    /// another adds those waits up.
+    async fn status_from(&self, asked: impl Fn(usize) -> bool) -> Vec<MirrorStatus> {
         let (reply, answer) = oneshot::channel();
         if self.control.send(Control::States { reply }).await.is_err() {
             return Vec::new();
         }
         let states = answer.await.unwrap_or_default();
-        let mut live = Vec::new();
-        for w in &self.workers {
+        let mut answers = Vec::new();
+        for (i, w) in self.workers.iter().enumerate() {
+            if !asked(i) {
+                continue;
+            }
             let (reply, answer) = oneshot::channel();
             if w.urgent(worker::WorkerMsg::Stats { reply }).is_ok() {
-                live.extend(answer.await.unwrap_or_default());
+                answers.push(answer);
             }
         }
+        let mut live = Vec::new();
+        for answer in answers {
+            live.extend(answer.await.unwrap_or_default());
+        }
+        let workers = self.workers.len();
         states
             .into_iter()
+            .filter(|(pane, ..)| asked(worker_of(*pane, workers)))
             .map(|(pane, generation, mut state)| {
                 let live = live
                     .iter()
@@ -922,9 +939,14 @@ impl MirrorHost {
                 }
             }
         }
+        // Only the workers that own these panes are asked: this is on the
+        // path of every keystroke, and a worker answers after the batch of
+        // output it is applying.
+        let workers = self.workers.len();
+        let owners: Vec<usize> = panes.iter().map(|p| worker_of(*p, workers)).collect();
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
-            let s = self.status().await;
+            let s = self.status_from(|w| owners.contains(&w)).await;
             if panes.iter().all(|p| {
                 s.iter()
                     .any(|m| m.pane == *p && m.state == MirrorState::Live && m.live.is_some())
