@@ -3119,7 +3119,7 @@ declare namespace Dreamer {
       open_view(params?: In<AppViewOpen>): Promise<AppViewOpened>;
       /** Open a window app: an instance and a window laid out by its window.yaml (owner only). Since API 1.72. */
       open_window(params?: In<OpenWindowApp>): Promise<AppWindowOpened>;
-      /** Stop an app instance; its trees are gone with it (owner only). */
+      /** Stop an app instance; its trees are gone with it and its view panes are closed (owner only). */
       stop(params?: In<AppInstanceRef>): Promise<Empty>;
       /** End the program of every running instance of an app (a pinned app's, a window app's) and start it again from the package as installed now; each keeps its name and its view panes, which show it again (owner only). dream app install does this. Since API 1.89. */
       restart(params?: In<AppRestart>): Promise<AppRestarted>;

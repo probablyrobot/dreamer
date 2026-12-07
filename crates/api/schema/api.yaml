@@ -2865,7 +2865,7 @@ methods:
   - { method: apps.instances, params: Empty, result: AppInstances, doc: "The app instances the daemon runs." }
   - { method: apps.open_view, params: AppViewOpen, result: AppViewOpened, mutation: true, doc: "Show a view of an app instance in a new view pane (owner only). The pane's program draws the view as text; desktops draw it natively; input made in either reaches the instance." }
   - { method: apps.open_window, params: OpenWindowApp, result: AppWindowOpened, mutation: true, doc: "Open a window app: an instance and a window laid out by its window.yaml (owner only). Since API 1.72." }
-  - { method: apps.stop, params: AppInstanceRef, result: Empty, mutation: true, doc: "Stop an app instance; its trees are gone with it (owner only)." }
+  - { method: apps.stop, params: AppInstanceRef, result: Empty, mutation: true, doc: "Stop an app instance; its trees are gone with it and its view panes are closed (owner only)." }
   - { method: apps.restart, params: AppRestart, result: AppRestarted, mutation: true, doc: "End the program of every running instance of an app (a pinned app's, a window app's) and start it again from the package as installed now; each keeps its name and its view panes, which show it again (owner only). dream app install does this. Since API 1.89." }
   - { method: apps.register, params: RegisterApp, result: Registration, mutation: true, doc: "Trade a launch ticket for the app's narrow grant on this connection." }
   - { method: terminal.list, params: TopologyParams, result: TerminalList, doc: "Every pane in scope with its session, window, command, directory, title, size, tier, and activity." }

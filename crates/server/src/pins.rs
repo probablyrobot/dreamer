@@ -727,6 +727,59 @@ pub async fn hide(
     Ok(!panes.is_empty())
 }
 
+/// Close what showed instance `instance`, which was stopped: its view
+/// panes would otherwise stay as panes that draw nothing. A pin's pane
+/// is hidden in its window, as `pins.hide` does it (the pin shows the
+/// app again, started anew, where it is next shown); any other view pane
+/// is closed. Whether anything closed.
+pub async fn close_views(
+    state: &std::sync::Arc<crate::service::State>,
+    instance: &str,
+) -> Result<bool, api::RpcError> {
+    let mut guard = state.endpoint().await?;
+    let Some(ep) = guard.as_mut() else {
+        return Ok(false);
+    };
+    let inv = ep.tracker.inventory();
+    let shown: Vec<(TmuxPaneId, TmuxWindowId, Option<String>)> = inv
+        .panes
+        .iter()
+        .filter(|(_, p)| {
+            p.view
+                .as_deref()
+                .and_then(|v| v.split_once('/'))
+                .is_some_and(|(i, _)| i == instance)
+        })
+        .map(|(id, p)| (*id, p.window, p.pin.clone()))
+        .collect();
+    if shown.is_empty() {
+        return Ok(false);
+    }
+    let mut hidden: Vec<(TmuxWindowId, &str)> = Vec::new();
+    for (pane, window, pin) in &shown {
+        let closed = match pin.as_deref() {
+            Some(name) if hidden.contains(&(*window, name)) => Ok(()),
+            Some(name) => {
+                hidden.push((*window, name));
+                hide(&ep.conn, inv, *window, name).await.map(|_| ())
+            }
+            None => ops::kill_pane(&ep.conn, *pane).await,
+        };
+        if let Err(e) = closed {
+            log::warn(format!(
+                "apps: view pane %{} of {instance} was not closed: {}",
+                pane.0,
+                ops::failure_message(&e)
+            ));
+        }
+    }
+    ep.tracker.refresh().await.map_err(|e| {
+        api::RpcError::new(api::code::UNAVAILABLE, format!("cannot read tmux: {e}"))
+    })?;
+    crate::service::publish_topology(state, ep);
+    Ok(true)
+}
+
 fn describe(pin: &Pin) -> (String, String, String) {
     let what = match &pin.what {
         PinWhat::Exec(argv) => format!("exec: {}", argv.join(" ")),

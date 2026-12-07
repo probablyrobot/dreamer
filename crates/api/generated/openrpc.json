@@ -10378,7 +10378,7 @@
           "$ref": "#/components/schemas/Empty"
         }
       },
-      "summary": "Stop an app instance; its trees are gone with it (owner only).",
+      "summary": "Stop an app instance; its trees are gone with it and its view panes are closed (owner only).",
       "x-mutation": true
     },
     {
