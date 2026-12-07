@@ -2298,9 +2298,11 @@ impl api::Service for DaemonService {
 
     async fn apps_stop(&self, p: api::AppInstanceRef) -> Result<api::Empty, RpcError> {
         self.0.instances.stop(&self.0, &p.instance)?;
-        // Its view panes are no longer its: desktops draw them as their
-        // program again.
-        if let Some(ep) = self.0.endpoint.lock().await.as_ref() {
+        // What showed it is closed with it: a view pane of a stopped
+        // instance draws nothing.
+        if !crate::pins::close_views(&self.0, &p.instance).await?
+            && let Some(ep) = self.0.endpoint.lock().await.as_ref()
+        {
             publish_topology(&self.0, ep);
         }
         Ok(api::Empty {})

@@ -491,6 +491,26 @@ fn two_view_panes_show_one_view_and_a_key_in_either_reaches_the_app() {
         assert_eq!(i.len(), 1);
         assert_eq!(i[0].instance, id);
         assert_eq!(i[0].state, "live");
+        // Stopping the instance closes the pane that still showed it: it
+        // would draw nothing.
+        c.call(Request::AppsStop(api::AppInstanceRef {
+            instance: id.clone(),
+        }))
+        .await
+        .expect("stop");
+        let Response::TmuxTopology(t) = c
+            .call(Request::TmuxTopology(api::TopologyParams::default()))
+            .await
+            .expect("topology")
+        else {
+            panic!("not a topology");
+        };
+        assert!(
+            !t.panes.iter().any(|p| p.id == b || p.shows_view.is_some()),
+            "{:?}",
+            t.panes
+        );
+        assert!(instances(&c).await.is_empty());
     });
 }
 

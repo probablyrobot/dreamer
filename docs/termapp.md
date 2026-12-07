@@ -1067,10 +1067,12 @@ dream app stop local.monitor-3fa2c1
   stopped. Its errors go to `<state dir>/apps/<instance>.log`.
 - **Trees by instance.** `apps.tree` with `instance` (and `view`) reads
   an instance's views, as `pane` does a pane app's.
-- **Stopping** (`dream app stop`, `apps.stop`) ends the program and
-  drops its trees. An instance that still has a view pane comes back
-  after a daemon restart ([After a restart](#after-a-restart)); one with
-  none is not started again.
+- **Stopping** (`dream app stop`, `apps.stop`) ends the program, drops
+  its trees, and closes the view panes that showed it. A pinned app's
+  pane is hidden in its window as `dream pin hide` hides it: showing the
+  pin again, or a new window, starts the app anew. An instance whose
+  program ends on its own keeps its view panes and comes back after a
+  daemon restart ([After a restart](#after-a-restart)).
 
 At most 64 instances run at a time.
 

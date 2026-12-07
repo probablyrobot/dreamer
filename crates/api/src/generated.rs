@@ -7665,7 +7665,7 @@ pub const METHODS: &[MethodInfo] = &[
         params: "AppInstanceRef",
         result: "Empty",
         mutation: true,
-        doc: "Stop an app instance; its trees are gone with it (owner only).",
+        doc: "Stop an app instance; its trees are gone with it and its view panes are closed (owner only).",
     },
     MethodInfo {
         name: "apps.restart",
@@ -10372,7 +10372,7 @@ pub trait Service: Sync {
         &self,
         params: OpenWindowApp,
     ) -> impl ::core::future::Future<Output = Result<AppWindowOpened, RpcError>> + Send;
-    /// Stop an app instance; its trees are gone with it (owner only).
+    /// Stop an app instance; its trees are gone with it and its view panes are closed (owner only).
     fn apps_stop(
         &self,
         params: AppInstanceRef,

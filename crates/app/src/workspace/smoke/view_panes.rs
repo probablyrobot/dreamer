@@ -12,7 +12,7 @@ use view_tree::Kind;
 
 use super::super::{PaneView, Workspace};
 use super::clipboard::{dispatch, down, pause, press, up};
-use super::{fail, read, tmux, wait_for, wait_long};
+use super::{fail, read, wait_for, wait_long};
 
 const MANIFEST: &str = r#"schema_version = 2
 id = "smoke.counter"
@@ -76,12 +76,7 @@ fn drawn(w: &Workspace, cx: &gpui::App, pane: u32, key: &str) -> Option<String> 
     }
 }
 
-pub(super) async fn run(
-    any: AnyWindowHandle,
-    ws: &WeakEntity<Workspace>,
-    daemon: &[String],
-    cx: &mut AsyncApp,
-) {
+pub(super) async fn run(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncApp) {
     let socket = read(any, ws, cx, |w, _| w.socket.clone())
         .unwrap_or_else(|| fail("no workspace for the view panes"));
     let dir = std::env::temp_dir().join(format!("dreamer-smoke-views-{}", std::process::id()));
@@ -197,8 +192,7 @@ pub(super) async fn run(
         "smoke: view panes: Enter typed into the pad's pane reached the instance, and the main view's pane changed (\"main sees 1\")"
     );
 
-    // Stopping the instance: its view panes are drawn as their program
-    // draws them (which says the instance is gone), and are closed.
+    // Stopping the instance closes the panes that showed it.
     let _ = call(
         &socket,
         api::Request::AppsStop(api::AppInstanceRef {
@@ -209,20 +203,11 @@ pub(super) async fn run(
         any,
         ws,
         cx,
-        "the view panes drawn as terminals once their instance stopped",
+        "the view panes closed once their instance stopped",
         Duration::from_secs(10),
-        move |w, _| {
-            [main, pad]
-                .iter()
-                .all(|p| matches!(w.panes.get(p), Some(PaneView::Terminal(_))))
-        },
+        move |w, _| [main, pad].iter().all(|p| !w.panes.contains_key(p)),
     )
     .await;
-    for p in [main, pad] {
-        tmux(daemon, &["kill-pane", "-t", &format!("%{p}")]);
-    }
-    println!(
-        "smoke: view panes: stopping the instance left them to their program, and they closed"
-    );
+    println!("smoke: view panes: stopping the instance closed its view panes");
     let _ = std::fs::remove_dir_all(&dir);
 }

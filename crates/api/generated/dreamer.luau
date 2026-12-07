@@ -2726,7 +2726,7 @@ return function(call: Call)
 	function dreamer.apps.open_window(params: OpenWindowApp?): AppWindowOpened
 		return call("apps.open_window", params or {})
 	end
-	--- Stop an app instance; its trees are gone with it (owner only).
+	--- Stop an app instance; its trees are gone with it and its view panes are closed (owner only).
 	function dreamer.apps.stop(params: AppInstanceRef?): Empty
 		return call("apps.stop", params or {})
 	end

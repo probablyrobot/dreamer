@@ -245,7 +245,7 @@ pub(in crate::workspace) async fn run(
     prefix_prompt(any, ws, &daemon, cx).await;
     drawer(any, ws, cx).await;
     app_pane(any, ws, &daemon, cx).await;
-    super::view_panes::run(any, ws, &daemon, cx).await;
+    super::view_panes::run(any, ws, cx).await;
     super::pinned::run(any, ws, cx).await;
     super::approvals::run(any, ws, cx).await;
     super::envview::run(any, ws, cx).await;
