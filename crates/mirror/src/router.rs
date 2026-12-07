@@ -55,6 +55,11 @@ const BATCH_BYTES: usize = 64 << 10;
 /// no faster.
 const JOIN_BYTES: usize = 4 << 10;
 
+/// How long the router handles output in a row before it lets other tasks
+/// on its runtime thread run. Far below what a person notices in an echo,
+/// and long enough that stepping aside costs nothing measurable.
+const GIVE_WAY: std::time::Duration = std::time::Duration::from_micros(500);
+
 /// Subscription that reports pane process changes (respawns) as
 /// `%subscription-changed`; tmux checks it about once a second.
 const PID_SUBSCRIPTION: &str = "dreamer-pid";
@@ -481,8 +486,10 @@ impl Router {
         // output would wait for a lull in every pane's output.
         let mut tick = tokio::time::interval(BACKLOG_TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut since_yield = std::time::Instant::now();
         loop {
             let held = !self.backlog.is_empty();
+            let mut gave_output = false;
             tokio::select! {
                 _ = tick.tick(), if held => self.drain(),
                 () = tokio::time::sleep_until(self.next_catch_up().unwrap_or_else(tokio::time::Instant::now)),
@@ -504,6 +511,7 @@ impl Router {
                     self.on_stream(session, serial, e).await
                 }
                 e = self.events.recv() => {
+                    gave_output = true;
                     // Every event already waiting is handled in this turn,
                     // up to EVENT_BATCH, so the output they carry reaches
                     // each worker as one batch.
@@ -539,6 +547,16 @@ impl Router {
                 }
             }
             self.flush_staged();
+            // Under steady output this loop always has events waiting and
+            // would keep its runtime thread for as long as the runtime
+            // lets it, with the connection's reader doing the same on
+            // another. Whatever else is due (a keystroke on its way to
+            // tmux, a reply this loop just sent) then waits for both, so
+            // this loop steps aside once it has run for GIVE_WAY.
+            if gave_output && since_yield.elapsed() >= GIVE_WAY {
+                tokio::task::yield_now().await;
+                since_yield = std::time::Instant::now();
+            }
         }
     }
 
