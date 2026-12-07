@@ -3611,33 +3611,64 @@ fn an_mcp_agent_collects_test_failures_from_another_pane() {
     let bad = m.call("collector_create", serde_json::json!({ "preset": "nope" }));
     assert_eq!(bad["isError"], true, "{bad}");
 
+    let matched = |m: &mut Mcp| {
+        let q = m.call(
+            "collector_query",
+            serde_json::json!({ "name": "test-failures", "group_by": "test" }),
+        );
+        assert_ne!(q["isError"], true, "{q}");
+        (q["structuredContent"]["matched"].as_u64().unwrap_or(0), q)
+    };
+    let type_in = |out: &str| {
+        cli.tmux
+            .run_checked(&["send-keys", "-t", "%1", &format!("printf '{out}'"), "Enter"])
+            .expect("type");
+    };
+    // The collector follows a pane from when its mirror is live, which on
+    // a slow machine can be after `collector_create` answered: a failing
+    // test is printed until it is a row, and the rows are counted from
+    // there once no more come.
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while matched(&mut m).0 == 0 {
+        assert!(Instant::now() < deadline, "the collector never followed %1");
+        type_in(r"test probe ... FAILED\n");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let mut base = matched(&mut m).0;
+    loop {
+        std::thread::sleep(Duration::from_millis(1000));
+        let now = matched(&mut m).0;
+        if now == base {
+            break;
+        }
+        base = now;
+    }
+
     // Two runs in pane 1: `a` fails twice, `b` once; a passing test is no
     // row.
     for out in [
         r"test a ... FAILED\ntest ok ... ok\n",
         r"test a ... FAILED\ntest b ... FAILED\n",
     ] {
-        cli.tmux
-            .run_checked(&["send-keys", "-t", "%1", &format!("printf '{out}'"), "Enter"])
-            .expect("type");
+        type_in(out);
     }
     let deadline = Instant::now() + Duration::from_secs(20);
     let grouped = loop {
-        let q = m.call(
-            "collector_query",
-            serde_json::json!({ "name": "test-failures", "group_by": "test" }),
-        );
-        assert_ne!(q["isError"], true, "{q}");
-        if q["structuredContent"]["matched"] == 3 {
+        let (n, q) = matched(&mut m);
+        if n == base + 3 {
             break q;
         }
-        assert!(Instant::now() < deadline, "never three rows: {q}");
+        assert!(Instant::now() < deadline, "never three more rows: {q}");
         std::thread::sleep(Duration::from_millis(200));
     };
-    let groups = &grouped["structuredContent"]["groups"];
-    assert_eq!(groups[0]["value"], "a", "{grouped}");
-    assert_eq!(groups[0]["count"], 2, "{grouped}");
-    assert_eq!(groups[1]["value"], "b", "{grouped}");
+    let count = |test: &str| {
+        grouped["structuredContent"]["groups"]
+            .as_array()
+            .and_then(|g| g.iter().find(|g| g["value"] == test))
+            .map(|g| g["count"].clone())
+    };
+    assert_eq!(count("a"), Some(serde_json::json!(2)), "{grouped}");
+    assert_eq!(count("b"), Some(serde_json::json!(1)), "{grouped}");
     let only_b = m.call(
         "collector_query",
         serde_json::json!({ "name": "test-failures", "fields": { "test": "b" }, "panes": [1] }),
