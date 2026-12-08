@@ -110,8 +110,12 @@ impl Drop for Setup {
 /// the daemon's mirror shows the output: input delivery plus the echo's
 /// way back, the latency a person would feel.
 async fn round_trips(s: &Setup, c: &Client, pane: u32, n: usize) -> Vec<Duration> {
+    // Every marker is new: one still on the screen from an earlier call
+    // would be found before its echo came back, and time nothing.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let mut times = Vec::new();
-    for i in 0..n {
+    for _ in 0..n {
+        let i = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let marker = format!("RT{i}X");
         let started = Instant::now();
         c.call(Request::TerminalInput(api::TerminalInput {
@@ -361,30 +365,58 @@ async fn a_pane_that_keeps_outrunning_its_mirror_stays_paused_and_catches_up_laz
     // When each catch-up was seen, and how %0's mirror was then: a run
     // that fails says how it got there (see #636).
     let mut seen: Vec<(u128, u32, bool)> = Vec::new();
+    // The slowest single step, and when: the 4 s below is only 4 s if no
+    // call hangs, and a p95 does not show one that does.
+    let mut slowest = (Duration::ZERO, "", 0u128);
     while started.elapsed() < Duration::from_secs(4) {
-        busy.extend(round_trips(&s, &c, 1, 5).await);
+        let at = started.elapsed().as_millis();
+        let trips = round_trips(&s, &c, 1, 5).await;
+        let asked = Instant::now();
         let now = (
             started.elapsed().as_millis(),
             reattaches(&c, 0).await - before,
             stale(&c, 0).await,
         );
+        for (took, what) in [
+            (trips[trips.len() - 1], "a round trip"),
+            (asked.elapsed(), "terminal.mirrors"),
+        ] {
+            if took > slowest.0 {
+                slowest = (took, what, at);
+            }
+        }
+        busy.extend(trips);
         if seen.last().is_none_or(|l| (l.1, l.2) != (now.1, now.2)) {
             seen.push(now);
         }
     }
     busy.sort();
+    let window = started.elapsed();
     let caught_up = reattaches(&c, 0).await - before;
     let evidence = format!(
-        "(ms, catch-ups, stale) as they changed: {seen:?}\nmirrors: {:?}\ndiagnostics: {:?}",
+        "slowest step: {} took {:?}, in the pass that began at {} ms; the window was {window:?}\n(ms, catch-ups, stale) as they changed: {seen:?}\nmirrors: {:?}\ndiagnostics: {:?}",
+        slowest.1,
+        slowest.0,
+        slowest.2,
         c.call(Request::TerminalMirrors(api::TopologyParams::default()))
             .await,
         c.call(Request::DaemonDiagnostics(api::Empty {})).await,
     );
     println!(
-        "lazy: pane %1 round trip p95 {:?} quiet, {:?} over 4 s while %0 stayed stale ({caught_up} catch-ups, {} round trips)",
+        "lazy: pane %1 round trip p95 {:?} quiet, {:?} over {window:?} while %0 stayed stale ({caught_up} catch-ups, {} round trips; slowest step {} at {:?})",
         p95(&quiet),
         p95(&busy),
-        busy.len()
+        busy.len(),
+        slowest.1,
+        slowest.0
+    );
+    // One call that hangs is a delay too, and it stretches the window the
+    // catch-ups are counted over.
+    assert!(
+        slowest.0 < Duration::from_secs(5),
+        "a call hung while %0 was stale: {} took {:?}\n{evidence}",
+        slowest.1,
+        slowest.0
     );
     assert!(
         p95(&busy) < Duration::from_millis(250).max(p95(&quiet) * 5),
@@ -392,9 +424,11 @@ async fn a_pane_that_keeps_outrunning_its_mirror_stays_paused_and_catches_up_laz
         p95(&busy),
         p95(&quiet)
     );
+    // About one a second: at most two for each second the loop really ran.
+    let most = 2 * window.as_secs_f64().ceil() as u32;
     assert!(
-        (1..=8).contains(&caught_up),
-        "a stale pane is caught up about once a second, not {caught_up} times in 4 s\n{evidence}"
+        (1..=most).contains(&caught_up),
+        "a stale pane is caught up about once a second, not {caught_up} times in {window:?}\n{evidence}"
     );
 
     // Its content is current when asked for.
