@@ -2602,6 +2602,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The tmux server this window's session ran in has ended: its last
+        // shell exited, or the server was stopped. The daemon starts its
+        // own server again with a new session, and this window does not
+        // move on to that as if nothing happened: it closes, as a terminal
+        // does when its shell exits.
+        if server_ended(self.current.as_ref(), &t) {
+            self.forget_state(cx);
+            window.remove_window();
+            return;
+        }
         // The place strip shows the hosts.
         if self.hosts.is_none() {
             self.follow_hosts(cx);
@@ -4366,6 +4376,19 @@ fn forget(store: Option<Arc<DesktopStore>>, key: u64, cx: &mut gpui::App) {
         })
         .detach();
     }
+}
+
+/// Whether `new` describes another run of the tmux server than the one
+/// `shown` came from. Session, window and pane ids start over with each
+/// run, so a view never carries what it shows, or the sizes it asked for,
+/// from one to the next.
+fn server_ended(shown: Option<&api::Topology>, new: &api::Topology) -> bool {
+    shown.is_some_and(|old| {
+        old.endpoint == new.endpoint
+            && old.incarnation != 0
+            && new.incarnation != 0
+            && old.incarnation != new.incarnation
+    })
 }
 
 /// Close `window` (Close Window): it is not opened again at the next
@@ -6700,6 +6723,25 @@ fn server_age(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_topology_from_another_run_of_the_tmux_server_ends_what_a_window_shows() {
+        let run = |endpoint: &str, incarnation: u64| api::Topology {
+            endpoint: endpoint.into(),
+            incarnation,
+            ..api::Topology::default()
+        };
+        // The last shell exited and the daemon started the server again:
+        // the new session has the old one's ids, and is not the old one.
+        assert!(server_ended(Some(&run("local", 7)), &run("local", 8)));
+        // The same server, the first topology, another machine's server,
+        // and a topology with no server behind it.
+        assert!(!server_ended(Some(&run("local", 7)), &run("local", 7)));
+        assert!(!server_ended(None, &run("local", 8)));
+        assert!(!server_ended(Some(&run("local", 7)), &run("grumpy", 8)));
+        assert!(!server_ended(Some(&run("local", 7)), &run("local", 0)));
+        assert!(!server_ended(Some(&run("local", 0)), &run("local", 8)));
+    }
 
     #[test]
     fn places_step_through_this_machine_and_the_hosts_and_around() {

@@ -301,6 +301,11 @@ terminal's do:
   Its tmux session, panes, and programs keep running, and the sidebar of
   any window can show the session again. Quitting closes every window the
   same way, and the daemon keeps running.
+- **When the last shell exits** (Ctrl-D or `exit` in the last pane of the
+  last session), Dreamer's tmux server ends and the windows that showed it
+  close, as a terminal's window does. The daemon starts the server again
+  with a new session, which the next window shows. A session that ends
+  while others remain does not close its window: it shows another one.
 - On Linux the app quits when its last window closes. On macOS it stays in
   the Dock, and clicking the icon opens a new window.
 - The window title follows the focused pane's title.
