@@ -43,6 +43,9 @@ impl Setup {
             .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
             .env("DREAMER_JOURNAL_PANE_BYTES", "4096")
             .env("DREAMER_TEST_TAP_QUEUE", "8")
+            // A connection holds 4 frames here, not 256: a client that
+            // stops reading backs its tap up however the output is paced.
+            .env("DREAMER_TEST_SMALL_QUEUES", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -232,9 +235,10 @@ async fn a_tap_that_stops_reading_gets_a_gap_and_slows_nothing() {
     let pane = pane0(&good).await;
     let target = format!("%{pane}");
     let good_tap = tap(&good, api::TapLevel::Text, pane).await;
-    // This client holds one pushed item and then stops reading. With a tap
-    // queue of 8 records here, a burst of about 600 KB backs it up past any
-    // socket buffer on every platform.
+    // This client holds one pushed item and then stops reading. Its
+    // connection holds 4 frames and its tap 8 records here, so about 2 MB
+    // of output backs the tap up past any socket buffer on every platform,
+    // whether it comes in one burst or slowly.
     let mut slow = s.client_with(1).await;
     let mut slow_rx = slow.pushed().expect("pushed");
     let slow_tap = tap(&slow, api::TapLevel::Raw, pane).await;
@@ -242,7 +246,7 @@ async fn a_tap_that_stops_reading_gets_a_gap_and_slows_nothing() {
         "send-keys",
         "-t",
         &target,
-        "seq 1 100000; echo seq-done",
+        "seq 1 300000; echo seq-done",
         "Enter",
     ]);
     // The pane and the reading tap get through all of it.
