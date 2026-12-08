@@ -1070,6 +1070,7 @@ pub fn spawn(
                 let msg = if let Ok(m) = urgent.try_recv() {
                     m
                 } else {
+                    let mut woken = false;
                     while barrier.is_none() {
                         match rx.try_recv() {
                             Ok(m @ WorkerMsg::Apply { .. }) => {
@@ -1078,10 +1079,16 @@ pub fn spawn(
                                 };
                                 turns.push(*pane, m);
                             }
-                            Ok(WorkerMsg::Wake) => {}
+                            Ok(WorkerMsg::Wake) => woken = true,
                             Ok(m) => barrier = Some(m),
                             Err(_) => break,
                         }
+                    }
+                    // A wake taken off the lane here was sent after the
+                    // urgent lane was looked at above: look again, or its
+                    // message waits until something else arrives.
+                    if woken {
+                        continue;
                     }
                     if let Some(m) = turns.pop() {
                         m
@@ -1392,6 +1399,50 @@ pub fn spawn(
         records,
         capacity,
     })
+}
+
+#[cfg(test)]
+mod urgent_tests {
+    use super::{WorkerMsg, spawn};
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Duration;
+
+    /// An urgent message and its wake are two sends. A worker that had
+    /// just found the urgent lane empty used to take the wake off the data
+    /// lane, drop it, and sleep on with the message waiting: a keystroke
+    /// then hung until the pane next printed something.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_urgent_message_is_answered_though_the_worker_was_about_to_sleep() {
+        let w = Arc::new(
+            spawn(
+                0,
+                64,
+                crate::Retention::default(),
+                crate::TerminalDefaults::default(),
+                Arc::new(AtomicUsize::new(0)),
+            )
+            .expect("worker"),
+        );
+        let askers = (0..4).map(|_| {
+            let w = w.clone();
+            tokio::spawn(async move {
+                for i in 0..20_000 {
+                    let (reply, answer) = tokio::sync::oneshot::channel();
+                    w.urgent(WorkerMsg::Stats { reply }).expect("worker");
+                    assert!(
+                        tokio::time::timeout(Duration::from_secs(5), answer)
+                            .await
+                            .is_ok(),
+                        "request {i} was never answered"
+                    );
+                }
+            })
+        });
+        for a in askers.collect::<Vec<_>>() {
+            a.await.expect("asker");
+        }
+    }
 }
 
 #[cfg(test)]
