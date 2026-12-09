@@ -308,6 +308,50 @@ A pull saves what is here first, merges the two sides in a scratch copy,
 and checks the result before any file changes. When both sides changed
 the same lines it lists the files and changes nothing.
 
+## A theme or a workspace from someone else
+
+You do not have to take a whole environment to use one thing from it.
+`dream env take` copies themes or workspaces out of another repository
+(someone's environment, or any repository with a `themes` or
+`workspaces` folder at its root) into yours:
+
+```text
+$ dream env take https://github.com/ada/dreamer-env
+https://github.com/ada/dreamer-env at 3f2a91c0d7b4 offers:
+  themes/dusk
+  themes/noon
+  workspaces/review.yaml
+take some with `dream env take https://github.com/ada/dreamer-env PATH...` (a file, or `themes` for all of them)
+
+$ dream env take https://github.com/ada/dreamer-env themes/dusk
+from https://github.com/ada/dreamer-env at 3f2a91c0d7b4:
+  + themes/dusk
+Take it? [y/N] y
+took 1 file(s)
+environment saved: 81c0e4d Take themes/dusk from https://github.com/ada/dreamer-env
+nothing changed how Dreamer looks: to use a theme, set `terminal.theme: dusk` in dreamer.yaml
+```
+
+- **Only what you name.** A file, a file without its extension, or
+  `themes` or `workspaces` for the whole folder. Nothing else of the
+  repository is copied, and never its `dreamer.yaml`: your settings
+  stay yours.
+- **Nothing is used for you.** A theme taken is one more in `dream
+  themes`; a workspace taken is one more that `dream workspace up` can
+  open. Using either is your choice.
+- **Your own files are kept.** A file of yours with the same name and
+  other contents stops the command; `--replace` takes the repository's.
+- **Asked first, and checked.** The files are listed before anything
+  changes; `--yes` answers where there is no terminal. What is taken
+  is checked as `dream config check` checks it, and when it does not
+  validate your files are put back as they were.
+- `URL#REF` takes from a branch, a tag or a commit. The addresses are
+  the ones [`dream app install`](termapp.md#apps-from-a-git-repository)
+  fetches.
+
+An app comes from its own repository (`dream app install URL`), and a
+whole environment with `dream env clone`.
+
 ## Approval on arrival
 
 A grant written in a file is a request. What a `restore`, a `pull` or a
@@ -413,6 +457,7 @@ Publishing an app to a registry is prepared and **not available yet**.
 | `dream env push [--allow PATH]...` | Check, then send the saves the remote lacks |
 | `dream env pull [--dry-run] [--json]` | Take the remote's saves |
 | `dream env clone URL [--replace] [--json]` | Set up a machine that has no environment |
+| `dream env take URL[#REF] [PATH...] [--replace] [--yes]` | Copy themes or workspaces from another repository; with no `PATH`, list what it offers |
 | `dream env approve [NAME...] [--all] [--yes] [--json]` | List or approve what is held |
 | `dream env revoke NAME` | Take an approval back |
 
