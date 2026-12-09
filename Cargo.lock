@@ -240,6 +240,7 @@ dependencies = [
  "dreamer-providers",
  "dreamer-script-runtime",
  "dreamer-view-tree",
+ "dreamer-workspace-config",
  "semver",
  "serde",
  "serde_json",

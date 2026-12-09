@@ -506,16 +506,50 @@ struct Followed {
 /// record, and the names of the installed apps that have none.
 fn followed(config: &Path) -> (Vec<Followed>, Vec<String>) {
     let reg = crate::installed::registry();
+    // What the environment's lock says of each app: where one that came
+    // with the environment from another machine was fetched from.
+    let lock = environment::lock::Lock::read(config).and_then(Result::ok);
     let (mut from, mut rest) = (Vec::new(), Vec::new());
     for (name, _) in crate::installed::installed(config) {
         let history = reg.installed(&name);
         let package = config.join(crate::installed::package_rel(&name));
-        let origin = history.iter().rev().find_map(|i| i.from.clone());
-        match (origin, history.last(), std::fs::read(&package)) {
-            (Some(origin), Some(now), Ok(bytes)) => from.push(Followed {
-                id: now.id.clone(),
-                version: now.version.clone(),
-                sha256: app_package::sha256_hex(&bytes),
+        let Ok(bytes) = std::fs::read(&package) else {
+            rest.push(name);
+            continue;
+        };
+        let sha256 = app_package::sha256_hex(&bytes);
+        let locked = lock.as_ref().and_then(|l| {
+            l.entries
+                .iter()
+                .find(|e| e.kind == "app" && e.name == name && e.sha256 == sha256)
+        });
+        let origin = history
+            .iter()
+            .rev()
+            .find_map(|i| i.from.clone())
+            .or_else(|| {
+                let e = locked?;
+                match app_registry::Source::parse(&e.source).ok()? {
+                    app_registry::Source::Git { url, rev } => Some(Origin {
+                        url,
+                        rev,
+                        path: e.path.clone().unwrap_or_default(),
+                        follows: e.follows.clone(),
+                    }),
+                    _ => None,
+                }
+            });
+        // Its id and version: as it was installed here, else as the lock
+        // names the package that arrived.
+        let known = history
+            .last()
+            .map(|now| (now.id.clone(), now.version.clone()))
+            .or_else(|| locked.and_then(|e| Some((e.id.clone()?, e.version.clone()?))));
+        match (origin, known) {
+            (Some(origin), Some((id, version))) => from.push(Followed {
+                id,
+                version,
+                sha256,
                 origin,
                 name,
             }),

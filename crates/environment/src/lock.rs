@@ -52,6 +52,14 @@ pub struct Entry {
     /// The signature the source gave with an app's package, kept as read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
+    /// For an app from a git repository: its folder there, when it is
+    /// not the root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// For an app from a git repository: the branch, tag or commit it was
+    /// installed at, when one was named. `dream app update` fetches it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
 }
 
 impl Entry {
@@ -80,14 +88,21 @@ fn manifest_value(text: &str, key: &str) -> Option<String> {
     })
 }
 
-/// Where a package came from: its source, and its signature if any.
-pub type From = (String, Option<String>);
+/// Where a package came from: its source, its signature if any, and for
+/// a git repository the folder and the branch it follows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct From {
+    pub source: String,
+    pub signature: Option<String>,
+    pub path: Option<String>,
+    pub follows: Option<String>,
+}
 
 impl Lock {
-    /// The lock the files of `config` give now. `source` says where a
-    /// package of that id and hash came from, and its signature, when the
-    /// registry knows.
-    pub fn of(config: &Path, source: &dyn Fn(&str, &str) -> Option<From>) -> Lock {
+    /// The lock the files of `config` give now. `source` says where the
+    /// package installed under a name, of that id and hash, came from,
+    /// when the registry knows.
+    pub fn of(config: &Path, source: &dyn Fn(&str, &str, &str) -> Option<From>) -> Lock {
         let mut entries = Vec::new();
         for item in arrival::items(config) {
             if item.kind == arrival::Kind::App {
@@ -101,6 +116,8 @@ impl Lock {
                 sha256: item.hash,
                 source: LOCAL.to_owned(),
                 signature: None,
+                path: None,
+                follows: None,
             });
         }
         for (name, bytes) in packages(config) {
@@ -111,18 +128,23 @@ impl Lock {
                 .unwrap_or_default();
             let id = manifest_value(&manifest, "id");
             let sha256 = app_package::sha256_hex(&bytes);
-            let (from, signature) = id
+            let from = id
                 .as_deref()
-                .and_then(|id| source(id, &sha256))
-                .unwrap_or_else(|| (LOCAL.to_owned(), None));
+                .and_then(|id| source(&name, id, &sha256))
+                .unwrap_or_else(|| From {
+                    source: LOCAL.to_owned(),
+                    ..From::default()
+                });
             entries.push(Entry {
                 kind: "app".to_owned(),
                 name,
                 id,
                 version: manifest_value(&manifest, "version"),
                 sha256,
-                source: from,
-                signature,
+                source: from.source,
+                signature: from.signature,
+                path: from.path,
+                follows: from.follows,
             });
         }
         entries.sort();
@@ -277,18 +299,68 @@ pub fn verify_packages(dir: &Path) -> Vec<Problem> {
 }
 
 impl Environment {
-    fn source_of(id: &str, sha256: &str) -> Option<From> {
-        app_registry::Registry::new(platform::data_dir().join(app_registry::DIR))
+    fn source_of(name: &str, id: &str, sha256: &str) -> Option<From> {
+        let registry = app_registry::Registry::new(platform::data_dir().join(app_registry::DIR));
+        let line = registry
             .versions(id)
-            .ok()?
+            .ok()
+            .and_then(|all| all.into_iter().find(|v| v.sha256 == sha256));
+        // The repository this install was taken from says more than the
+        // version's line, which is written once: the same files may have
+        // been added from a folder first.
+        let taken = registry
+            .installed(name)
             .into_iter()
-            .find(|v| v.sha256 == sha256)
-            .map(|v| (v.source, v.signature))
+            .rev()
+            .find(|i| i.sha256 == sha256 && i.from.is_some())
+            .and_then(|i| i.from);
+        match (taken, line) {
+            (Some(o), line) => Some(From {
+                source: app_registry::Source::Git {
+                    url: o.url,
+                    rev: o.rev,
+                }
+                .to_string(),
+                signature: line.and_then(|v| v.signature),
+                path: Some(o.path).filter(|p| !p.is_empty()),
+                follows: o.follows,
+            }),
+            (None, Some(v)) => Some(From {
+                source: v.source,
+                signature: v.signature,
+                ..From::default()
+            }),
+            (None, None) => None,
+        }
     }
 
-    /// The lock the files give now.
+    /// The lock the files give now. An app this machine's registry knows
+    /// only as its own, and that the lock in the directory names as the
+    /// same package from a git repository, keeps what the lock says: it
+    /// came with the environment from the machine that fetched it.
     pub fn lock_now(&self) -> Lock {
-        Lock::of(&self.git.dir, &Self::source_of)
+        let mut now = Lock::of(&self.git.dir, &Self::source_of);
+        if let Some(Ok(saved)) = Lock::read(&self.git.dir) {
+            for e in now
+                .entries
+                .iter_mut()
+                .filter(|e| e.kind == "app" && e.source == LOCAL)
+            {
+                let came = saved.entries.iter().find(|s| {
+                    s.kind == "app"
+                        && s.name == e.name
+                        && s.sha256 == e.sha256
+                        && s.source.starts_with("git+")
+                });
+                if let Some(s) = came {
+                    e.source.clone_from(&s.source);
+                    e.signature.clone_from(&s.signature);
+                    e.path.clone_from(&s.path);
+                    e.follows.clone_from(&s.follows);
+                }
+            }
+        }
+        now
     }
 
     /// The lock as save `rev` holds it; `None` when that save has none.
@@ -371,6 +443,8 @@ mod tests {
             sha256: sha.to_owned(),
             source: LOCAL.to_owned(),
             signature: None,
+            path: None,
+            follows: None,
         }
     }
 

@@ -1244,6 +1244,15 @@ env = ["OPENAI_API_KEY"]            # variables it reads from your shell: names,
   started again: an interactive login shell (`$SHELL -i -l`), so what
   your profile and rc file export now is what the app gets; one the
   shell does not have is not set.
+- **Its settings.** `DREAMER_APP_SETTINGS` names a folder of the app's
+  own, `<config dir>/app-settings/<app id>/`, for what the user chose
+  in it: a list of pairs, a layout, which sections are open. The
+  program makes the folder when it first has something to keep. The
+  folder is part of the [environment](environment.md), so those choices
+  are saved, restored and brought to another machine with the rest of
+  the configuration. Never keep a key or a token there: the
+  environment's publish check stops on one, and `env` below is the way
+  to get a key.
 - **Keys and other secrets.** `env` is the way to give an app an API
   key. Only the names are in the manifest. A value is read from your
   shell when the program starts and passed to that program only: it is
@@ -1814,10 +1823,14 @@ ada.sidebar 0.14.2 is up to date
 - The version installed before is kept: `dream app rollback NAME`
   returns to it. The next `dream app update` installs the newer one
   again.
-- Where an app follows is recorded on this machine. On another machine
-  that took the app with its environment, `dream env pull` brings newer
-  versions; to follow the repository from there too, install from its
-  address once.
+- Where an app is followed from travels with the environment: its
+  line of [`env.lock`](environment.md#the-lock) names the repository,
+  the commit, the app's folder there (`path`) and the branch or tag it
+  was installed at (`follows`). A machine that took the app with the
+  environment (`dream env clone`, `dream env pull`) runs `dream app
+  update` like the one that installed it.
+- The same files installed again from a repository are followed from
+  there, though nothing about the app changed.
 
 **A repository of your own.** Keep your package folders in a git
 repository, push it, and install from its address on each machine. A
