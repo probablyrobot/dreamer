@@ -1735,11 +1735,120 @@ the version has one. Keys this Dreamer does not know are kept as read.
 One writer at a time changes the registry; files are written beside
 their place and renamed into it.
 
+## Apps from a git repository
+
+Any git repository that holds package folders is a repository of apps.
+A package is a folder with an `app.toml`, at the root or up to three
+folders down; nothing else is needed, and no index is kept.
+
+```text
+dreamer-apps/
+  fx/app.toml
+  fx-news/app.toml
+  tools/sidebar/app.toml
+```
+
+`dream app install URL` fetches it and installs from it:
+
+```text
+$ dream app install https://github.com/ada/dreamer-apps --app fx
+https://github.com/ada/dreamer-apps at 3f2a91c0d7b4:
+  fx/                  ada.fx 0.2.1  FX
+      may call  nothing beyond its own pane
+      runs      python3 fx.py  (a program of its own: not sandboxed, it can do what you can)
+Install it? [y/N] y
+recorded ada.fx 0.2.1 in the registry (sha256 9c1f…)
+installed ada.fx 0.2.1 as ada.fx (~/.config/dreamer/apps/ada.fx)
+environment saved: 5101759 Install app ada.fx 0.2.1
+`dream app update` takes what the repository changes later
+```
+
+- **Which apps.** A repository with one app needs no more. With
+  several, name the ones you want with `--app NAME` (a folder, the last
+  part of one, or an app's id; repeat it for more), or take them all
+  with `--all`. Without either, the command lists what the repository
+  holds and installs nothing.
+- **Which commit.** The default branch, or `URL#REF` for a branch, a
+  tag or a commit. Only that one commit is fetched.
+- **You are asked first.** Each app is checked as `dream app install
+  DIR` checks it, then listed with the API methods it asks for, the
+  variables it reads from your shell, and, for a process app, the
+  program it runs. A process app is not sandboxed. Nothing is installed
+  until you agree. Where there is no terminal to ask on (a script, an
+  agent), the command stops after the list unless it has `--yes`.
+- **Addresses.** `https://…`, `ssh://…`, `user@host:path` and
+  `file:///path`. Your own `git` fetches, with your keys and
+  credentials; Dreamer has none of its own. `http://` and `git://` are
+  refused, because what arrives over them could be anyone's.
+- **What is recorded.** The version's `source` is `git+URL#COMMIT`, in
+  the registry and in [`env.lock`](environment.md#the-lock), so each
+  machine that shares the environment knows exactly which commit an app
+  is.
+
+`dream app update` fetches the repository each such app was installed
+from, at the branch it was installed at, and installs what changed:
+
+```text
+$ dream app update --dry-run
+ada.fx  0.2.1 to 0.3.0  (https://github.com/ada/dreamer-apps at 81c0e4d2a9f6)
+      may call  nothing beyond its own pane
+      runs      python3 fx.py  (a program of its own: not sandboxed, it can do what you can)
+ada.sidebar 0.14.2 is up to date
+```
+
+- It asks before installing, as `install` does, and `--yes` answers.
+  `dream app update NAME...` looks at those apps only.
+- An app installed at a tag or a commit stays there: there is nothing
+  newer at a fixed point. Install it again at another `#REF`, or with
+  none, to move it.
+- A version names one set of files in a repository too. When the
+  repository changes an app without raising `version` in its
+  `app.toml`, the update is refused and the installed app stays.
+- The version installed before is kept: `dream app rollback NAME`
+  returns to it. The next `dream app update` installs the newer one
+  again.
+- Where an app follows is recorded on this machine. On another machine
+  that took the app with its environment, `dream env pull` brings newer
+  versions; to follow the repository from there too, install from its
+  address once.
+
+**A repository of your own.** Keep your package folders in a git
+repository, push it, and install from its address on each machine. A
+repository may hold a one-line installer for people who do not have
+the address at hand; it needs only to run the same command:
+
+```sh
+#!/bin/sh
+# install.sh: every app of this repository, or the ones named.
+set -eu
+repo=https://github.com/ada/dreamer-apps
+command -v dream >/dev/null || { echo "install Dreamer first: https://github.com/probablyrobot/dreamer" >&2; exit 1; }
+named=0
+for arg; do
+  case $arg in
+    -*) set -- "$@" "$arg" ;;                 # an option, such as --yes
+    *) set -- "$@" --app "$arg"; named=1 ;;   # an app's name
+  esac
+  shift
+done
+[ "$named" -eq 1 ] || set -- --all "$@"
+# The question is asked on the terminal even when this script is piped in.
+if [ ! -t 0 ] && (: </dev/tty) 2>/dev/null; then
+  exec dream app install "$repo" "$@" </dev/tty
+fi
+exec dream app install "$repo" "$@"
+```
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ada/dreamer-apps/main/install.sh | sh -s -- fx
+```
+
 ### Prepared for publishing
 
-**Not available yet.** No registry accepts or serves packages, and
-Dreamer installs only what was added on this machine. What follows is
-in place so that publishing can be added without changing a format.
+**Not available yet.** No registry accepts or serves packages: Dreamer
+installs what was added on this machine and what it takes from a
+[git repository](#apps-from-a-git-repository). What follows is in place
+so that publishing can be added without changing a format.
 
 `dream app publish ID[@VERSION]` runs the checks publishing will need,
 on the package the registry holds, and sends nothing:
@@ -1771,8 +1880,8 @@ A failed check exits non-zero with the reason under it. `--json` prints
 | `source` | Meaning | Installing |
 | --- | --- | --- |
 | `local` | Added on this machine | Yes |
+| `git+URL#REV` | Commit REV of the repository at URL | Yes: `dream app install URL` |
 | `registry+URL` | Served by the registry at URL | Not available yet |
-| `git+URL#REV` | Revision REV of the repository at URL | Not available yet |
 
 The index and `env.lock` read and write all three unchanged, with
 `yanked` and `signature`. A yanked version is never chosen unless you

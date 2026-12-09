@@ -544,7 +544,7 @@ pub(crate) fn migrate_last_good(config: &Path) -> Vec<String> {
                     } else {
                         stated
                     };
-                    crate::installed::record(&id, &version, &packed.bytes, &manifest)?;
+                    crate::installed::record(&id, &version, &packed.bytes, &manifest, None)?;
                     version
                 }
             };
@@ -552,12 +552,7 @@ pub(crate) fn migrate_last_good(config: &Path) -> Vec<String> {
             reg.note_installed(
                 &lock,
                 &name,
-                Installed {
-                    id,
-                    version,
-                    sha256: packed.sha256,
-                    at: app_registry::now_utc(),
-                },
+                Installed::now(&id, &version, &packed.sha256),
                 true,
             )
         })();

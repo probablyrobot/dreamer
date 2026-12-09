@@ -10,8 +10,9 @@
 //!
 //! A line of the index: `version`, `sha256`, `dreamer` (the Dreamer
 //! versions it needs, or `null`), `capabilities` (the grant it asks for),
-//! `yanked`, `source` (`local`; `registry+URL` and `git+URL#REV` are read
-//! and kept, and installing from them is not available yet), `added`
+//! `yanked`, `source` (`local`, or `git+URL#REV` for a version taken from a
+//! git repository; `registry+URL` is read and kept, and installing from
+//! one is not available yet), `added`
 //! (UTC, RFC 3339), and `signature` when the version has one. Unknown keys are kept as they
 //! are read, so an index a later Dreamer wrote still reads. It is the
 //! form a remote registry would serve as static files.
@@ -126,18 +127,39 @@ impl Version {
         }
     }
 
+    /// A version taken now from revision `rev` of the git repository at
+    /// `url`.
+    pub fn git(
+        version: &str,
+        sha256: &str,
+        dreamer: Option<String>,
+        capabilities: Vec<String>,
+        url: &str,
+        rev: &str,
+    ) -> Version {
+        Version {
+            source: Source::Git {
+                url: url.to_owned(),
+                rev: rev.to_owned(),
+            }
+            .to_string(),
+            ..Version::local(version, sha256, dreamer, capabilities)
+        }
+    }
+
     /// Where the version came from, as its `source` says.
     pub fn origin(&self) -> Result<Source, String> {
         Source::parse(&self.source)
     }
 
-    /// Whether this Dreamer can install it: only what was added on this
-    /// machine, for now.
+    /// Whether this Dreamer can install it from this registry: what was
+    /// added on this machine, or taken from a git repository (its package
+    /// is held here).
     pub fn installable(&self, id: &str) -> Result<(), String> {
         match self.origin()? {
-            Source::Local => Ok(()),
+            Source::Local | Source::Git { .. } => Ok(()),
             from => Err(format!(
-                "{id} {} comes from {from}; installing from a registry or a git repository is not available yet",
+                "{id} {} comes from {from}; installing from a registry is not available yet",
                 self.version
             )),
         }
@@ -170,6 +192,39 @@ pub struct Installed {
     pub version: String,
     pub sha256: String,
     pub at: String,
+    /// The repository it was taken from, when it was: what
+    /// `dream app update` follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Origin>,
+}
+
+/// Where in a git repository an install came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    /// The repository's address.
+    pub url: String,
+    /// The commit the files were taken at.
+    pub rev: String,
+    /// The app's folder in the repository; empty for its root.
+    #[serde(default)]
+    pub path: String,
+    /// The branch, tag or commit asked for; `None` follows the
+    /// repository's default branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
+}
+
+impl Installed {
+    /// An install made now, of something on this machine.
+    pub fn now(id: &str, version: &str, sha256: &str) -> Installed {
+        Installed {
+            id: id.to_owned(),
+            version: version.to_owned(),
+            sha256: sha256.to_owned(),
+            at: now_utc(),
+            from: None,
+        }
+    }
 }
 
 /// What [`Registry::add`] did.
@@ -609,7 +664,8 @@ mod tests {
             })
         );
         assert_eq!(all[1].origin().expect("git").to_string(), all[1].source);
-        // The yanked one is never chosen by default, and neither installs.
+        // The yanked one is never chosen by default. One a registry
+        // serves does not install; one taken from git is held here.
         let chosen = r.choose("me.app", None, "0.16.3").expect("choose");
         assert_eq!(chosen.version, "1.0.0");
         let why = chosen.installable("me.app").expect_err("not local");
@@ -617,6 +673,16 @@ mod tests {
             why.contains("not available yet") && why.contains("registry+"),
             "{why}"
         );
+        assert!(all[1].installable("me.app").is_ok());
+        let taken = Version::git(
+            "1.2.0",
+            "cc",
+            None,
+            vec![],
+            "https://git.example/a.git",
+            "9d1e",
+        );
+        assert_eq!(taken.source, "git+https://git.example/a.git#9d1e");
         assert!(
             Version::local("1.0.0", "aa", None, vec![])
                 .installable("me.app")
@@ -655,6 +721,7 @@ mod tests {
             version: version.into(),
             sha256: sha.into(),
             at: now_utc(),
+            from: None,
         };
         r.note_installed(&lock, "app", at("0.2.0", &sha_b), false)
             .expect("note");

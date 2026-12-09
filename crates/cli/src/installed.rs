@@ -51,18 +51,24 @@ fn entry_of(manifest: &str) -> (Option<String>, Vec<String>) {
 }
 
 /// Record version `version` of `id`, whose package is `bytes`, in the
-/// registry. Says so, and refuses the same version with other contents.
-pub(crate) fn record(id: &str, version: &str, bytes: &[u8], manifest: &str) -> Result<(), String> {
+/// registry: added on this machine, or taken from the repository `from`.
+/// Says so, and refuses the same version with other contents.
+pub(crate) fn record(
+    id: &str,
+    version: &str,
+    bytes: &[u8],
+    manifest: &str,
+    from: Option<&app_registry::Origin>,
+) -> Result<(), String> {
     let reg = registry();
     let lock = reg.lock()?;
     let sha = app_package::sha256_hex(bytes);
     let (dreamer, capabilities) = entry_of(manifest);
-    match reg.add(
-        &lock,
-        id,
-        Version::local(version, &sha, dreamer, capabilities),
-        bytes,
-    )? {
+    let entry = match from {
+        Some(o) => Version::git(version, &sha, dreamer, capabilities, &o.url, &o.rev),
+        None => Version::local(version, &sha, dreamer, capabilities),
+    };
+    match reg.add(&lock, id, entry, bytes)? {
         Added::New => crate::build::say(format!(
             "recorded {id} {version} in the registry (sha256 {sha})"
         )),
@@ -125,8 +131,15 @@ fn place(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
 
 /// Install package `bytes` (version `version` of `id`) as `name`: its
 /// package goes to `packages/`, its folder to `apps/`, and the
-/// environment saves the package.
-pub(crate) fn deploy(name: &str, id: &str, version: &str, bytes: &[u8]) -> Result<(), String> {
+/// environment saves the package. `from` is the repository it was taken
+/// from, which `dream app update` follows.
+pub(crate) fn deploy(
+    name: &str,
+    id: &str,
+    version: &str,
+    bytes: &[u8],
+    from: Option<app_registry::Origin>,
+) -> Result<(), String> {
     let dest = place(name, bytes)?;
     let rel = package_rel(name);
     app_registry::write_atomic(&config()?.join(&rel), bytes)?;
@@ -136,10 +149,8 @@ pub(crate) fn deploy(name: &str, id: &str, version: &str, bytes: &[u8]) -> Resul
         &reg.lock()?,
         name,
         app_registry::Installed {
-            id: id.to_owned(),
-            version: version.to_owned(),
-            sha256: app_package::sha256_hex(bytes),
-            at: app_registry::now_utc(),
+            from,
+            ..app_registry::Installed::now(id, version, &app_package::sha256_hex(bytes))
         },
         false,
     )?;
@@ -300,7 +311,7 @@ pub(crate) fn migrate() -> Result<Vec<String>, String> {
                 .to_owned();
             // A version recorded with other files keeps its package here;
             // the registry is told nothing it would refuse.
-            if let Err(e) = record(&id, &version, &packed.bytes, &manifest) {
+            if let Err(e) = record(&id, &version, &packed.bytes, &manifest, None) {
                 eprintln!("dream: {name}: not recorded in the registry: {e}");
             }
             app_registry::write_atomic(&config.join(package_rel(&name)), &packed.bytes)
@@ -387,12 +398,7 @@ fn arrived(name: &str, bytes: &[u8]) -> Result<Option<(String, String)>, String>
     reg.note_installed(
         &lock,
         name,
-        app_registry::Installed {
-            id: id.clone(),
-            version: version.clone(),
-            sha256: sha,
-            at: app_registry::now_utc(),
-        },
+        app_registry::Installed::now(&id, &version, &sha),
         false,
     )?;
     Ok(new.then_some((id, version)))
