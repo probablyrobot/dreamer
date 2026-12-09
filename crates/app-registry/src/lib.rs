@@ -450,8 +450,9 @@ impl Registry {
     }
 
     /// Note that `what` is installed under `name` now. The same package
-    /// as the last one noted is not noted twice. `before` puts it ahead
-    /// of everything noted instead (a version found from earlier).
+    /// as the last one noted is not noted twice, but where it came from
+    /// is kept when this install says so. `before` puts it ahead of
+    /// everything noted instead (a version found from earlier).
     pub fn note_installed(
         &self,
         _lock: &Lock,
@@ -466,10 +467,17 @@ impl Registry {
             }
             all.insert(0, what);
         } else {
-            if all.last().is_some_and(|l| l.sha256 == what.sha256) {
-                return Ok(());
+            match all.last_mut() {
+                Some(last) if last.sha256 == what.sha256 => {
+                    // The same files, now taken from a repository (or
+                    // from another commit of it): that is what it follows.
+                    if what.from.is_none() || last.from == what.from {
+                        return Ok(());
+                    }
+                    last.from = what.from;
+                }
+                _ => all.push(what),
             }
-            all.push(what);
         }
         self.write_installed(name, &all)
     }

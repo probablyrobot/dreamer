@@ -623,6 +623,15 @@ fn apps_install_from_a_git_repository_and_update_from_it() {
     e.ok(&["app", "install", &pkg.display().to_string()]);
     let why = e.fails(&["app", "update", "local.windows"]);
     assert!(why.contains("not installed from a repository"), "{why}");
+    // The same files installed again from a repository follow it from
+    // then on, though nothing about the app changed.
+    put("mine/app.toml", APP);
+    commit("The app that was a folder");
+    e.ok(&["app", "install", &url, "--app", "mine", "--yes"]);
+    assert!(
+        e.ok(&["app", "update", "local.windows"])
+            .contains("local.windows 0.1.0 is up to date")
+    );
     // The flags of a repository mean nothing for a folder.
     let why = e.fails(&["app", "install", &pkg.display().to_string(), "--all"]);
     assert!(why.contains("git repository"), "{why}");
