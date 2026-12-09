@@ -956,10 +956,14 @@ pub async fn run_process_with(
                             // Kept by the daemon for whoever shows it; the
                             // pane shows the main view.
                             if let (Some(c), Some(tree)) = (conn.as_ref().filter(|_| registered), r.views.get(&n)) {
+                                // Resolved as the main view is: a page of
+                                // its own, an image, a terminal it may show.
+                                let mut tree = tree.clone();
+                                app.embeds.mark(&mut tree);
                                 hosting_views
                                     .entry(n.clone())
                                     .or_insert_with(|| host_trees(c.client.clone(), Some(n.clone())))
-                                    .send_replace(Some(tree.clone()));
+                                    .send_replace(Some(tree));
                             }
                         }
                         Said::Call(id, method, _) if preview.is_some() => {
@@ -1134,7 +1138,9 @@ pub async fn run_process_with(
                                 if let Some(r) = running.as_ref() {
                                     for (n, tree) in &r.views {
                                         let h = host_trees(c.client.clone(), Some(n.clone()));
-                                        h.send_replace(Some(tree.clone()));
+                                        let mut tree = tree.clone();
+                                        app.embeds.mark(&mut tree);
+                                        h.send_replace(Some(tree));
                                         hosting_views.insert(n.clone(), h);
                                     }
                                 }
