@@ -42,6 +42,9 @@ dream env publish URL [--replace] [--allow PATH]...
 dream env push [--allow PATH]...          check, then send the saves the remote lacks
 dream env pull [--dry-run] [--json]       take the remote's saves (saving what is there first)
 dream env clone URL [--replace] [--json]  on a machine with no environment: take one from a repository
+dream env take URL[#REF] [PATH...] [--replace] [--yes]
+                                          copy themes or workspaces out of another repository into yours;
+                                          with no PATH, list what it offers
 dream env approve [NAME...] [--all] [--yes] [--json]
                                           what arrived with a restore or a pull and waits to run; approve it
 dream env revoke NAME                     take an approval back: it is held again, and stopped";
@@ -65,6 +68,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         "push" => push(&env, rest),
         "pull" => pull(&env, rest),
         "clone" => clone(&env, rest),
+        "take" => take(&env, rest),
         "approve" => approve(&env, rest),
         "revoke" => revoke(&env, rest),
         "help" | "--help" | "-h" => {
@@ -676,6 +680,212 @@ fn clone(env: &Environment, args: &[String]) -> Result<(), String> {
 /// a variable that is not set, or a command that is not here. Each is
 /// given in `local/extensions.yaml`, which is this machine's and is never
 /// versioned.
+/// What `take` copies from another repository: files that do nothing
+/// until the user chooses to use them.
+const TAKEN: &[&str] = &["themes", "workspaces"];
+
+/// One file to take: its path, its bytes, and the bytes of the file it
+/// replaces here, if any.
+type Taken = (String, Vec<u8>, Option<Vec<u8>>);
+
+/// The files of `root` that `take` offers, as paths from it, sorted.
+fn offered(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for top in TAKEN {
+        for e in std::fs::read_dir(root.join(top))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // A regular file: a link could name anything on this machine.
+            if e.file_type().is_ok_and(|t| t.is_file()) && !name.starts_with('.') {
+                out.push(format!("{top}/{name}"));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The offered files `wanted` names: a file, a file without its
+/// extension, or a whole folder.
+fn chosen(offered: &[String], wanted: &str) -> Vec<String> {
+    let wanted = wanted.trim_end_matches('/');
+    offered
+        .iter()
+        .filter(|o| {
+            o.as_str() == wanted
+                || o.rsplit_once('.').is_some_and(|(stem, _)| stem == wanted)
+                || o.split_once('/').is_some_and(|(top, _)| top == wanted)
+        })
+        .cloned()
+        .collect()
+}
+
+/// `dream env take URL[#REF] [PATH...] [--replace] [--yes]`: copy themes
+/// or workspaces from another repository (someone's environment, or any
+/// repository with those folders) into this configuration. Nothing else
+/// of this configuration changes, and nothing taken is used until the
+/// user says so in their own settings.
+fn take(env: &Environment, args: &[String]) -> Result<(), String> {
+    let f = flags(args, &[], &["--replace", "--yes"])?;
+    let Some((spec, paths)) = f.positional.split_first() else {
+        return Err(format!(
+            "from where? `dream env take URL [PATH...]`, with the address of a repository\n{USAGE}"
+        ));
+    };
+    let (url, reference) = crate::gitapps::address(spec)?;
+    let checkout = crate::gitapps::fetch(&url, reference.as_deref())?;
+    let offered = offered(&checkout.dir);
+    let at = crate::gitapps::short(&checkout.rev);
+    if offered.is_empty() {
+        return Err(format!(
+            "{url} holds nothing to take: no file in a `themes` or `workspaces` folder at its root"
+        ));
+    }
+    if paths.is_empty() {
+        println!("{url} at {at} offers:");
+        for o in &offered {
+            println!("  {o}");
+        }
+        println!(
+            "take some with `dream env take {spec} PATH...` (a file, or `themes` for all of them)"
+        );
+        return Ok(());
+    }
+    let mut picked: Vec<String> = Vec::new();
+    for p in paths {
+        let found = chosen(&offered, p);
+        if found.is_empty() {
+            let apps = if p.starts_with("packages") || p.starts_with("apps") {
+                "\nAn app is installed from its own repository: `dream app install URL`."
+            } else {
+                ""
+            };
+            return Err(format!(
+                "{url} offers no `{p}`. It offers:\n  {}{apps}",
+                offered.join("\n  ")
+            ));
+        }
+        for o in found {
+            if !picked.contains(&o) {
+                picked.push(o);
+            }
+        }
+    }
+    let dir = env.dir();
+    // What each would do here: add a file, replace yours, or nothing.
+    let mut plan: Vec<Taken> = Vec::new();
+    for rel in &picked {
+        let new = std::fs::read(checkout.dir.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+        let old = std::fs::read(dir.join(rel)).ok();
+        if old.as_deref() == Some(new.as_slice()) {
+            println!("  = {rel}  (you have it already)");
+        } else {
+            plan.push((rel.clone(), new, old));
+        }
+    }
+    if plan.is_empty() {
+        println!("nothing to take: what was asked for is here already");
+        return Ok(());
+    }
+    let yours: Vec<&str> = plan
+        .iter()
+        .filter(|(_, _, old)| old.is_some())
+        .map(|(rel, _, _)| rel.as_str())
+        .collect();
+    if !yours.is_empty() && !f.on("--replace") {
+        return Err(format!(
+            "these are files of yours with other contents, so nothing was changed:\n  {}\n--replace takes the repository's in their place",
+            yours.join("\n  ")
+        ));
+    }
+    println!("from {url} at {at}:");
+    for (rel, _, old) in &plan {
+        match old {
+            Some(_) => println!("  ~ {rel}  (replaces yours)"),
+            None => println!("  + {rel}"),
+        }
+    }
+    if !f.on("--yes") {
+        if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            return Err(
+                "nothing was changed: there is no terminal to ask on. Read what is listed above, then run it again with --yes".into(),
+            );
+        }
+        use std::io::Write as _;
+        print!(
+            "Take {}? [y/N] ",
+            if plan.len() == 1 { "it" } else { "them" }
+        );
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            return Err("nothing was changed".into());
+        }
+    }
+    // Written, checked, and put back as it was when one does not
+    // validate: a file from elsewhere never leaves the configuration
+    // broken.
+    let known = |p: &Problem| format!("{}: {}", p.file.display(), p.message);
+    let before: Vec<String> = problems(dir).iter().map(known).collect();
+    let put_back = |plan: &[Taken]| {
+        for (rel, _, old) in plan {
+            let path = dir.join(rel);
+            let _ = match old {
+                Some(bytes) => std::fs::write(&path, bytes),
+                None => std::fs::remove_file(&path),
+            };
+        }
+    };
+    for (n, (rel, new, _)) in plan.iter().enumerate() {
+        let path = dir.join(rel);
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&path, new));
+        if let Err(e) = written {
+            put_back(&plan[..=n]);
+            return Err(format!("{}: {e}", path.display()));
+        }
+    }
+    let broken: Vec<String> = problems(dir)
+        .iter()
+        .map(known)
+        .filter(|p| !before.contains(p))
+        .collect();
+    if !broken.is_empty() {
+        put_back(&plan);
+        return Err(format!(
+            "what was taken does not validate here, so nothing was changed:\n  {}",
+            broken.join("\n  ")
+        ));
+    }
+    let rels: Vec<&str> = plan.iter().map(|(rel, _, _)| rel.as_str()).collect();
+    println!("took {} file(s)", rels.len());
+    autosave(&rels, &format!("Take {} from {url}", rels.join(", ")));
+    // Using them is the user's choice.
+    let stem = |rel: &str| {
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        name.rsplit_once('.').map_or(name, |(s, _)| s).to_owned()
+    };
+    if let Some(theme) = rels.iter().find(|r| r.starts_with("themes/")) {
+        println!(
+            "nothing changed how Dreamer looks: to use a theme, set `terminal.theme: {}` in dreamer.yaml",
+            stem(theme)
+        );
+    }
+    if let Some(w) = rels.iter().find(|r| r.starts_with("workspaces/")) {
+        println!(
+            "nothing was opened: `dream workspace up {}` opens a workspace",
+            stem(w)
+        );
+    }
+    Ok(())
+}
+
 fn overlay_needs(dir: &Path) -> Vec<String> {
     let list = match workspace_config::extensions::load_extensions_in(dir) {
         Ok(list) => list,

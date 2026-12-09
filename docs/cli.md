@@ -530,6 +530,7 @@ never stores or asks for a password or token.
 | `dream env push [--allow PATH]...` | Run the publish check, then send the saves the remote lacks |
 | `dream env pull [--dry-run] [--json]` | Take the remote's saves. Details below |
 | `dream env clone URL [--replace] [--json]` | On a machine with no environment, take one from a repository. Details below |
+| `dream env take URL[#REF] [PATH...] [--replace] [--yes]` | Copy themes or workspaces out of another repository into this configuration: only the files named, asked first, checked, and never `dreamer.yaml`. With no `PATH`, list what the repository offers. [The environment](environment.md#a-theme-or-a-workspace-from-someone-else) has the details |
 | `dream env approve [NAME...] [--all] [--yes] [--json]` | What a restore or a pull brought that this machine has not run, and so is off: list it, or approve it. See [approval on arrival](grants.md#approval-on-arrival) |
 | `dream env revoke NAME` | Take an approval back: it is held again, and stopped |
 

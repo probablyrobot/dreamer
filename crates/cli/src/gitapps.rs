@@ -54,7 +54,7 @@ pub(crate) fn is_repository(what: &str) -> bool {
 }
 
 /// The address and the branch, tag or commit of `URL[#REF]`.
-fn address(spec: &str) -> Result<(String, Option<String>), String> {
+pub(crate) fn address(spec: &str) -> Result<(String, Option<String>), String> {
     let spec = spec.strip_prefix("git+").unwrap_or(spec);
     let (url, reference) = match spec.rsplit_once('#') {
         Some((url, r)) => (url, Some(r)),
@@ -93,9 +93,9 @@ fn address(spec: &str) -> Result<(String, Option<String>), String> {
 
 /// One commit of a repository, in a scratch folder that goes when this
 /// does.
-struct Checkout {
-    dir: PathBuf,
-    rev: String,
+pub(crate) struct Checkout {
+    pub(crate) dir: PathBuf,
+    pub(crate) rev: String,
 }
 
 impl Drop for Checkout {
@@ -136,7 +136,7 @@ fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
 
 /// Fetch `reference` of the repository at `url` (its default branch when
 /// left out): that one commit, with no history.
-fn fetch(url: &str, reference: Option<&str>) -> Result<Checkout, String> {
+pub(crate) fn fetch(url: &str, reference: Option<&str>) -> Result<Checkout, String> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "dreamer-repo-{}-{}",
@@ -181,7 +181,7 @@ fn fetch(url: &str, reference: Option<&str>) -> Result<Checkout, String> {
     }
 }
 
-fn short(rev: &str) -> &str {
+pub(crate) fn short(rev: &str) -> &str {
     &rev[..rev.len().min(12)]
 }
 

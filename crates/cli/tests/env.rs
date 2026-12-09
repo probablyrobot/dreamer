@@ -638,6 +638,105 @@ fn apps_install_from_a_git_repository_and_update_from_it() {
 }
 
 #[test]
+fn themes_and_workspaces_are_taken_from_another_repository_one_by_one() {
+    let e = Env::new("take");
+    e.ok(&["env", "init"]);
+    e.write("dreamer.yaml", "font:\n  size: 15\n");
+    e.ok(&["env", "save", "-m", "Mine"]);
+    // Someone else's environment: two themes, a workspace, and settings.
+    let theirs = e.root.join("theirs");
+    let put = |rel: &str, text: &str| {
+        let p = theirs.join(rel);
+        std::fs::create_dir_all(p.parent().expect("parent")).expect("dir");
+        std::fs::write(p, text).expect("write");
+    };
+    let theme = |background: &str| {
+        let ansi: String = (0..16)
+            .map(|n| format!("palette = {n}=#{n:02x}{n:02x}{n:02x}\n"))
+            .collect();
+        format!("background = {background}\nforeground = #eeeeee\n{ansi}")
+    };
+    put("themes/dusk", &theme("#101020"));
+    put("themes/noon", &theme("#202020"));
+    put("workspaces/review.yaml", WORKSPACE);
+    put("dreamer.yaml", "font:\n  size: 40\n");
+    e.git(&theirs, &["init", "-q", "-b", "main"]);
+    e.git(&theirs, &["add", "-A"]);
+    e.git(&theirs, &["commit", "-q", "-m", "Theirs"]);
+    let url = format!("file://{}", theirs.display());
+
+    // With no path, what it offers: never its settings.
+    let listed = e.ok(&["env", "take", &url]);
+    assert!(
+        listed.contains("themes/dusk")
+            && listed.contains("workspaces/review.yaml")
+            && !listed.contains("dreamer.yaml"),
+        "{listed}"
+    );
+    assert!(
+        e.fails(&["env", "take", &url, "dreamer.yaml"])
+            .contains("offers no")
+    );
+    // Asked first; with no terminal, only --yes goes on.
+    let why = e.fails(&["env", "take", &url, "themes/dusk"]);
+    assert!(
+        why.contains("+ themes/dusk") && why.contains("--yes"),
+        "{why}"
+    );
+    assert!(!e.config().join("themes/dusk").exists());
+
+    let out = e.ok(&[
+        "env",
+        "take",
+        &url,
+        "themes/dusk",
+        "workspaces/review",
+        "--yes",
+    ]);
+    assert!(
+        out.contains("took 2 file(s)")
+            && out.contains("terminal.theme: dusk")
+            && out.contains("dream workspace up review")
+            && out.contains("environment saved"),
+        "{out}"
+    );
+    assert!(e.config().join("themes/dusk").is_file());
+    assert!(
+        !e.config().join("themes/noon").exists(),
+        "only what was named"
+    );
+    // The user's own settings are as they were.
+    assert_eq!(
+        std::fs::read_to_string(e.config().join("dreamer.yaml")).expect("settings"),
+        "font:\n  size: 15\n"
+    );
+    assert!(e.ok(&["themes"]).contains("dusk"));
+
+    // Again: nothing to do. A file of the user's own is not replaced
+    // unless they say so.
+    assert!(
+        e.ok(&["env", "take", &url, "themes/dusk", "--yes"])
+            .contains("here already")
+    );
+    e.write("themes/noon", &theme("#303030"));
+    let why = e.fails(&["env", "take", &url, "themes", "--yes"]);
+    assert!(
+        why.contains("files of yours") && why.contains("themes/noon"),
+        "{why}"
+    );
+    let out = e.ok(&["env", "take", &url, "themes", "--yes", "--replace"]);
+    assert!(out.contains("~ themes/noon"), "{out}");
+
+    // One that does not validate changes nothing.
+    put("workspaces/broken.yaml", "version: 1\nwindows: nope\n");
+    e.git(&theirs, &["add", "-A"]);
+    e.git(&theirs, &["commit", "-q", "-m", "A broken workspace"]);
+    let why = e.fails(&["env", "take", &url, "workspaces/broken", "--yes"]);
+    assert!(why.contains("does not validate"), "{why}");
+    assert!(!e.config().join("workspaces/broken.yaml").exists());
+}
+
+#[test]
 fn a_window_layout_changed_by_hand_is_saved_with_the_environment() {
     let e = Env::new("windows");
     e.ok(&["env", "init"]);
