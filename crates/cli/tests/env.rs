@@ -511,6 +511,133 @@ fn an_app_install_saves_only_itself_and_never_fails_because_of_git() {
 }
 
 #[test]
+fn apps_install_from_a_git_repository_and_update_from_it() {
+    let e = Env::new("gitapps");
+    e.ok(&["env", "init"]);
+    // A repository of two apps, one of them two folders down.
+    let repo = e.root.join("shared");
+    let app = |id: &str, version: &str, title: &str| {
+        APP.replace("local.windows", id)
+            .replace("0.1.0", version)
+            .replace("\"Windows\"", &format!("\"{title}\""))
+    };
+    let put = |rel: &str, text: &str| {
+        let p = repo.join(rel);
+        std::fs::create_dir_all(p.parent().expect("parent")).expect("dir");
+        std::fs::write(p, text).expect("write");
+    };
+    put("windows/app.toml", &app("me.windows", "0.1.0", "Windows"));
+    put("tools/panes/app.toml", &app("me.panes", "0.1.0", "Panes"));
+    put("README.md", "Two apps.\n");
+    e.git(&repo, &["init", "-q", "-b", "main"]);
+    let commit = |message: &str| {
+        e.git(&repo, &["add", "-A"]);
+        e.git(&repo, &["commit", "-q", "-m", message]);
+        e.git(&repo, &["rev-parse", "HEAD"]).trim().to_owned()
+    };
+    let first = commit("Two apps");
+    let url = format!("file://{}", repo.display());
+
+    // Several apps: none is guessed at.
+    let why = e.fails(&["app", "install", &url]);
+    assert!(
+        why.contains("--app NAME") && why.contains("me.windows") && why.contains("tools/panes/"),
+        "{why}"
+    );
+    // With no terminal to ask on, what it asks for is listed and nothing
+    // is installed without --yes.
+    let why = e.fails(&["app", "install", &url, "--app", "windows"]);
+    assert!(
+        why.contains("may call  tmux.topology") && why.contains("--yes"),
+        "{why}"
+    );
+    assert!(!e.ok(&["app", "list"]).contains("me.windows"));
+
+    let out = e.ok(&["app", "install", &url, "--app", "windows", "--yes"]);
+    assert!(
+        out.contains("installed me.windows 0.1.0 as me.windows")
+            && out.contains("environment saved"),
+        "{out}"
+    );
+    let source = format!("git+{url}#{first}");
+    let versions = e.ok(&["app", "versions", "me.windows"]);
+    assert!(
+        versions.contains("installed") && versions.contains(&format!("from {source}")),
+        "{versions}"
+    );
+    let lock = std::fs::read_to_string(e.config().join("env.lock")).expect("lock");
+    assert!(lock.contains(&format!("\"source\":\"{source}\"")), "{lock}");
+    assert!(
+        e.ok(&["app", "update"])
+            .contains("me.windows 0.1.0 is up to date")
+    );
+
+    // The repository moves on: update says what would change, then takes it.
+    put("windows/app.toml", &app("me.windows", "0.2.0", "Windows"));
+    let second = commit("Windows 0.2.0");
+    let dry = e.ok(&["app", "update", "--dry-run"]);
+    assert!(dry.contains("me.windows  0.1.0 to 0.2.0"), "{dry}");
+    assert!(e.fails(&["app", "update"]).contains("--yes"));
+    assert!(
+        e.ok(&["app", "info", "me.windows"])
+            .contains("me.windows 0.1.0")
+    );
+    let out = e.ok(&["app", "update", "--yes"]);
+    assert!(out.contains("installed me.windows 0.2.0"), "{out}");
+    let versions = e.ok(&["app", "versions", "me.windows"]);
+    assert!(
+        versions.contains(&format!("from git+{url}#{second}")),
+        "{versions}"
+    );
+    // What was installed before is still here to go back to.
+    assert!(
+        e.ok(&["app", "rollback", "me.windows"])
+            .contains("back to 0.1.0")
+    );
+    assert!(
+        e.ok(&["app", "update", "--yes"])
+            .contains("installed me.windows 0.2.0")
+    );
+
+    // A version names one set of files, in a repository too.
+    put("windows/app.toml", &app("me.windows", "0.2.0", "Other"));
+    commit("Changed without a new version");
+    let why = e.fails(&["app", "update", "--yes"]);
+    assert!(why.contains("without raising `version`"), "{why}");
+
+    // One commit, by its hash, and an app by its id: it stays there.
+    let pinned = format!("{url}#{first}");
+    let out = e.ok(&["app", "install", &pinned, "--app", "me.panes", "--yes"]);
+    assert!(out.contains("installed me.panes 0.1.0"), "{out}");
+    put("tools/panes/app.toml", &app("me.panes", "0.3.0", "Panes"));
+    commit("Panes 0.3.0");
+    assert!(
+        e.ok(&["app", "update", "me.panes"])
+            .contains("me.panes 0.1.0 is up to date")
+    );
+
+    // An app from a folder follows nothing.
+    let pkg = e.root.join("mine");
+    std::fs::create_dir_all(&pkg).expect("pkg");
+    std::fs::write(pkg.join("app.toml"), APP).expect("manifest");
+    e.ok(&["app", "install", &pkg.display().to_string()]);
+    let why = e.fails(&["app", "update", "local.windows"]);
+    assert!(why.contains("not installed from a repository"), "{why}");
+    // The same files installed again from a repository follow it from
+    // then on, though nothing about the app changed.
+    put("mine/app.toml", APP);
+    commit("The app that was a folder");
+    e.ok(&["app", "install", &url, "--app", "mine", "--yes"]);
+    assert!(
+        e.ok(&["app", "update", "local.windows"])
+            .contains("local.windows 0.1.0 is up to date")
+    );
+    // The flags of a repository mean nothing for a folder.
+    let why = e.fails(&["app", "install", &pkg.display().to_string(), "--all"]);
+    assert!(why.contains("git repository"), "{why}");
+}
+
+#[test]
 fn a_window_layout_changed_by_hand_is_saved_with_the_environment() {
     let e = Env::new("windows");
     e.ok(&["env", "init"]);
@@ -1592,13 +1719,19 @@ fn app_publish_runs_its_checks_and_sends_nothing() {
         serde_json::from_str(&e.ok(&["app", "versions", "me.good", "--json"])).expect("json");
     assert_eq!(v["versions"][1]["signature"], "ed25519:c2ln", "{v}");
     // The newest that is not yanked is the registry's, which is refused.
-    for spec in ["me.good", "me.good@2.0.0", "me.good@3.0.0"] {
+    for spec in ["me.good", "me.good@2.0.0"] {
         let refused = e.fails(&["app", "install", spec]);
         assert!(
             refused.contains("is not available yet"),
             "{spec}: {refused}"
         );
     }
+    // One from git whose package was never fetched says how to fetch it.
+    let refused = e.fails(&["app", "install", "me.good@3.0.0"]);
+    assert!(
+        refused.contains("`dream app install https://git.example/me/good.git#3f2a91c`"),
+        "{refused}"
+    );
     assert!(e.ok(&["app", "list"]).contains("1.0.0"));
     // Installing again from its folder leaves the registry's lines as read.
     install("me.good", PACKAGE, None);

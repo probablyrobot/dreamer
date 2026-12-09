@@ -54,6 +54,7 @@ mod delegate;
 mod env;
 mod extprobe;
 mod filters;
+mod gitapps;
 mod harness;
 mod hosts;
 mod installed;
@@ -138,7 +139,7 @@ const USAGE: &str = "usage:
   dream service install [--no-start] [-L socket | --tmux-socket-path PATH] [--tmux PATH]
   dream service status
   dream service uninstall [--no-stop]
-  dream app new|check|preview|test|pack|install|rollback|list|launch|types ... (see `dream app`)
+  dream app new|check|preview|test|pack|install|update|rollback|list|launch|types ... (see `dream app`)
   dream app run APP_ID [--method M]... [--all-panes | --pane %N...] [--session $N] -- PROGRAM [ARGS...]
   dream --version";
 
@@ -248,6 +249,7 @@ fn main() -> ExitCode {
         }
         ["app", "pack", rest @ ..] => build::pack(&to_owned(rest)),
         ["app", "install", rest @ ..] => build::install(&to_owned(rest)),
+        ["app", "update", rest @ ..] => gitapps::update(&to_owned(rest)),
         ["app", "rollback", rest @ ..] => appversions::rollback(&to_owned(rest)),
         ["app", "versions", rest @ ..] => appversions::versions(&to_owned(rest)),
         ["app", "info", rest @ ..] => appversions::info(&to_owned(rest)),

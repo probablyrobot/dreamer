@@ -142,6 +142,8 @@ in [termapp.md](termapp.md#building-an-app).
 | --- | --- |
 | `dream app install PATH [--name NAME] [--dev]` | Check it, record its version, and install it. `PATH` is a folder or a `.dreamerapp` file. Says which variables the app reads from your shell (`[process] env`), and starts its running instances (a pinned app's, a window app's) again with the new version |
 | `dream app install ID[@VERSION] [--name NAME]` | Install from the local registry: the newest version this Dreamer runs, or `VERSION` |
+| `dream app install URL[#REF] [--app NAME]... [--all] [--yes] [--name NAME]` | Install from a [git repository](termapp.md#apps-from-a-git-repository): its only app, the apps named (by folder or id), or `--all`. `REF` is a branch, a tag or a commit; without it, the default branch. Lists what each app asks for and what it runs, then asks; `--yes` answers where there is no terminal |
+| `dream app update [NAME...] [--dry-run] [--yes]` | Fetch the repository each app was installed from and install what changed: every such app, or the ones named. `--dry-run` only says what would change |
 | `dream app list` | Installed packages, and which differ from their package |
 | `dream app versions ID [--json]` | The versions the registry holds, which one is installed, and which are yanked |
 | `dream app info ID[@VERSION] [--json]` | One version (default the installed one): its title, hash, size, source, the Dreamer it needs, and the grant it asks for. `--json` adds the manifest |

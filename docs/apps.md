@@ -385,6 +385,11 @@ that `dream app install` accepts on another machine. Installed apps are
 part of your [environment](cli.md#the-environment), so they are saved and
 restored with the rest of your configuration.
 
+To share the source, keep your package folders in a git repository.
+`dream app install URL` installs from it (one app of several with
+`--app NAME`), and `dream app update` takes what changed later. See
+[Apps from a git repository](termapp.md#apps-from-a-git-repository).
+
 ## Where next
 
 - [The apps reference](termapp.md): the manifest, every component, the

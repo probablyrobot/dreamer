@@ -385,6 +385,11 @@ the versions that are not installed and that none of the last 20 saves
 holds. The environment versions each installed app as its package, so a
 restore or a pull that changes a package changes the app.
 
+An app can also come from a git repository: `dream app install URL`
+installs from one, and `dream app update` takes its newer versions
+([Apps from a git repository](termapp.md#apps-from-a-git-repository)).
+The lock then names the commit: `"source":"git+URL#COMMIT"`.
+
 Publishing an app to a registry is prepared and **not available yet**.
 `dream app publish ID` runs the checks it will need and sends nothing.
 [The local registry](termapp.md#the-local-registry) has the details.

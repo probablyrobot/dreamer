@@ -35,6 +35,11 @@ pub const USAGE: &str = "usage:
                                           --dev records the next VERSION-dev.N for work in progress
   dream app install ID[@VERSION] [--name NAME]
                                           install from the registry: the highest version that runs here, or VERSION
+  dream app install URL[#REF] [--app NAME]... [--all] [--yes] [--name NAME]
+                                          install from a git repository: its one app, the apps named, or all of them,
+                                          at its default branch or at REF (a branch, a tag or a commit)
+  dream app update [NAME...] [--dry-run] [--yes]
+                                          take the newer version of each app installed from a repository
   dream app versions ID [--json]          the versions the registry holds, and which is installed
   dream app info ID[@VERSION] [--json]    one version: its manifest, grant, hash, source and size
   dream app rollback NAME [VERSION] [--json]
@@ -564,11 +569,16 @@ pub fn pack(args: &[String]) -> Result<(), String> {
 
 pub fn install(args: &[String]) -> Result<(), String> {
     let (mut what, mut name, mut dev) = (None, None, false);
+    // What only a repository takes.
+    let (mut chosen, mut all, mut yes) = (Vec::new(), false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--name" => name = Some(it.next().ok_or(USAGE)?.clone()),
             "--dev" => dev = true,
+            "--app" => chosen.push(it.next().ok_or(USAGE)?.clone()),
+            "--all" => all = true,
+            "--yes" => yes = true,
             p if what.is_none() && !p.starts_with('-') => what = Some(p.to_owned()),
             _ => return Err(USAGE.into()),
         }
@@ -579,6 +589,17 @@ pub fn install(args: &[String]) -> Result<(), String> {
         eprintln!("dream: {e}");
     }
     let file = Path::new(&what);
+    if !file.exists() && crate::gitapps::is_repository(&what) {
+        if dev {
+            return Err("--dev is for a folder you are working on, not a repository".into());
+        }
+        return crate::gitapps::install(&what, &chosen, all, yes, name);
+    }
+    if !chosen.is_empty() || all || yes {
+        return Err(format!(
+            "--app, --all and --yes are for a git repository's address, and `{what}` is not one\n{USAGE}"
+        ));
+    }
     if file.is_file() && file.extension().and_then(|e| e.to_str()) == Some(app_package::EXTENSION) {
         return install_package(file, name, dev);
     }
@@ -640,7 +661,16 @@ pub(crate) fn install_from_registry(
     let reg = crate::installed::registry();
     let chosen = reg.choose(id, wanted, env!("CARGO_PKG_VERSION"))?;
     chosen.installable(id)?;
-    let bytes = reg.package(&chosen.sha256)?;
+    let bytes = reg.package(&chosen.sha256).map_err(|e| {
+        // Named by an index that came from elsewhere, and never fetched.
+        match chosen.origin() {
+            Ok(app_registry::Source::Git { url, rev }) => format!(
+                "{id} {} is not held on this machine: it is commit {rev} of {url}. `dream app install {url}#{rev}` fetches it",
+                chosen.version
+            ),
+            _ => e,
+        }
+    })?;
     let apps = apps()?;
     let unpacked = apps.join(format!(".unpack-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&unpacked);
@@ -667,10 +697,28 @@ pub(crate) fn install_from_registry(
         id,
         &chosen.version,
         &bytes,
+        None,
     )
 }
 
 fn install_dir(path: &str, name: Option<String>, dev: bool) -> Result<(), String> {
+    let ready = prepare(path)?;
+    ready.says_what_it_reads();
+    ready.install(name, dev, None)
+}
+
+/// A package folder that passed every check an install makes, packed.
+pub(crate) struct Ready {
+    pub(crate) id: String,
+    /// The check's JSON: `version`, `title`, `needs`.
+    pub(crate) checked: Value,
+    pub(crate) manifest: String,
+    pub(crate) packed: app_package::Packed,
+}
+
+/// Build, check and pack the package folder at `path` (or its
+/// `app.toml`), changing nothing outside it.
+pub(crate) fn prepare(path: &str) -> Result<Ready, String> {
     let m = manifest(path);
     let dir = m.parent().ok_or("no package directory")?.to_path_buf();
     if m.file_name().and_then(|n| n.to_str()) != Some(app_package::MANIFEST) {
@@ -690,29 +738,62 @@ fn install_dir(path: &str, name: Option<String>, dev: bool) -> Result<(), String
     if dir.join("fixtures").is_dir() {
         preview_text(&m, None, None).map_err(|e| format!("the preview failed: {e}"))?;
     }
-    let name = name.unwrap_or_else(|| id.clone());
-    valid_name(&name)?;
-    // What it will read from the shell, said before it is installed.
-    let reads: Vec<&str> = v["needs"]["env"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    if !reads.is_empty() {
-        say(format!(
-            "{id} reads {} from your shell each time it starts (names only are kept; no value is stored)",
-            reads.join(", ")
-        ));
-    }
     let packed = app_package::pack(&dir)?;
-    let manifest_text = std::fs::read_to_string(&m).map_err(|e| format!("{}: {e}", m.display()))?;
-    let version = crate::installed::version_for(
-        &id,
-        v["version"].as_str().unwrap_or_default(),
-        &packed.sha256,
-        dev,
-    )?;
-    crate::installed::record(&id, &version, &packed.bytes, &manifest_text)?;
-    crate::installed::deploy(&name, &id, &version, &packed.bytes)
+    let manifest = std::fs::read_to_string(&m).map_err(|e| format!("{}: {e}", m.display()))?;
+    Ok(Ready {
+        id,
+        checked: v,
+        manifest,
+        packed,
+    })
+}
+
+impl Ready {
+    pub(crate) fn version(&self) -> &str {
+        self.checked["version"].as_str().unwrap_or_default()
+    }
+
+    /// The variables it reads from the shell.
+    pub(crate) fn reads(&self) -> Vec<&str> {
+        self.checked["needs"]["env"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default()
+    }
+
+    /// What it will read from the shell, said before it is installed.
+    fn says_what_it_reads(&self) {
+        let reads = self.reads();
+        if !reads.is_empty() {
+            say(format!(
+                "{} reads {} from your shell each time it starts (names only are kept; no value is stored)",
+                self.id,
+                reads.join(", ")
+            ));
+        }
+    }
+
+    /// Record it in the registry and install it as `name` (its id when
+    /// left out). `from` is the repository it was taken from.
+    pub(crate) fn install(
+        &self,
+        name: Option<String>,
+        dev: bool,
+        from: Option<app_registry::Origin>,
+    ) -> Result<(), String> {
+        let name = name.unwrap_or_else(|| self.id.clone());
+        valid_name(&name)?;
+        let version =
+            crate::installed::version_for(&self.id, self.version(), &self.packed.sha256, dev)?;
+        crate::installed::record(
+            &self.id,
+            &version,
+            &self.packed.bytes,
+            &self.manifest,
+            from.as_ref(),
+        )?;
+        crate::installed::deploy(&name, &self.id, &version, &self.packed.bytes, from)
+    }
 }
 
 pub fn list() -> Result<(), String> {
