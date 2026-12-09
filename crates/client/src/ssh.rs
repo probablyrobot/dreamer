@@ -125,10 +125,12 @@ pub fn remote_command(remote: &Remote) -> Result<String, SshError> {
 /// Where `hosts.install` puts the current server, relative to `$HOME`.
 pub const INSTALLED_DREAM: &str = ".local/share/dreamer/current/bin/dream";
 
-/// Run the installed `dream` if there is one, else `dream` from `PATH`,
-/// with the script's arguments.
-const FIND_DREAM: &str =
-    r#"d="$HOME/.local/share/dreamer/current/bin/dream"; [ -x "$d" ] || d=dream; exec "$d" "$@""#;
+/// Run the first `dream` there is, with the script's arguments: the server
+/// `hosts.install` put there, `dream` from `PATH`, then `~/.local/bin`,
+/// where a desktop install links it. The last one matters because a
+/// command run over SSH gets the host's bare `PATH`, without what the
+/// user's shell start-up files add.
+const FIND_DREAM: &str = r#"for d in "$HOME/.local/share/dreamer/current/bin/dream" "$(command -v dream)" "$HOME/.local/bin/dream"; do [ -x "$d" ] && exec "$d" "$@"; done; echo "dream: not found" >&2; exit 127"#;
 
 /// The argv for running a fixed POSIX `script` on the host with `args`.
 /// The remote login shell sees only `sh -c '<script>' sh '<arg>'...`, the
@@ -206,6 +208,35 @@ mod tests {
         }
     }
 
+    /// A desktop install links `dream` into `~/.local/bin`, which a
+    /// command run over SSH does not have on its `PATH`.
+    #[test]
+    #[cfg(unix)]
+    fn dream_is_found_in_the_home_bin_when_the_path_lacks_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("dreamer-find-{}", std::process::id()));
+        let bin = home.join(".local/bin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        let run = |home: &std::path::Path| {
+            std::process::Command::new("/bin/sh")
+                .args(["-c", FIND_DREAM, "sh", "bridge"])
+                .env_clear()
+                .env("HOME", home)
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .expect("sh")
+        };
+        let none = run(&home);
+        assert_eq!(none.status.code(), Some(127), "{none:?}");
+        assert!(String::from_utf8_lossy(&none.stderr).contains("dream: not found"));
+        std::fs::write(bin.join("dream"), "#!/bin/sh\necho \"found $1\"\n").expect("dream");
+        std::fs::set_permissions(bin.join("dream"), std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+        let found = run(&home);
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(String::from_utf8_lossy(&found.stdout), "found bridge\n");
+    }
+
     #[test]
     fn the_argv_has_no_pty_no_forwarding_and_ends_options_before_the_host() {
         assert_eq!(
@@ -217,7 +248,7 @@ mod tests {
                 "-x",
                 "--",
                 "devbox",
-                r#"sh -c 'd="$HOME/.local/share/dreamer/current/bin/dream"; [ -x "$d" ] || d=dream; exec "$d" "$@"' sh bridge --stdio"#
+                r#"sh -c 'for d in "$HOME/.local/share/dreamer/current/bin/dream" "$(command -v dream)" "$HOME/.local/bin/dream"; do [ -x "$d" ] && exec "$d" "$@"; done; echo "dream: not found" >&2; exit 127' sh bridge --stdio"#
             ]
         );
         assert_eq!(
@@ -231,7 +262,7 @@ mod tests {
                 "BatchMode=yes",
                 "--",
                 "me@devbox",
-                r#"sh -c 'd="$HOME/.local/share/dreamer/current/bin/dream"; [ -x "$d" ] || d=dream; exec "$d" "$@"' sh bridge --stdio"#
+                r#"sh -c 'for d in "$HOME/.local/share/dreamer/current/bin/dream" "$(command -v dream)" "$HOME/.local/bin/dream"; do [ -x "$d" ] && exec "$d" "$@"; done; echo "dream: not found" >&2; exit 127' sh bridge --stdio"#
             ]
         );
     }

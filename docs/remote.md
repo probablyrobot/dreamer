@@ -8,15 +8,17 @@ port on either side.
 ## Connect to a host
 
 Any destination you can `ssh` to works: a host alias, `user@host`, or an
-`ssh://` URI. Give it a name of your own:
+`ssh://` URI. A host you reach with `ssh devbox` needs only that word; for
+another destination, give it a name of your own first:
 
 ```sh
-dream hosts connect devbox devbox  # NAME DESTINATION
-dream hosts list                   # each host's state, and why one is not live
+dream hosts connect devbox           # what `ssh devbox` reaches
+dream hosts connect box me@10.0.0.5  # NAME DESTINATION
+dream hosts list                     # each host's state, and why one is not live
 ```
 
-A first connection often fails for one of two reasons, and `hosts list`
-says which:
+A first connection often fails for one of two reasons. The failed command
+names the one to run next, and `hosts list` says which it was:
 
 ```sh
 dream hosts verify devbox    # host_key or auth: answer SSH's questions here, once
@@ -30,7 +32,7 @@ often, add a profile and run `dream hosts connect devbox`.
 | Command | Does |
 | --- | --- |
 | `dream hosts connect NAME DESTINATION [--dream PATH] [--remote-tmux PATH] [--remote-socket NAME \| --remote-socket-path PATH] [--auto-reconnect \| --manual]` | Connect and keep the connection. The options name the remote `dream`, the remote tmux, and its tmux server |
-| `dream hosts connect PROFILE [--auto-reconnect \| --manual]` | Connect to a profile from `hosts.yaml` |
+| `dream hosts connect NAME [--auto-reconnect \| --manual]` | Connect to the profile of that name in `hosts.yaml`. With no such profile, `NAME` is the destination, as in `ssh NAME` |
 | `dream hosts list [--json]` | Every host, its state, the remote daemon, and why a host is not live |
 | `dream hosts verify NAME [--wait]` | Answer SSH's questions in this terminal ([First connection](#first-connection)) |
 | `dream hosts install NAME [--artifacts DIR] [--yes] [--wait]` | Install the server ([Installing a server](#installing-a-server)) |
@@ -199,7 +201,8 @@ quoted arguments, never text pasted into the script.
 
 When a host's profile names no `dream`, the bridge command prefers
 `~/.local/share/dreamer/current/bin/dream` and falls back to `dream` on the
-remote `PATH`.
+remote `PATH`, then to `~/.local/bin/dream`
+([Finding `dream` on the host](#finding-dream-on-the-host)).
 
 `dream hosts install NAME [--artifacts DIR] [--yes]` prints the plan, asks
 before installing (unless `--yes`), installs, and connects. In the desktop,
@@ -398,7 +401,7 @@ Hosts can be defined in `hosts.yaml` in the configuration directory
 hosts:
   - name: devbox                  # the label; unique
     destination: devbox           # SSH host alias, user@host, or ssh:// URI
-    dream: ~/.local/bin/dream     # optional; default: the installed server, else `dream` on the remote PATH
+    dream: ~/.local/bin/dream     # optional; default: found on the host (see "Finding dream on the host")
     tmux: /usr/bin/tmux           # optional remote tmux executable
     tmux_socket: work             # optional; or tmux_socket_path, not both
     workspace: default            # optional workspace namespace
@@ -454,8 +457,17 @@ ssh -T -a -x -o BatchMode=yes -- devbox '~/.local/bin/dream bridge --stdio'
 ```
 
 When no `dream` is named, the remote command is a short `sh -c` script
-instead. It runs `~/.local/share/dreamer/current/bin/dream` if that
-exists, else `dream` from the remote `PATH`, with the same arguments.
+instead. It runs the first `dream` it finds, with the same arguments.
+
+### Finding `dream` on the host
+
+In order: `~/.local/share/dreamer/current/bin/dream` (what
+`dream hosts install` puts there), `dream` on the remote `PATH`, and
+`~/.local/bin/dream` (where the desktop app links it). The last is there
+because a command run over SSH gets the host's bare `PATH`, without what
+your shell's start-up files add, so a `dream` that works in a terminal
+on the host can still be missing from it. For any other
+place, pass `--dream PATH` or set `dream:` in the profile.
 
 | Part | Why |
 | --- | --- |

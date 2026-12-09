@@ -871,6 +871,30 @@ async fn subscribe_devbox(c: &Client) -> api::Subscription {
     s
 }
 
+/// `dream hosts connect NAME` with no profile of that name: the name is
+/// what SSH is given, as `ssh NAME` would be, and the failure is SSH's or
+/// the host's, never "no such profile".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_name_with_no_profile_is_the_ssh_destination() {
+    let two = Two::new();
+    let c = two.client().await;
+    let answer = c
+        .call(Request::HostsConnect(api::HostConnect {
+            name: "elsewhere".into(),
+            ..api::HostConnect::default()
+        }))
+        .await;
+    if let Err(client::ClientError::Rpc(e)) = &answer {
+        assert_ne!(e.code, api::code::NOT_FOUND, "{e:?}");
+    }
+    let host = host_state(&c).await;
+    assert_eq!(
+        (host.name.as_str(), host.destination.as_str()),
+        ("elsewhere", "elsewhere"),
+        "{host:?}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_host_link_outlives_every_local_client_and_ssh_cuts_find_the_same_daemon() {
     let two = Two::new();

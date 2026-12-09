@@ -97,7 +97,7 @@ and [running as a service](daemon.md#running-as-a-service).
 | Command | Effect |
 | --- | --- |
 | `dream hosts connect NAME DESTINATION [--dream PATH] [--remote-tmux PATH] [--remote-socket NAME \| --remote-socket-path PATH]` | The local daemon connects to the daemon on `DESTINATION` over SSH and keeps the connection |
-| `dream hosts connect PROFILE` | Connect to a profile from `hosts.yaml` ([remote.md](remote.md#profiles)). `--auto-reconnect` or `--manual` overrides its policy (also for a destination given directly) |
+| `dream hosts connect NAME` | Connect to the profile of that name in `hosts.yaml` ([remote.md](remote.md#profiles)); with no such profile, `NAME` is the destination, as in `ssh NAME`. `--auto-reconnect` or `--manual` overrides its policy (also for a destination given directly) |
 | `dream hosts verify NAME [--wait]` | Run your own `ssh` to the host in this terminal so you can answer its questions (host key, passphrase), then connect the coordinator. See [remote.md](remote.md#first-connection) |
 | `dream hosts install NAME [--artifacts DIR] [--yes] [--wait]` | Install this version's server on the host after showing the plan; see [remote.md](remote.md#installing-a-server) |
 | `dream hosts upgrade NAME [--artifacts DIR] [--yes] [--allow-older] [--wait]` | Install, restart the host's daemon on the new version (tmux keeps running), and reconnect; see [remote.md](remote.md#upgrading-a-server) |

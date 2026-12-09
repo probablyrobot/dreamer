@@ -109,7 +109,7 @@ fn classify(error: &ClientError, exit: Option<i32>, diag: &[String]) -> HostFail
     } else if matches!(error, ClientError::Handshake(h) if !matches!(h, wire::io::HandshakeError::Wire(_)))
     {
         HostFailure::Incompatible
-    } else if exit == Some(127) || said(&["command not found"]) {
+    } else if exit == Some(127) || said(&["command not found", ": not found"]) {
         HostFailure::NotInstalled
     } else {
         HostFailure::Transient
@@ -574,7 +574,20 @@ impl Hosts {
             return Err(RpcError::new(code::INVALID_PARAMS, "a host needs a name"));
         }
         let mut config = if p.destination.is_empty() {
-            Config::from(&profile(&p.name)?)
+            match profile(&p.name) {
+                Ok(profile) => Config::from(&profile),
+                // No profile of that name: the name is what SSH is given,
+                // as in `ssh NAME`. A hosts.yaml that cannot be read is
+                // still an error.
+                Err(e) if e.code == code::NOT_FOUND => Config {
+                    remote: Remote {
+                        destination: p.name.clone(),
+                        ..Remote::default()
+                    },
+                    ..Config::default()
+                },
+                Err(e) => return Err(e),
+            }
         } else {
             Config {
                 remote: Remote {
@@ -1774,6 +1787,10 @@ mod tests {
         );
         assert_eq!(
             classify(&closed, Some(127), &lines("sh: dream: command not found")),
+            HostFailure::NotInstalled
+        );
+        assert_eq!(
+            classify(&closed, None, &lines("sh: line 0: exec: dream: not found")),
             HostFailure::NotInstalled
         );
         assert_eq!(
