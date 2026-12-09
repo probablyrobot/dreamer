@@ -372,16 +372,27 @@ fn agree(question: &str, yes: bool) -> Result<(), String> {
     if !std::io::stdin().is_terminal() {
         return Err("nothing was installed: there is no terminal to ask on. Read what is listed above, then run it again with --yes".into());
     }
+    if asked(question) {
+        Ok(())
+    } else {
+        Err("nothing was installed".into())
+    }
+}
+
+/// Ask `question` on the terminal; only a yes is a yes.
+fn asked(question: &str) -> bool {
     use std::io::Write as _;
     print!("{question} [y/N] ");
     let _ = std::io::stdout().flush();
     let mut answer = String::new();
     let _ = std::io::stdin().read_line(&mut answer);
-    if matches!(answer.trim(), "y" | "Y" | "yes") {
-        Ok(())
-    } else {
-        Err("nothing was installed".into())
-    }
+    matches!(answer.trim(), "y" | "Y" | "yes")
+}
+
+/// Whether several things are chosen one at a time: on a terminal, when
+/// `--yes` has not answered for all of them.
+fn one_at_a_time(count: usize, yes: bool) -> bool {
+    count > 1 && !yes && std::io::stdin().is_terminal()
 }
 
 /// Install `ready` as `name`, taken from `origin`.
@@ -413,13 +424,28 @@ pub(crate) fn install(
     }
     let checkout = fetch(&url, reference.as_deref())?;
     let found = find(&checkout.dir);
-    let picked = choose(&found, names, all)?;
+    // Several apps and no choice made: on a terminal, each is offered.
+    let offered = !all && names.is_empty() && one_at_a_time(found.len(), yes);
+    let picked = if offered {
+        found.clone()
+    } else {
+        choose(&found, names, all)?
+    };
     let mut ready = Vec::new();
+    let mut unfit = Vec::new();
     for f in &picked {
         let dir = checkout.dir.join(&f.path);
-        let r = prepare(&dir.display().to_string())
-            .map_err(|e| format!("{} does not pass the check:\n{e}", f.line().trim()))?;
-        ready.push((f, r));
+        match prepare(&dir.display().to_string()) {
+            Ok(r) => ready.push((f, r)),
+            // One that cannot be installed is not offered; the rest are.
+            Err(e) if offered => unfit.push(format!(
+                "{}\n      does not pass the check, so it is not offered: {e}",
+                f.line()
+            )),
+            Err(e) => {
+                return Err(format!("{} does not pass the check:\n{e}", f.line().trim()));
+            }
+        }
     }
     println!(
         "{url} at {}{}:",
@@ -429,14 +455,24 @@ pub(crate) fn install(
             .map(|r| format!(" ({r})"))
             .unwrap_or_default()
     );
-    for (f, r) in &ready {
-        println!("{}\n{}", f.line(), asks(r));
+    if offered || one_at_a_time(ready.len(), yes) {
+        // The user's choice, app by app.
+        for line in &unfit {
+            println!("{line}");
+        }
+        ready.retain(|(f, r)| {
+            println!("{}\n{}", f.line(), asks(r));
+            asked(&format!("Install {}?", r.id))
+        });
+        if ready.is_empty() {
+            return Err("nothing was installed".into());
+        }
+    } else {
+        for (f, r) in &ready {
+            println!("{}\n{}", f.line(), asks(r));
+        }
+        agree("Install it?", yes)?;
     }
-    let question = match ready.as_slice() {
-        [_] => "Install it?".to_owned(),
-        many => format!("Install these {}?", many.len()),
-    };
-    agree(&question, yes)?;
     let mut problems = Vec::new();
     for (f, r) in &ready {
         let origin = Origin {
@@ -580,7 +616,9 @@ pub fn update(args: &[String]) -> Result<(), String> {
         }
         checkouts.push(checkout);
     }
-    for (a, r, origin) in &newer {
+    let each = !dry && one_at_a_time(newer.len(), yes);
+    let mut wanted = Vec::new();
+    for (a, r, origin) in newer {
         println!(
             "{}  {} to {}  ({} at {})\n{}",
             a.name,
@@ -588,16 +626,17 @@ pub fn update(args: &[String]) -> Result<(), String> {
             r.version(),
             origin.url,
             short(&origin.rev),
-            asks(r)
+            asks(&r)
         );
+        if !each || asked(&format!("Install {} {}?", a.name, r.version())) {
+            wanted.push((a, r, origin));
+        }
     }
-    if !newer.is_empty() && !dry {
-        let question = match newer.len() {
-            1 => "Install it?".to_owned(),
-            n => format!("Install these {n}?"),
-        };
-        agree(&question, yes)?;
-        for (a, r, origin) in newer {
+    if !wanted.is_empty() && !dry {
+        if !each {
+            agree("Install it?", yes)?;
+        }
+        for (a, r, origin) in wanted {
             if let Err(e) = take(&r, Some(a.name.clone()), origin) {
                 problems.push(format!("{}: {e}", a.name));
             }
