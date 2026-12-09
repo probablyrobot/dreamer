@@ -1785,12 +1785,16 @@ environment saved: 5101759 Install app ada.fx 0.2.1
   `dreamer.yaml`, a workspace).
 - **Which commit.** The default branch, or `URL#REF` for a branch, a
   tag or a commit. Only that one commit is fetched.
-- **You are asked first.** Each app is checked as `dream app install
-  DIR` checks it, then listed with the API methods it asks for, the
-  variables it reads from your shell, and, for a process app, the
-  program it runs. A process app is not sandboxed. Nothing is installed
-  until you agree. Where there is no terminal to ask on (a script, an
-  agent), the command stops after the list unless it has `--yes`.
+- **You are asked first.** Each app is listed with the API methods it
+  asks for, the variables it reads from your shell, and, for a process
+  app, the program it runs. A process app is not sandboxed. That list
+  is read from each `app.toml` and nothing else: no file of the
+  repository is built, checked or run before you agree, and
+  `dream app update --dry-run` never does. Once you agree, each app is
+  checked as `dream app install DIR` checks it, which draws it from its
+  fixtures, and one that does not pass is not installed. Where there
+  is no terminal to ask on (a script, an agent), the command stops
+  after the list unless it has `--yes`.
 - **Addresses.** `https://…`, `ssh://…`, `user@host:path` and
   `file:///path`. Your own `git` fetches, with your keys and
   credentials; Dreamer has none of its own. `http://` and `git://` are

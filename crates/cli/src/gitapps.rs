@@ -20,7 +20,6 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use app_registry::Origin;
-use serde_json::Value;
 
 use crate::build::{Ready, USAGE, prepare, say};
 
@@ -317,17 +316,29 @@ fn choose(found: &[Found], names: &[String], all: bool) -> Result<Vec<Found>, St
     Ok(picked)
 }
 
-/// What an app would be allowed, and what it runs, in two lines.
-fn asks(ready: &Ready) -> String {
-    let needs = &ready.checked["needs"];
-    let mut may: Vec<String> = needs["methods"]
-        .as_array()
+/// What an app would be allowed, and what it runs, as its manifest
+/// says: read from the text alone, so nothing of the app has run when the
+/// user is asked.
+fn asks(manifest: &str) -> String {
+    let table = manifest.parse::<toml::Table>().unwrap_or_default();
+    let strings = |v: Option<&toml::Value>| -> Vec<String> {
+        v.and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect()
+    };
+    let needs = table.get("needs");
+    let process = table.get("process");
+    // `process` says how it runs, not what it may call.
+    let mut may: Vec<String> = strings(table.get("capabilities"))
         .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
+        .chain(strings(needs.and_then(|n| n.get("methods"))))
+        .filter(|m| m != "process")
         .collect();
-    if needs["all_panes"] == Value::Bool(true) {
+    may.dedup();
+    let every = |t: Option<&toml::Value>| t.and_then(toml::Value::as_bool) == Some(true);
+    if every(table.get("all_panes")) || every(needs.and_then(|n| n.get("all_panes"))) {
         may.push("on every pane".into());
     }
     let mut lines = vec![format!(
@@ -338,22 +349,14 @@ fn asks(ready: &Ready) -> String {
             may.join(", ")
         }
     )];
-    let reads = ready.reads();
+    let reads = strings(process.and_then(|p| p.get("env")));
     if !reads.is_empty() {
         lines.push(format!(
             "      reads     {} from your shell",
             reads.join(", ")
         ));
     }
-    let table = ready.manifest.parse::<toml::Table>().unwrap_or_default();
-    let command: Vec<&str> = table
-        .get("process")
-        .and_then(|p| p.get("command"))
-        .and_then(|c| c.as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|a| a.as_str())
-        .collect();
+    let command = strings(process.and_then(|p| p.get("command")));
     if !command.is_empty() {
         lines.push(format!(
             "      runs      {}  (a program of its own: not sandboxed, it can do what you can)",
@@ -361,6 +364,12 @@ fn asks(ready: &Ready) -> String {
         ));
     }
     lines.join("\n")
+}
+
+/// The text of the manifest in package folder `dir`.
+fn manifest_in(dir: &Path) -> Result<String, String> {
+    let path = dir.join(app_package::MANIFEST);
+    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Ask before code from a repository is installed, unless `yes`. Where
@@ -426,27 +435,14 @@ pub(crate) fn install(
     let found = find(&checkout.dir);
     // Several apps and no choice made: on a terminal, each is offered.
     let offered = !all && names.is_empty() && one_at_a_time(found.len(), yes);
-    let picked = if offered {
+    let mut picked = if offered {
         found.clone()
     } else {
         choose(&found, names, all)?
     };
-    let mut ready = Vec::new();
-    let mut unfit = Vec::new();
-    for f in &picked {
-        let dir = checkout.dir.join(&f.path);
-        match prepare(&dir.display().to_string()) {
-            Ok(r) => ready.push((f, r)),
-            // One that cannot be installed is not offered; the rest are.
-            Err(e) if offered => unfit.push(format!(
-                "{}\n      does not pass the check, so it is not offered: {e}",
-                f.line()
-            )),
-            Err(e) => {
-                return Err(format!("{} does not pass the check:\n{e}", f.line().trim()));
-            }
-        }
-    }
+    // Listed from the manifests alone. Checking an app builds it and
+    // draws it from its fixtures, which runs a process app's program:
+    // none of that happens before the user has agreed.
     println!(
         "{url} at {}{}:",
         short(&checkout.rev),
@@ -455,34 +451,46 @@ pub(crate) fn install(
             .map(|r| format!(" ({r})"))
             .unwrap_or_default()
     );
-    if offered || one_at_a_time(ready.len(), yes) {
+    let listed = |f: &Found| -> Result<String, String> {
+        Ok(format!(
+            "{}\n{}",
+            f.line(),
+            asks(&manifest_in(&checkout.dir.join(&f.path))?)
+        ))
+    };
+    if offered || one_at_a_time(picked.len(), yes) {
         // The user's choice, app by app.
-        for line in &unfit {
-            println!("{line}");
+        let mut wanted = Vec::new();
+        for f in picked {
+            println!("{}", listed(&f)?);
+            if asked(&format!("Install {}?", f.id)) {
+                wanted.push(f);
+            }
         }
-        ready.retain(|(f, r)| {
-            println!("{}\n{}", f.line(), asks(r));
-            asked(&format!("Install {}?", r.id))
-        });
-        if ready.is_empty() {
+        if wanted.is_empty() {
             return Err("nothing was installed".into());
         }
+        picked = wanted;
     } else {
-        for (f, r) in &ready {
-            println!("{}\n{}", f.line(), asks(r));
+        for f in &picked {
+            println!("{}", listed(f)?);
         }
         agree("Install it?", yes)?;
     }
     let mut problems = Vec::new();
-    for (f, r) in &ready {
+    for f in &picked {
         let origin = Origin {
             url: url.clone(),
             rev: checkout.rev.clone(),
             path: f.path.clone(),
             follows: reference.clone(),
         };
-        if let Err(e) = take(r, name.clone(), origin) {
-            problems.push(format!("{}: {e}", r.id));
+        let dir = checkout.dir.join(&f.path);
+        let done = prepare(&dir.display().to_string())
+            .map_err(|e| format!("it does not pass the check:\n{e}"))
+            .and_then(|r| take(&r, name.clone(), origin));
+        if let Err(e) = done {
+            problems.push(format!("{}: {e}", f.id));
         }
     }
     if problems.is_empty() {
@@ -627,51 +635,70 @@ pub fn update(args: &[String]) -> Result<(), String> {
                 ));
                 continue;
             }
-            match prepare(&dir.display().to_string()) {
-                Err(e) => problems.push(format!(
-                    "{}: what {url} has now does not pass the check:\n{e}",
-                    a.name
-                )),
-                Ok(r) if r.id != a.id => problems.push(format!(
+            // Compared by its files alone: the app is built and drawn
+            // only once the user has agreed to install it.
+            let read = manifest_in(&dir).and_then(|text| {
+                let packed = app_package::pack(&dir)?;
+                Ok((text, packed.sha256))
+            });
+            let (text, sha256) = match read {
+                Ok(r) => r,
+                Err(e) => {
+                    problems.push(format!("{}: {e}", a.name));
+                    continue;
+                }
+            };
+            let table = text.parse::<toml::Table>().unwrap_or_default();
+            let value = |key: &str| {
+                table
+                    .get(key)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            if value("id") != a.id {
+                problems.push(format!(
                     "{}: {url} now has {} there, not {}",
-                    a.name, r.id, a.id
-                )),
-                Ok(r) if r.packed.sha256 == a.sha256 => {
-                    println!("{} {} is up to date", a.name, a.version);
-                }
-                Ok(r) => {
-                    let origin = Origin {
-                        rev: checkout.rev.clone(),
-                        ..a.origin.clone()
-                    };
-                    newer.push((a, r, origin));
-                }
+                    a.name,
+                    value("id"),
+                    a.id
+                ));
+            } else if sha256 == a.sha256 {
+                println!("{} {} is up to date", a.name, a.version);
+            } else {
+                let origin = Origin {
+                    rev: checkout.rev.clone(),
+                    ..a.origin.clone()
+                };
+                newer.push((a, dir, value("version"), text, origin));
             }
         }
         checkouts.push(checkout);
     }
     let each = !dry && one_at_a_time(newer.len(), yes);
     let mut wanted = Vec::new();
-    for (a, r, origin) in newer {
+    for (a, dir, version, text, origin) in newer {
         println!(
-            "{}  {} to {}  ({} at {})\n{}",
+            "{}  {} to {version}  ({} at {})\n{}",
             a.name,
             a.version,
-            r.version(),
             origin.url,
             short(&origin.rev),
-            asks(&r)
+            asks(&text)
         );
-        if !each || asked(&format!("Install {} {}?", a.name, r.version())) {
-            wanted.push((a, r, origin));
+        if !each || asked(&format!("Install {} {version}?", a.name)) {
+            wanted.push((a, dir, origin));
         }
     }
     if !wanted.is_empty() && !dry {
         if !each {
             agree("Install it?", yes)?;
         }
-        for (a, r, origin) in wanted {
-            if let Err(e) = take(&r, Some(a.name.clone()), origin) {
+        for (a, dir, origin) in wanted {
+            let done = prepare(&dir.display().to_string())
+                .map_err(|e| format!("what {} has now does not pass the check:\n{e}", origin.url))
+                .and_then(|r| take(&r, Some(a.name.clone()), origin));
+            if let Err(e) = done {
                 problems.push(format!("{}: {e}", a.name));
             }
         }
