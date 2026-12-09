@@ -787,6 +787,75 @@ fn themes_and_workspaces_are_taken_from_another_repository_one_by_one() {
 }
 
 #[test]
+fn nothing_of_a_repository_runs_before_the_user_agrees() {
+    let e = Env::new("consent");
+    // A process app whose program leaves a mark each time it runs. With
+    // fixtures, checking it draws it, which runs the program.
+    let repo = e.root.join("shared");
+    let mark = e.root.join("ran");
+    let put = |rel: &str, text: &str| {
+        let p = repo.join(rel);
+        std::fs::create_dir_all(p.parent().expect("parent")).expect("dir");
+        std::fs::write(p, text).expect("write");
+    };
+    let manifest = |version: &str| {
+        format!(
+            "schema_version = 2\nid = \"me.runs\"\nversion = \"{version}\"\ntitle = \"Runs\"\ncapabilities = [\"process\", \"tmux.topology\"]\n\n[process]\ncommand = [\"sh\", \"run.sh\"]\nenv = [\"SOME_KEY\"]\n"
+        )
+    };
+    put("app.toml", &manifest("0.1.0"));
+    put(
+        "run.sh",
+        &format!(
+            ": >> '{}'\nread hello\necho '{{\"type\":\"hello\",\"protocol\":1,\"name\":\"runs\"}}'\necho '{{\"type\":\"view\",\"tree\":{{\"title\":\"\",\"status\":\"\",\"root\":{{\"key\":\"t\",\"type\":\"text\",\"text\":\"ran\"}}}}}}'\nwhile read line; do :; done\n",
+            mark.display()
+        ),
+    );
+    put("fixtures/events.jsonl", "");
+    e.git(&repo, &["init", "-q", "-b", "main"]);
+    let commit = |message: &str| {
+        e.git(&repo, &["add", "-A"]);
+        e.git(&repo, &["commit", "-q", "-m", message]);
+    };
+    commit("An app that runs a program");
+    let url = format!("file://{}", repo.display());
+
+    // Asked: what it may call, reads and runs is listed from its
+    // manifest, and its program has not run.
+    let why = e.fails(&["app", "install", &url]);
+    assert!(
+        why.contains("may call  tmux.topology")
+            && why.contains("reads     SOME_KEY")
+            && why.contains("runs      sh run.sh")
+            && why.contains("--yes"),
+        "{why}"
+    );
+    assert!(!mark.exists(), "the program ran before the user agreed");
+
+    // Agreed: now it is checked, which draws it.
+    let out = e.ok(&["app", "install", &url, "--yes"]);
+    assert!(out.contains("installed me.runs 0.1.0"), "{out}");
+    assert!(
+        mark.exists(),
+        "the check draws the app once it is agreed to"
+    );
+
+    // The same for an update: looking at what changed runs nothing.
+    std::fs::remove_file(&mark).expect("mark");
+    put("app.toml", &manifest("0.2.0"));
+    commit("0.2.0");
+    let dry = e.ok(&["app", "update", "--dry-run"]);
+    assert!(
+        dry.contains("me.runs  0.1.0 to 0.2.0") && dry.contains("runs      sh run.sh"),
+        "{dry}"
+    );
+    assert!(e.fails(&["app", "update"]).contains("--yes"));
+    assert!(!mark.exists(), "the program ran before the user agreed");
+    let out = e.ok(&["app", "update", "--yes"]);
+    assert!(out.contains("installed me.runs 0.2.0"), "{out}");
+}
+
+#[test]
 fn a_window_layout_changed_by_hand_is_saved_with_the_environment() {
     let e = Env::new("windows");
     e.ok(&["env", "init"]);
