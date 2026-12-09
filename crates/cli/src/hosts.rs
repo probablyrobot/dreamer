@@ -35,7 +35,8 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
 }
 
 pub const USAGE: &str = "usage:
-  dream hosts connect PROFILE [--auto-reconnect | --manual]
+  dream hosts connect NAME [--auto-reconnect | --manual]
+                      (a profile in hosts.yaml, or else what `ssh NAME` reaches)
   dream hosts connect NAME DESTINATION [--dream PATH] [--remote-tmux PATH]
                       [--remote-socket NAME | --remote-socket-path PATH]
                       [--auto-reconnect | --manual]
@@ -85,14 +86,46 @@ fn connect_host(
     }
     rt()?.block_on(async {
         let mut c = session(d).await?;
-        match call(&mut c, Request::HostsConnect(p)).await? {
-            Response::HostsConnect(s) => {
+        let name = p.name.clone();
+        match call(&mut c, Request::HostsConnect(p)).await {
+            Ok(Response::HostsConnect(s)) => {
                 print_status(&s);
                 Ok(())
             }
-            other => Err(format!("unexpected reply {other:?}")),
+            Ok(other) => Err(format!("unexpected reply {other:?}")),
+            Err(why) => {
+                let failure = match call(&mut c, Request::HostsList(api::Empty {})).await {
+                    Ok(Response::HostsList(l)) => l
+                        .hosts
+                        .into_iter()
+                        .find(|h| h.name == name)
+                        .and_then(|h| api::HostFailure::try_from(h.failure).ok()),
+                    _ => None,
+                };
+                Err(match failure.and_then(|f| next_step(f, &name)) {
+                    Some(step) => format!("{why}\n{step}"),
+                    None => why,
+                })
+            }
         }
     })
+}
+
+/// What to run after a connection failed for a reason that a command
+/// fixes.
+fn next_step(failure: api::HostFailure, name: &str) -> Option<String> {
+    match failure {
+        api::HostFailure::NotInstalled => Some(format!(
+            "The host has no Dreamer server that SSH can start. Install it with: dream hosts install {name}"
+        )),
+        api::HostFailure::Incompatible => Some(format!(
+            "The host's Dreamer server is another version. Upgrade it with: dream hosts upgrade {name}"
+        )),
+        api::HostFailure::HostKey | api::HostFailure::Auth => Some(format!(
+            "SSH has a question to ask. Answer it with: dream hosts verify {name}"
+        )),
+        _ => None,
+    }
 }
 
 fn reconnect(d: &DaemonArgs, name: &str) -> Result<(), String> {
