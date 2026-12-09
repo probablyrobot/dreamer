@@ -436,6 +436,29 @@ fn env_from(
     env
 }
 
+/// The variable that names the app's settings folder.
+pub const SETTINGS_ENV: &str = "DREAMER_APP_SETTINGS";
+
+/// Where app `id` keeps what the user chose in it:
+/// `<config dir>/app-settings/<id>`, which the environment versions with
+/// the rest of the configuration. `None` for an id that is not a folder
+/// name, or with no configuration directory.
+pub fn settings_dir(id: &str) -> Option<std::path::PathBuf> {
+    let plain = !id.is_empty()
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    plain
+        .then(workspace_config::config_dir)
+        .flatten()
+        .map(|c| c.join(SETTINGS_DIR).join(id))
+}
+
+/// The folder of the configuration directory that holds every app's
+/// settings folder.
+pub const SETTINGS_DIR: &str = "app-settings";
+
 /// Start the program and its I/O tasks.
 fn start_program(dir: &Path, m: &Manifest) -> Result<Running, String> {
     let spec = m.process.as_ref().ok_or("not a process app")?;
@@ -450,6 +473,10 @@ fn start_program(dir: &Path, m: &Manifest) -> Result<Running, String> {
         .env_clear()
         .envs(program_env(&spec.env))
         .env("DREAMER_APP_PROTOCOL", PROTOCOL.to_string())
+        // Where it keeps the user's settings, by its id whatever name it
+        // is installed under. The program makes the folder when it has
+        // something to keep.
+        .envs(settings_dir(&m.id).map(|d| (SETTINGS_ENV, d)))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -1644,5 +1671,15 @@ exit 3
         assert_eq!(value("API_KEY"), Some("from-the-shell"));
         assert!(value("CARGO_MANIFEST_DIR").is_some());
         assert_eq!(value("DREAMER_NO_SUCH_VARIABLE"), None);
+    }
+
+    #[test]
+    fn an_apps_settings_folder_is_named_by_its_id_under_the_configuration() {
+        let dir = settings_dir("me.fx").expect("a folder");
+        assert!(dir.ends_with("app-settings/me.fx"), "{}", dir.display());
+        // An id that would leave the folder names none.
+        for bad in ["", "../x", ".hidden", "a/b"] {
+            assert_eq!(settings_dir(bad), None, "{bad}");
+        }
     }
 }

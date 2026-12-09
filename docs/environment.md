@@ -49,6 +49,7 @@ dreamer = ">=0.16"
 | What starts by itself | `startup.yaml`, with `scripts/`, `collectors/`, `filters/` ([scripts](scripts.md), [collectors](collectors.md), [filters](filters.md)) |
 | Extensions | `extensions.yaml` ([extensions](extensions.md)) |
 | Installed apps | `packages/NAME.dreamerapp`, one package each, and `windows/` |
+| What you chose in an app | `app-settings/APP-ID/`, which a process app is given as [`DREAMER_APP_SETTINGS`](termapp.md#process-apps) |
 | The environment's own files | `env.toml`, `env.lock`, `.gitignore`, `.gitattributes` |
 
 | Never in it | Why |
@@ -388,7 +389,10 @@ restore or a pull that changes a package changes the app.
 An app can also come from a git repository: `dream app install URL`
 installs from one, and `dream app update` takes its newer versions
 ([Apps from a git repository](termapp.md#apps-from-a-git-repository)).
-The lock then names the commit: `"source":"git+URL#COMMIT"`.
+The lock then names the commit, `"source":"git+URL#COMMIT"`, with the
+app's folder in the repository (`path`) and the branch or tag it was
+installed at (`follows`), so `dream app update` works on every machine
+that shares the environment.
 
 Publishing an app to a registry is prepared and **not available yet**.
 `dream app publish ID` runs the checks it will need and sends nothing.

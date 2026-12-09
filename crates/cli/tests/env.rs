@@ -635,6 +635,56 @@ fn apps_install_from_a_git_repository_and_update_from_it() {
     // The flags of a repository mean nothing for a folder.
     let why = e.fails(&["app", "install", &pkg.display().to_string(), "--all"]);
     assert!(why.contains("git repository"), "{why}");
+
+    // The lock says where each app is followed from, so another machine
+    // that takes the environment can update from the repository too.
+    let lock = std::fs::read_to_string(e.config().join("env.lock")).expect("lock");
+    let panes = lock
+        .lines()
+        .find(|l| l.contains("\"name\":\"me.panes\""))
+        .expect("panes in the lock");
+    assert!(
+        panes.contains("\"path\":\"tools/panes\"")
+            && panes.contains(&format!("\"follows\":\"{first}\"")),
+        "{panes}"
+    );
+    let windows = lock
+        .lines()
+        .find(|l| l.contains("\"name\":\"local.windows\""))
+        .expect("windows in the lock");
+    assert!(
+        windows.contains(&format!("\"source\":\"git+{url}#"))
+            && windows.contains("\"path\":\"mine\"")
+            && !windows.contains("follows"),
+        "the same files, now from the repository: {windows}"
+    );
+    let branch = e.git(&e.config(), &["branch", "--show-current"]);
+    let bare = e.root.join("env.git").display().to_string();
+    e.git(
+        &e.root,
+        &["init", "-q", "--bare", "-b", branch.trim(), &bare],
+    );
+    e.ok(&["env", "publish", &bare]);
+    let other = Env::new("gitapps-other");
+    other.ok(&["env", "clone", &bare]);
+    other.ok(&["env", "approve", "--all", "--yes"]);
+    let there = other.ok(&["app", "update", "local.windows"]);
+    assert!(
+        there.contains("local.windows 0.1.0 is up to date"),
+        "{there}"
+    );
+    // Taking the environment did not rewrite what the lock says.
+    assert!(
+        other
+            .ok(&["env", "status"])
+            .contains("no changes since the last save"),
+        "{}",
+        other.ok(&["env", "status"])
+    );
+    put("mine/app.toml", &APP.replace("0.1.0", "0.4.0"));
+    commit("The folder app 0.4.0");
+    let out = other.ok(&["app", "update", "local.windows", "--yes"]);
+    assert!(out.contains("installed local.windows 0.4.0"), "{out}");
 }
 
 #[test]

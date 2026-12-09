@@ -12,6 +12,7 @@ api.workspace = true
 app-protocol.workspace = true
 client.workspace = true
 platform.workspace = true
+workspace-config.workspace = true
 providers.workspace = true
 script-runtime.workspace = true
 semver = "1.0.28"

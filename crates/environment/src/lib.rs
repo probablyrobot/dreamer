@@ -56,7 +56,8 @@ impl Kind {
             "themes" => Kind::Themes,
             "workspaces" => Kind::Workspaces,
             // A window app's layout changed by hand is the app's.
-            "apps" | "packages" | "windows" => Kind::Apps,
+            // What the user chose in an app is the app's too.
+            "apps" | "packages" | "windows" | "app-settings" => Kind::Apps,
             "extensions.yaml" => Kind::Extensions,
             // What the daemon starts by itself, and the files that names.
             "startup.yaml" | "scripts" | "collectors" | "filters" => Kind::Scripts,
@@ -605,7 +606,8 @@ impl Environment {
 
     /// Save only the files at `paths`, with `message`, whatever
     /// `env.autosave` says: the user asked for the change that wrote
-    /// them. `None` when nothing at `paths` changed.
+    /// them. `None` when nothing at `paths` changed, nor what the lock
+    /// says of them.
     pub fn save_only(&self, paths: &[&str], message: &str) -> Result<Option<Save>, String> {
         if let Some(b) = self.blocked()? {
             return Err(b.to_string());
@@ -615,17 +617,22 @@ impl Environment {
         self.git.run(&add)?;
         let mut staged = vec!["diff", "--cached", "--quiet", "--"];
         staged.extend_from_slice(paths);
-        if self.git.ask(&staged)?.is_some() {
-            return Ok(None);
-        }
-        // The lock goes with what it names.
+        let same = self.git.ask(&staged)?.is_some();
+        // The lock goes with what it names. It can change when the files
+        // do not: the same app, installed again from a repository, is
+        // followed from there.
         let only = paths;
         let mut paths = paths.to_vec();
+        let mut locked = false;
         for written in self.write_lock(Some(only))? {
             if !paths.contains(&written) {
                 self.git.run(&["add", "--", written])?;
                 paths.push(written);
+                locked = true;
             }
+        }
+        if same && !locked {
+            return Ok(None);
         }
         let paths = paths.as_slice();
         let trailer = format!("{TRAILER}: automatic");
