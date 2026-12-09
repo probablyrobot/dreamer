@@ -1764,10 +1764,16 @@ environment saved: 5101759 Install app ada.fx 0.2.1
 ```
 
 - **Which apps.** A repository with one app needs no more. With
-  several, name the ones you want with `--app NAME` (a folder, the last
-  part of one, or an app's id; repeat it for more), or take them all
-  with `--all`. Without either, the command lists what the repository
-  holds and installs nothing.
+  several, you choose: on a terminal each app is shown with what it
+  asks for and you answer for it, one at a time. To say it up front,
+  name the ones you want with `--app NAME` (a folder, the last part of
+  one, or an app's id; repeat it for more), or take them all with
+  `--all`. Where there is no terminal and no choice was given, the
+  command lists what the repository holds and installs nothing.
+- **Installing places nothing.** An installed app is only available: no
+  pane opens, nothing is pinned, and no workspace changes. Where it
+  shows is yours to decide afterwards (`dream app launch`, a pin in
+  `dreamer.yaml`, a workspace).
 - **Which commit.** The default branch, or `URL#REF` for a branch, a
   tag or a commit. Only that one commit is fetched.
 - **You are asked first.** Each app is checked as `dream app install
@@ -1796,8 +1802,9 @@ ada.fx  0.2.1 to 0.3.0  (https://github.com/ada/dreamer-apps at 81c0e4d2a9f6)
 ada.sidebar 0.14.2 is up to date
 ```
 
-- It asks before installing, as `install` does, and `--yes` answers.
-  `dream app update NAME...` looks at those apps only.
+- It asks before installing, as `install` does: for each app when
+  several changed, and `--yes` answers for all. `dream app update
+  NAME...` looks at those apps only.
 - An app installed at a tag or a commit stays there: there is nothing
   newer at a fixed point. Install it again at another `#REF`, or with
   none, to move it.
@@ -1819,19 +1826,18 @@ the address at hand; it needs only to run the same command:
 
 ```sh
 #!/bin/sh
-# install.sh: every app of this repository, or the ones named.
+# install.sh: the apps of this repository you choose, or the ones named.
 set -eu
 repo=https://github.com/ada/dreamer-apps
 command -v dream >/dev/null || { echo "install Dreamer first: https://github.com/probablyrobot/dreamer" >&2; exit 1; }
-named=0
+# With no name, Dreamer offers each app and the user chooses.
 for arg; do
   case $arg in
-    -*) set -- "$@" "$arg" ;;                 # an option, such as --yes
-    *) set -- "$@" --app "$arg"; named=1 ;;   # an app's name
+    -*) set -- "$@" "$arg" ;;        # an option, such as --all or --yes
+    *) set -- "$@" --app "$arg" ;;   # an app's name
   esac
   shift
 done
-[ "$named" -eq 1 ] || set -- --all "$@"
 # The question is asked on the terminal even when this script is piped in.
 if [ ! -t 0 ] && (: </dev/tty) 2>/dev/null; then
   exec dream app install "$repo" "$@" </dev/tty
