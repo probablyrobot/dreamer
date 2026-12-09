@@ -593,3 +593,78 @@ fn a_running_instance_is_started_again_from_the_package_as_installed_now() {
         assert_eq!(now[0].restarts, 0, "{now:?}");
     });
 }
+
+/// A process app with a page as a named view. The desktop draws a `web`
+/// node from the page the host resolved for it, in a named view as in the
+/// main one: without that it has only the address to show.
+#[test]
+fn a_process_apps_named_view_has_its_page_resolved_like_the_main_one() {
+    let s = setup();
+    let dir = s.root.join("paged");
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(
+        dir.join("app.toml"),
+        "schema_version = 2\nid = \"test.paged\"\nversion = \"0.1.0\"\ntitle = \"Paged\"\ncapabilities = [\"process\"]\n\n[process]\ncommand = [\"sh\", \"run.sh\"]\n\n[web]\nurl = \"http://127.0.0.1:47999\"\n",
+    )
+    .expect("manifest");
+    let page = |key: &str, path: &str| {
+        format!(
+            "{{\"title\":\"\",\"status\":\"\",\"root\":{{\"key\":\"{key}\",\"type\":\"web\",\"src\":\"http://127.0.0.1:47999/{path}\"}}}}"
+        )
+    };
+    std::fs::write(
+        dir.join("run.sh"),
+        format!(
+            "read hello\necho '{{\"type\":\"hello\",\"protocol\":1,\"name\":\"paged\"}}'\necho '{{\"type\":\"view\",\"tree\":{}}}'\necho '{{\"type\":\"view\",\"view\":\"news\",\"tree\":{}}}'\nwhile read line; do :; done\n",
+            page("rates", ""),
+            page("news", "news")
+        ),
+    )
+    .expect("program");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let c = client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        let Response::AppsStart(started) = c
+            .call(Request::AppsStart(api::StartApp {
+                app_id: "test.paged".into(),
+                grant: Some(api::Grant::default()),
+                argv: vec![
+                    APP.into(),
+                    "--instance".into(),
+                    dir.join("app.toml").display().to_string(),
+                ],
+                cwd: None,
+            }))
+            .await
+            .expect("start")
+        else {
+            panic!("not started");
+        };
+        let resolved = |f: &view_tree::Frame| match &f.root.kind {
+            view_tree::Kind::Web { page, refused, .. } => {
+                refused.is_empty().then(|| page.url.clone())
+            }
+            _ => None,
+        };
+        for (view, url) in [
+            ("", "http://127.0.0.1:47999/"),
+            ("news", "http://127.0.0.1:47999/news"),
+        ] {
+            let f = view_until(&c, &started.instance, view, "had its page", |f, _| {
+                resolved(f).is_some_and(|u| !u.is_empty())
+            })
+            .await;
+            assert_eq!(resolved(&f).as_deref(), Some(url), "view `{view}`");
+        }
+        let _ = c
+            .call(Request::AppsStop(api::AppInstanceRef {
+                instance: started.instance.clone(),
+            }))
+            .await;
+    });
+}
