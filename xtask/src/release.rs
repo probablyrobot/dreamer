@@ -145,6 +145,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Some((t, rest)) if t.starts_with('v') => (t.clone(), rest),
         _ => return Err(USAGE.into()),
     };
+    // The release draws pages and captures them, minutes after it
+    // starts: the display stays awake, and no screen saver starts, for as
+    // long as this runs.
+    #[cfg(target_os = "macos")]
+    let _awake = Command::new("caffeinate")
+        .args(["-d", "-i", "-w", &std::process::id().to_string()])
+        .spawn();
     // Every release is Developer ID signed and notarized. The identity is
     // the keychain's one Developer ID Application identity unless named;
     // the notary profile is `dreamer-notary` unless named.

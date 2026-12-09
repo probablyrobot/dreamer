@@ -39,6 +39,8 @@ impl Setup {
             .arg(tmux_program())
             .env("DREAMER_RUNTIME_DIR", root.join("rt"))
             .env("DREAMER_STATE_DIR", root.join("st"))
+            // Its own configuration too: never the user's pins, settings or apps.
+            .env("DREAMER_CONFIG_DIR", root.join("cfg"))
             .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
             .env("DREAMER_TEST_SCRIPT_BACKOFF_MS", "100")
             .stdin(Stdio::null())
@@ -232,7 +234,17 @@ async fn a_script_reacts_to_events_under_its_grant_and_reloads_atomically() {
     };
     assert_eq!(st.revision, 2);
     s.tmux(&["new-window", "-d", "-t", "main", "/bin/sh"]);
-    assert_eq!(message(&mut rx).await.0, "v2:tmux.topology");
+    // One change to the layout may reach a script as more than one
+    // event, so the version replaced may still have a message on its
+    // way: the new version's is the next one that is not the old one's.
+    let mut next = message(&mut rx).await.0;
+    for _ in 0..8 {
+        if next != "tmux.topology" {
+            break;
+        }
+        next = message(&mut rx).await.0;
+    }
+    assert_eq!(next, "v2:tmux.topology");
 
     let Response::ScriptsStop(st) = call(
         &c,

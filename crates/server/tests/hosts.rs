@@ -1011,12 +1011,22 @@ async fn accepting(port: u32) -> bool {
         .is_ok()
 }
 
-/// An address of this machine that is not the loopback, when it has one.
+/// An address of this machine that is not the loopback, when it has one
+/// that this machine itself can reach. A firewall or a network tool may
+/// drop a connection to the machine's own address: what is checked on
+/// that address is then said to be not checked, and nothing waits on it.
 fn outside_address() -> Option<std::net::IpAddr> {
     let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     s.connect("192.0.2.1:9").ok()?;
     let ip = s.local_addr().ok()?.ip();
-    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+    if ip.is_loopback() || ip.is_unspecified() {
+        return None;
+    }
+    let listener = std::net::TcpListener::bind((ip, 0)).ok()?;
+    let to = listener.local_addr().ok()?;
+    std::net::TcpStream::connect_timeout(&to, std::time::Duration::from_secs(2))
+        .is_ok()
+        .then_some(ip)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1175,7 +1185,18 @@ async fn exchange(port: u32, request: &[u8]) -> Vec<u8> {
         .expect("the proxy's port");
     s.write_all(request).await.expect("request");
     let mut all = Vec::new();
-    let _ = s.read_to_end(&mut all).await;
+    // A proxy that never answers fails the test; it does not hang it.
+    let asked = String::from_utf8_lossy(request);
+    let asked = asked.lines().next().unwrap_or_default();
+    tokio::time::timeout(std::time::Duration::from_secs(60), s.read_to_end(&mut all))
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "the proxy did not answer `{asked}` within a minute (it had sent {} bytes)",
+                all.len()
+            )
+        })
+        .ok();
     all
 }
 

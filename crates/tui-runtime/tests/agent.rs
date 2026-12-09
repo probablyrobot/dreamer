@@ -60,6 +60,8 @@ impl Setup {
             .arg(tmux_program())
             .env("DREAMER_RUNTIME_DIR", root.join("rt"))
             .env("DREAMER_STATE_DIR", root.join("st"))
+            // Its own configuration too: never the user's pins, settings or apps.
+            .env("DREAMER_CONFIG_DIR", root.join("cfg"))
             .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -83,6 +85,8 @@ impl Setup {
         let env = [
             format!("DREAMER_RUNTIME_DIR={}", self.root.join("rt").display()),
             format!("DREAMER_STATE_DIR={}", self.root.join("st").display()),
+            // Its own configuration too: never the user's pins or apps.
+            format!("DREAMER_CONFIG_DIR={}", self.root.join("cfg").display()),
             "DREAMER_FORBID_DEFAULT_TMUX=1".to_owned(),
             format!("DREAMER_CLAUDE={}", claude.display()),
             // Codex stays out of the way even where it is installed.

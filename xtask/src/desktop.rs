@@ -122,6 +122,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         for input in &inputs {
             let mut cmd = Command::new(&exe);
             cmd.arg("--smoke");
+            // The defaults, whatever the user of this machine has set.
+            if let Ok(config) = crate::gate::no_config() {
+                cmd.env("DREAMER_CONFIG_DIR", config);
+            }
             if let Some(path) = input {
                 cmd.args(["--fixture", path]);
             }
