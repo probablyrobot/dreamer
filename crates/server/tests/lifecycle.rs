@@ -46,6 +46,11 @@ impl Dirs {
         vec![
             ("DREAMER_RUNTIME_DIR", self.runtime().display().to_string()),
             ("DREAMER_STATE_DIR", self.state().display().to_string()),
+            // Its own configuration too: never the user's pins or apps.
+            (
+                "DREAMER_CONFIG_DIR",
+                self.state().with_file_name("cfg").display().to_string(),
+            ),
             // Belt and braces: the daemon refuses the user's tmux server.
             ("DREAMER_FORBID_DEFAULT_TMUX", "1".into()),
         ]

@@ -845,6 +845,29 @@ pub fn share_near(path: &Path, color: u32, tolerance: i32) -> Result<f64, String
     Ok(near as f64 / all.max(1) as f64)
 }
 
+/// A copy of the capture at `path` with its colors converted from the
+/// profile it carries to sRGB (macOS, with `sips`); `None` where that is
+/// not possible, and the capture is read as it is.
+fn in_srgb(path: &Path) -> Option<std::path::PathBuf> {
+    const SRGB: &str = "/System/Library/ColorSync/Profiles/sRGB Profile.icc";
+    if !cfg!(target_os = "macos") || !Path::new(SRGB).is_file() {
+        return None;
+    }
+    let copy = std::env::temp_dir().join(format!(
+        "dreamer-srgb-{}-{}",
+        std::process::id(),
+        path.file_name()?.to_string_lossy()
+    ));
+    let done = Command::new("sips")
+        .args(["-m", SRGB])
+        .arg(path)
+        .arg("--out")
+        .arg(&copy)
+        .output()
+        .ok()?;
+    (done.status.success() && copy.is_file()).then_some(copy)
+}
+
 /// The share of the pixels inside `rect` (points, from the window's top
 /// left; `window_width` in points gives the capture's scale) within 30 per
 /// channel of `color`, and the most common color there. A few points at
@@ -855,12 +878,19 @@ pub fn share_in(
     window_width: f64,
     rect: (f64, f64, f64, f64),
 ) -> Result<(f64, u32), String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // A capture holds the display's own colors, with its profile: read as
+    // sRGB, the color a page asked for is the same on every screen.
+    let srgb = in_srgb(path);
+    let read = srgb.as_deref().unwrap_or(path);
+    let file = std::fs::File::open(read).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
         .read_info()
         .map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(copy) = &srgb {
+        let _ = std::fs::remove_file(copy);
+    }
     let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
     let info = reader
         .next_frame(&mut buf)

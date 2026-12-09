@@ -40,6 +40,8 @@ impl Setup {
             .arg(tmux_program())
             .env("DREAMER_RUNTIME_DIR", root.join("rt"))
             .env("DREAMER_STATE_DIR", root.join("st"))
+            // Its own configuration too: never the user's pins, settings or apps.
+            .env("DREAMER_CONFIG_DIR", root.join("cfg"))
             .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
             .envs(env.iter().copied())
             .stdin(Stdio::null())

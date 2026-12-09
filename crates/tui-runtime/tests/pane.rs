@@ -61,6 +61,11 @@ impl Setup {
                 "DREAMER_STATE_DIR",
                 self.root.join("st").display().to_string(),
             ),
+            // Its own configuration too: never the user's pins or apps.
+            (
+                "DREAMER_CONFIG_DIR",
+                self.root.join("cfg").display().to_string(),
+            ),
             ("DREAMER_FORBID_DEFAULT_TMUX", "1".into()),
         ]
     }

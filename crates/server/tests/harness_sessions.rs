@@ -74,6 +74,9 @@ impl Setup {
                 .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
                 // Stands in for `dream`: only its path reaches the harness.
                 .env("DREAMER_DREAM", "/bin/echo")
+                // An agent's own key, which Dreamer leaves alone, is not
+                // this test's: the stand-in agent would report it.
+                .env_remove("GEMINI_API_KEY")
                 // Must never reach the harness.
                 .env("OPENAI_API_KEY", "sk-test-must-not-arrive")
                 .env("ANTHROPIC_API_KEY", "sk-test-must-not-arrive")

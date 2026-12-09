@@ -346,6 +346,7 @@ fn render_matrix(dir: &Path) -> Result<Done, String> {
         for frames in [false, true] {
             let out = Command::new(&app)
                 .env(FRAMES_ENV, if frames { "always" } else { "off" })
+                .env("DREAMER_CONFIG_DIR", no_config()?)
                 .args(["--smoke", "--fixture"])
                 .arg(&path)
                 .output()
@@ -1577,6 +1578,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 ));
                 let mut cmd = clean_git_env(Command::new(program));
                 cmd.args(args).current_dir(&worktree);
+                // What a stage starts reads no configuration of the
+                // user's: their pins would start their apps, and their
+                // settings would change what a check sees.
+                cmd.env("DREAMER_CONFIG_DIR", no_config()?);
                 let ok =
                     run_teed(cmd, &log).map_err(|e| format!("could not run `{command}`: {e}"))?;
                 if ok {
@@ -1863,6 +1868,16 @@ fn git_inherited(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// Git with hook variables removed, resolving the repository from `dir`.
 fn git_clean(dir: &Path, args: &[&str]) -> Result<String, String> {
     git_output(clean_git_env(Command::new("git")), dir, args)
+}
+
+/// An empty configuration directory, for what a check starts: the
+/// defaults, whatever the user of this machine has set. Made when
+/// missing, and emptied of anything a run left in it.
+pub fn no_config() -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!("dreamer-gate-no-config-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(dir)
 }
 
 #[cfg(test)]

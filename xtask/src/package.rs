@@ -1529,6 +1529,8 @@ pub fn launch_smoke(app: &Path) -> Result<String, String> {
     let exe = app.join("Contents").join("MacOS").join("dreamer");
     let out = Command::new(&exe)
         .arg("--smoke")
+        // The defaults, whatever font the user of this machine has set.
+        .env("DREAMER_CONFIG_DIR", crate::gate::no_config()?)
         .output()
         .map_err(|e| format!("launch {}: {e}", exe.display()))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
