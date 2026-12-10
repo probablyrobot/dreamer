@@ -1007,9 +1007,12 @@ fn a_pinned_app_runs_once_with_a_view_pane_in_each_new_window() {
         for _ in 0..2 {
             tmux(&s, &["new-window", "-d"]);
         }
+        // A pin's pane is tagged as the pin's first and as the view it
+        // shows next: wait for both, not for the first alone.
         let panes = until("a view pane in each new window", async || {
             let p = pin_panes(&s, "count");
-            (p.len() == 2 && p[0].0 != p[1].0).then_some(p)
+            (p.len() == 2 && p[0].0 != p[1].0 && p.iter().all(|(_, _, v)| v == "pin.count/"))
+                .then_some(p)
         })
         .await;
         assert!(panes.iter().all(|(_, _, v)| v == "pin.count/"), "{panes:?}");
