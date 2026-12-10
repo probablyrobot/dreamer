@@ -5,8 +5,10 @@
 //!
 //! When the daemon goes away the app keeps the last data, marked stale,
 //! and reconnects with backoff. An app that registered with a launch
-//! ticket does not reconnect with more than it was granted, so it stays
-//! stale and asks to be relaunched.
+//! ticket takes its pane back from a restarted daemon by resuming: the
+//! daemon gives it the grant it was launched with, or refuses, and then
+//! it stays stale and asks to be relaunched. It never reconnects with
+//! more than it was granted.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -201,12 +203,41 @@ pub(crate) fn ticket() -> Option<(String, String)> {
     Some((id, t.trim().to_owned()))
 }
 
+/// Connect, and register or (once registered) resume. An error says why,
+/// and whether it is final: the daemon refused to take the app back, so
+/// trying again would change nothing.
 pub(crate) async fn connect(
     endpoint: &Endpoint,
     registered: &mut bool,
     events: &[String],
     capabilities: &[String],
-) -> Result<Conn, String> {
+) -> Result<Conn, (String, bool)> {
+    connect_once(endpoint, registered, events, capabilities)
+        .await
+        .map_err(|e| match e {
+            Failed::Refused(why) => (why, true),
+            Failed::Not(why) => (why, false),
+        })
+}
+
+enum Failed {
+    /// The daemon will not take this app back.
+    Refused(String),
+    Not(String),
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Failed {
+        Failed::Not(why)
+    }
+}
+
+async fn connect_once(
+    endpoint: &Endpoint,
+    registered: &mut bool,
+    events: &[String],
+    capabilities: &[String],
+) -> Result<Conn, Failed> {
     let mut c = tokio::time::timeout(
         Duration::from_secs(2),
         client::Client::connect(&endpoint.socket, endpoint.role),
@@ -215,10 +246,31 @@ pub(crate) async fn connect(
     .map_err(|_| "the daemon did not answer".to_owned())?
     .map_err(|e| e.to_string())?;
     let mut grant = None;
-    if let Some((launch_id, ticket)) = endpoint.ticket.then(ticket).flatten() {
-        if *registered {
-            return Err("the daemon restarted, so this app's grant ended; relaunch it".into());
+    if endpoint.ticket && *registered {
+        // The ticket is used up: the daemon knows this process and its
+        // pane, and gives back the grant the app was launched with, or
+        // refuses. Never a connection with more than that.
+        let launch_id = std::env::var("DREAMER_LAUNCH_ID").unwrap_or_default();
+        let r = c
+            .call(api::Request::AppsRegister(api::RegisterApp {
+                launch_id,
+                resume: true,
+                ..api::RegisterApp::default()
+            }))
+            .await
+            .map_err(|e| match e {
+                client::ClientError::Rpc(e) if e.code == api::code::FORBIDDEN => {
+                    Failed::Refused(format!(
+                        "the daemon restarted and did not take this app back ({}); relaunch it",
+                        e.message
+                    ))
+                }
+                e => Failed::Not(format!("could not resume: {e}")),
+            })?;
+        if let api::Response::AppsRegister(r) = r {
+            grant = r.grant;
         }
+    } else if let Some((launch_id, ticket)) = endpoint.ticket.then(ticket).flatten() {
         let r = c
             .call(api::Request::AppsRegister(api::RegisterApp {
                 launch_id,
@@ -250,7 +302,7 @@ pub(crate) async fn connect(
             grant = Some(g);
         }
     }
-    let pushed = c.pushed().ok_or("no event stream")?;
+    let pushed = c.pushed().ok_or_else(|| "no event stream".to_owned())?;
     if !events.is_empty() {
         c.call(api::Request::EventsSubscribe(api::EventSubscribe {
             kinds: events.to_vec(),
@@ -415,7 +467,9 @@ pub struct Session {
 
 impl Session {
     pub async fn open(endpoint: &Endpoint, manifest: &Manifest) -> Result<Session, String> {
-        let conn = connect(endpoint, &mut false, &[], &manifest.methods()).await?;
+        let conn = connect(endpoint, &mut false, &[], &manifest.methods())
+            .await
+            .map_err(|(why, _)| why)?;
         let client = Arc::try_unwrap(conn.client).map_err(|_| "connection shared".to_owned())?;
         Ok(Session { client })
     }
@@ -1145,8 +1199,8 @@ pub async fn run_with(
                             refetch = true;
                             dirty = true;
                         }
-                        Err(e) => {
-                            gave_up = registered;
+                        Err((e, over)) => {
+                            gave_up = over;
                             let since = match &app.link {
                                 Link::Stale(t, _) => *t,
                                 _ => now_ms(),
@@ -1183,6 +1237,11 @@ pub async fn run_with(
         }
         if let Some(why) = lost {
             conn = None;
+            // The publishers ended with the connection; the next one
+            // starts them again and sends the whole view.
+            hosting = None;
+            hosting_tree = None;
+            hosting_views.clear();
             terminals = None;
             *current.borrow_mut() = None;
             follower.reset();

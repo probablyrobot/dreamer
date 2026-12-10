@@ -7,6 +7,12 @@
 //! it only from the pane's own recorded process (by the socket's peer
 //! credentials), once per pane per daemon start, for the same view. The
 //! single-use launch ticket stays the only way to begin a registration.
+//!
+//! A pane app (`apps.launch`) is recorded too: its pane, the pane's
+//! process, the process that registered, and the grant it was given. It
+//! resumes the same way, from that same process only, while the pane still
+//! runs the same program and no host is connected for it; it gets the
+//! recorded grant, never another.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -42,6 +48,25 @@ pub struct Holder {
     pub view: String,
 }
 
+/// A recorded pane app: its pane, the pane's process, the process that
+/// registered for it, and what it registered as.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PaneApp {
+    pub pane: u32,
+    pub pid: u32,
+    pub peer: u32,
+    pub instance: String,
+    pub app_id: String,
+    pub grant: api::Grant,
+}
+
+/// What a resume takes back.
+#[derive(Debug)]
+pub enum Resumed {
+    Holder(Holder),
+    App(PaneApp),
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct File {
     #[serde(default)]
@@ -49,6 +74,9 @@ struct File {
     /// By launch id.
     #[serde(default)]
     holders: BTreeMap<String, Holder>,
+    /// Pane apps, by launch id.
+    #[serde(default)]
+    apps: BTreeMap<String, PaneApp>,
 }
 
 /// The record, kept in memory and written whole on every change.
@@ -135,14 +163,42 @@ impl Record {
         });
     }
 
-    /// Forget the view panes not in `panes`.
+    /// A pane app registered, as launch `id`.
+    pub fn hosted(&self, id: &str, a: PaneApp) {
+        self.change(|f| {
+            // A pane has one app: an earlier one there is over.
+            f.apps.retain(|_, old| old.pane != a.pane);
+            f.apps.insert(id.to_owned(), a);
+        });
+    }
+
+    /// The pane app launch `id` is, if one is recorded.
+    pub fn pane_app(&self, id: &str) -> Option<PaneApp> {
+        self.file.lock().ok()?.apps.get(id).cloned()
+    }
+
+    /// The recorded pane apps, by launch id.
+    pub fn pane_apps(&self) -> BTreeMap<String, PaneApp> {
+        self.file.lock().map(|f| f.apps.clone()).unwrap_or_default()
+    }
+
+    /// Forget these pane app launches.
+    pub fn drop_apps(&self, ids: &[String]) {
+        if !ids.is_empty() {
+            self.change(|f| f.apps.retain(|id, _| !ids.contains(id)));
+        }
+    }
+
+    /// Forget the view panes and pane apps not in `panes`.
     pub fn prune(&self, panes: &dyn Fn(u32) -> bool) {
-        let gone = self
-            .file
-            .lock()
-            .is_ok_and(|f| f.holders.values().any(|h| !panes(h.pane)));
+        let gone = self.file.lock().is_ok_and(|f| {
+            f.holders.values().any(|h| !panes(h.pane)) || f.apps.values().any(|a| !panes(a.pane))
+        });
         if gone {
-            self.change(|f| f.holders.retain(|_, h| panes(h.pane)));
+            self.change(|f| {
+                f.holders.retain(|_, h| panes(h.pane));
+                f.apps.retain(|_, a| panes(a.pane));
+            });
         }
     }
 
@@ -150,7 +206,7 @@ impl Record {
     pub fn is_empty(&self) -> bool {
         self.file
             .lock()
-            .is_ok_and(|f| f.instances.is_empty() && f.holders.is_empty())
+            .is_ok_and(|f| f.instances.is_empty() && f.holders.is_empty() && f.apps.is_empty())
     }
 
     /// What the last daemon left: its instances, and its view panes.
@@ -225,6 +281,19 @@ pub async fn restore(state: &std::sync::Arc<crate::service::State>, ep: &workspa
     if !state.record.begin_restore() {
         return;
     }
+    // A pane app whose pane is gone, or runs another program now, has
+    // nothing to take back.
+    let mut over = Vec::new();
+    for (id, a) in state.record.pane_apps() {
+        if tmux_backend::ops::pane_pid(&ep.conn, domain::TmuxPaneId(a.pane))
+            .await
+            .ok()
+            != Some(a.pid)
+        {
+            over.push(id);
+        }
+    }
+    state.record.drop_apps(&over);
     let (instances, holders) = state.record.snapshot();
     if instances.is_empty() && holders.is_empty() {
         return;
@@ -288,22 +357,53 @@ pub async fn restore(state: &std::sync::Arc<crate::service::State>, ep: &workspa
     state.record.replace(&keep, kept);
 }
 
-/// A holder's resume, after a restart: launch `id` from process `peer`.
-/// Accepted only from the recorded pane's own process (or one under it),
-/// while the pane still shows the recorded view, once per daemon start.
+/// A resume, after a restart: launch `id` from process `peer`.
+///
+/// A holder's is accepted only from the recorded pane's own process (or
+/// one under it), while the pane still shows the recorded view, once per
+/// daemon start. A pane app's is accepted only from the very process that
+/// registered, while the pane still runs the recorded program and no host
+/// is connected for it.
 pub async fn resume(
     state: &std::sync::Arc<crate::service::State>,
     id: &str,
     peer: Option<u32>,
-) -> Result<Holder, api::RpcError> {
+) -> Result<Resumed, api::RpcError> {
     let peer = peer.ok_or_else(|| forbidden("the connecting process cannot be identified"))?;
     // Connecting here brings the record back first, if no one has yet:
     // what could not start again is known before the holder is.
     let guard = state.endpoint().await?;
-    let h = state.record.holder(id).map_err(forbidden)?;
     let ep = guard
         .as_ref()
         .ok_or_else(|| api::RpcError::new(api::code::UNAVAILABLE, "endpoint not connected"))?;
+    if let Some(a) = state.record.pane_app(id) {
+        let pane = domain::TmuxPaneId(a.pane);
+        if !ep.tracker.inventory().panes.contains_key(&pane) {
+            return Err(forbidden("the app's pane is gone"));
+        }
+        if tmux_backend::ops::pane_pid(&ep.conn, pane).await.ok() != Some(a.pid) {
+            return Err(forbidden("the app's pane runs another program now"));
+        }
+        drop(guard);
+        if peer != a.peer || !crate::apps::descends_from(peer, a.pid) {
+            log::warn(format!(
+                "apps: resume of {id} refused: process {peer} is not the app in pane %{}",
+                a.pane
+            ));
+            return Err(forbidden(
+                "the resuming process is not the one that registered",
+            ));
+        }
+        if state.apps.pane_live(a.pane) {
+            return Err(forbidden("the app in this pane is already connected"));
+        }
+        log::info(format!(
+            "apps: `{}` resumed in pane %{} as {}",
+            a.app_id, a.pane, a.instance
+        ));
+        return Ok(Resumed::App(a));
+    }
+    let h = state.record.holder(id).map_err(forbidden)?;
     let pane = domain::TmuxPaneId(h.pane);
     let shows = format!("{}/{}", h.instance, h.view);
     let still = ep
@@ -332,5 +432,5 @@ pub async fn resume(
         return Err(forbidden("this view pane has already resumed"));
     }
     log::info(format!("apps: view pane %{} resumed for {shows}", h.pane));
-    Ok(h)
+    Ok(Resumed::Holder(h))
 }

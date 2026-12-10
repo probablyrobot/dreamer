@@ -1195,8 +1195,8 @@ layout:
 
 ### After a restart
 
-App instances and their view panes survive a daemon restart (`dream
-restart`, an upgrade, or a crash), as tmux sessions do:
+App instances, their view panes, and pane apps survive a daemon restart
+(`dream restart`, an upgrade, or a crash), as tmux sessions do:
 
 - **The record.** The daemon keeps its instances (how each was started,
   its grant, a window app's window and roles) and its view panes (pane,
@@ -1214,6 +1214,16 @@ restart`, an upgrade, or a crash), as tmux sessions do:
   until the instance draws again.
 - **Pinned apps** come back the same way: their instance starts again and
   their panes resume.
+- **Pane apps keep running and take their pane back.** A pane app
+  (`dream app launch`) is not started again: its program never stopped.
+  The daemon records its pane, the pane's process, the process that
+  registered, and the grant it was launched with, in the same file. The
+  app reconnects and resumes with no ticket, and the daemon accepts it
+  only from that same process, while the pane still runs the same
+  program and no host is connected for it. It gets the recorded grant
+  back, never another, and publishes its view again; what it held (a
+  count, a selection) is still there. A refused app stays stale and says
+  to relaunch it.
 
 ## Process apps
 
@@ -2000,8 +2010,10 @@ pressed meanwhile are not sent; nothing is queued to run later. When the
 daemon is back it shows `live` and fetches again.
 
 An app that registered with a ticket cannot register again after its
-daemon restarted (the ticket is used up), and it does not reconnect with
-more authority than it was granted. It stays stale and says to relaunch it.
+daemon restarted (the ticket is used up). It resumes instead
+([After a restart](#after-a-restart)): the daemon gives it back the
+grant it was launched with, never more. If the daemon refuses (the pane
+runs another program now, say), it stays stale and says to relaunch it.
 
 ## App panes
 
@@ -2030,8 +2042,8 @@ terminal) is handled the same way as `text`.
 
 An app started without a launch ticket (`dreamer-termapp app.toml` in a
 shell) is not registered: the desktop draws its pane as a terminal.
-After a daemon restart the pane is drawn as a terminal too, until the
-app is relaunched.
+After a daemon restart a registered app's pane is drawn as a terminal
+for the moment it takes the app to resume.
 
 ## Agentic panes
 
