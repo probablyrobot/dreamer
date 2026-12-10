@@ -2183,95 +2183,53 @@ impl Workspace {
         out
     }
 
-    /// The sessions of the place in view, for the start of the bottom
-    /// strip: the one shown marked as the active window is, the others to
-    /// switch to. The same for this machine and for a host.
-    fn session_tabs(
+    /// A session's name in the bottom strip, before its windows: plain
+    /// text, never a tab, so the tabs in the strip are windows and nothing
+    /// else. The one shown is in full text colour. The same for this
+    /// machine and for a host, with one session or several.
+    fn session_label(
         &self,
+        s: &api::Session,
         t: crate::theme::Theme,
         cx: &mut Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
-        let mut out: Vec<gpui::AnyElement> = Vec::new();
-        let (place_line, _) = t.place(self.via.host());
-        let tab = |id: gpui::ElementId, here: bool| {
-            div()
-                .id(id)
-                .flex()
-                .flex_row()
-                .items_center()
-                .px_2()
-                .mb(px(2.0))
-                .rounded_b(px(5.0))
-                .border_t_2()
-                .border_color(if here {
-                    c(place_line)
-                } else {
-                    gpui::transparent_black().into()
-                })
-                .text_color(if here { c(t.text) } else { c(t.muted) })
-                .hover(|s| s.text_color(c(t.text)))
-        };
-        let sessions = self.sessions();
-        let alone = sessions.len() == 1;
-        let naming = match self.rename.as_ref().map(|r| r.what) {
-            Some(crate::rename::What::Session(id)) => Some(id),
-            _ => None,
-        };
-        for s in sessions {
-            let id = s.id;
-            let here = Some(id) == self.session;
-            if naming == Some(id) {
-                out.push(self.rename_field(&t, cx).into_any_element());
-                continue;
-            }
-            // A double click names it, where it is.
-            let rename = cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
-                if ev.click_count() == 2 {
-                    ws.start_rename(crate::rename::What::Session(id), window, cx);
-                } else {
-                    ws.switch_session(id, window, cx);
-                }
-            });
-            // A right click: what can be done with it.
-            let menu = cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
-                ws.switch_session(id, window, cx);
-                ws.open_menu(MenuFor::Session(id), ev.position, cx);
-                cx.stop_propagation();
-            });
-            out.push(if alone {
-                // The only session: said, with nothing to switch to.
-                div()
-                    .id("place-session-only")
-                    .flex()
-                    .items_center()
-                    .px_2()
-                    .text_color(c(t.muted))
-                    .hover(|s| s.text_color(c(t.text)))
-                    .child(s.name)
-                    .on_mouse_down(MouseButton::Right, menu)
-                    .on_click(rename)
-                    .into_any_element()
+    ) -> gpui::AnyElement {
+        let id = s.id;
+        let here = Some(id) == self.session;
+        if matches!(
+            self.rename.as_ref().map(|r| r.what),
+            Some(crate::rename::What::Session(n)) if n == id
+        ) {
+            return self.rename_field(&t, cx).into_any_element();
+        }
+        // A click shows it; a double click names it, where it is.
+        let click = cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
+            if ev.click_count() == 2 {
+                ws.start_rename(crate::rename::What::Session(id), window, cx);
             } else {
-                tab(("place-session", id as usize).into(), here)
-                    .child(s.name)
-                    .on_mouse_down(MouseButton::Right, menu)
-                    .on_click(rename)
-                    .into_any_element()
-            });
-        }
-        // Then the windows of the one shown.
-        if !out.is_empty() {
-            out.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .px_1()
-                    .text_color(c(t.faint))
-                    .child("›")
-                    .into_any_element(),
-            );
-        }
-        out
+                ws.switch_session(id, window, cx);
+            }
+        });
+        // A right click: what can be done with it.
+        let menu = cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
+            ws.switch_session(id, window, cx);
+            ws.open_menu(MenuFor::Session(id), ev.position, cx);
+            cx.stop_propagation();
+        });
+        div()
+            .id(("place-session", id as usize))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .pl_2()
+            .text_color(if here { c(t.text) } else { c(t.muted) })
+            .hover(|d| d.text_color(c(t.text)))
+            .child(s.name.clone())
+            // Then its windows.
+            .child(div().text_color(c(t.faint)).child("›"))
+            .on_mouse_down(MouseButton::Right, menu)
+            .on_click(click)
+            .into_any_element()
     }
 
     /// Show the place after (or before) this one in this window, in the
@@ -3045,6 +3003,19 @@ impl Workspace {
         self.click_tab(window_id, window, cx);
     }
 
+    /// Show a window from the strip, whichever session it is in: that
+    /// session first when it is not the one shown, then the window.
+    fn show_tab(
+        &mut self,
+        session: u32,
+        window_id: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.switch_session(session, window, cx);
+        self.click_tab(window_id, window, cx);
+    }
+
     /// Show the tab at once, and ask tmux to select it.
     fn click_tab(&mut self, window_id: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.selecting = Some((window_id, std::time::Instant::now()));
@@ -3184,17 +3155,26 @@ impl Render for Workspace {
         let m = cell_metrics(window, &font(tf.family.clone()), px(tf.size), tf.spacing());
         let entity = cx.entity();
 
-        // Tabs: the session's windows by index.
-        let mut tabs: Vec<api::Window> = match (&self.current, self.session) {
-            (Some(t), Some(s)) => t
-                .windows
-                .iter()
-                .filter(|w| w.sessions.contains(&s))
-                .cloned()
-                .collect(),
-            _ => Vec::new(),
-        };
-        tabs.sort_by_key(|w| w.index);
+        // Tabs: each session's windows by index, the sessions in order.
+        let groups: Vec<(api::Session, Vec<api::Window>)> = self
+            .sessions()
+            .into_iter()
+            .map(|s| {
+                let mut tabs: Vec<api::Window> = self
+                    .current
+                    .as_ref()
+                    .map(|t| {
+                        t.windows
+                            .iter()
+                            .filter(|w| w.sessions.contains(&s.id))
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                tabs.sort_by_key(|w| w.index);
+                (s, tabs)
+            })
+            .collect();
         let active = self.active_window().map(|w| w.id);
         // Compact status: only when something is not normal.
         let status = {
@@ -3282,14 +3262,13 @@ impl Render for Workspace {
             || crate::envview::strip(&t).is_some()
             || crate::webcomp::offer(&t).is_some()
             || crate::live::with(|l| l.refused.clone()).flatten().is_some();
-        let tab_count = tabs.len();
-        let session_count = self.sessions().len();
+        let tab_count: usize = groups.iter().map(|(_, tabs)| tabs.len()).sum();
+        let session_count = groups.len();
         // A window's name or a session's is typed into this strip.
         let naming_window = matches!(
             self.rename.as_ref().map(|r| r.what),
             Some(crate::rename::What::Window(_) | crate::rename::What::Session(_))
         );
-        let session_tabs = self.session_tabs(t, cx);
         // What is not normal, said at the strip's right.
         let said = div()
             .flex()
@@ -3365,67 +3344,86 @@ impl Render for Workspace {
             .border_t_1()
             .border_color(c(t.divider))
             .text_size(px(12.0))
-            // The sessions of the place in view, then the windows of the
-            // one shown.
-            .children(session_tabs)
-            .children(tabs.into_iter().map(|w| {
-                let id = w.id;
-                let is_active = Some(id) == active;
-                // A plain label; the active one in full text color with
-                // a line over it in the place's colour, like the focused
-                // pane's edge.
-                let naming = matches!(
-                    self.rename.as_ref().map(|r| r.what),
-                    Some(crate::rename::What::Window(n)) if n == id
-                );
-                let tab = div()
-                    .id(("tab", id as usize))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(5.0))
-                    .px_2()
-                    .mb(px(2.0))
-                    .rounded_b(px(5.0))
-                    .border_t_2()
-                    .border_color(if is_active {
-                        c(place_line)
-                    } else {
-                        gpui::transparent_black().into()
-                    })
-                    .when(is_active, |d| d.bg(c(t.selected)))
-                    .text_color(if is_active { c(t.text) } else { c(t.muted) })
-                    .hover(|s| s.text_color(c(t.text)));
-                // The window's number, as tmux counts it (the prefix and
-                // the digit selects it), small beside the name.
-                let number = div()
-                    .text_size(px(10.0))
-                    .text_color(c(t.faint))
-                    .child(w.index.to_string());
-                if naming {
-                    // The number stays; the name is the field.
-                    tab.child(number).child(self.rename_field(&t, cx))
-                } else {
-                    tab.child(number)
-                        .child(w.name)
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
-                                ws.click_tab(id, window, cx);
-                                ws.open_menu(MenuFor::Window(id), ev.position, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
-                            // A double click names it, where it is.
-                            if ev.click_count() == 2 {
-                                ws.start_rename(crate::rename::What::Window(id), window, cx);
+            // Each session of the place in view by its name, then its
+            // windows: every window of the machine is one click away.
+            .children({
+                let mut strip: Vec<gpui::AnyElement> = Vec::new();
+                for (s, tabs) in groups {
+                    let sid = s.id;
+                    let shown = Some(sid) == self.session;
+                    // Room between one session's windows and the next.
+                    if !strip.is_empty() {
+                        strip.push(div().w(px(6.0)).into_any_element());
+                    }
+                    strip.push(self.session_label(&s, t, cx));
+                    for w in tabs {
+                        let id = w.id;
+                        let is_active = shown && Some(id) == active;
+                        // A plain label; the active one in full text color with
+                        // a line over it in the place's colour, like the focused
+                        // pane's edge.
+                        let naming = matches!(
+                            self.rename.as_ref().map(|r| r.what),
+                            Some(crate::rename::What::Window(n)) if n == id
+                        );
+                        let tab = div()
+                            .id(("tab", ((sid as usize) << 32) | id as usize))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
+                            .px_2()
+                            .mb(px(2.0))
+                            .rounded_b(px(5.0))
+                            .border_t_2()
+                            .border_color(if is_active {
+                                c(place_line)
                             } else {
-                                ws.click_tab(id, window, cx);
-                            }
-                        }))
+                                gpui::transparent_black().into()
+                            })
+                            .when(is_active, |d| d.bg(c(t.selected)))
+                            .text_color(if is_active { c(t.text) } else { c(t.muted) })
+                            .hover(|s| s.text_color(c(t.text)));
+                        // The window's number, as tmux counts it (the prefix and
+                        // the digit selects it), small beside the name.
+                        let number = div()
+                            .text_size(px(10.0))
+                            .text_color(c(t.faint))
+                            .child(w.index.to_string());
+                        let tab = if naming {
+                            // The number stays; the name is the field.
+                            tab.child(number).child(self.rename_field(&t, cx))
+                        } else {
+                            tab.child(number)
+                                .child(w.name)
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
+                                        ws.show_tab(sid, id, window, cx);
+                                        ws.open_menu(MenuFor::Window(id), ev.position, cx);
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                                .on_click(cx.listener(
+                                    move |ws, ev: &gpui::ClickEvent, window, cx| {
+                                        // A double click names it, where it is.
+                                        if ev.click_count() == 2 {
+                                            ws.start_rename(
+                                                crate::rename::What::Window(id),
+                                                window,
+                                                cx,
+                                            );
+                                        } else {
+                                            ws.show_tab(sid, id, window, cx);
+                                        }
+                                    },
+                                ))
+                        };
+                        strip.push(tab.into_any_element());
+                    }
                 }
-            }))
+                strip
+            })
             .child(div().flex_1())
             .child(said);
         // With one session, one window and nothing to say, the strip is
