@@ -180,12 +180,10 @@ fn change_pin(socket: PathBuf, name: String, window: u32, show: bool) {
 
 /// The app a pane's view draws instead of its terminal: the registered app
 /// whose host is the pane's program, or for a view pane the instance and
-/// the view it shows, for a pane of the local daemon (whose `apps.view`
-/// and `apps.tree` serve it). `None` draws the terminal.
-fn app_drawn<'a>(p: &'a api::Pane, via: &replica::Via) -> Option<(&'a str, Option<&'a str>)> {
-    if *via != replica::Via::Local {
-        return None;
-    }
+/// the view it shows. The same on this machine and on a host, whose
+/// daemon serves `apps.view` and `apps.tree` through the local one.
+/// `None` draws the terminal.
+fn app_drawn<'a>(p: &'a api::Pane, _via: &replica::Via) -> Option<(&'a str, Option<&'a str>)> {
     p.app
         .as_ref()
         .map(|a| (a.instance.as_str(), a.view_pane.then_some(a.view.as_str())))
@@ -2707,6 +2705,7 @@ impl Workspace {
         if let Some((instance, shows)) = app_drawn(p, &self.via) {
             let (instance, shows) = (instance.to_owned(), shows.map(str::to_owned));
             let socket = self.socket.clone();
+            let via = self.via.clone();
             let ws = cx.entity().downgrade();
             let view = cx.new(|cx| {
                 crate::panel::AppPanel::follow(
@@ -2714,6 +2713,7 @@ impl Workspace {
                     instance.clone(),
                     shows.clone(),
                     socket,
+                    via,
                     ws,
                     cx,
                 )
@@ -6825,8 +6825,12 @@ mod tests {
             ..api::PaneApp::default()
         });
         assert_eq!(app_drawn(&p, &local), Some(("local.x-1", None)));
-        // A host's panes: its own daemon serves their views, not this one.
-        assert_eq!(app_drawn(&p, &replica::Via::Host("h".into())), None);
+        // A host's panes are drawn the same: its daemon serves their views
+        // through this one.
+        assert_eq!(
+            app_drawn(&p, &replica::Via::Host("h".into())),
+            Some(("local.x-1", None))
+        );
         // A view pane: the instance's view it shows, so another view of
         // the same instance is another drawing.
         p.app = Some(api::PaneApp {
