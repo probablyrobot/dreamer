@@ -411,3 +411,101 @@ async fn session_churn_leaves_one_client_per_session() {
     let survivor = s.pane_of("churn3x2:");
     streams(&s, &c, survivor, "LAST").await;
 }
+
+/// The size tmux has for the window of `target`.
+fn window_size(s: &Setup, target: &str) -> (u32, u32) {
+    let said = s
+        .tmux
+        .format(target, "#{window_width} #{window_height}")
+        .expect("window size");
+    let mut n = said.split(' ').map(|n| n.parse::<u32>().expect("a number"));
+    (n.next().expect("width"), n.next().expect("height"))
+}
+
+fn window_of(s: &Setup, target: &str) -> u32 {
+    s.tmux
+        .format(target, "#{window_id}")
+        .expect("window id")
+        .trim_start_matches('@')
+        .parse()
+        .expect("window number")
+}
+
+async fn size(c: &Client, window: u32, cols: u32, rows: u32, release: bool) -> api::SizeResult {
+    match c
+        .call(Request::TmuxSizeWindow(api::SizeWindow {
+            window,
+            cols,
+            rows,
+            client: 7,
+            release,
+            ..api::SizeWindow::default()
+        }))
+        .await
+    {
+        Ok(Response::TmuxSizeWindow(r)) => r,
+        other => panic!("size: {other:?}"),
+    }
+}
+
+async fn until_size(s: &Setup, target: &str, want: (u32, u32)) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let now = window_size(s, target);
+        if now == want {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{target} is {now:?}, not {want:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// tmux counts a control client's window size only for the windows of
+/// its session, so a window in another session is sized through that
+/// session's client, and handed back the same way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_in_another_session_is_sized_and_handed_back() {
+    let s = Setup::new(&["work"]);
+    // As a user's server is: the test server holds its windows at one size.
+    s.tmux
+        .run_checked(&["set-option", "-g", "window-size", "latest"])
+        .expect("window-size");
+    let c = s.client().await;
+    wait_live(&c, s.pane_of("work:")).await;
+    let (main, work) = (window_of(&s, "main:"), window_of(&s, "work:"));
+
+    // The other session's window takes the size asked for.
+    let r = size(&c, work, 131, 43, false).await;
+    assert!(r.applied && r.owner, "{r:?}");
+    until_size(&s, "work:", (131, 43)).await;
+    // And the main session's, as before; neither changes the other.
+    let r = size(&c, main, 90, 28, false).await;
+    assert!(r.applied, "{r:?}");
+    until_size(&s, "main:", (90, 28)).await;
+    assert_eq!(window_size(&s, "work:"), (131, 43));
+    // A second size for the same window is applied too.
+    size(&c, work, 77, 21, false).await;
+    until_size(&s, "work:", (77, 21)).await;
+
+    // Released: nobody owns the window's size, and the session's client
+    // is left out of sizing again, so tmux sizes the window from the
+    // user's other clients (with none attached, it stays as it is).
+    let r = size(&c, work, 0, 0, true).await;
+    assert_eq!(r.owner_client, None, "{r:?}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let flags = s
+            .tmux
+            .run_checked(&["list-clients", "-t", "work", "-F", "#{client_flags}"])
+            .expect("clients");
+        if flags.lines().all(|f| f.contains("ignore-size")) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{flags}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(window_size(&s, "main:"), (90, 28));
+}

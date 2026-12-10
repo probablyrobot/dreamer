@@ -221,6 +221,12 @@ pub(crate) enum Control {
     States {
         reply: oneshot::Sender<Vec<(TmuxPaneId, PaneGeneration, MirrorState)>>,
     },
+    /// A control client attached to one of these sessions, and whether it
+    /// is the main connection.
+    Client {
+        sessions: Vec<u32>,
+        reply: oneshot::Sender<Option<(Connection, bool)>>,
+    },
     /// Into the Cold tier, unless anything follows the pane.
     Cool {
         pane: TmuxPaneId,
@@ -843,6 +849,20 @@ impl MirrorHost {
         self.typed
             .lock()
             .is_ok_and(|t| t.get(&pane).is_some_and(|at| *at > since))
+    }
+
+    /// A control client attached to one of `sessions`: the main connection
+    /// when its session is among them, else that session's own client.
+    /// `None` while no such client is up. tmux counts a control client's
+    /// window size only for the windows of its session, so a window is
+    /// sized through a client of a session that holds it.
+    pub async fn client_for(&self, sessions: Vec<u32>) -> Option<(Connection, bool)> {
+        let (reply, answer) = oneshot::channel();
+        self.control
+            .send(Control::Client { sessions, reply })
+            .await
+            .ok()?;
+        answer.await.ok().flatten()
     }
 
     /// The depth of every queue on this connection's terminal path.

@@ -814,6 +814,17 @@ impl Router {
                     self.inputs.insert(pane, at);
                 }
             }
+            Control::Client { sessions, reply } => {
+                let found = if sessions.contains(&self.primary) {
+                    Some((self.conn.clone(), true))
+                } else {
+                    sessions
+                        .iter()
+                        .find_map(|s| self.conn_of(*s).cloned())
+                        .map(|c| (c, false))
+                };
+                let _ = reply.send(found);
+            }
             Control::Queues { reply } => {
                 let _ = reply.send(crate::RouterQueues {
                     events: self.events.len() + self.streams.len(),
