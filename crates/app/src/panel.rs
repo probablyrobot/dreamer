@@ -450,12 +450,22 @@ impl AppPanel {
                 // bridge to its app. A page from the app's package is a
                 // file on the host, which this machine does not have: the
                 // node keeps its address, as in a terminal.
+                //
+                // Only an address this program itself reads as the host's
+                // loopback is loaded, and only through the forward. The
+                // address is the host's app's to choose: any other one
+                // would be loaded from this machine, and one that
+                // Chromium takes for the loopback where this program does
+                // not (`127.1`, a numeric address) would reach this
+                // machine's own services.
                 Some(host) => {
-                    if !p.dir.is_empty() {
+                    let Some(port) =
+                        workspace_config::browser::loopback_port(&url).filter(|_| p.dir.is_empty())
+                    else {
                         continue;
-                    }
+                    };
                     let host = host.to_owned();
-                    let port = workspace_config::browser::loopback_port(&url);
+                    let port = Some(port);
                     let socket = self.socket.clone();
                     gpui::AppContext::new(cx, |cx| {
                         let mut w = crate::web::WebPane::new(

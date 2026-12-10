@@ -472,7 +472,9 @@ with `hosts.watch`, `hosts.subscribe`, and `hosts.call`.
   as local ones are, and keys and clicks reach the app on the host. A
   `terminal` node shows the host's pane. A `web` node whose page is on
   the host's loopback is drawn through a forward, as a web pane's is; it
-  is a plain page, with no bridge to its app.
+  is a plain page, with no bridge to its app. A `web` node with any other
+  address is not drawn: the address is the host's app's to choose, and
+  nothing it names is loaded from this machine.
 - **What differs from a local window.** The fallback attach command for floating panes and tmux modes is not offered
   yet, because a local `tmux attach` cannot reach a remote server. In an
   app pane, a page from the app's own package and an `image` are files on
