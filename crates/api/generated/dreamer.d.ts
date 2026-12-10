@@ -1233,7 +1233,7 @@ declare namespace Dreamer {
     launch_id: string;
     /** The contents of the ticket file. */
     ticket: string;
-    /** A view pane's program taking its pane back after a daemon restart, with no ticket: accepted only from the pane's recorded process, once per daemon start. Since API 1.75. */
+    /** A view pane's program or a pane app taking its pane back after a daemon restart, with no ticket: accepted only from the recorded process, and answered with the grant recorded at launch. Since API 1.75. */
     resume: boolean;
   }
 

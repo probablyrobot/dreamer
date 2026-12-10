@@ -21,9 +21,9 @@
 //! It talks to its host's daemon. Launched by `dream app run`, it first
 //! registers with its single-use ticket and then holds that narrow grant.
 //! When the daemon goes away it keeps showing the last data, marked
-//! stale, and reconnects with backoff; an app that had registered does
-//! not reconnect with more than it was granted, so it stays stale and
-//! asks to be relaunched.
+//! stale, and reconnects with backoff; an app that had registered
+//! resumes with the grant it was launched with, never more, and one the
+//! daemon refuses stays stale and asks to be relaunched.
 
 mod bound;
 mod view;

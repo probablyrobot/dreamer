@@ -1155,8 +1155,8 @@ pub async fn run_process_with(
                             }
                             dirty = true;
                         }
-                        Err(e) => {
-                            gave_up = registered;
+                        Err((e, over)) => {
+                            gave_up = over;
                             retry = now + backoff;
                             backoff = (backoff * 2).min(Duration::from_secs(5));
                             if !matches!(app.link, Link::Stale(..)) {
@@ -1217,6 +1217,11 @@ pub async fn run_process_with(
         }
         if let Some(why) = lost {
             conn = None;
+            // The publishers ended with the connection; the next one
+            // starts them again and sends the whole views.
+            hosting = None;
+            hosting_tree = None;
+            hosting_views.clear();
             follower.reset();
             terminals = None;
             if let Some(r) = running.as_ref() {

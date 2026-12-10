@@ -1680,3 +1680,241 @@ fn the_usage_example_pinned_shows_live_values_in_two_windows() {
         .await;
     });
 }
+
+const TABLE: &str = r#"
+schema_version = 2
+id = "test.table"
+version = "0.1.0"
+title = "Table"
+capabilities = ["tmux.topology"]
+root = "panes"
+
+[data.panes]
+method = "tmux.topology"
+path = "panes"
+events = ["tmux.topology"]
+
+[nodes.panes]
+type = "table"
+title = "Panes"
+source = "panes"
+row_key = "id"
+columns = ["id", "current_command"]
+"#;
+
+/// The app in pane `pane`, as the topology marks it: its instance, and
+/// whether its host is connected.
+async fn pane_app(c: &client::Client, pane: u32) -> Option<(String, bool)> {
+    let Ok(Response::TmuxTopology(t)) = c.call(Request::TmuxTopology(Default::default())).await
+    else {
+        return None;
+    };
+    t.panes
+        .into_iter()
+        .find(|p| p.id == pane)
+        .and_then(|p| p.app)
+        .map(|a| (a.instance, a.live))
+}
+
+/// Pane `pane`'s tree, and whether its host is connected.
+async fn pane_tree(c: &client::Client, pane: u32) -> Option<(view_tree::Frame, bool)> {
+    let answer = c
+        .call(Request::AppsTree(api::AppTreeQuery {
+            pane,
+            wait_ms: Some(0),
+            ..api::AppTreeQuery::default()
+        }))
+        .await;
+    let Ok(Response::AppsTree(t)) = answer else {
+        return None;
+    };
+    let mut m = view_tree::Mirror::default();
+    m.take(t.seq, &t.tree, &t.patches).ok()?;
+    m.frame.map(|f| (f, t.live))
+}
+
+/// The label of the counter's button in pane `pane`.
+async fn counted(c: &client::Client, pane: u32) -> Option<String> {
+    let (f, live) = pane_tree(c, pane).await?;
+    match f.root.find("add").map(|n| &n.kind) {
+        Some(view_tree::Kind::Button { label, .. }) if live => Some(label.clone()),
+        _ => None,
+    }
+}
+
+async fn connect(s: &Setup) -> client::Client {
+    client::Client::connect(&s.root.join("rt/dreamerd.sock"), "test")
+        .await
+        .expect("connect")
+}
+
+async fn press_enter(c: &client::Client, pane: u32) {
+    c.call(Request::AppsInput(api::AppInput {
+        pane,
+        key: "Enter".into(),
+        ..api::AppInput::default()
+    }))
+    .await
+    .expect("input");
+}
+
+#[test]
+fn a_pane_app_takes_its_pane_back_after_a_restart_with_the_grant_it_had() {
+    let mut s = setup();
+    let counter = s.root.join("counter");
+    std::fs::create_dir_all(&counter).expect("dir");
+    std::fs::write(counter.join("app.toml"), COUNTER).expect("manifest");
+    std::fs::write(counter.join("app.js"), COUNTER_JS).expect("app.js");
+    let table = s.root.join("table");
+    std::fs::create_dir_all(&table).expect("dir");
+    std::fs::write(table.join("app.toml"), TABLE).expect("manifest");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    // Two pane apps, one of each kind: a script, and a manifest that reads
+    // the topology under a grant of only that.
+    let (count_pane, table_pane) = rt.block_on(async {
+        let c = connect(&s).await;
+        let Ok(Response::TmuxTopology(t)) = c.call(Request::TmuxTopology(Default::default())).await
+        else {
+            panic!("no topology");
+        };
+        let mut panes = Vec::new();
+        for (id, dir, methods) in [
+            ("test.counter", &counter, vec![]),
+            (
+                "test.table",
+                &table,
+                vec!["tmux.topology", "events.subscribe", "events.unsubscribe"],
+            ),
+        ] {
+            let launched = c
+                .call(Request::AppsLaunch(api::LaunchApp {
+                    app_id: id.into(),
+                    grant: Some(api::Grant {
+                        methods: methods.into_iter().map(String::from).collect(),
+                        all_panes: id == "test.table",
+                        ..api::Grant::default()
+                    }),
+                    argv: vec![APP.into(), dir.join("app.toml").display().to_string()],
+                    session: t.sessions[0].id,
+                    ..api::LaunchApp::default()
+                }))
+                .await;
+            let Ok(Response::AppsLaunch(l)) = launched else {
+                panic!("not launched: {launched:?}");
+            };
+            panes.push(l.pane);
+        }
+        let (count_pane, table_pane) = (panes[0], panes[1]);
+        until("the counter drawn", async || {
+            (counted(&c, count_pane).await? == "count 0").then_some(())
+        })
+        .await;
+        // It has counted before the restart: what it holds is its own.
+        for n in 1..=2 {
+            press_enter(&c, count_pane).await;
+            until("a count before the restart", async || {
+                (counted(&c, count_pane).await? == format!("count {n}")).then_some(())
+            })
+            .await;
+        }
+        until("the table's rows", async || {
+            let (f, live) = pane_tree(&c, table_pane).await?;
+            (live && !f.root.find("panes")?.children.is_empty()).then_some(())
+        })
+        .await;
+        (count_pane, table_pane)
+    });
+    let before = rt.block_on(async {
+        let c = connect(&s).await;
+        (
+            pane_app(&c, count_pane).await.expect("the counter's pane"),
+            pane_app(&c, table_pane).await.expect("the table's pane"),
+        )
+    });
+
+    s.restart_daemon();
+    rt.block_on(async {
+        let c = connect(&s).await;
+        // Both are their panes' hosts again, as the same instances, with
+        // no relaunch: the counter still holds its count.
+        within(15, "both pane apps live again", async || {
+            let now = (
+                pane_app(&c, count_pane).await?,
+                pane_app(&c, table_pane).await?,
+            );
+            (now.0 == (before.0.0.clone(), true) && now.1 == (before.1.0.clone(), true))
+                .then_some(())
+        })
+        .await;
+        until("the counter's view again", async || {
+            (counted(&c, count_pane).await? == "count 2").then_some(())
+        })
+        .await;
+        // Keys reach it through the new daemon.
+        press_enter(&c, count_pane).await;
+        until("a count after the restart", async || {
+            (counted(&c, count_pane).await? == "count 3").then_some(())
+        })
+        .await;
+        // The table reads the topology again, under its grant: a new
+        // window shows up as a row.
+        tmux(&s, &["new-window", "-d", "-n", "later", "sleep 600"]);
+        until("the table follows the topology again", async || {
+            let (f, live) = pane_tree(&c, table_pane).await?;
+            let rows = serde_json::to_string(&f.root.find("panes")?).ok()?;
+            (live && rows.contains("sleep") && !screen(&s, table_pane).contains("relaunch"))
+                .then_some(())
+        })
+        .await;
+
+        // The record holds each app's own grant, and it is what came back.
+        let record: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(s.root.join("st/instances.json")).expect("the record"),
+        )
+        .expect("json");
+        let apps = record["apps"].as_object().expect("the pane apps");
+        let of = |pane: u32| {
+            apps.iter()
+                .find(|(_, a)| a["pane"] == serde_json::json!(pane))
+                .map(|(id, a)| (id.clone(), a.clone()))
+                .expect("the pane's record")
+        };
+        let (count_id, count) = of(count_pane);
+        assert_eq!(count["grant"]["methods"], serde_json::json!([]), "{count}");
+        assert_eq!(count["grant"]["panes"], serde_json::json!([count_pane]));
+        assert_eq!(
+            of(table_pane).1["grant"]["methods"],
+            serde_json::json!(["tmux.topology", "events.subscribe", "events.unsubscribe"])
+        );
+
+        // Another process cannot take the pane, launch id or not; and the
+        // app stays its host.
+        let other = connect(&s).await;
+        let refused = other
+            .call(Request::AppsRegister(api::RegisterApp {
+                launch_id: count_id,
+                resume: true,
+                ..api::RegisterApp::default()
+            }))
+            .await;
+        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(
+            pane_app(&c, count_pane).await,
+            Some((before.0.0.clone(), true))
+        );
+    });
+
+    // Once more: an app resumes after every restart, not only the first.
+    s.restart_daemon();
+    rt.block_on(async {
+        let c = connect(&s).await;
+        within(15, "the counter live after a second restart", async || {
+            (counted(&c, count_pane).await? == "count 3").then_some(())
+        })
+        .await;
+    });
+}

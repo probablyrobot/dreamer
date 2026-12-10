@@ -63,8 +63,8 @@ struct Pending {
 /// What a registration is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Registered {
-    /// A pane app: the host of its pane.
-    Pane,
+    /// A pane app: the host of its pane, whose process is `.0`.
+    Pane(u32),
     /// An instance's program (`apps.start`), with no pane.
     Instance,
     /// A view pane's program (`apps.open_view`): it shows the view `.1` of
@@ -470,7 +470,7 @@ impl Apps {
                 pane,
                 grant: Some(grant),
             },
-            Registered::Pane,
+            Registered::Pane(root),
         ))
     }
 }
@@ -700,6 +700,13 @@ impl Apps {
         {
             self.bump();
         }
+    }
+
+    /// Whether pane `pane` has an app host connected now.
+    pub fn pane_live(&self, pane: u32) -> bool {
+        self.hosted
+            .lock()
+            .is_ok_and(|h| h.get(&Host::Pane(pane)).is_some_and(|e| e.live))
     }
 
     /// Whether instance `instance`'s host is connected, and its named views.

@@ -1099,10 +1099,22 @@ async fn register(state: &Arc<State>, conn: &Conn, req: &wire::Request) -> wire:
         Ok(p) => p,
         Err(e) => return failure(req.id, RpcError::new(code::INVALID_PARAMS, e.to_string())),
     };
-    // A view pane's program taking its pane back after a restart.
+    // A view pane's program, or a pane app, taking its pane back after a
+    // restart.
     if p.resume {
         return match crate::record::resume(state, &p.launch_id, conn.peer_pid).await {
-            Ok(h) => {
+            // The grant it was launched with, and no other.
+            Ok(crate::record::Resumed::App(a)) => {
+                let r = api::Registration {
+                    instance: a.instance,
+                    app_id: a.app_id,
+                    pane: a.pane,
+                    grant: Some(a.grant),
+                };
+                host(state, conn, &p.launch_id, &r, false).await;
+                ok(req.id, r.encode_to_vec())
+            }
+            Ok(crate::record::Resumed::Holder(h)) => {
                 let grant = api::Grant {
                     panes: vec![u32::MAX],
                     ..api::Grant::default()
@@ -1193,43 +1205,71 @@ async fn register(state: &Arc<State>, conn: &Conn, req: &wire::Request) -> wire:
                 }
                 return ok(req.id, r.encode_to_vec());
             }
+            // Kept, so a pane app can take its pane back after a restart.
+            if let (crate::apps::Registered::Pane(root), Some(peer)) = (&kind, conn.peer_pid) {
+                state.record.hosted(
+                    &p.launch_id,
+                    crate::record::PaneApp {
+                        pane: r.pane,
+                        pid: *root,
+                        peer,
+                        instance: r.instance.clone(),
+                        app_id: r.app_id.clone(),
+                        grant: r.grant.clone().unwrap_or_default(),
+                    },
+                );
+            }
             let headless = kind == crate::apps::Registered::Instance;
-            if !headless {
-                state.events.app(&p.launch_id, r.pane);
-            }
-            if let Ok(mut me) = conn.identity.lock() {
-                *me = Some(crate::messages::Identity {
-                    instance: r.instance.clone(),
-                    app_id: Some(r.app_id.clone()),
-                    pane: (!headless).then_some(r.pane),
-                });
-            }
-            // The pane is an app pane now (or the instance is hosted):
-            // keys for it come here, and watchers see it marked.
-            let granted = r.grant.clone().unwrap_or_default();
-            let key = if headless {
-                crate::apps::Host::Instance(r.instance.clone())
-            } else {
-                crate::apps::Host::Pane(r.pane)
-            };
-            let mut keys = state
-                .apps
-                .host(key, &r.instance, &r.app_id, &granted, conn.id);
-            let (to, pane) = (conn.clone(), r.pane);
-            tokio::spawn(async move {
-                while let Some(mut input) = keys.recv().await {
-                    input.pane = pane;
-                    if !to.event(TOPIC_APP_INPUT, input.encode_to_vec()).await {
-                        return;
-                    }
-                }
-            });
-            if let Some(ep) = state.endpoint.lock().await.as_ref() {
-                crate::service::publish_topology(state, ep);
-            }
+            host(state, conn, &p.launch_id, &r, headless).await;
             ok(req.id, r.encode_to_vec())
         }
         Err(e) => failure(req.id, e),
+    }
+}
+
+/// The connection is an app's host from now on, as registration `r` says:
+/// it holds the app's grant, keys for the app come to it, and watchers see
+/// its pane marked. `headless` is an instance with no pane.
+async fn host(
+    state: &Arc<State>,
+    conn: &Conn,
+    launch_id: &str,
+    r: &api::Registration,
+    headless: bool,
+) {
+    let granted = r.grant.clone().unwrap_or_default();
+    if let Ok(mut g) = conn.grant.lock() {
+        *g = crate::grants::Grant(granted.clone());
+    }
+    if !headless {
+        state.events.app(launch_id, r.pane);
+    }
+    if let Ok(mut me) = conn.identity.lock() {
+        *me = Some(crate::messages::Identity {
+            instance: r.instance.clone(),
+            app_id: Some(r.app_id.clone()),
+            pane: (!headless).then_some(r.pane),
+        });
+    }
+    let key = if headless {
+        crate::apps::Host::Instance(r.instance.clone())
+    } else {
+        crate::apps::Host::Pane(r.pane)
+    };
+    let mut keys = state
+        .apps
+        .host(key, &r.instance, &r.app_id, &granted, conn.id);
+    let (to, pane) = (conn.clone(), r.pane);
+    tokio::spawn(async move {
+        while let Some(mut input) = keys.recv().await {
+            input.pane = pane;
+            if !to.event(TOPIC_APP_INPUT, input.encode_to_vec()).await {
+                return;
+            }
+        }
+    });
+    if let Some(ep) = state.endpoint.lock().await.as_ref() {
+        crate::service::publish_topology(state, ep);
     }
 }
 

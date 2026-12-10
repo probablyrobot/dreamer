@@ -357,8 +357,9 @@ before installing. Nothing an app sends can widen its own grant.
 - **Closing the window** changes nothing: apps keep running.
 - **Restarting the daemon** (`dream restart`, an update): instances
   that have a view pane open come back by themselves, and those panes
-  reconnect without being reopened. A simple pane app shows its last screen, marked stale, until
-  you launch it again.
+  reconnect without being reopened. A simple pane app keeps running,
+  shows its last screen marked stale for a moment, and reconnects by
+  itself with the grant it had.
 - **Removing an app** while the daemon is down: its panes say so.
 
 ## Examples to read
