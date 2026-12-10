@@ -474,8 +474,18 @@ with `hosts.watch`, `hosts.subscribe`, and `hosts.call`.
   ([web-panes.md](web-panes.md#pages-of-a-remote-host)). The profile form
   does not show the key: write it in `hosts.yaml`.
 - **Title.** The window title starts with the host's name.
+- **App panes.** A host's app panes and view panes are drawn natively,
+  as local ones are, and keys and clicks reach the app on the host. A
+  `terminal` node shows the host's pane. A `web` node whose page is on
+  the host's loopback is drawn through a forward, as a web pane's is; it
+  is a plain page, with no bridge to its app. A `web` node with any other
+  address is not drawn: the address is the host's app's to choose, and
+  nothing it names is loaded from this machine.
 - **What differs from a local window.** The fallback attach command for floating panes and tmux modes is not offered
-  yet, because a local `tmux attach` cannot reach a remote server.
+  yet, because a local `tmux attach` cannot reach a remote server. In an
+  app pane, a page from the app's own package and an `image` are files on
+  the host and are not drawn; a transcript or log bound to a stream of
+  the host's daemon is not followed.
 
 **Profiles.** "Add a host profile…", "Edit a host profile…", and "Remove a
 host profile…" in the palette change `hosts.yaml`
@@ -596,8 +606,9 @@ When the host stops (the pane stays open, for example with
 `remain-on-exit`), or the daemon cannot be reached, the pane keeps
 showing the last view, with `stale:` and the reason in its status line.
 When a pane's program becomes an app host, or stops being one, its view
-is replaced on the next topology update. App panes are drawn for local
-windows only; a remote host's app panes show their terminals.
+is replaced on the next topology update. A host's app panes are drawn the same way: the tree and the input
+travel through the local daemon to the host's
+([Remote hosts](#remote-hosts)).
 
 A live preview (`dream app preview DIR --open`,
 [termapp.md](termapp.md#live-preview)) is an app pane like any other:

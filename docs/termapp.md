@@ -1103,8 +1103,8 @@ dream app view local.monitor-3fa2c1 --session '$0'   # main view, new window
   its input goes to the instance with the view's name. When the
   instance's program stops, the view stays, marked stale with the
   reason, until it is back. Pages (`web` nodes) in a view pane cannot
-  call the app. In a remote host's session, view panes are drawn by
-  their program, as text, as app panes are.
+  call the app. In a remote host's session, view panes and app panes are
+  drawn natively too, from the host's daemon through the local one.
 - **When the instance is stopped**, its view panes stay open and say so;
   close them as any pane.
 - **Closing it** leaves the instance and its other panes running. Keys

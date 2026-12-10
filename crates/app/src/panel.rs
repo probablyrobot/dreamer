@@ -113,6 +113,10 @@ pub(crate) struct AppPanel {
     follow: std::cell::RefCell<HashMap<String, bound::Follow>>,
     /// The daemon `terminal` nodes' panes are followed through.
     socket: PathBuf,
+    /// Where the app runs: this machine, or a host reached through the
+    /// local daemon. Its tree, its input and the panes and pages it shows
+    /// all go the same way.
+    via: replica::Via,
     /// The panes `terminal` nodes show, each followed by a feed of its own,
     /// with the newest frame painted.
     embedded: HashMap<u32, Embedded>,
@@ -277,6 +281,7 @@ impl AppPanel {
             calls: tokio::sync::mpsc::unbounded_channel().0,
             follow: Default::default(),
             socket: daemon,
+            via: replica::Via::Local,
             embedded: HashMap::new(),
             pictures: HashMap::new(),
             pages: Pages::default(),
@@ -292,6 +297,7 @@ impl AppPanel {
         instance: String,
         shows: Option<String>,
         socket: PathBuf,
+        via: replica::Via,
         workspace: gpui::WeakEntity<crate::workspace::Workspace>,
         cx: &mut Context<Self>,
     ) -> AppPanel {
@@ -312,6 +318,7 @@ impl AppPanel {
             seq.clone(),
         );
         let daemon = socket.clone();
+        let route = via.clone();
         let of = instance.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("dreamer-app-pane-{pane}"))
@@ -337,7 +344,7 @@ impl AppPanel {
                     Some(view) => Target::View { instance: of, view },
                     None => Target::Pane(pane),
                 };
-                rt.block_on(follow_pane(target, socket, channels, shared, wake));
+                rt.block_on(follow_pane(target, socket, route, channels, shared, wake));
             });
         if let Err(why) = spawned
             && let Ok(mut e) = ended.lock()
@@ -374,6 +381,7 @@ impl AppPanel {
             calls,
             follow: Default::default(),
             socket: daemon,
+            via,
             embedded: HashMap::new(),
             pictures: HashMap::new(),
             pages: Pages {
@@ -424,9 +432,56 @@ impl AppPanel {
                 }),
             };
             let (pane, ws, url) = (*pane, ws.clone(), p.url.clone());
-            let view = gpui::AppContext::new(cx, |cx| {
-                crate::web::WebPane::new(pane, url, Default::default(), Some(page), ws, window, cx)
-            });
+            let view = match self.via.host() {
+                None => gpui::AppContext::new(cx, |cx| {
+                    crate::web::WebPane::new(
+                        pane,
+                        url,
+                        Default::default(),
+                        Some(page),
+                        ws,
+                        window,
+                        cx,
+                    )
+                }),
+                // An app on a host: its page is the host's. One on the
+                // host's loopback is reached as a web pane's is there,
+                // through a forward; it is a plain page here, with no
+                // bridge to its app. A page from the app's package is a
+                // file on the host, which this machine does not have: the
+                // node keeps its address, as in a terminal.
+                //
+                // Only an address this program itself reads as the host's
+                // loopback is loaded, and only through the forward. The
+                // address is the host's app's to choose: any other one
+                // would be loaded from this machine, and one that
+                // Chromium takes for the loopback where this program does
+                // not (`127.1`, a numeric address) would reach this
+                // machine's own services.
+                Some(host) => {
+                    let Some(port) =
+                        workspace_config::browser::loopback_port(&url).filter(|_| p.dir.is_empty())
+                    else {
+                        continue;
+                    };
+                    let host = host.to_owned();
+                    let port = Some(port);
+                    let socket = self.socket.clone();
+                    gpui::AppContext::new(cx, |cx| {
+                        let mut w = crate::web::WebPane::new(
+                            pane,
+                            url,
+                            Default::default(),
+                            None,
+                            ws,
+                            window,
+                            cx,
+                        );
+                        w.reach_from(host, port, socket, cx);
+                        w
+                    })
+                }
+            };
             self.pages.views.insert(n.key.clone(), view);
         }
     }
@@ -466,7 +521,7 @@ impl AppPanel {
             }
             let Ok(feed) = Feed::start_frames(
                 self.socket.clone(),
-                replica::Via::Local,
+                self.via.clone(),
                 Some(pane),
                 None,
                 crate::live::frames(),
@@ -1038,6 +1093,7 @@ impl Target {
 async fn follow_pane(
     target: Target,
     socket: PathBuf,
+    via: replica::Via,
     (mut inputs, mut calls, mut bridge): Channels,
     shared: Shared,
     wake: impl Fn(),
@@ -1084,43 +1140,49 @@ async fn follow_pane(
         // Input goes on its own task, one call after another, so it keeps
         // its order and never waits for a view.
         let (keys, mut key_rx) = tokio::sync::mpsc::unbounded_channel::<api::AppInput>();
-        let sender = c.clone();
+        let (sender, route) = (c.clone(), via.clone());
         let key_task = tokio::spawn(async move {
             while let Some(input) = key_rx.recv().await {
-                let _ = sender.call(api::Request::AppsInput(input)).await;
+                let _ = route.call(&sender, api::Request::AppsInput(input)).await;
             }
         });
         // A view pane has no model of its own: only its view's tree.
         let next = |after: u64| {
-            let c = c.clone();
+            let (c, via) = (c.clone(), via.clone());
             Box::pin(async move {
                 if view_pane {
                     return std::future::pending().await;
                 }
-                c.call(api::Request::AppsView(api::AppViewQuery {
-                    pane,
-                    after,
-                    wait_ms: None,
-                }))
+                via.call(
+                    &c,
+                    api::Request::AppsView(api::AppViewQuery {
+                        pane,
+                        after,
+                        wait_ms: None,
+                    }),
+                )
                 .await
             })
         };
         let mut view = next(0);
         let next_tree = |after: u64, seq: u64, wait: Duration| {
-            let c = c.clone();
+            let (c, via) = (c.clone(), via.clone());
             let (instance, view) = (instance.clone(), view_name.clone());
             Box::pin(async move {
                 if !wait.is_zero() {
                     tokio::time::sleep(wait).await;
                 }
-                c.call(api::Request::AppsTree(api::AppTreeQuery {
-                    pane,
-                    after,
-                    seq,
-                    wait_ms: None,
-                    view,
-                    instance,
-                }))
+                via.call(
+                    &c,
+                    api::Request::AppsTree(api::AppTreeQuery {
+                        pane,
+                        after,
+                        seq,
+                        wait_ms: None,
+                        view,
+                        instance,
+                    }),
+                )
                 .await
             })
         };
@@ -1157,9 +1219,9 @@ async fn follow_pane(
                 Some(r) = calls.recv() => {
                     // An approval answered from a card; a refusal shows in
                     // the transcript as the request still waiting.
-                    let c = c.clone();
+                    let (c, via) = (c.clone(), via.clone());
                     tokio::spawn(async move {
-                        let _ = c.call(r).await;
+                        let _ = via.call(&c, r).await;
                     });
                 }
                 Some(call) = bridge.recv() => {
@@ -1171,14 +1233,14 @@ async fn follow_pane(
                         continue;
                     }
                     // A page's call, made as the app in this pane.
-                    let c = c.clone();
+                    let (c, via) = (c.clone(), via.clone());
                     tokio::spawn(async move {
                         let asked = api::Request::AppsCall(api::AppCall {
                             pane,
                             method: call.method,
                             params: call.params,
                         });
-                        (call.reply)(match c.call(asked).await {
+                        (call.reply)(match via.call(&c, asked).await {
                             Ok(api::Response::AppsCall(r)) => Ok(r.result),
                             Ok(_) => Err((api::code::INTERNAL, "an unexpected reply".into())),
                             Err(client::ClientError::Rpc(e)) => Err((e.code, e.message)),
@@ -1235,7 +1297,12 @@ async fn follow_pane(
                                 // After the tree: a reader that sees this
                                 // version has the tree too.
                                 seq.store(mirror.seq, std::sync::atomic::Ordering::Release);
+                                // Streams a tree binds (a transcript, a
+                                // tap) are followed on this machine's
+                                // daemon; a host's are not relayed yet, so
+                                // such a node there shows what it holds.
                                 if changed
+                                    && via == replica::Via::Local
                                     && let Some(f) = mirror.frame.as_ref()
                                     && let Err(e) = follower.sync(&c, f, &streams).await
                                 {
@@ -1599,6 +1666,7 @@ impl AppPanel {
             calls: tokio::sync::mpsc::unbounded_channel().0,
             follow: Default::default(),
             socket: PathBuf::new(),
+            via: replica::Via::Local,
             embedded: HashMap::new(),
             pictures: HashMap::new(),
             pages: Pages::default(),
