@@ -616,6 +616,12 @@ pub struct Sizing {
 /// other requester, the window's size is cleared, so tmux sizes it from its
 /// other clients (the user's terminal) again.
 pub async fn release_sizing(state: &State, clients: &[u64]) {
+    release_sizes(state, clients, None).await
+}
+
+/// [`release_sizing`], for every window the clients size or for `only`
+/// one of them.
+async fn release_sizes(state: &State, clients: &[u64], only: Option<u32>) {
     if clients.is_empty() {
         return;
     }
@@ -625,6 +631,9 @@ pub async fn release_sizing(state: &State, clients: &[u64]) {
     {
         let mut sizing = state.sizing.lock().await;
         for (window, s) in sizing.iter_mut() {
+            if only.is_some_and(|w| w != *window) {
+                continue;
+            }
             s.requests.retain(|(c, _, _)| !clients.contains(c));
             if s.owner.is_some_and(|o| clients.contains(&o)) {
                 s.owner = s.requests.last().map(|(c, _, _)| *c);
@@ -641,17 +650,59 @@ pub async fn release_sizing(state: &State, clients: &[u64]) {
             stop_sizing = true;
         }
     }
+    let still: Vec<u32> = state.sizing.lock().await.keys().copied().collect();
     let guard = state.endpoint.lock().await;
     let Some(ep) = guard.as_ref() else { return };
     for (window, cols, rows) in apply {
-        let _ = tmux_backend::ops::size_window(&ep.conn, domain::TmuxWindowId(window), cols, rows)
-            .await;
+        let (conn, _) = sizer(state, ep, window).await;
+        let _ =
+            tmux_backend::ops::size_window(&conn, domain::TmuxWindowId(window), cols, rows).await;
     }
     for window in clear {
-        let _ = tmux_backend::ops::clear_window_size(&ep.conn, domain::TmuxWindowId(window)).await;
+        let (conn, main) = sizer(state, ep, window).await;
+        let _ = tmux_backend::ops::clear_window_size(&conn, domain::TmuxWindowId(window)).await;
+        // Another session's client counts for sizes only while it sizes a
+        // window: with none left in its sessions, tmux leaves it out again.
+        if !main {
+            let mine = sessions_of(ep, window);
+            let sizes_another = still
+                .iter()
+                .any(|w| sessions_of(ep, *w).iter().any(|s| mine.contains(s)));
+            if !sizes_another {
+                let _ = tmux_backend::ops::set_ignore_size(&conn, true).await;
+            }
+        }
     }
     if stop_sizing {
         let _ = tmux_backend::ops::set_ignore_size(&ep.conn, true).await;
+    }
+}
+
+/// The sessions window `window` is linked into, as last read from tmux.
+fn sessions_of(ep: &Endpoint, window: u32) -> Vec<u32> {
+    ep.tracker
+        .inventory()
+        .windows
+        .get(&domain::TmuxWindowId(window))
+        .map(|w| w.sessions.iter().map(|s| s.0).collect())
+        .unwrap_or_default()
+}
+
+/// The control client that sizes `window`, and whether it is the main
+/// connection. tmux counts a control client's window size only for the
+/// windows of the session it is attached to, so a window outside the main
+/// connection's session is sized through the client the mirrors keep on
+/// its own session. A window tmux does not know (yet), or whose session's
+/// client is not up, falls to the main connection, as before.
+async fn sizer(state: &State, ep: &Endpoint, window: u32) -> (tmux_backend::Connection, bool) {
+    let sessions = sessions_of(ep, window);
+    let mirrors = state.mirrors.read().await.clone();
+    match mirrors {
+        Some(host) if !sessions.is_empty() => host
+            .client_for(sessions)
+            .await
+            .unwrap_or_else(|| (ep.conn.clone(), true)),
+        _ => (ep.conn.clone(), true),
     }
 }
 
@@ -990,19 +1041,10 @@ impl api::Service for DaemonService {
         self.check_endpoint(p.endpoint.as_deref())?;
         let mut sizing = self.0.sizing.lock().await;
         if p.release {
-            let s = sizing.entry(p.window).or_default();
-            s.requests.retain(|(c, _, _)| *c != p.client);
-            let was_owner = s.owner == Some(p.client);
             drop(sizing);
-            if was_owner {
-                // Hand over as if this client had disconnected.
-                let mut sizing = self.0.sizing.lock().await;
-                if let Some(s) = sizing.get_mut(&p.window) {
-                    s.owner = None;
-                }
-                drop(sizing);
-                release_sizing(&self.0, &[p.client]).await;
-            }
+            // Hand this window over as if the client had disconnected; the
+            // other windows it sizes stay its own.
+            release_sizes(&self.0, &[p.client], Some(p.window)).await;
             let owner = self
                 .0
                 .sizing
@@ -1041,10 +1083,13 @@ impl api::Service for DaemonService {
         let ep = guard
             .as_ref()
             .ok_or_else(|| unavailable("endpoint not connected".into()))?;
-        // A size of ours counts again (it may have been set aside when no
-        // Dreamer window was sizing anything).
-        let _ = tmux_backend::ops::set_ignore_size(&ep.conn, false).await;
-        tmux_backend::ops::size_window(&ep.conn, domain::TmuxWindowId(p.window), cols, rows)
+        // Through a client of a session that holds the window. A size of
+        // ours counts again (it may have been set aside when no Dreamer
+        // window was sizing anything; another session's client is attached
+        // not to count at all).
+        let (conn, _) = sizer(&self.0, ep, p.window).await;
+        let _ = tmux_backend::ops::set_ignore_size(&conn, false).await;
+        tmux_backend::ops::size_window(&conn, domain::TmuxWindowId(p.window), cols, rows)
             .await
             .map_err(|e| {
                 RpcError::new(code::INVALID_PARAMS, tmux_backend::ops::failure_message(&e))

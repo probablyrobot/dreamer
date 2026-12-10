@@ -126,16 +126,20 @@ tmux is authoritative for cell geometry. Each tmux window takes its size
 from at most one Dreamer client, its **sizing owner**:
 - **Asking.** `tmux.size_window {window, cols, rows, client}` asks for a
   window's size. The first client to ask owns it. The daemon applies the
-  owner's requests with `refresh-client -C @WINDOW:COLSxROWS` on its control
-  client. A request from any other client is answered as a follower
-  (`owner: false`) and changes nothing.
+  owner's requests with `refresh-client -C @WINDOW:COLSxROWS` on a control
+  client attached to a session that holds the window: tmux counts a
+  control client's size for a window only there. That is the daemon's
+  main client for its own session, and for any other session the client
+  the daemon keeps on it for output (attached with `ignore-size`, which
+  is lifted while it sizes a window). A request from any other client is
+  answered as a follower (`owner: false`) and changes nothing.
 - **When clients ask.** Clients ask only when their own view changes size
   or shows another window, never in reaction to a topology change. The
   daemon never re-applies a size by itself. That is why two desktops of
   different sizes cannot make a window oscillate.
 - **Handover.** When the owner's connection closes (or it asks with
-  `release`), the most recent other requester becomes the owner, and its
-  last request is applied once.
+  `release`, for that window alone), the most recent other requester
+  becomes the owner, and its last request is applied once.
 - **Leaving.** When the last owner of a window leaves (for example, the
   desktop quits while the daemon keeps running), the daemon clears its size
   for that window (`refresh-client -C @WINDOW:`). Once Dreamer sizes no
