@@ -41,7 +41,7 @@ Keys are written macOS first, then Linux. Every command is also in the
 | Open a tab (a tmux window) | Cmd-T or Ctrl-Shift-T |
 | Switch tabs | Click a tab, Cmd-Shift-] and Cmd-Shift-[, or Ctrl-Shift-PageDown and Ctrl-Shift-PageUp |
 | Open a window (a new session) | Cmd-N or Ctrl-Shift-N |
-| Switch sessions | Click the session in the [place strip](#workspace) at the top |
+| Switch sessions | Click the session at the start of the [strip at the bottom](#workspace) |
 | Switch to another machine | Click its host in the place strip ([Remote hosts](#remote-hosts)) |
 | Close a window, keeping its programs | Cmd-W or Ctrl-Shift-W |
 | Copy and paste | Select with the mouse, then Cmd-C or Ctrl-Shift-C; Cmd-V or Ctrl-Shift-V pastes ([input.md](input.md#selection-and-copy)) |
@@ -59,27 +59,31 @@ tmux's own prefix keys work too ([input.md](input.md#tmuxs-prefix-and-copy-mode)
 ## Workspace
 
 A workspace window shows one place: a tmux session, on this machine or
-on a remote host. What you are in reads from the top of the window down:
-host, session, then the panes, with the session's windows listed under
-them where tmux lists its own.
+on a remote host. The strip at the top says which machine; the strip at
+the bottom, where tmux has its own, says what of it is shown: its
+sessions and the windows of the one in view. A window on a host looks
+and works the same as one on this machine.
 
-- **Place strip.** The strip at the top says where the window is. When
-  the daemon knows a remote host (a profile, or one you connected), it
-  lists this machine by its name and every host with its state, then the
-  sessions of the one in view; with no hosts it lists only the sessions.
-  The machine in view is a filled tab over a line in its colour; its
-  session, one level down, has only the line. A right click on a session
-  opens its menu: Rename, New Window, New Tab. Clicking a session shows it in this window (this
-  is local: it does not switch any tmux client); double-clicking one
-  [edits its name there](#renaming-in-place).
-  A session nobody named has the machine's name (`quark`, then
-  `quark-2`). Clicking a host shows
-  that machine's tmux in this window ([Remote hosts](#remote-hosts)). On
+- **Place strip.** The strip at the top switches machines, and holds
+  nothing else: this machine by its name, and each host it is connected
+  to (or is connecting to, or tried and could not reach). A host profile
+  nobody connected is not in it: connect it from the sidebar or the
+  palette. With no host there is nothing in it. The machine in view is a
+  filled tab over a line in its colour. Clicking a host shows that
+  machine's tmux in this window ([Remote hosts](#remote-hosts)). On
   macOS, and with `window.decorations: none`, the strip is the title bar.
-  Under a system title bar it is drawn only when there is more than one
-  place to choose from.
-- **Tab strip.** With more than one window in the session, or something
-  to say, a narrow strip at the bottom lists the session's windows
+  Under a system title bar it is drawn only when there is a host.
+- **Sessions.** The bottom strip starts with the sessions of the machine
+  in view, the one shown under a line in the machine's colour. Clicking
+  a session shows it in this window (this is local: it does not switch
+  any tmux client); double-clicking one
+  [edits its name there](#renaming-in-place); a right click opens its
+  menu: Rename, New Window, New Tab. A session nobody named has the
+  machine's name (`quark`, then `quark-2`).
+- **Tab strip.** After the sessions, the same strip lists the windows of
+  the session shown. With one session, one window and nothing to say it
+  is not drawn. With more than one window in the session, or something
+  to say, the narrow strip at the bottom lists the session's windows
   by name, each with its tmux number small before it. The active one is
   a filled tab. Clicking a tab runs `select-window`; double-clicking one
   [edits its name there](#renaming-in-place); a right click opens its
@@ -422,9 +426,11 @@ coordinator over SSH ([remote.md](remote.md)). Topology, pane output,
 typing, pastes, and actions go through the same local connection, routed
 with `hosts.watch`, `hosts.subscribe`, and `hosts.call`.
 
-- **Place strip.** Every profile and connected host has a tab beside
-  this machine's, with a mark for its state: `●` live (in the host's
-  colour), `◐` connecting, `○` not connected or failed. A host that is not live also says why in a word:
+- **Place strip.** Every host this machine is connected to, is
+  connecting to, or tried and could not reach has a tab beside this
+  machine's, with a mark for its state: `●` live (in the host's
+  colour), `◐` connecting, `○` failed. A profile nobody connected has no
+  tab: connect it from the sidebar's Hosts section or the palette. A host that is not live also says why in a word:
   connecting, retrying (with the attempt count), verify, install, or
   failed. Clicking a host connects it unless it is live and shows its
   tmux in this window; clicking this machine's tab comes back. The window stays

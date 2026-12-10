@@ -2062,10 +2062,7 @@ impl Workspace {
     fn place_strip_shown(&self) -> bool {
         let bare = crate::live::with(|l| l.decorations).unwrap_or_default()
             == workspace_config::Decorations::None;
-        cfg!(target_os = "macos")
-            || bare
-            || !self.host_list().is_empty()
-            || self.sessions().len() > 1
+        cfg!(target_os = "macos") || bare || !self.hosts_shown().is_empty()
     }
 
     /// The sessions a window can show: the holding session of hidden
@@ -2086,10 +2083,29 @@ impl Workspace {
             .unwrap_or_default()
     }
 
-    /// The place strip's tabs: `local` and every host with its state (only
-    /// when the daemon knows a host), then the sessions of the one in view.
-    /// A click shows that place in this window; with Cmd (Ctrl on Linux)
-    /// held, a host opens in a window of its own.
+    /// The hosts the place strip shows: the ones this machine is connected
+    /// to, is connecting to, or tried and could not reach (so what one
+    /// needs is said), and the one in view whatever its state. A profile
+    /// nobody connected is in the sidebar and the palette, not here.
+    fn hosts_shown(&self) -> Vec<api::HostStatus> {
+        self.host_list()
+            .into_iter()
+            .filter(|h| {
+                let state =
+                    api::LinkState::try_from(h.state).unwrap_or(api::LinkState::Unspecified);
+                self.via.host() == Some(h.name.as_str())
+                    || matches!(
+                        state,
+                        api::LinkState::Live | api::LinkState::Connecting | api::LinkState::Failed
+                    )
+            })
+            .collect()
+    }
+
+    /// The place strip's tabs: this machine and the hosts it is connected
+    /// to ([`Workspace::hosts_shown`]), and nothing else; with no host,
+    /// none. A click shows that place in this window; with Cmd (Ctrl on
+    /// Linux) held, a host opens in a window of its own.
     fn place_tabs(&self, t: crate::theme::Theme, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let mut out: Vec<gpui::AnyElement> = Vec::new();
         // The place shown is a filled tab, as a selected item is anywhere
@@ -2119,7 +2135,7 @@ impl Workspace {
                 // A tab press is not a window drag.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
-        let hosts = self.host_list();
+        let hosts = self.hosts_shown();
         if !hosts.is_empty() {
             out.push(
                 tab(
@@ -2166,18 +2182,38 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+        out
+    }
+
+    /// The sessions of the place in view, for the start of the bottom
+    /// strip: the one shown marked as the active window is, the others to
+    /// switch to. The same for this machine and for a host.
+    fn session_tabs(
+        &self,
+        t: crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let mut out: Vec<gpui::AnyElement> = Vec::new();
+        let (place_line, _) = t.place(self.via.host());
+        let tab = |id: gpui::ElementId, here: bool| {
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .px_2()
+                .mb(px(2.0))
+                .rounded_b(px(5.0))
+                .border_t_2()
+                .border_color(if here {
+                    c(place_line)
+                } else {
+                    gpui::transparent_black().into()
+                })
+                .text_color(if here { c(t.text) } else { c(t.muted) })
+                .hover(|s| s.text_color(c(t.text)))
+        };
         let sessions = self.sessions();
-        if !out.is_empty() && !sessions.is_empty() {
-            out.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .px_1()
-                    .text_color(c(t.faint))
-                    .child("›")
-                    .into_any_element(),
-            );
-        }
         let alone = sessions.len() == 1;
         let naming = match self.rename.as_ref().map(|r| r.what) {
             Some(crate::rename::What::Session(id)) => Some(id),
@@ -2214,22 +2250,28 @@ impl Workspace {
                     .text_color(c(t.muted))
                     .hover(|s| s.text_color(c(t.text)))
                     .child(s.name)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, menu)
                     .on_click(rename)
                     .into_any_element()
             } else {
-                tab(
-                    ("place-session", id as usize).into(),
-                    here,
-                    self.via.host(),
-                    false,
-                )
-                .child(s.name)
-                .on_mouse_down(MouseButton::Right, menu)
-                .on_click(rename)
-                .into_any_element()
+                tab(("place-session", id as usize).into(), here)
+                    .child(s.name)
+                    .on_mouse_down(MouseButton::Right, menu)
+                    .on_click(rename)
+                    .into_any_element()
             });
+        }
+        // Then the windows of the one shown.
+        if !out.is_empty() {
+            out.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .px_1()
+                    .text_color(c(t.faint))
+                    .child("›")
+                    .into_any_element(),
+            );
         }
         out
     }
@@ -2238,7 +2280,7 @@ impl Workspace {
     /// place strip's order: this machine, then each host; around at the
     /// ends. Nothing with no host.
     fn step_place(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let names: Vec<String> = self.host_list().into_iter().map(|h| h.name).collect();
+        let names: Vec<String> = self.hosts_shown().into_iter().map(|h| h.name).collect();
         if let Some(via) = place_after(&self.via, &names, next) {
             self.switch_place(via, window, cx);
         }
@@ -3182,8 +3224,10 @@ impl Render for Workspace {
             }
         };
         // The place strip, in the terminal's own background so it reads as
-        // part of the same surface: the hosts, and the sessions of the one
-        // in view. On macOS, or with no decorations, it is the title bar.
+        // part of the same surface: this machine and the hosts it is
+        // connected to. On macOS, or with no decorations, it is the title
+        // bar. What is shown of a place (its sessions and windows) is in
+        // the strip at the bottom.
         let bare = crate::live::with(|l| l.decorations).unwrap_or_default()
             == workspace_config::Decorations::None;
         let strip = div()
@@ -3239,10 +3283,13 @@ impl Render for Workspace {
             || crate::webcomp::offer(&t).is_some()
             || crate::live::with(|l| l.refused.clone()).flatten().is_some();
         let tab_count = tabs.len();
+        let session_count = self.sessions().len();
+        // A window's name or a session's is typed into this strip.
         let naming_window = matches!(
             self.rename.as_ref().map(|r| r.what),
-            Some(crate::rename::What::Window(_))
+            Some(crate::rename::What::Window(_) | crate::rename::What::Session(_))
         );
+        let session_tabs = self.session_tabs(t, cx);
         // What is not normal, said at the strip's right.
         let said = div()
             .flex()
@@ -3318,6 +3365,9 @@ impl Render for Workspace {
             .border_t_1()
             .border_color(c(t.divider))
             .text_size(px(12.0))
+            // The sessions of the place in view, then the windows of the
+            // one shown.
+            .children(session_tabs)
             .children(tabs.into_iter().map(|w| {
                 let id = w.id;
                 let is_active = Some(id) == active;
@@ -3378,12 +3428,13 @@ impl Render for Workspace {
             }))
             .child(div().flex_1())
             .child(said);
-        // With one window and nothing to say, the strip is not drawn: the
-        // terminals have its room.
-        let windows = (tab_count > 1 || anything_said || naming_window).then_some(windows);
+        // With one session, one window and nothing to say, the strip is
+        // not drawn: the terminals have its room.
+        let windows = (tab_count > 1 || session_count > 1 || anything_said || naming_window)
+            .then_some(windows);
 
         // The sidebar, on demand: the hosts in full, and what installed
-        // packages put there. Sessions are in the place strip.
+        // packages put there. Sessions are in the bottom strip.
         let sidebar = self.sidebar.then(|| {
             let hosts = self.hosts_section(t, cx);
             let apps = self.apps_section(t, cx);

@@ -87,7 +87,7 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "sessions",
-        what: "three sessions in the place strip, two windows in the window strip",
+        what: "three sessions, then two windows, in the strip at the bottom; nothing in the place strip",
         setup: &[
             &["new-session", "-d", "-s", "logs", SH],
             &["new-session", "-d", "-s", "build", SH],
@@ -102,7 +102,7 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "hosts",
-        what: "two host profiles beside `local` in the place strip, two sessions, two windows",
+        what: "two host profiles nobody connected: no tab for them in the place strip; two sessions and two windows at the bottom",
         setup: &[
             &["new-session", "-d", "-s", "logs", SH],
             &["new-window", "-t", "main", "-n", "editor", SH],
@@ -116,7 +116,7 @@ const SCENES: &[Scene] = &[
     },
     Scene {
         name: "rename",
-        what: "the session's name being edited in its place in the place strip, all of it selected",
+        what: "the session's name being edited in its place in the strip at the bottom, all of it selected",
         setup: &[
             &["new-session", "-d", "-s", "logs", SH],
             &["new-window", "-t", "main", "-n", "editor", SH],
