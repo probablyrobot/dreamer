@@ -6199,10 +6199,31 @@ source = "windows"
             |w, _| w.active_window().is_some_and(|x| x.name == "from-palette"),
         )
         .await;
-        // From the last window, next wraps to the first; previous wraps back.
+        // Next follows the strip, which has every session's windows: from
+        // the last window of `main` to the window of `other`, and from
+        // there around to the first; previous goes back the same way.
+        let in_session = |w: &Workspace, name: &str| {
+            w.sessions()
+                .iter()
+                .any(|s| Some(s.id) == w.session && s.name == name)
+        };
+        let first = |w: &Workspace| {
+            in_session(w, "main")
+                && w.active_window().is_some_and(|x| x.index == 0)
+                && w.pane_ids().len() == 4
+        };
+        palette(any, ws, cx, "next window");
+        wait_for(
+            any,
+            ws,
+            cx,
+            "the window of the next session after the last of this one",
+            |w, _| in_session(w, "other") && w.pane_ids().len() == 1,
+        )
+        .await;
         palette(any, ws, cx, "next window");
         wait_for(any, ws, cx, "the first window after wrapping", |w, _| {
-            w.active_window().is_some_and(|x| x.index == 0) && w.pane_ids().len() == 4
+            first(w)
         })
         .await;
         palette(any, ws, cx, "previous window");
@@ -6210,17 +6231,30 @@ source = "windows"
             any,
             ws,
             cx,
-            "the last window after wrapping back",
-            |w, _| w.active_window().is_some_and(|x| x.name == "from-palette"),
+            "the other session's window after wrapping back",
+            |w, _| in_session(w, "other") && w.pane_ids().len() == 1,
+        )
+        .await;
+        palette(any, ws, cx, "previous window");
+        wait_for(
+            any,
+            ws,
+            cx,
+            "the last window of the first session again",
+            |w, _| {
+                in_session(w, "main") && w.active_window().is_some_and(|x| x.name == "from-palette")
+            },
         )
         .await;
         palette(any, ws, cx, "next window");
-        wait_for(any, ws, cx, "the first window again", |w, _| {
-            w.active_window().is_some_and(|x| x.index == 0) && w.pane_ids().len() == 4
+        wait_for(any, ws, cx, "the other session's window again", |w, _| {
+            in_session(w, "other") && w.pane_ids().len() == 1
         })
         .await;
+        palette(any, ws, cx, "next window");
+        wait_for(any, ws, cx, "the first window again", |w, _| first(w)).await;
         println!(
-            "smoke: the palette split, killed only after confirming, moved focus, made and renamed a window, and switched windows"
+            "smoke: the palette split, killed only after confirming, moved focus, made and renamed a window, and stepped through the windows of both sessions and around"
         );
     }
 
