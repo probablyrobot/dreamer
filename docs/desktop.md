@@ -41,7 +41,7 @@ Keys are written macOS first, then Linux. Every command is also in the
 | Open a tab (a tmux window) | Cmd-T or Ctrl-Shift-T |
 | Switch tabs | Click a tab, Cmd-Shift-] and Cmd-Shift-[, or Ctrl-Shift-PageDown and Ctrl-Shift-PageUp |
 | Open a window (a new session) | Cmd-N or Ctrl-Shift-N |
-| Switch sessions | Click a session's name, or one of its windows, in the [strip at the bottom](#workspace) |
+| Switch sessions | Click one of the session's windows in the [strip at the bottom](#workspace) |
 | Switch to another machine | Click its host in the place strip ([Remote hosts](#remote-hosts)) |
 | Close a window, keeping its programs | Cmd-W or Ctrl-Shift-W |
 | Copy and paste | Select with the mouse, then Cmd-C or Ctrl-Shift-C; Cmd-V or Ctrl-Shift-V pastes ([input.md](input.md#selection-and-copy)) |
@@ -60,8 +60,7 @@ tmux's own prefix keys work too ([input.md](input.md#tmuxs-prefix-and-copy-mode)
 
 A workspace window shows one place: a tmux session, on this machine or
 on a remote host. The strip at the top says which machine; the strip at
-the bottom, where tmux has its own, says what is on it: each session
-and its windows. A window on a host looks
+the bottom, where tmux has its own, lists the windows on it. A window on a host looks
 and works the same as one on this machine.
 
 - **Place strip.** The strip at the top switches machines, and holds
@@ -73,25 +72,24 @@ and works the same as one on this machine.
   machine's tmux in this window ([Remote hosts](#remote-hosts)). On
   macOS, and with `window.decorations: none`, the strip is the title bar.
   Under a system title bar it is drawn only when there is a host.
-- **Sessions.** The bottom strip lists each session of the machine in
-  view by its name, as plain text, followed by that session's windows.
-  It is the same with one session or several, on this machine or on a
-  host. The name of the session shown is in full text colour. Clicking
-  a name shows that session in this window (this is local: it does not
-  switch any tmux client); double-clicking one
-  [edits its name there](#renaming-in-place); a right click opens its
-  menu: Rename, New Window, New Tab. A session nobody named has the
-  machine's name (`quark`, then `quark-2`).
-- **Tab strip.** The tabs in the strip are windows, and only windows:
-  after each session's name come its windows by name, each with its
-  tmux number small before it. The active window of the session shown
-  is a filled tab. Clicking a tab shows that window, whichever session
-  it is in (the session is shown first when it is another one, then
-  `select-window` runs); double-clicking one
-  [edits its name there](#renaming-in-place); a right click opens its
+- **Tab strip.** The bottom strip starts with one plain name and then
+  lists windows, and only windows: every window of the machine in view,
+  whichever session it is in, by name, each with a small number
+  before it: its tmux number with one session, its place in the strip
+  with several. Next Tab and Previous Tab follow the strip's order. It is the same on this machine and on a host. The active
+  window of the session shown is a filled tab. Clicking a tab shows that
+  window (its session first when that is another one, which is local and
+  switches no tmux client; then `select-window` runs); double-clicking
+  one [edits its name there](#renaming-in-place); a right click opens its
   menu: Rename, New Tab, Split Right, Split Down, and Close Tab… (which
   asks first, since it ends the window's programs). Its right side says what
   is not normal ([below](#sidebar-status-and-the-saved-arrangement)).
+- **The name before the windows.** With one session it is that session's
+  name: double-clicking it [edits it there](#renaming-in-place), and a
+  right click opens its menu: Rename, New Window, New Tab. A session
+  nobody named has the machine's name (`quark`, then `quark-2`). With
+  several sessions it is the machine's name and nothing happens on a
+  click; "Rename session…" in the palette names the session shown.
   With a single window and nothing to say the strip is not drawn, so the
   terminals have its room; "Rename window…" in the palette then shows it
   for the edit.
@@ -670,7 +668,7 @@ Escape closes.
 | Split pane right, Split pane down | Splits the focused pane (`split_pane`) |
 | New tab (tmux window) | Adds a tmux window at the end of the session (`new_window`) |
 | Rename window… | Opens the shown tmux window's name for editing in its tab ([in place](#renaming-in-place)) |
-| Rename session… | Opens the shown tmux session's name for editing in the strip at the top ([in place](#renaming-in-place)). A name cannot hold `.` or `:` |
+| Rename session… | Opens the shown tmux session's name for editing in the strip at the bottom ([in place](#renaming-in-place)). A name cannot hold `.` or `:` |
 | Next tab, Previous tab (tmux window) | Switches tmux windows, wrapping around |
 | Focus next pane | Moves focus here and in tmux |
 | Zoom or unzoom pane | Toggles zoom |

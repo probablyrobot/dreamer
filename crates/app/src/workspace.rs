@@ -1368,21 +1368,23 @@ impl Workspace {
                 return self.start_rename(what, window, cx);
             }
         }
-        let mut windows: Vec<(u32, u32)> = match (&self.current, self.session) {
-            (Some(t), Some(s)) => t
-                .windows
+        // The next tab is the next one in the strip, whichever session
+        // it is in; around at the ends.
+        if matches!(cmd, C::NextWindow | C::PreviousWindow) {
+            let strip = self.strip_windows();
+            let here = strip
                 .iter()
-                .filter(|w| w.sessions.contains(&s))
-                .map(|w| (w.index, w.id))
-                .collect(),
-            _ => Vec::new(),
-        };
-        windows.sort_unstable();
-        let step = |by: isize| -> Option<u32> {
-            let i = windows.iter().position(|(_, id)| Some(*id) == win)?;
-            let n = windows.len() as isize;
-            Some(windows[((i as isize + by).rem_euclid(n)) as usize].1)
-        };
+                .position(|(s, id)| Some(*s) == self.session && Some(*id) == win);
+            if let Some(i) = here {
+                let by: isize = if cmd == C::NextWindow { 1 } else { -1 };
+                let (session, id) =
+                    strip[(i as isize + by).rem_euclid(strip.len() as isize) as usize];
+                if Some(id) != win || Some(session) != self.session {
+                    self.show_tab(session, id, window, cx);
+                }
+            }
+            return;
+        }
         let split = |direction: api::SplitDirection| {
             pane.map(|pane| {
                 Kind::SplitPane(api::SplitPane {
@@ -1408,10 +1410,7 @@ impl Workspace {
                 .session
                 .zip(name)
                 .map(|(session, name)| Kind::RenameSession(api::RenameSession { session, name })),
-            C::NextWindow => step(1).map(|window| Kind::SelectWindow(api::SelectWindow { window })),
-            C::PreviousWindow => {
-                step(-1).map(|window| Kind::SelectWindow(api::SelectWindow { window }))
-            }
+            C::NextWindow | C::PreviousWindow => None,
             C::NextPane => {
                 let ids = self.navigable();
                 let next = pane
@@ -2183,10 +2182,10 @@ impl Workspace {
         out
     }
 
-    /// A session's name in the bottom strip, before its windows: plain
-    /// text, never a tab, so the tabs in the strip are windows and nothing
-    /// else. The one shown is in full text colour. The same for this
-    /// machine and for a host, with one session or several.
+    /// The only session's name at the start of the bottom strip: plain
+    /// text, never a tab. A double click names it and a right click opens
+    /// its menu; a click alone does nothing, as there is nothing else to
+    /// show.
     fn session_label(
         &self,
         s: &api::Session,
@@ -2194,19 +2193,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let id = s.id;
-        let here = Some(id) == self.session;
         if matches!(
             self.rename.as_ref().map(|r| r.what),
             Some(crate::rename::What::Session(n)) if n == id
         ) {
             return self.rename_field(&t, cx).into_any_element();
         }
-        // A click shows it; a double click names it, where it is.
+        // A double click names it, where it is.
         let click = cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
             if ev.click_count() == 2 {
                 ws.start_rename(crate::rename::What::Session(id), window, cx);
-            } else {
-                ws.switch_session(id, window, cx);
             }
         });
         // A right click: what can be done with it.
@@ -2222,10 +2218,10 @@ impl Workspace {
             .items_center()
             .gap_1()
             .pl_2()
-            .text_color(if here { c(t.text) } else { c(t.muted) })
+            .text_color(c(t.muted))
             .hover(|d| d.text_color(c(t.text)))
             .child(s.name.clone())
-            // Then its windows.
+            // Then the windows.
             .child(div().text_color(c(t.faint)).child("›"))
             .on_mouse_down(MouseButton::Right, menu)
             .on_click(click)
@@ -3003,6 +2999,26 @@ impl Workspace {
         self.click_tab(window_id, window, cx);
     }
 
+    /// The strip's windows in its order: each session's by index, the
+    /// sessions in theirs. A session and one of its windows each.
+    fn strip_windows(&self) -> Vec<(u32, u32)> {
+        let Some(t) = self.current.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for s in self.sessions() {
+            let mut of: Vec<(u32, u32)> = t
+                .windows
+                .iter()
+                .filter(|w| w.sessions.contains(&s.id))
+                .map(|w| (w.index, w.id))
+                .collect();
+            of.sort_unstable();
+            out.extend(of.into_iter().map(|(_, id)| (s.id, id)));
+        }
+        out
+    }
+
     /// Show a window from the strip, whichever session it is in: that
     /// session first when it is not the one shown, then the window.
     fn show_tab(
@@ -3344,18 +3360,42 @@ impl Render for Workspace {
             .border_t_1()
             .border_color(c(t.divider))
             .text_size(px(12.0))
-            // Each session of the place in view by its name, then its
-            // windows: every window of the machine is one click away.
+            // One plain name, then windows and nothing else: every
+            // window of the machine, whichever session it is in. The same
+            // on this machine and on a host.
             .children({
                 let mut strip: Vec<gpui::AnyElement> = Vec::new();
+                strip.push(match groups.as_slice() {
+                    // The only session, by its name: it can be renamed here.
+                    [(only, _)] => self.session_label(only, t, cx),
+                    // Several, and the one shown is being named.
+                    _ if matches!(
+                        self.rename.as_ref().map(|r| r.what),
+                        Some(crate::rename::What::Session(_))
+                    ) =>
+                    {
+                        self.rename_field(&t, cx).into_any_element()
+                    }
+                    // Several: the machine they are on.
+                    _ => div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .pl_2()
+                        .text_color(c(t.muted))
+                        .child(self.via.host().map_or_else(this_machine, ToOwned::to_owned))
+                        .child(div().text_color(c(t.faint)).child("›"))
+                        .into_any_element(),
+                });
+                let several = groups.len() > 1;
+                let mut place = groups
+                    .first()
+                    .and_then(|(_, tabs)| tabs.first())
+                    .map_or(0, |w| w.index);
                 for (s, tabs) in groups {
                     let sid = s.id;
                     let shown = Some(sid) == self.session;
-                    // Room between one session's windows and the next.
-                    if !strip.is_empty() {
-                        strip.push(div().w(px(6.0)).into_any_element());
-                    }
-                    strip.push(self.session_label(&s, t, cx));
                     for w in tabs {
                         let id = w.id;
                         let is_active = shown && Some(id) == active;
@@ -3384,12 +3424,16 @@ impl Render for Workspace {
                             .when(is_active, |d| d.bg(c(t.selected)))
                             .text_color(if is_active { c(t.text) } else { c(t.muted) })
                             .hover(|s| s.text_color(c(t.text)));
-                        // The window's number, as tmux counts it (the prefix and
-                        // the digit selects it), small beside the name.
+                        // The window's number, small beside the name: as
+                        // tmux counts it (the prefix and the digit selects
+                        // it) with one session; with several, where it is
+                        // in the strip, so no two tabs have the same.
+                        let shown_number = if several { place } else { w.index };
+                        place += 1;
                         let number = div()
                             .text_size(px(10.0))
                             .text_color(c(t.faint))
-                            .child(w.index.to_string());
+                            .child(shown_number.to_string());
                         let tab = if naming {
                             // The number stays; the name is the field.
                             tab.child(number).child(self.rename_field(&t, cx))
