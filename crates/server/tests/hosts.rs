@@ -1022,11 +1022,34 @@ fn outside_address() -> Option<std::net::IpAddr> {
     if ip.is_loopback() || ip.is_unspecified() {
         return None;
     }
+    // Reach means bytes both ways, not only a connection: a firewall can
+    // let a connection to the machine's own address open and then carry
+    // nothing on it.
+    use std::io::{Read as _, Write as _};
+    let wait = std::time::Duration::from_secs(2);
     let listener = std::net::TcpListener::bind((ip, 0)).ok()?;
     let to = listener.local_addr().ok()?;
-    std::net::TcpStream::connect_timeout(&to, std::time::Duration::from_secs(2))
-        .is_ok()
-        .then_some(ip)
+    let far = std::thread::spawn(move || -> Option<()> {
+        let (mut s, _) = listener.accept().ok()?;
+        s.set_read_timeout(Some(wait)).ok()?;
+        let mut asked = [0u8; 4];
+        s.read_exact(&mut asked).ok()?;
+        s.write_all(&asked).ok()
+    });
+    let answered = (|| {
+        let mut s = std::net::TcpStream::connect_timeout(&to, wait).ok()?;
+        s.set_read_timeout(Some(wait)).ok()?;
+        s.write_all(b"ping").ok()?;
+        let mut back = [0u8; 4];
+        s.read_exact(&mut back).ok()?;
+        (&back == b"ping").then_some(())
+    })();
+    // A listener nobody connected to would wait for ever: it is left to
+    // end with the test's process.
+    if answered.is_some() {
+        let _ = far.join();
+    }
+    answered.map(|()| ip)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
