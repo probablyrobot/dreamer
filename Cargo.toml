@@ -4,7 +4,7 @@ members = ["crates/*", "tools/*", "xtask"]
 default-members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.20.3"
+version = "0.20.4"
 edition = "2024"
 rust-version = "1.99"
 license = "Apache-2.0"
@@ -15,31 +15,31 @@ repository = "https://github.com/probablyrobot/dreamer"
 [workspace.dependencies]
 # Published to crates.io under these names; the short keys keep `use` lines.
 # The pins move with the workspace version.
-api = { package = "dreamer-api", path = "crates/api", version = "=0.20.3" }
-app-protocol = { package = "dreamer-app-protocol", path = "crates/app-protocol", version = "=0.20.3" }
-view-tree = { package = "dreamer-view-tree", path = "crates/view-tree", version = "=0.20.3" }
-client = { package = "dreamer-client", path = "crates/client", version = "=0.20.3" }
-environment = { package = "dreamer-environment", path = "crates/environment", version = "=0.20.3" }
-app-package = { package = "dreamer-app-package", path = "crates/app-package", version = "=0.20.3" }
-app-registry = { package = "dreamer-app-registry", path = "crates/app-registry", version = "=0.20.3" }
-domain = { package = "dreamer-domain", path = "crates/domain", version = "=0.20.3" }
-ghostty-sys = { package = "dreamer-ghostty-sys", path = "crates/ghostty-sys", version = "=0.20.3" }
-perf = { package = "dreamer-perf", path = "crates/perf", version = "=0.20.3" }
-platform = { package = "dreamer-platform", path = "crates/platform", version = "=0.20.3" }
-providers = { package = "dreamer-providers", path = "crates/providers", version = "=0.20.3" }
-terminal-core = { package = "dreamer-terminal-core", path = "crates/terminal-core", version = "=0.20.3" }
-terminal-ghostty = { package = "dreamer-terminal-ghostty", path = "crates/terminal-ghostty", version = "=0.20.3" }
-tmux-backend = { package = "dreamer-tmux-backend", path = "crates/tmux-backend", version = "=0.20.3" }
-tmux-protocol = { package = "dreamer-tmux-protocol", path = "crates/tmux-protocol", version = "=0.20.3" }
-web-component = { package = "dreamer-web-component", path = "crates/web-component", version = "=0.20.3" }
-wire = { package = "dreamer-wire", path = "crates/wire", version = "=0.20.3" }
-workspace-config = { package = "dreamer-workspace-config", path = "crates/workspace-config", version = "=0.20.3" }
-workspace-host = { package = "dreamer-workspace-host", path = "crates/workspace-host", version = "=0.20.3" }
-matcher = { package = "dreamer-matcher", path = "crates/matcher", version = "=0.20.3" }
-memory = { package = "dreamer-memory", path = "crates/memory", version = "=0.20.3" }
-mirror = { package = "dreamer-mirror", path = "crates/mirror", version = "=0.20.3" }
-procreg = { package = "dreamer-procreg", path = "crates/procreg", version = "=0.20.3" }
-script-runtime = { package = "dreamer-script-runtime", path = "crates/script-runtime", version = "=0.20.3" }
+api = { package = "dreamer-api", path = "crates/api", version = "=0.20.4" }
+app-protocol = { package = "dreamer-app-protocol", path = "crates/app-protocol", version = "=0.20.4" }
+view-tree = { package = "dreamer-view-tree", path = "crates/view-tree", version = "=0.20.4" }
+client = { package = "dreamer-client", path = "crates/client", version = "=0.20.4" }
+environment = { package = "dreamer-environment", path = "crates/environment", version = "=0.20.4" }
+app-package = { package = "dreamer-app-package", path = "crates/app-package", version = "=0.20.4" }
+app-registry = { package = "dreamer-app-registry", path = "crates/app-registry", version = "=0.20.4" }
+domain = { package = "dreamer-domain", path = "crates/domain", version = "=0.20.4" }
+ghostty-sys = { package = "dreamer-ghostty-sys", path = "crates/ghostty-sys", version = "=0.20.4" }
+perf = { package = "dreamer-perf", path = "crates/perf", version = "=0.20.4" }
+platform = { package = "dreamer-platform", path = "crates/platform", version = "=0.20.4" }
+providers = { package = "dreamer-providers", path = "crates/providers", version = "=0.20.4" }
+terminal-core = { package = "dreamer-terminal-core", path = "crates/terminal-core", version = "=0.20.4" }
+terminal-ghostty = { package = "dreamer-terminal-ghostty", path = "crates/terminal-ghostty", version = "=0.20.4" }
+tmux-backend = { package = "dreamer-tmux-backend", path = "crates/tmux-backend", version = "=0.20.4" }
+tmux-protocol = { package = "dreamer-tmux-protocol", path = "crates/tmux-protocol", version = "=0.20.4" }
+web-component = { package = "dreamer-web-component", path = "crates/web-component", version = "=0.20.4" }
+wire = { package = "dreamer-wire", path = "crates/wire", version = "=0.20.4" }
+workspace-config = { package = "dreamer-workspace-config", path = "crates/workspace-config", version = "=0.20.4" }
+workspace-host = { package = "dreamer-workspace-host", path = "crates/workspace-host", version = "=0.20.4" }
+matcher = { package = "dreamer-matcher", path = "crates/matcher", version = "=0.20.4" }
+memory = { package = "dreamer-memory", path = "crates/memory", version = "=0.20.4" }
+mirror = { package = "dreamer-mirror", path = "crates/mirror", version = "=0.20.4" }
+procreg = { package = "dreamer-procreg", path = "crates/procreg", version = "=0.20.4" }
+script-runtime = { package = "dreamer-script-runtime", path = "crates/script-runtime", version = "=0.20.4" }
 gpui = { git = "https://github.com/zed-industries/zed", rev = "6ceb6fee8738274589b59139df27efc191ec2231", default-features = false }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "6ceb6fee8738274589b59139df27efc191ec2231", default-features = false }
 gpui_wgpu = { git = "https://github.com/zed-industries/zed", rev = "6ceb6fee8738274589b59139df27efc191ec2231", default-features = false }
