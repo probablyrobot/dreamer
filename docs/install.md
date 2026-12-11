@@ -287,6 +287,16 @@ configure Dreamer and build pane apps for you:
 dream skills install
 ```
 
+The install script does this for you, and `dream update` brings the
+skills up to date: for each of the three agents whose directory is here
+(`~/.claude`, `~/.codex`, `~/.config/opencode`) it writes Dreamer's
+skills into that agent's `skills/` directory, replacing the ones an
+earlier version wrote. It makes no directory for an agent you do not
+have, so run `dream skills install` yourself after you add one.
+`--no-skills` (or `DREAMER_SKILLS=0`) leaves them alone. Uninstalling
+Dreamer leaves the skills where they are; delete the `dreamer-*`
+directories there to remove them.
+
 To let an agent see and drive your panes as well, install the Dreamer
 plugin, which bundles those skills with Dreamer's MCP server:
 
