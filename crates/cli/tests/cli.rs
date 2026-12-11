@@ -2036,6 +2036,33 @@ fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() 
     let said = install(true);
     assert!(!said.contains("restarted"), "{said}");
     assert_eq!(pid(&cli), before, "left running when asked");
+    // No agent has its directory here, so no skill is written and no
+    // agent's directory is made.
+    let home = cli.root.join("home");
+    assert!(!said.contains("skills"), "{said}");
+    for d in [".claude", ".codex", ".config/opencode"] {
+        assert!(!home.join(d).exists(), "{d} was made");
+    }
+
+    // The skills are written for the agent that is here, and only for it;
+    // the next install brings a changed one up to date, and --no-skills
+    // leaves it as it is.
+    std::fs::create_dir_all(home.join(".claude")).expect("claude");
+    let said = install(true);
+    assert!(said.contains("skills for your agents (claude;"), "{said}");
+    let skill = home.join(".claude/skills/dreamer-apps/SKILL.md");
+    let shipped = std::fs::read_to_string(&skill).expect("skill");
+    assert!(
+        shipped.starts_with("---\nname: dreamer-apps\n"),
+        "{shipped}"
+    );
+    assert!(!home.join(".codex").exists(), "codex was made");
+    std::fs::write(&skill, "old\n").expect("write");
+    let (ok, said) = run(true, &["--no-skills"]);
+    assert!(ok && !said.contains("skills"), "{said}");
+    assert_eq!(std::fs::read_to_string(&skill).expect("skill"), "old\n");
+    install(true);
+    assert_eq!(std::fs::read_to_string(&skill).expect("skill"), shipped);
 
     let said = install(false);
     assert!(
