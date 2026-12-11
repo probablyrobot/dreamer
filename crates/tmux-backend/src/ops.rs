@@ -324,6 +324,45 @@ pub async fn size_window(
     .map(drop)
 }
 
+/// Whether a tmux client other than `conn`'s own, attached to one of
+/// `sessions` (any session when empty), counts for window sizes: one not
+/// flagged `ignore-size`, such as the user's terminal. Only then can tmux
+/// size a window from its other clients; with none, clearing a control
+/// client's size for a window shrinks it to `default-size`.
+pub async fn others_size(
+    conn: &Connection,
+    sessions: &[TmuxSessionId],
+) -> Result<bool, CommandError> {
+    let r = conn
+        .execute(
+            Batch::new()
+                .push(
+                    TmuxCommand::new("display-message")
+                        .flag("-p")
+                        .format("#{client_name}"),
+                )
+                .push(
+                    TmuxCommand::new("list-clients")
+                        .opt_format("-F", "#{session_id} #{client_flags} #{client_name}"),
+                ),
+        )
+        .await?;
+    let me = r.first().map(first_line).unwrap_or_default();
+    let lines = r.get(1).map(|r| r.body.clone()).unwrap_or_default();
+    Ok(lines.iter().any(|l| {
+        let l = String::from_utf8_lossy(l);
+        let mut f = l.splitn(3, ' ');
+        let (Some(session), Some(flags), Some(name)) = (f.next(), f.next(), f.next()) else {
+            return false;
+        };
+        let of_window = sessions.is_empty()
+            || sessions
+                .iter()
+                .any(|s| session.trim_start_matches('$') == s.0.to_string());
+        of_window && name != me && !flags.split(',').any(|f| f == "ignore-size")
+    }))
+}
+
 /// Stop sizing a window: tmux sizes it from its other clients again
 /// (`refresh-client -C @W:` clears this control client's size for it).
 pub async fn clear_window_size(
