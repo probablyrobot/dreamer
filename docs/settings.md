@@ -464,6 +464,8 @@ window:
 - **A number** is pixels, from 0 to 64 and never more than a cell. The
   default is `2`. A hairline is drawn in the gap, and the gap can be
   dragged to resize the panes whatever its width.
+  It is the space between the panes' frames: each pane also keeps a
+  little room above and below its own rows.
 - **`cell`** leaves the whole cell that tmux puts between panes, so
   every pane sits on the cell grid.
 

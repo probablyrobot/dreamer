@@ -39,9 +39,10 @@ const RESIZE_EDGE: f32 = 5.0;
 /// Space between the window's sides and the panes: just enough that text
 /// does not touch the window frame.
 const PANE_INSET: f32 = 2.0;
-/// Space between the panes and the strips above and below them: the first
-/// and last rows of text keep clear of the strips' edges.
-const PANE_INSET_ROWS: f32 = 6.0;
+/// Space inside a pane above its first row and below its last, so text
+/// keeps clear of the pane's frame and of the strips. It is part of the
+/// pane: the focus frame is drawn around it.
+const PANE_PAD_ROWS: f32 = 6.0;
 /// Command palette rows shown at once; the list scrolls with the selection.
 const PALETTE_ROWS: usize = 12;
 /// The command palette's width, centred under the tab strip.
@@ -3612,9 +3613,9 @@ impl Render for Workspace {
                     div()
                         .absolute()
                         .left(px(at.left))
-                        .top(px(at.top))
+                        .top(px(at.top - PANE_PAD_ROWS))
                         .w(px(at.width))
-                        .h(px(at.height))
+                        .h(px(at.height + 2.0 * PANE_PAD_ROWS))
                         // Which pane has focus matters only among several.
                         .when(Some(id) == focused && !zoomed && zoomable && !quiet, |d| {
                             d.border_1().border_color(c(place_frame))
@@ -3633,7 +3634,16 @@ impl Render for Workspace {
                                 right.update(cx, |ws, cx| ws.right_click(id, ev, window, cx));
                             },
                         )
-                        .child(view)
+                        // The rows, with the room above and below them.
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(px(PANE_PAD_ROWS))
+                                .w(px(at.width))
+                                .h(px(at.height))
+                                .child(view),
+                        )
                         .children(mode_banners.remove(&id))
                         .children(pin_chip)
                         .when(Some(id) == focused && zoomable, |d| {
@@ -3993,8 +4003,7 @@ impl Render for Workspace {
                             .flex()
                             .flex_1()
                             .min_w_0()
-                            .px(px(PANE_INSET))
-                            .py(px(PANE_INSET_ROWS))
+                            .p(px(PANE_INSET))
                             .bg(c(t.background))
                             .child(area),
                     )
@@ -4312,55 +4321,72 @@ impl Workspace {
             // tmux leaves one cell between panes; the divider handles draw
             // a hairline in it.
             .bg(c(t.background))
-            .children(panes)
-            .children(handles)
-            .children(preview)
             .children(notice)
-            // Measures the pane area for window sizing.
-            .child({
-                let entity = entity.clone();
-                gpui::canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, cx| {
-                        entity.update(cx, |ws, _| {
-                            ws.origin = Some(bounds.origin);
-                            ws.cell = Some((m.width, m.height));
-                        });
-                        // A drag follows the pointer anywhere until
-                        // the button comes up.
-                        let e = entity.clone();
-                        window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
-                            if phase == gpui::DispatchPhase::Bubble {
-                                e.update(cx, |ws, cx| {
-                                    if ws.drag.is_some() {
-                                        ws.drag_to(ev.position, cx);
-                                    }
+            // The rows' own area: a pane reaches `PANE_PAD_ROWS` past it,
+            // above and below.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(PANE_PAD_ROWS))
+                    .bottom(px(PANE_PAD_ROWS))
+                    .children(panes)
+                    .children(handles)
+                    .children(preview)
+                    // Measures the area for window sizing.
+                    .child({
+                        let entity = entity.clone();
+                        gpui::canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, cx| {
+                                entity.update(cx, |ws, _| {
+                                    ws.origin = Some(bounds.origin);
+                                    ws.cell = Some((m.width, m.height));
                                 });
-                            }
-                        });
-                        let e = entity.clone();
-                        window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, cx| {
-                            if phase == gpui::DispatchPhase::Bubble {
-                                e.update(cx, |ws, cx| {
-                                    if ws.drag.is_some() {
-                                        ws.end_drag(cx);
-                                    }
-                                });
-                            }
-                        });
-                        let cols = (f32::from(bounds.size.width) / f32::from(m.width)).floor();
-                        let rows = (f32::from(bounds.size.height) / f32::from(m.height)).floor();
-                        if cols >= 2.0 && rows >= 2.0 {
-                            entity
-                                .update(cx, |ws, cx| ws.area_painted(cols as u32, rows as u32, cx));
-                        }
-                    },
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-            })
+                                // A drag follows the pointer anywhere until
+                                // the button comes up.
+                                let e = entity.clone();
+                                window.on_mouse_event(
+                                    move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
+                                        if phase == gpui::DispatchPhase::Bubble {
+                                            e.update(cx, |ws, cx| {
+                                                if ws.drag.is_some() {
+                                                    ws.drag_to(ev.position, cx);
+                                                }
+                                            });
+                                        }
+                                    },
+                                );
+                                let e = entity.clone();
+                                window.on_mouse_event(
+                                    move |_: &gpui::MouseUpEvent, phase, _, cx| {
+                                        if phase == gpui::DispatchPhase::Bubble {
+                                            e.update(cx, |ws, cx| {
+                                                if ws.drag.is_some() {
+                                                    ws.end_drag(cx);
+                                                }
+                                            });
+                                        }
+                                    },
+                                );
+                                let cols =
+                                    (f32::from(bounds.size.width) / f32::from(m.width)).floor();
+                                let rows =
+                                    (f32::from(bounds.size.height) / f32::from(m.height)).floor();
+                                if cols >= 2.0 && rows >= 2.0 {
+                                    entity.update(cx, |ws, cx| {
+                                        ws.area_painted(cols as u32, rows as u32, cx)
+                                    });
+                                }
+                            },
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                    }),
+            )
     }
 }
 
@@ -6577,7 +6603,9 @@ const DIVIDER_GRIP: f32 = 7.0;
 /// tmux leaves one cell between neighbouring panes. With `gap: None`
 /// that cell is drawn as it is, so every pane sits on the cell grid. With
 /// `Some(pixels)` (at most a cell) the panes move together until only
-/// that much is between them. A pane keeps the pixels its cells need,
+/// that much is between them. The places are those of the panes' rows:
+/// a pane is drawn `PANE_PAD_ROWS` taller above and below, and panes one
+/// above the other are that much further apart. A pane keeps the pixels its cells need,
 /// from its top left; where its neighbours along another row or column
 /// need more, it is stretched to stay flush with them, and panes at the
 /// right and bottom edges end together.
@@ -6595,7 +6623,7 @@ pub(crate) fn place_panes(
         .iter()
         .map(|p| (p.top, p.height, p.left, p.width))
         .collect();
-    let (xs, ys) = (spans(&xs, cw, gap), spans(&ys, ch, gap));
+    let (xs, ys) = (spans(&xs, cw, gap), spans(&ys, ch, row_gap(gap)));
     panes
         .iter()
         .zip(xs.into_iter().zip(ys))
@@ -6611,6 +6639,12 @@ pub(crate) fn place_panes(
             )
         })
         .collect()
+}
+
+/// The gap between the rows of two panes, one above the other: the gap
+/// between the panes and the room each keeps inside itself.
+fn row_gap(gap: Option<f32>) -> Option<f32> {
+    gap.map(|g| g + 2.0 * PANE_PAD_ROWS)
 }
 
 /// [`place_panes`] along one axis: for each `(start, length, cross start, cross
@@ -6705,15 +6739,17 @@ pub(crate) fn divider_zone(
         };
         (from, to - from)
     };
-    // Across it: the gap, or the grip around its middle.
-    let across = |end: f32, cell: f32| {
-        let gap = gap.map_or(cell, |g| g.clamp(0.0, cell));
+    // Across it: the gap, or the grip around its middle. `pad` is the
+    // room each pane keeps inside itself on this side.
+    let across = |end: f32, cell: f32, gap: Option<f32>, pad: f32| {
+        let between = gap.map_or(cell, |g| g.clamp(0.0, cell));
+        let gap = (between - 2.0 * pad).max(0.0);
         let grip = gap.max(DIVIDER_GRIP.min(cell));
-        (end + gap / 2.0 - grip / 2.0, grip)
+        (end + between / 2.0 - grip / 2.0, grip)
     };
     Some(match d.axis {
         Axis::Cols => {
-            let (left, width) = across(at.left + at.width, cw);
+            let (left, width) = across(at.left + at.width, cw, gap, 0.0);
             let (top, height) = along(p.top, p.height, at.top, at.height, ch);
             Placed {
                 left,
@@ -6723,7 +6759,7 @@ pub(crate) fn divider_zone(
             }
         }
         Axis::Rows => {
-            let (top, height) = across(at.top + at.height, ch);
+            let (top, height) = across(at.top + at.height, ch, row_gap(gap), PANE_PAD_ROWS);
             let (left, width) = along(p.left, p.width, at.left, at.width, cw);
             Placed {
                 left,
@@ -7071,15 +7107,16 @@ mod tests {
         assert_eq!(grid[&1], at(500.0, 0.0, 500.0, 280.0));
         assert_eq!(grid[&2], at(500.0, 300.0, 500.0, 300.0));
         // Two pixels: the right column starts two pixels after %0, and %2
-        // two pixels under %1. %0 keeps its 30 rows; the column beside it
-        // needs 18 pixels less, so its last pane is stretched to end with
-        // %0.
+        // two pixels under %1, whose rows are 12 more apart for the room
+        // each pane keeps above and below them. %0 keeps its 30 rows; the
+        // column beside it needs 6 pixels less, so its last pane is
+        // stretched to end with %0.
         let near = place_panes(&panes, 10.0, 20.0, Some(2.0));
         assert_eq!(near[&0], at(0.0, 0.0, 490.0, 600.0));
         assert_eq!(near[&1], at(492.0, 0.0, 500.0, 280.0));
-        assert_eq!(near[&2], at(492.0, 282.0, 500.0, 318.0));
-        // A pane above two: the pair needs 8 pixels less than it does,
-        // and the right one of them is stretched to its edge.
+        assert_eq!(near[&2], at(492.0, 294.0, 500.0, 306.0));
+        // A pane above two: the right one of the pair is stretched to
+        // the edge.
         let over = [
             pane(0, 0, 0, 100, 10),
             pane(1, 0, 11, 49, 19),
@@ -7087,13 +7124,13 @@ mod tests {
         ];
         let near = place_panes(&over, 10.0, 20.0, Some(2.0));
         assert_eq!(near[&0], at(0.0, 0.0, 1000.0, 200.0));
-        assert_eq!(near[&1], at(0.0, 202.0, 490.0, 380.0));
-        assert_eq!(near[&2], at(492.0, 202.0, 508.0, 380.0));
+        assert_eq!(near[&1], at(0.0, 214.0, 490.0, 380.0));
+        assert_eq!(near[&2], at(492.0, 214.0, 508.0, 380.0));
         // A gap is never more than a cell, and none is none.
         assert_eq!(place_panes(&panes, 10.0, 20.0, Some(64.0)), grid);
         let none = place_panes(&panes, 10.0, 20.0, Some(0.0));
         assert_eq!(none[&1].left, 490.0);
-        assert_eq!(none[&2].top, 280.0);
+        assert_eq!(none[&2].top, 292.0);
 
         // A divider's zone is the gap, widened to a grip when it is thin.
         let d = dividers(&panes);
@@ -7104,7 +7141,7 @@ mod tests {
         );
         assert_eq!(
             divider_zone(&d[1], &panes, &near, 10.0, 20.0, Some(2.0)),
-            Some(at(492.0, 277.5, 500.0, 7.0))
+            Some(at(492.0, 283.5, 500.0, 7.0))
         );
         assert_eq!(
             divider_zone(&d[0], &panes, &grid, 10.0, 20.0, None),
