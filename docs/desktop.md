@@ -90,9 +90,7 @@ and works the same as one on this machine.
   nobody named has the machine's name (`quark`, then `quark-2`). With
   several sessions it is the machine's name and nothing happens on a
   click; "Rename session…" in the palette names the session shown.
-  With a single window and nothing to say the strip is not drawn, so the
-  terminals have its room; "Rename window…" in the palette then shows it
-  for the edit.
+  The strip is always drawn, also with a single window.
 
 ### Renaming in place
 
@@ -117,7 +115,7 @@ in tmux), so those are not typed.
   tmux gave it. tmux leaves one cell between neighbouring panes; Dreamer
   draws the panes closer, two pixels apart with a hairline between them
   (`window.pane_gap` in [settings.md](settings.md#the-gap-between-panes)
-  changes that). A narrow inset keeps text off the window's edges. A zoomed window shows
+  changes that). A narrow inset keeps text off the window's sides, and a little more room keeps the first and last rows clear of the strips. A zoomed window shows
   its active pane over the whole area. A window with a layout Dreamer
   cannot draw yet (floating panes) shows a notice instead of a partial
   layout.

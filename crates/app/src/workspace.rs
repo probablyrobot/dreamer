@@ -36,9 +36,12 @@ const TITLE_BUTTONS: f32 = if cfg!(target_os = "macos") { 78.0 } else { 0.0 };
 /// How far in from a window's edge a press resizes it, when the window has
 /// no system frame (Linux, `window.decorations: none`).
 const RESIZE_EDGE: f32 = 5.0;
-/// Space between the window's edges and the panes: just enough that text
+/// Space between the window's sides and the panes: just enough that text
 /// does not touch the window frame.
 const PANE_INSET: f32 = 2.0;
+/// Space between the panes and the strips above and below them: the first
+/// and last rows of text keep clear of the strips' edges.
+const PANE_INSET_ROWS: f32 = 6.0;
 /// Command palette rows shown at once; the list scrolls with the selection.
 const PALETTE_ROWS: usize = 12;
 /// The command palette's width, centred under the tab strip.
@@ -3309,21 +3312,6 @@ impl Render for Workspace {
             .child(div().flex_1());
         // The window strip, at the bottom where tmux has its own: the
         // session's windows, then whatever is not normal.
-        let anything_said = self.contributed.outcome.is_some()
-            || !self.contributed.status.is_empty()
-            || status.is_some()
-            || server_age(&self.topology.age(), &t, entity.clone()).is_some()
-            || crate::approvals::strip(&t).is_some()
-            || crate::envview::strip(&t).is_some()
-            || crate::webcomp::offer(&t).is_some()
-            || crate::live::with(|l| l.refused.clone()).flatten().is_some();
-        let tab_count: usize = groups.iter().map(|(_, tabs)| tabs.len()).sum();
-        let session_count = groups.len();
-        // A window's name or a session's is typed into this strip.
-        let naming_window = matches!(
-            self.rename.as_ref().map(|r| r.what),
-            Some(crate::rename::What::Window(_) | crate::rename::What::Session(_))
-        );
         // What is not normal, said at the strip's right.
         let said = div()
             .flex()
@@ -3509,10 +3497,6 @@ impl Render for Workspace {
             })
             .child(div().flex_1())
             .child(said);
-        // With one session, one window and nothing to say, the strip is
-        // not drawn: the terminals have its room.
-        let windows = (tab_count > 1 || session_count > 1 || anything_said || naming_window)
-            .then_some(windows);
 
         // The sidebar, on demand: the hosts in full, and what installed
         // packages put there. Sessions are in the bottom strip.
@@ -4009,13 +3993,16 @@ impl Render for Workspace {
                             .flex()
                             .flex_1()
                             .min_w_0()
-                            .p(px(PANE_INSET))
+                            .px(px(PANE_INSET))
+                            .py(px(PANE_INSET_ROWS))
                             .bg(c(t.background))
                             .child(area),
                     )
                     .children(self.panel.clone()),
             )
-            .children(windows)
+            // Always there, also with one window: where one is tells
+            // what there is.
+            .child(windows)
             .children((self.tmux_hint == Some(true)).then(|| {
                 div()
                     .flex()
