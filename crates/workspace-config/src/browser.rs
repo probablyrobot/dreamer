@@ -96,8 +96,10 @@ enum Names {
 
 /// An IPv4 address as a URL may write it: one to four parts, each
 /// decimal, octal (`0177`) or hexadecimal (`0x7f`), the last filling the
+/// The address types are `core::net`'s, which hold numbers and open no
+/// socket.
 /// bytes left (`127.1`, `2130706433`). `None` when it is not one.
-fn ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+fn ipv4(host: &str) -> Option<core::net::Ipv4Addr> {
     let parts: Vec<&str> = host.split('.').collect();
     if parts.len() > 4 {
         return None;
@@ -125,12 +127,12 @@ fn ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
     for (i, n) in numbers.iter().enumerate() {
         value += n << (8 * (3 - i));
     }
-    Some(std::net::Ipv4Addr::from(value as u32))
+    Some(core::net::Ipv4Addr::from(value as u32))
 }
 
 /// This machine by an IPv4 address: `127.0.0.0/8`, and `0.0.0.0/8`, which
 /// reaches it too.
-fn v4_loopback(a: std::net::Ipv4Addr) -> bool {
+fn v4_loopback(a: core::net::Ipv4Addr) -> bool {
     a.is_loopback() || a.octets()[0] == 0
 }
 
@@ -140,13 +142,13 @@ fn names(host: &str) -> Names {
     if let Some(inner) = lower.strip_prefix('[') {
         let Some(a) = inner
             .strip_suffix(']')
-            .and_then(|a| a.parse::<std::net::Ipv6Addr>().ok())
+            .and_then(|a| a.parse::<core::net::Ipv6Addr>().ok())
         else {
             return Names::Unclear;
         };
         // `::ffff:127.0.0.1` and the older `::127.0.0.1`.
         let mapped = a.to_ipv4_mapped().or_else(|| match a.segments() {
-            [0, 0, 0, 0, 0, 0, hi, lo] => Some(std::net::Ipv4Addr::from(
+            [0, 0, 0, 0, 0, 0, hi, lo] => Some(core::net::Ipv4Addr::from(
                 (u32::from(hi) << 16) | u32::from(lo),
             )),
             _ => None,
