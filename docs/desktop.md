@@ -115,7 +115,11 @@ in tmux), so those are not typed.
   tmux gave it. tmux leaves one cell between neighbouring panes; Dreamer
   draws the panes closer, two pixels apart with a hairline between them
   (`window.pane_gap` in [settings.md](settings.md#the-gap-between-panes)
-  changes that). A narrow inset keeps text off the window's sides, and a little more room keeps the first and last rows clear of the strips. A zoomed window shows
+  changes that). A narrow inset keeps the panes off the window's sides
+  and the strips. Inside a pane there is a little room above its first
+  row and below its last, so text keeps clear of the pane's frame; the
+  rows of two panes, one above the other, are that much further apart.
+  A zoomed window shows
   its active pane over the whole area. A window with a layout Dreamer
   cannot draw yet (floating panes) shows a notice instead of a partial
   layout.
