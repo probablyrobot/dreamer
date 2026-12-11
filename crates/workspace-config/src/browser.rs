@@ -80,12 +80,122 @@ pub fn web_address(typed: &str) -> Result<String, String> {
     }
 }
 
-/// An `http` or `https` URL whose host is the loopback (`localhost`,
-/// `127.x.y.z`, or `[::1]`): what comes before the port, the port (the
-/// scheme's default when none is written), the scheme's default port, and
-/// what follows the port. `None` for anything else, and for a URL with
-/// user information.
-fn loopback(url: &str) -> Option<(&str, u16, u16, &str)> {
+/// What a URL's host names, read as Chromium reads it.
+#[derive(Debug, PartialEq, Eq)]
+enum Names {
+    /// This machine: the host as it is to be written (a plain spelling
+    /// is kept, another becomes the address it stands for).
+    Loopback(String),
+    /// Another machine, or a name to look up.
+    Elsewhere,
+    /// Not a host this reader is sure of (percent-encoding, user
+    /// information, characters outside a plain name): Chromium may still
+    /// take it for the loopback.
+    Unclear,
+}
+
+/// An IPv4 address as a URL may write it: one to four parts, each
+/// decimal, octal (`0177`) or hexadecimal (`0x7f`), the last filling the
+/// bytes left (`127.1`, `2130706433`). `None` when it is not one.
+fn ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() > 4 {
+        return None;
+    }
+    let mut numbers = Vec::new();
+    for p in &parts {
+        let (digits, radix) = match p.strip_prefix("0x") {
+            Some(hex) => (hex, 16),
+            None if p.len() > 1 && p.starts_with('0') => (&p[1..], 8),
+            None => (*p, 10),
+        };
+        // `0x` alone is zero, as an empty part is not.
+        let n = if digits.is_empty() && radix == 16 {
+            0
+        } else {
+            u64::from_str_radix(digits, radix).ok()?
+        };
+        numbers.push(n);
+    }
+    let last = numbers.pop()?;
+    if numbers.iter().any(|n| *n > 255) || last >= 256u64.pow(4 - numbers.len() as u32) {
+        return None;
+    }
+    let mut value = last;
+    for (i, n) in numbers.iter().enumerate() {
+        value += n << (8 * (3 - i));
+    }
+    Some(std::net::Ipv4Addr::from(value as u32))
+}
+
+/// This machine by an IPv4 address: `127.0.0.0/8`, and `0.0.0.0/8`, which
+/// reaches it too.
+fn v4_loopback(a: std::net::Ipv4Addr) -> bool {
+    a.is_loopback() || a.octets()[0] == 0
+}
+
+/// What `host` (a URL's host, without its port) names.
+fn names(host: &str) -> Names {
+    let lower = host.to_ascii_lowercase();
+    if let Some(inner) = lower.strip_prefix('[') {
+        let Some(a) = inner
+            .strip_suffix(']')
+            .and_then(|a| a.parse::<std::net::Ipv6Addr>().ok())
+        else {
+            return Names::Unclear;
+        };
+        // `::ffff:127.0.0.1` and the older `::127.0.0.1`.
+        let mapped = a.to_ipv4_mapped().or_else(|| match a.segments() {
+            [0, 0, 0, 0, 0, 0, hi, lo] => Some(std::net::Ipv4Addr::from(
+                (u32::from(hi) << 16) | u32::from(lo),
+            )),
+            _ => None,
+        });
+        return if a.is_loopback() || a.is_unspecified() || mapped.is_some_and(v4_loopback) {
+            Names::Loopback(if lower == "[::1]" {
+                host.to_owned()
+            } else {
+                "[::1]".to_owned()
+            })
+        } else {
+            Names::Elsewhere
+        };
+    }
+    let plain = !lower.is_empty()
+        && lower
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if !plain {
+        return Names::Unclear;
+    }
+    // One trailing dot is the same name.
+    let name = lower.strip_suffix('.').unwrap_or(&lower);
+    if name.is_empty() || name.ends_with('.') {
+        return Names::Unclear;
+    }
+    if name == "localhost" || name.ends_with(".localhost") {
+        return Names::Loopback(host[..name.len()].to_owned());
+    }
+    // A host whose last part is a number is an address, never a name.
+    let last = name.rsplit('.').next().unwrap_or(name);
+    let numeric = last.chars().all(|c| c.is_ascii_digit())
+        || last
+            .strip_prefix("0x")
+            .is_some_and(|h| h.chars().all(|c| c.is_ascii_hexdigit()));
+    if !numeric {
+        return Names::Elsewhere;
+    }
+    match ipv4(name) {
+        Some(a) if a.is_loopback() => Names::Loopback(a.to_string()),
+        Some(a) if v4_loopback(a) => Names::Loopback("127.0.0.1".to_owned()),
+        Some(_) => Names::Elsewhere,
+        None => Names::Unclear,
+    }
+}
+
+/// The scheme's default port, the host, the port as written (with its
+/// `:`), and what follows, of an `http` or `https` URL.
+fn parts(url: &str) -> Option<(u16, &str, &str, &str)> {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
     let (start, default) = if lower.starts_with("http://") {
         (7, 80)
@@ -107,19 +217,51 @@ fn loopback(url: &str) -> Option<(&str, u16, u16, &str)> {
             None => (authority, ""),
         }
     };
-    let lower = host.to_ascii_lowercase();
-    let v4 = lower.strip_prefix("127.").is_some_and(|r| {
-        r.split('.').count() == 3 && r.split('.').all(|o| o.parse::<u8>().is_ok())
-    });
-    if !(lower == "localhost" || lower == "[::1]" || v4) {
+    Some((default, host, port, &url[end..]))
+}
+
+/// An `http` or `https` URL whose host is the loopback, by any spelling
+/// Chromium reads as it (`localhost`, a name under `.localhost`, a
+/// trailing dot, `127.x.y.z`, a short or numeric IPv4 form such as
+/// `127.1`, `0.0.0.0`, `[::1]` however it is written): what comes before
+/// the port with the host written plainly, the port (the scheme's default
+/// when none is written), the scheme's default port, and what follows the
+/// port. `None` for anything else, and for a URL with user information.
+fn loopback(url: &str) -> Option<(String, u16, u16, &str)> {
+    let (default, host, port, after) = parts(url)?;
+    let Names::Loopback(written) = names(host) else {
         return None;
-    }
+    };
     let port = match port.strip_prefix(':') {
         Some(p) => p.parse::<u16>().ok().filter(|p| *p != 0)?,
         None if port.is_empty() => default,
         None => return None,
     };
-    Some((&url[..start + host.len()], port, default, &url[end..]))
+    let scheme = if default == 80 { "http" } else { "https" };
+    Some((format!("{scheme}://{written}"), port, default, after))
+}
+
+/// Whether a page at `url` may be loaded from this machine for a host's
+/// window. The address is the host's to choose, so one that names this
+/// machine's own loopback by any spelling, or whose host this reader is
+/// not sure of, is not: loaded here it would reach this machine's
+/// services, not the host's. A loopback address goes through the forward
+/// instead ([`loopback_port`]).
+pub fn loads_here_for_a_host(url: &str) -> bool {
+    if !web_url_allowed(url) {
+        return false;
+    }
+    match parts(url) {
+        Some((_, host, port, _)) => {
+            names(host) == Names::Elsewhere
+                && (port.is_empty()
+                    || port
+                        .strip_prefix(':')
+                        .is_some_and(|p| p.parse::<u16>().is_ok()))
+        }
+        // Not http or https: nothing of this machine's loopback.
+        None => true,
+    }
 }
 
 /// The port of a URL on the loopback: a page that a web pane in a remote
@@ -205,8 +347,8 @@ fn remove(dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CLEAR_ASKED, Cleared, LOCK, PROFILE, clear, clear_if_asked, loopback_port, on_port,
-        web_address,
+        CLEAR_ASKED, Cleared, LOCK, PROFILE, clear, clear_if_asked, loads_here_for_a_host,
+        loopback_port, on_port, web_address,
     };
 
     #[test]
@@ -241,6 +383,71 @@ mod tests {
             Some("http://localhost/")
         );
         assert_eq!(on_port("https://example.com/", 1), None);
+    }
+
+    /// A host chooses the address of a page in its window. Every spelling
+    /// Chromium takes for the loopback is the host's loopback, reached
+    /// through the forward, and no address that could be this machine's
+    /// loopback is loaded here.
+    #[test]
+    fn the_loopback_is_read_as_chromium_reads_it() {
+        for (url, moved) in [
+            ("http://127.1:3000/a", "http://127.0.0.1:9/a"),
+            ("http://127.0.1:3000/", "http://127.0.0.1:9/"),
+            ("http://2130706433:3000/", "http://127.0.0.1:9/"),
+            ("http://0x7f.0.0.1:3000/", "http://127.0.0.1:9/"),
+            ("http://0x7f000001:3000/", "http://127.0.0.1:9/"),
+            ("http://0177.0.0.01:3000/", "http://127.0.0.1:9/"),
+            ("http://127.0.0.1.:3000/", "http://127.0.0.1:9/"),
+            ("http://127.9.8.7:3000/", "http://127.9.8.7:9/"),
+            ("http://0.0.0.0:3000/", "http://127.0.0.1:9/"),
+            ("http://0:3000/", "http://127.0.0.1:9/"),
+            ("http://localhost.:3000/", "http://localhost:9/"),
+            ("http://app.localhost:3000/", "http://app.localhost:9/"),
+            ("http://A.B.LocalHost.:3000/", "http://A.B.LocalHost:9/"),
+            ("http://[0:0:0:0:0:0:0:1]:3000/", "http://[::1]:9/"),
+            ("http://[::ffff:127.0.0.1]:3000/", "http://[::1]:9/"),
+            ("http://[::]:3000/", "http://[::1]:9/"),
+        ] {
+            assert_eq!(loopback_port(url), Some(3000), "{url}");
+            assert_eq!(on_port(url, 9).as_deref(), Some(moved), "{url}");
+            assert!(!loads_here_for_a_host(url), "{url}");
+        }
+        // Not the loopback, and not sure enough to load here either.
+        for url in [
+            "http://%31%32%37.0.0.1:3000/",
+            "http://user@127.0.0.1:3000/",
+            "http://user:pw@example.com/",
+            "http://127.0.0.1\\@example.com/",
+            "http://\u{ff11}\u{ff12}\u{ff17}.0.0.1/",
+            "http://1.2.3.4.5/",
+            "http://256.0.0.1/",
+            "http://localhost../",
+            "http://[::1%25eth0]/",
+            "http://example.com:x/",
+            "http:\\\\127.1/",
+            "http:/127.1/",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(loopback_port(url), None, "{url}");
+            assert!(!loads_here_for_a_host(url), "{url}");
+        }
+        // Plainly elsewhere.
+        for url in [
+            "https://example.com/a",
+            "http://example.com:8080/",
+            "http://10.0.0.7:3000/",
+            "http://128.0.0.1/",
+            "http://localhost.example.com/",
+            "http://127.0.0.1.nip.io/",
+            "http://notlocalhost/",
+            "http://[2001:db8::1]/",
+            "about:blank",
+            "data:text/html,hi",
+        ] {
+            assert_eq!(loopback_port(url), None, "{url}");
+            assert!(loads_here_for_a_host(url), "{url}");
+        }
     }
 
     #[test]
