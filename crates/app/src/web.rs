@@ -1798,10 +1798,12 @@ mod offscreen {
                 if let Some(v) = &self.view {
                     v.focus();
                 }
-                let pane = self.pane;
-                let _ = self
-                    .workspace
-                    .update(cx, |ws, cx| ws.page_focused(pane, window, cx));
+                // After this update: the workspace reads this pane to find
+                // the page that has the keys.
+                let (ws, pane) = (self.workspace.clone(), self.pane);
+                window.defer(cx, move |window, cx| {
+                    let _ = ws.update(cx, |ws, cx| ws.page_focused(pane, window, cx));
+                });
                 cx.stop_propagation();
             }
         }
