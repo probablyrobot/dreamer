@@ -142,12 +142,17 @@ from at most one Dreamer client, its **sizing owner**:
   becomes the owner, and its last request is applied once.
 - **Leaving.** When the last owner of a window leaves (for example, the
   desktop quits while the daemon keeps running), the daemon clears its size
-  for that window (`refresh-client -C @WINDOW:`). Once Dreamer sizes no
-  window at all, it also marks its control client `ignore-size`. tmux then
-  sizes every window from your other clients again: your terminal's window
-  goes back to the terminal's size. A control client that ever sized a
-  window would otherwise keep counting with tmux's default 80x24. The flag
-  is removed before Dreamer next applies a size.
+  for that window (`refresh-client -C @WINDOW:`) if another client that
+  counts for sizes, such as your terminal, is attached to the window's
+  session. Once Dreamer sizes no window at all, it also marks its control
+  client `ignore-size`. tmux then sizes every window from your other
+  clients again: your terminal's window goes back to the terminal's size.
+  A control client that ever sized a window would otherwise keep counting
+  with tmux's default 80x24. The flag is removed before Dreamer next
+  applies a size. With no such client attached, the size is not cleared:
+  tmux would shrink the window to its `default-size` and squeeze every
+  pane, so the window and its panes keep the size they had, and the next
+  desktop finds the layout as it was left.
 - **Your tmux options are never changed.** `window-size` decides how
   Dreamer's control-client size combines with other clients'. With the
   default `latest`, a normal tmux client you are typing in wins, and
