@@ -8,6 +8,8 @@ It needs [tmux](https://github.com/tmux/tmux), which you install yourself:
 `brew install tmux`, `sudo apt install tmux`, `sudo dnf install tmux`. On
 Arch the install script's package brings it.
 Dreamer is tested with tmux 3.8.
+The install script says so at its end when tmux is missing, with the
+command to install it here, or when yours is older than 3.8.
 
 ## Install
 
