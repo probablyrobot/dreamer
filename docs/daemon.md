@@ -116,6 +116,7 @@ The log records the `PATH` in force at startup.
 | Socket `dreamerd.rpc.sock` | runtime directory | Mode 0600; JSON-RPC 2.0 ([api.md](api.md#json-rpc-endpoint)) |
 | Startup lock `dreamerd.lock` | runtime directory | Holds the daemon's pid; locked for its lifetime |
 | Log `dreamerd.log` | state directory | Written in background mode; mode 0600 |
+| Desktop log `dreamer.log` | state directory | The desktop's standard error, and its Chromium's, when no terminal reads it (started from a launcher or Finder): each start, warnings, and any panic with its backtrace. Appended; mode 0600; over 4 MiB it starts again and the one before is kept as `dreamer.log.1` |
 | Action ledger `actions.jsonl` | state directory | See [actions.md](actions.md) |
 | Extension logs `extensions/<name>.log` | state directory | Each extension's standard error, appended; mode 0600. See [extensions.md](extensions.md) |
 | Memory database `memory.sqlite` | data directory | With `memory.provider: sqlite`, the default (or where `memory.sqlite.path` says). See [memory.md](memory.md#sqlite) |
