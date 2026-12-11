@@ -193,14 +193,19 @@ fn app_drawn<'a>(p: &'a api::Pane, _via: &replica::Via) -> Option<(&'a str, Opti
 /// placeholder's page. Pages run on this machine: in a host's session, a
 /// page on the host's loopback is reached through a forward
 /// ([`forwarded`]), and a `file:` page (the host's file, not one here) is
-/// not drawn. `None` draws the terminal, which shows the placeholder's
-/// text.
+/// not drawn. Nor is an address of the host's that would reach this
+/// machine's own loopback when loaded here, by a spelling the forward
+/// does not take or one that cannot be read for sure. `None` draws the
+/// terminal, which shows the placeholder's text.
 fn web_drawn<'a>(p: &'a api::Pane, via: &replica::Via) -> Option<&'a str> {
+    use workspace_config::browser::{loads_here_for_a_host, loopback_port};
     let url = p.web.as_deref()?;
     let file = url
         .get(..5)
         .is_some_and(|s| s.eq_ignore_ascii_case("file:"));
-    (*via == replica::Via::Local || !file).then_some(url)
+    let drawn = *via == replica::Via::Local
+        || (!file && (loopback_port(url).is_some() || loads_here_for_a_host(url)));
+    drawn.then_some(url)
 }
 
 /// The host and port a page in a host's session is forwarded from: a page

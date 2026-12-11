@@ -300,6 +300,16 @@ A web pane in a host's window shows a page on that host's own loopback
 (a dev server on `localhost:3000`) through a forward over the host's
 existing SSH connection ([desktop.md](web-panes.md#pages-of-a-remote-host)).
 
+The loopback is read as Chromium reads it: `localhost` and any name under
+`.localhost`, with or without a trailing dot; `127.x.y.z` and the short
+and numeric forms of it (`127.1`, `2130706433`, `0x7f.0.0.1`); `0.0.0.0`;
+and `[::1]` however it is written. All of them are the host's loopback
+and go through the forward. An address this reading is not sure of (user
+information, percent-encoding, or other characters in the host) is not
+loaded for a host's window at all: its pane shows its placeholder text,
+as in a terminal. So no page of a host's window reaches this machine's
+own loopback services.
+
 - **`hosts.forward`** `{name, port}` returns a port on this machine's
   127.0.0.1 (ephemeral, chosen by the system) that reaches `port` on the
   host's loopback (127.0.0.1, else ::1). Nothing is bound on any other
