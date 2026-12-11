@@ -47,8 +47,8 @@ pub(crate) enum Status {
     Ready,
     /// Not there; or there but not usable, and why.
     Missing(Option<String>),
-    /// There, but another Dreamer version's (Dreamer was updated since it
-    /// was added), and what it is.
+    /// There, but not one this Dreamer can use (Dreamer was updated since
+    /// it was added, and its web engine changed), and what it is.
     Stale(String),
     /// Being added.
     Adding(Step),

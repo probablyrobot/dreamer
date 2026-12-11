@@ -672,6 +672,7 @@ mod tests {
     fn want() -> Manifest {
         Manifest {
             version: "9.9.9".into(),
+            revision: "feedfacefeedface".into(),
             cef: crate::CEF_VERSION.into(),
             target: "test-target".into(),
         }
@@ -734,13 +735,14 @@ mod tests {
         assert_eq!(done.origin, Origin::Dir(good));
         assert_eq!(i.check(&i.dest), State::Ready(want()));
 
-        // Another version's component is refused, and the installed one
-        // stays.
+        // A component with other helpers is refused, and the installed
+        // one stays.
         let other = t.0.join("other");
         lay_out(
             &other,
             &Manifest {
                 version: "0.0.1".into(),
+                revision: "0123456789abcdef".into(),
                 ..want()
             },
         );

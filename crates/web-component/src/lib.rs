@@ -29,9 +29,22 @@ pub mod install;
 /// The component's name, as people see it.
 pub const NAME: &str = "Dreamer Web";
 
-/// The Dreamer version this build is, which an installed component must
-/// have been built for: its helpers are this build's own.
+/// The Dreamer version this build is. A component names the version it
+/// was packed with, and its archive is named after it; whether a component
+/// fits a build is told by [`REVISION`], not by this.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Which helpers this build's engine works with: a digest of the sources
+/// the helper executable and the engine that talks to it are built from
+/// (`crates/web-engine` and `crates/cef-sys`). An installed component
+/// with this revision and [`CEF_VERSION`] is this build's, whichever
+/// Dreamer version packed it, so an update that did not touch the engine
+/// keeps the component it has.
+///
+/// A test here fails when those sources change, and says the value to
+/// write. It is written out, not computed when building, because this
+/// crate is also built away from the workspace.
+pub const REVISION: &str = "3c41ce7976a44ed5";
 
 /// The CEF release the desktop is built against (`deps/baseline.toml`,
 /// and the `cef` crate's own version string, which the engine checks this
@@ -307,11 +320,15 @@ pub fn download_url(setting: Option<&str>, target: &str) -> String {
     }
 }
 
-/// What [`MANIFEST`] says: the Dreamer version whose helpers the component
-/// holds, the CEF release of its framework, and its platform.
+/// What [`MANIFEST`] says: the Dreamer version the component was packed
+/// with, the revision of its helpers ([`REVISION`]), the CEF release of
+/// its framework, and its platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
     pub version: String,
+    /// Empty for a component packed before components had one: such a
+    /// component fits no build of today.
+    pub revision: String,
     pub cef: String,
     pub target: String,
 }
@@ -322,15 +339,27 @@ impl Manifest {
     pub fn this_build() -> Option<Manifest> {
         Some(Manifest {
             version: VERSION.to_owned(),
+            revision: REVISION.to_owned(),
             cef: CEF_VERSION.to_owned(),
             target: TARGET?.to_owned(),
         })
+    }
+
+    /// Whether a build that wants `want` can use this component: the same
+    /// helpers, CEF release, and platform. The Dreamer version that packed
+    /// it does not matter.
+    pub fn fits(&self, want: &Manifest) -> bool {
+        !self.revision.is_empty()
+            && self.revision == want.revision
+            && self.cef == want.cef
+            && self.target == want.target
     }
 
     pub fn to_json(&self) -> String {
         let v = serde_json::json!({
             "component": TOP,
             "version": self.version,
+            "revision": self.revision,
             "cef": self.cef,
             "target": self.target,
         });
@@ -350,6 +379,7 @@ impl Manifest {
         };
         Ok(Manifest {
             version: field("version")?,
+            revision: v["revision"].as_str().unwrap_or_default().to_owned(),
             cef: field("cef")?,
             target: field("target")?,
         })
@@ -367,11 +397,11 @@ impl Manifest {
 /// What a directory holds, as the component.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
-    /// The component, built for this Dreamer, with every file in place.
+    /// The component, one this Dreamer can use, with every file in place.
     Ready(Manifest),
     /// Nothing there.
     Missing,
-    /// A component built for another Dreamer or CEF release.
+    /// A component with other helpers or another CEF release.
     Other(Manifest),
     /// Something there, but not a usable component, and why.
     Broken(String),
@@ -396,7 +426,7 @@ pub fn check_for(dir: &Path, want: Option<&Manifest>) -> State {
         Ok(m) => m,
         Err(e) => return State::Broken(e),
     };
-    if want != Some(&found) {
+    if !want.is_some_and(|w| found.fits(w)) {
         return State::Other(found);
     }
     for file in required_files() {
@@ -434,6 +464,81 @@ impl State {
 mod tests {
     use super::*;
 
+    /// The digest [`REVISION`] must be: FNV-1a over each file's path and
+    /// contents, in path order.
+    fn engine_digest(crates: &Path) -> String {
+        fn files(dir: &Path, into: &mut Vec<PathBuf>) {
+            let mut entries: Vec<_> = std::fs::read_dir(dir)
+                .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+                .map(|e| e.expect("entry").path())
+                .collect();
+            entries.sort();
+            for path in entries {
+                if path.is_dir() {
+                    files(&path, into);
+                } else {
+                    into.push(path);
+                }
+            }
+        }
+        let mut all = Vec::new();
+        for part in [
+            "cef-sys/Cargo.toml",
+            "cef-sys/src",
+            "web-engine/Cargo.toml",
+            "web-engine/src",
+        ] {
+            let path = crates.join(part);
+            if path.is_dir() {
+                files(&path, &mut all);
+            } else {
+                all.push(path);
+            }
+        }
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut feed = |bytes: &[u8]| {
+            for b in bytes {
+                hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        for path in all {
+            let name = path.strip_prefix(crates).expect("under crates");
+            let name: Vec<_> = name
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect();
+            feed(name.join("/").as_bytes());
+            feed(&[0]);
+            // Line ends as the repository has them, whatever the checkout.
+            let text = std::fs::read(&path).expect("read");
+            let text: Vec<u8> = text.into_iter().filter(|b| *b != b'\r').collect();
+            feed(&text);
+            feed(&[0]);
+        }
+        format!("{hash:016x}")
+    }
+
+    /// The revision follows the engine's sources: a change there makes
+    /// components packed before it unusable, and one anywhere else does
+    /// not.
+    #[test]
+    fn the_revision_is_that_of_the_engine_s_sources() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates")
+            .to_path_buf();
+        // Built away from the workspace, there is nothing to compare.
+        if !crates.join("web-engine/src").is_dir() {
+            return;
+        }
+        let now = engine_digest(&crates);
+        assert_eq!(
+            REVISION, now,
+            "crates/web-engine or crates/cef-sys changed: set web_component::REVISION to \"{now}\" \
+             (installed Dreamer Web is then replaced by the next update)"
+        );
+    }
+
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("web-component-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -467,13 +572,26 @@ mod tests {
         assert_eq!(check(&dir), State::Ready(this.clone()));
         assert_eq!(check(&dir).problem(&dir), None);
 
-        // Helpers of another Dreamer are not this build's.
+        // Other helpers are not this build's, and neither is a component
+        // from before components said which helpers they hold.
         let older = Manifest {
-            version: "0.0.1".into(),
+            revision: "0123456789abcdef".into(),
             ..this.clone()
         };
         std::fs::write(dir.join(MANIFEST), older.to_json()).expect("write");
         assert_eq!(check(&dir), State::Other(older));
+        let unsaid = this.to_json().replace("\"revision\"", "\"was\"");
+        std::fs::write(dir.join(MANIFEST), unsaid).expect("write");
+        assert!(matches!(check(&dir), State::Other(m) if m.revision.is_empty()));
+
+        // The same helpers packed with another Dreamer version are: an
+        // update that left the engine alone keeps its component.
+        let packed_before = Manifest {
+            version: "0.0.1".into(),
+            ..this.clone()
+        };
+        std::fs::write(dir.join(MANIFEST), packed_before.to_json()).expect("write");
+        assert_eq!(check(&dir), State::Ready(packed_before));
 
         std::fs::write(dir.join(MANIFEST), this.to_json()).expect("write");
         let helper = helper(&dir);
@@ -506,6 +624,7 @@ mod tests {
     fn the_manifest_reads_back_and_names_chromium() {
         let m = Manifest {
             version: "1.2.3".into(),
+            revision: "feedfacefeedface".into(),
             cef: CEF_VERSION.into(),
             target: "aarch64-apple-darwin".into(),
         };
