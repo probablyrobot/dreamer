@@ -22,8 +22,25 @@ curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/ins
 
 This installs the latest release without root: `Dreamer.app` on macOS 15 or
 later (Apple Silicon), or the desktop and tools under `~/.local` on Linux
-(x86-64 and ARM64). You need tmux installed. Update later with
-`dream update`.
+(x86-64 and ARM64). Update later with `dream update`.
+
+### Requirements
+
+- **macOS 15 or later on Apple Silicon**, or **Linux on x86-64 or ARM64**
+  with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40, RHEL 10
+  and newer, Arch Linux and the distributions built on it).
+- **[tmux](https://github.com/tmux/tmux) 3.8 or later.** Dreamer does not
+  bring tmux: install it yourself (`brew install tmux`, or your
+  distribution's package) and check with `tmux -V`. Without it, or with
+  an older one, Dreamer's window has no panes to show. Where a system's
+  own package is older than 3.8, take tmux from Homebrew or build it from
+  its [releases](https://github.com/tmux/tmux/releases). On Arch, the
+  install script's package brings tmux.
+- **On Linux, for the desktop:** Wayland or X11, and a working Vulkan
+  driver. The server and the `dream` tool need neither.
+
+The install script checks tmux and says at its end when it is missing or
+too old.
 
 There are also `.deb` and `.rpm` packages and plain archives on the
 [releases page](https://github.com/probablyrobot/dreamer/releases).

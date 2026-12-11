@@ -3,6 +3,14 @@
 #
 #   curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh
 #
+# Requirements:
+#   macOS 15 or later on Apple Silicon, or Linux on x86-64 or ARM64 with
+#   glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40, RHEL 10, Arch).
+#   tmux 3.8 or later, which you install yourself (the Arch package brings
+#   it). Check with `tmux -V`; where a system's own package is older, take
+#   tmux from Homebrew or build it from https://github.com/tmux/tmux/releases.
+#   On Linux, for the desktop: Wayland or X11, and a working Vulkan driver.
+#
 # On Arch Linux and the distributions built on it (Omarchy, EndeavourOS,
 # CachyOS, Manjaro), it installs Dreamer's pacman package with
 # `sudo pacman -U`, which also brings tmux; --user installs for this user
@@ -388,7 +396,53 @@ path_note() {
     *":$PREFIX/bin:"*) ;;
     *) say "add $PREFIX/bin to your PATH, for example: echo 'export PATH=\"$PREFIX/bin:\$PATH\"' >> ~/.profile" ;;
   esac
-  command -v tmux >/dev/null 2>&1 || say "note: Dreamer runs on tmux; install tmux with your package manager"
+}
+
+# How to install tmux here.
+tmux_install() {
+  if [ "$OS" = Darwin ]; then
+    if command -v brew >/dev/null 2>&1; then echo "brew install tmux"
+    elif command -v port >/dev/null 2>&1; then echo "sudo port install tmux"
+    else echo "install Homebrew (https://brew.sh), then: brew install tmux"
+    fi
+  elif command -v apt-get >/dev/null 2>&1; then echo "sudo apt install tmux"
+  elif command -v dnf >/dev/null 2>&1; then echo "sudo dnf install tmux"
+  elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S tmux"
+  elif command -v zypper >/dev/null 2>&1; then echo "sudo zypper install tmux"
+  elif command -v apk >/dev/null 2>&1; then echo "sudo apk add tmux"
+  else echo "install tmux with your package manager"
+  fi
+}
+
+# Dreamer requires tmux 3.8 or later and does not bring it. Without tmux
+# its window has no session to show, so this is said last, where it is
+# read. An older tmux than the required one is said the same way.
+TMUX_REQUIRED_MAJOR=3
+TMUX_REQUIRED_MINOR=8
+TMUX_REQUIRED="$TMUX_REQUIRED_MAJOR.$TMUX_REQUIRED_MINOR"
+tmux_note() {
+  TMUX_BIN="$(command -v tmux 2>/dev/null || true)"
+  if [ -z "$TMUX_BIN" ]; then
+    # Where Dreamer's server also looks, whatever this shell's PATH is.
+    for d in /opt/homebrew/bin /usr/local/bin; do
+      if [ -x "$d/tmux" ]; then TMUX_BIN="$d/tmux"; break; fi
+    done
+  fi
+  if [ -z "$TMUX_BIN" ]; then
+    say "IMPORTANT: tmux is not installed. Dreamer requires tmux $TMUX_REQUIRED or later: until it is installed, Dreamer's window has no session to show."
+    say "  to install it: $(tmux_install)"
+    say "  then check that \`tmux -V\` says $TMUX_REQUIRED or later; if the package is older, build tmux from https://github.com/tmux/tmux/releases"
+    return 0
+  fi
+  # "tmux 3.5a", "tmux next-3.9": the first number pair.
+  set -- $("$TMUX_BIN" -V 2>/dev/null | sed -n 's/^tmux[^0-9]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')
+  [ $# -eq 2 ] || return 0
+  if [ "$1" -lt "$TMUX_REQUIRED_MAJOR" ] || { [ "$1" -eq "$TMUX_REQUIRED_MAJOR" ] && [ "$2" -lt "$TMUX_REQUIRED_MINOR" ]; }; then
+    say "IMPORTANT: $TMUX_BIN is tmux $1.$2. Dreamer requires tmux $TMUX_REQUIRED or later: with an older tmux, panes do not show."
+    say "  to update it: $(tmux_install)"
+    say "  if that package is still older than $TMUX_REQUIRED, build tmux from https://github.com/tmux/tmux/releases"
+  fi
+  return 0
 }
 
 if [ "$OS" = Darwin ]; then
@@ -430,6 +484,7 @@ if [ "$OS" = Darwin ]; then
   else
     say "open Dreamer from Launchpad or Spotlight, or run: open -a Dreamer"
   fi
+  tmux_note
   exit "$WEB_FAILED"
 fi
 
@@ -533,4 +588,5 @@ add_web
 add_skills
 path_note
 say "run \`dreamer\` (or find Dreamer in your app launcher)"
+tmux_note
 exit "$WEB_FAILED"
