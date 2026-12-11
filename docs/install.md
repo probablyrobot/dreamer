@@ -276,11 +276,12 @@ dream web remove
   copy, or an address you already have.
 - **`DREAMER_WEB=1`** is the same as `--web`, and `DREAMER_WEB=0` as
   `--no-web`.
-- **Updates.** Dreamer Web is made for one Dreamer version, so an update
-  (the script again, or `dream update`) brings an installed one up to
-  date, and adds it if it is missing; `--no-web` leaves things as they
-  are. The desktop also checks when it starts, and replaces an installed
-  one that is for another version
+- **Updates.** An update (the script again, or `dream update`) keeps an
+  installed Dreamer Web when the new version can use it, which is the
+  case unless the web engine changed; otherwise it downloads the new
+  version's. It adds Dreamer Web if it is missing; `--no-web` leaves
+  things as they are. The desktop also checks when it starts, and
+  replaces an installed one that does not fit
   ([web-panes.md](web-panes.md#kept-up-to-date)).
 - **`--uninstall`** removes it too.
 

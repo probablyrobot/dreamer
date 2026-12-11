@@ -341,14 +341,17 @@ and `dream web remove`.
 
 ### Kept up to date
 
-Dreamer Web is made for one Dreamer version, and an older one draws
-nothing. So once you have added it, it is updated with Dreamer and you are
-not asked again:
+Dreamer Web fits the Dreamer versions whose web engine is the one it was
+made with (and whose CEF release is its own), and one that does not fit
+draws nothing. Most updates leave the engine alone and keep the Dreamer
+Web that is installed. When an update does need another, it is replaced
+and you are not asked again:
 
-- **`dream update` and the install script** replace it with the new
-  version's in the same run ([install.md](install.md#web-pages-in-panes)).
+- **`dream update` and the install script** check it against the new
+  version and download the new version's only when the installed one
+  does not fit ([install.md](install.md#web-pages-in-panes)).
 - **The desktop, when it starts,** looks at the installed Dreamer Web. If
-  it is another version's (Dreamer was updated some other way: a `.deb`,
+  it does not fit (Dreamer was updated some other way: a `.deb`,
   `.rpm` or pacman package, a new app copied over the old one, or an
   update run with `--no-web`), the desktop downloads and installs its own
   version's at once, the same way as an install. A web pane opened
@@ -403,10 +406,13 @@ not asked again:
 - **Without it,** the rest of Dreamer works as before. A web pane that
   is waiting for it draws its page as soon as it is added; there is no
   need to restart.
-- **One version.** The helper apps are built with Dreamer, so Dreamer Web
-  must be the one of the same Dreamer version (and CEF release). After
-  updating Dreamer, web panes say which version is installed and which is
-  needed, and offer to add this version's.
+- **Which one fits.** The helper apps are built with Dreamer's web
+  engine, so Dreamer Web must have been made with the same engine sources
+  (its `revision` in `component.json`) and CEF release. The Dreamer
+  version that packed it does not matter: one packed with an earlier
+  version is used as long as the engine has not changed since. When it
+  does not fit, web panes say which is installed and which is needed, and
+  offer to add this version's.
 - **Signing (macOS).** The component is signed like the app: Developer ID
   signed and notarized in a release, ad hoc in a local build
   ([packaging.md](packaging.md#signing-for-distribution)). `dream web

@@ -295,6 +295,7 @@ pub fn build_linux_component(
     }
     let manifest = web_component::Manifest {
         version: version.to_owned(),
+        revision: web_component::REVISION.to_owned(),
         cef: web_component::CEF_VERSION.to_owned(),
         target: LINUX_TARGET.to_owned(),
     };
@@ -423,6 +424,7 @@ pub fn linux_component_archive(dir: &Path, out: &Path, version: &str) -> Result<
         "commit": crate::package::commit(&repo_root()),
         "component": TOP,
         "cef": web_component::CEF_VERSION,
+        "revision": web_component::REVISION,
         "contents": contents,
     });
     std::fs::write(
@@ -532,6 +534,7 @@ pub fn build_component(
     }
     let manifest = web_component::Manifest {
         version: version.to_owned(),
+        revision: web_component::REVISION.to_owned(),
         cef: web_component::CEF_VERSION.to_owned(),
         target: TARGET.to_owned(),
     };
@@ -727,6 +730,7 @@ pub fn zip_component(dir: &Path, out: &Path, version: &str) -> Result<PathBuf, S
         "commit": crate::package::commit(&repo_root()),
         "component": TOP,
         "cef": web_component::CEF_VERSION,
+        "revision": web_component::REVISION,
         "contents": contents,
         "signing": { "kind": kind, "team": team, "notarized": stapled },
     });

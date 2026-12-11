@@ -136,6 +136,15 @@ The app is built with web panes (its `web` feature), so the same
 `Dreamer.app` works with or without the component. `cargo xtask package`
 fails if the framework or a helper app ends up in the bundle.
 
+A component says which helpers it holds: `revision` in its
+`component.json`, a digest of `crates/web-engine` and `crates/cef-sys`
+that is written out as `web_component::REVISION`. A build uses any
+installed component with its own revision and CEF release, so a release
+that did not touch those crates leaves users' Dreamer Web in place.
+A test in `crates/web-component` fails when the sources and the constant
+disagree and says the value to write; changing it makes the next update
+download the component again.
+
 `cargo xtask package --platform macos` builds both. The component needs
 the pinned CEF distribution, which `cargo xtask deps web` provides; the
 package step fetches it (checksum-verified) when it is missing.

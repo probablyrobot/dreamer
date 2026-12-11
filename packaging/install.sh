@@ -284,7 +284,8 @@ fi
 mkdir -p "$WORK/unpacked"
 
 # An update: Dreamer Web that the installed version has and can use is
-# brought up to date with it, since each version needs its own.
+# checked against the new version, which keeps it unless the new version
+# needs another (`dream web install` downloads only then).
 if [ -z "$WEB" ] && OLD_DREAM="$(installed_dream)" \
   && "$OLD_DREAM" web status >/dev/null 2>&1; then
   WEB=keep
@@ -304,7 +305,7 @@ add_web() {
   case "$WEB" in
     1) say "adding Dreamer Web (Chromium, for web panes)" ;;
     default) say "adding Dreamer Web (Chromium, for web panes; --no-web leaves it out)" ;;
-    keep) say "bringing Dreamer Web up to date with this version" ;;
+    keep) say "checking Dreamer Web against this version" ;;
     *) return 0 ;;
   esac
   # `dream web install` refuses a data directory others can read, and one
