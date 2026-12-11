@@ -5,7 +5,7 @@
 //! | Directory | Default | Override |
 //! | --- | --- | --- |
 //! | runtime (socket, lock) | `$XDG_RUNTIME_DIR/dreamer`, else `$TMPDIR/dreamer-<uid>`, else `/tmp/dreamer-<uid>` | `DREAMER_RUNTIME_DIR` |
-//! | state (log, action ledger) | `$XDG_STATE_HOME/dreamer`, else `~/.local/state/dreamer` | `DREAMER_STATE_DIR` |
+//! | state (logs, action ledger) | `$XDG_STATE_HOME/dreamer`, else `~/.local/state/dreamer` | `DREAMER_STATE_DIR` |
 //! | data (managed agent installs, Dreamer Web) | `$XDG_DATA_HOME/dreamer`, else `~/.local/share/dreamer` | `DREAMER_DATA_DIR` |
 
 pub mod usage;
@@ -138,6 +138,47 @@ pub fn private_dir(dir: &Path) -> Result<(), String> {
 pub fn owner_only(path: &Path) -> Result<(), String> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
         .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The desktop's log in the state directory: what it writes to standard
+/// error when no terminal reads it (started from a launcher, Finder, or a
+/// desktop file), so a crash leaves its panic and backtrace behind.
+pub fn desktop_log_path() -> PathBuf {
+    state_dir().join("dreamer.log")
+}
+
+/// Past this size the log starts again, keeping the one before as
+/// `<name>.1`.
+pub const LOG_KEEP_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Send this process's standard error, and that of every process it
+/// starts from now on, to the end of `path` (see [`open_log`]).
+pub fn stderr_to_log(path: &Path) -> Result<(), String> {
+    let file = open_log(path)?;
+    rustix::stdio::dup2_stderr(&file).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Open `path` to append to it (mode 0600, in a private directory). A log
+/// over [`LOG_KEEP_BYTES`] is moved to `<path>.1` first, replacing the one
+/// there.
+pub fn open_log(path: &Path) -> Result<std::fs::File, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        private_dir(dir)?;
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > LOG_KEEP_BYTES) {
+        let mut older = path.as_os_str().to_owned();
+        older.push(".1");
+        std::fs::rename(path, &older).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    owner_only(path)?;
+    Ok(file)
 }
 
 /// Detach from the launching terminal: a new session has no controlling
@@ -582,5 +623,39 @@ mod shell_env_tests {
         // A shell that is not there gives nothing, and no error.
         let none = std::ffi::OsStr::new("/nonexistent/shell");
         assert!(shell_env_of(none, &["HOME".to_owned()], wait).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::{LOG_KEEP_BYTES, open_log};
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A crash's trace is appended after what came before, only its owner
+    /// can read it, and a full log is kept once as `.1` rather than lost or
+    /// left to grow.
+    #[test]
+    fn a_log_is_appended_private_and_kept_once_when_full() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = std::env::temp_dir().join(format!("dreamer-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("dreamer.log");
+        open_log(&path)?.write_all(b"one\n")?;
+        open_log(&path)?.write_all(b"two\n")?;
+        assert_eq!(std::fs::read_to_string(&path)?, "one\ntwo\n");
+        let mode = |p: &std::path::Path| -> std::io::Result<u32> {
+            Ok(std::fs::metadata(p)?.permissions().mode() & 0o777)
+        };
+        assert_eq!(mode(&path)?, 0o600);
+        assert_eq!(mode(&dir)?, 0o700);
+
+        let full = vec![b'x'; LOG_KEEP_BYTES as usize + 1];
+        std::fs::write(&path, &full)?;
+        open_log(&path)?.write_all(b"three\n")?;
+        assert_eq!(std::fs::read_to_string(&path)?, "three\n");
+        assert_eq!(std::fs::read(dir.join("dreamer.log.1"))?, full);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 }
