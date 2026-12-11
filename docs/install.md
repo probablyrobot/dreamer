@@ -4,12 +4,18 @@ Dreamer runs on macOS 15 or later (Apple Silicon) and on Linux (x86-64 and
 ARM64, glibc 2.39 or later: Ubuntu 24.04, Debian 13, Fedora 40, RHEL 10 and
 newer, and Arch Linux and the distributions built on it, such as Omarchy).
 
-It needs [tmux](https://github.com/tmux/tmux), which you install yourself:
-`brew install tmux`, `sudo apt install tmux`, `sudo dnf install tmux`. On
-Arch the install script's package brings it.
-Dreamer is tested with tmux 3.8.
-The install script says so at its end when tmux is missing, with the
-command to install it here, or when yours is older than 3.8.
+It requires [tmux](https://github.com/tmux/tmux) 3.8 or later, which you
+install yourself: `brew install tmux`, `sudo apt install tmux`,
+`sudo dnf install tmux`. On Arch the install script's package brings it.
+Check with `tmux -V`: where a system's own package is older than 3.8, take
+tmux from Homebrew or build it from its
+[releases](https://github.com/tmux/tmux/releases). With no tmux, or an
+older one, Dreamer's window has no panes to show.
+The install script says so at its end when tmux is missing or older than
+3.8, with the command to install it here.
+
+On Linux the desktop also needs Wayland or X11 and a working Vulkan
+driver; the server and the `dream` tool need neither.
 
 ## Install
 

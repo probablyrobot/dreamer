@@ -2037,14 +2037,14 @@ fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() 
     assert!(!said.contains("restarted"), "{said}");
     assert_eq!(pid(&cli), before, "left running when asked");
 
-    // A tmux older than the one Dreamer is tested with is said, at the
+    // A tmux older than the one Dreamer requires is said, at the
     // end, with its version; the install goes through.
     let old_tmux = tools.join("tmux");
     std::fs::write(&old_tmux, "#!/bin/sh\necho 'tmux 3.2a'\n").expect("tmux");
     std::fs::set_permissions(&old_tmux, std::fs::Permissions::from_mode(0o755)).expect("mode");
     let said = install(true);
     assert!(
-        said.contains("is tmux 3.2, and Dreamer is tested with tmux 3.8"),
+        said.contains("is tmux 3.2. Dreamer requires tmux 3.8 or later"),
         "{said}"
     );
     std::fs::remove_file(&old_tmux).expect("remove");

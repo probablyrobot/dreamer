@@ -3,6 +3,14 @@
 #
 #   curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh
 #
+# Requirements:
+#   macOS 15 or later on Apple Silicon, or Linux on x86-64 or ARM64 with
+#   glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40, RHEL 10, Arch).
+#   tmux 3.8 or later, which you install yourself (the Arch package brings
+#   it). Check with `tmux -V`; where a system's own package is older, take
+#   tmux from Homebrew or build it from https://github.com/tmux/tmux/releases.
+#   On Linux, for the desktop: Wayland or X11, and a working Vulkan driver.
+#
 # On Arch Linux and the distributions built on it (Omarchy, EndeavourOS,
 # CachyOS, Manjaro), it installs Dreamer's pacman package with
 # `sudo pacman -U`, which also brings tmux; --user installs for this user
@@ -372,11 +380,12 @@ tmux_install() {
   fi
 }
 
-# Dreamer runs on tmux and does not bring it. Without tmux its window has
-# no session to show, so this is said last, where it is read. An older
-# tmux than the one Dreamer is tested with is said too.
-TMUX_TESTED_MAJOR=3
-TMUX_TESTED_MINOR=8
+# Dreamer requires tmux 3.8 or later and does not bring it. Without tmux
+# its window has no session to show, so this is said last, where it is
+# read. An older tmux than the required one is said the same way.
+TMUX_REQUIRED_MAJOR=3
+TMUX_REQUIRED_MINOR=8
+TMUX_REQUIRED="$TMUX_REQUIRED_MAJOR.$TMUX_REQUIRED_MINOR"
 tmux_note() {
   TMUX_BIN="$(command -v tmux 2>/dev/null || true)"
   if [ -z "$TMUX_BIN" ]; then
@@ -386,15 +395,18 @@ tmux_note() {
     done
   fi
   if [ -z "$TMUX_BIN" ]; then
-    say "IMPORTANT: tmux is not installed. Dreamer runs on tmux: until it is installed, Dreamer's window has no session to show."
+    say "IMPORTANT: tmux is not installed. Dreamer requires tmux $TMUX_REQUIRED or later: until it is installed, Dreamer's window has no session to show."
     say "  to install it: $(tmux_install)"
+    say "  then check that \`tmux -V\` says $TMUX_REQUIRED or later; if the package is older, build tmux from https://github.com/tmux/tmux/releases"
     return 0
   fi
   # "tmux 3.5a", "tmux next-3.9": the first number pair.
   set -- $("$TMUX_BIN" -V 2>/dev/null | sed -n 's/^tmux[^0-9]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')
   [ $# -eq 2 ] || return 0
-  if [ "$1" -lt "$TMUX_TESTED_MAJOR" ] || { [ "$1" -eq "$TMUX_TESTED_MAJOR" ] && [ "$2" -lt "$TMUX_TESTED_MINOR" ]; }; then
-    say "note: $TMUX_BIN is tmux $1.$2, and Dreamer is tested with tmux $TMUX_TESTED_MAJOR.$TMUX_TESTED_MINOR. If panes do not show or behave oddly, update tmux: $(tmux_install)"
+  if [ "$1" -lt "$TMUX_REQUIRED_MAJOR" ] || { [ "$1" -eq "$TMUX_REQUIRED_MAJOR" ] && [ "$2" -lt "$TMUX_REQUIRED_MINOR" ]; }; then
+    say "IMPORTANT: $TMUX_BIN is tmux $1.$2. Dreamer requires tmux $TMUX_REQUIRED or later: with an older tmux, panes do not show."
+    say "  to update it: $(tmux_install)"
+    say "  if that package is still older than $TMUX_REQUIRED, build tmux from https://github.com/tmux/tmux/releases"
   fi
   return 0
 }
