@@ -193,14 +193,19 @@ fn app_drawn<'a>(p: &'a api::Pane, _via: &replica::Via) -> Option<(&'a str, Opti
 /// placeholder's page. Pages run on this machine: in a host's session, a
 /// page on the host's loopback is reached through a forward
 /// ([`forwarded`]), and a `file:` page (the host's file, not one here) is
-/// not drawn. `None` draws the terminal, which shows the placeholder's
-/// text.
+/// not drawn. Nor is an address of the host's that would reach this
+/// machine's own loopback when loaded here, by a spelling the forward
+/// does not take or one that cannot be read for sure. `None` draws the
+/// terminal, which shows the placeholder's text.
 fn web_drawn<'a>(p: &'a api::Pane, via: &replica::Via) -> Option<&'a str> {
+    use workspace_config::browser::{loads_here_for_a_host, loopback_port};
     let url = p.web.as_deref()?;
     let file = url
         .get(..5)
         .is_some_and(|s| s.eq_ignore_ascii_case("file:"));
-    (*via == replica::Via::Local || !file).then_some(url)
+    let drawn = *via == replica::Via::Local
+        || (!file && (loopback_port(url).is_some() || loads_here_for_a_host(url)));
+    drawn.then_some(url)
 }
 
 /// The host and port a page in a host's session is forwarded from: a page
@@ -3123,6 +3128,40 @@ pub(crate) fn draws() -> u64 {
     DRAWS.load(Ordering::Relaxed)
 }
 
+/// What a window with no session to show says, and what to do about it:
+/// a headline, the reason as the daemon or the start gave it, then
+/// advice. `None` while connecting or following, when a session is on
+/// its way or shown.
+pub(crate) fn no_session(status: &replica::topology::TopologyStatus) -> Option<Vec<String>> {
+    use replica::topology::TopologyStatus;
+    let (headline, why) = match status {
+        TopologyStatus::Reconnecting(why) => ("Dreamer has no session to show yet.", why),
+        TopologyStatus::CannotStart(why) => ("Dreamer's server did not start.", why),
+        TopologyStatus::Connecting | TopologyStatus::Following => return None,
+    };
+    let mut lines = vec![headline.to_owned(), why.clone()];
+    // The daemon's words for a tmux it could not run at all (not found,
+    // or not executable).
+    if why.contains("cannot run ") {
+        lines.push(
+            "Dreamer runs on tmux, and could not run it. Install tmux (macOS: brew install tmux; \
+             Linux: your package manager). This window opens a session by itself once tmux is there; \
+             if it stays empty, run: dream restart"
+                .to_owned(),
+        );
+        lines.push(
+            "If tmux is installed somewhere unusual, start Dreamer's server with it: \
+             dream restart --tmux /path/to/tmux"
+                .to_owned(),
+        );
+    }
+    lines.push(format!(
+        "Details: `dream status`, `dream doctor`, and the log {}",
+        platform::log_path().display()
+    ));
+    Some(lines)
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         DRAWS.fetch_add(1, Ordering::Relaxed);
@@ -3852,6 +3891,25 @@ impl Render for Workspace {
                     .child("This window uses a layout Dreamer cannot draw yet (floating panes). Open it in an ordinary tmux client:")
                     .children(attach.map(|a| self.fallback_ui(t, 0, a, cx))),
             )
+        } else if w.is_none() {
+            // Nothing to draw: say why in the window itself, not only in
+            // the strip's corner.
+            no_session(&self.topology.status()).map(|lines| {
+                let mut lines = lines.into_iter();
+                div()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_color(c(t.muted))
+                    .children(lines.next().map(|l| div().text_color(c(t.text)).child(l)))
+                    .children(
+                        lines
+                            .next()
+                            .map(|l| div().text_color(c(t.warning)).child(l)),
+                    )
+                    .children(lines.map(|l| div().child(l)))
+            })
         } else {
             None
         };
@@ -7114,5 +7172,37 @@ mod tests {
         let z = divider_zone(&d, &rows, &placed, 10.0, 20.0, None).expect("zone");
         let l = drag_line(&z, Axis::Rows, 7, &rows[0], 10.0, 20.0);
         assert_eq!(l.top + l.height / 2.0, z.top + z.height / 2.0 - 60.0);
+    }
+}
+
+#[cfg(test)]
+mod no_session_tests {
+    use super::no_session;
+    use replica::topology::TopologyStatus;
+
+    /// An empty window says why in the window, and a tmux that cannot be
+    /// run gets the advice to install it; a window that is connecting or
+    /// showing a session says nothing.
+    #[test]
+    fn an_empty_window_says_why_and_what_to_do() {
+        let missing = "cannot run tmux: No such file or directory (os error 2) (code -32004)";
+        let lines = no_session(&TopologyStatus::Reconnecting(missing.into()))
+            .unwrap_or_default()
+            .join("\n");
+        assert!(lines.contains(missing), "{lines}");
+        assert!(lines.contains("brew install tmux"), "{lines}");
+        assert!(lines.contains("dreamerd.log"), "{lines}");
+
+        let other = no_session(&TopologyStatus::CannotStart("no such file".into()))
+            .unwrap_or_default()
+            .join("\n");
+        assert!(
+            other.contains("did not start") && other.contains("no such file"),
+            "{other}"
+        );
+        assert!(!other.contains("brew install"), "{other}");
+
+        assert_eq!(no_session(&TopologyStatus::Connecting), None);
+        assert_eq!(no_session(&TopologyStatus::Following), None);
     }
 }

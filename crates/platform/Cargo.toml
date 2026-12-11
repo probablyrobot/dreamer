@@ -13,7 +13,7 @@ publish = true
 [lib]
 name = "platform"
 [dependencies]
-rustix = { version = "1.1.6", features = ["process", "system"] }
+rustix = { version = "1.1.6", features = ["process", "stdio", "system"] }
 
 [lints]
 workspace = true

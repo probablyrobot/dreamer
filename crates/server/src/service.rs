@@ -614,7 +614,8 @@ pub struct Sizing {
 /// Clients whose connection closed give up the windows they own; the most
 /// recent other requester takes over and its size is applied once. With no
 /// other requester, the window's size is cleared, so tmux sizes it from its
-/// other clients (the user's terminal) again.
+/// other clients (the user's terminal) again; with no such client either,
+/// the window keeps its size.
 pub async fn release_sizing(state: &State, clients: &[u64]) {
     release_sizes(state, clients, None).await
 }
@@ -660,7 +661,20 @@ async fn release_sizes(state: &State, clients: &[u64], only: Option<u32>) {
     }
     for window in clear {
         let (conn, main) = sizer(state, ep, window).await;
-        let _ = tmux_backend::ops::clear_window_size(&conn, domain::TmuxWindowId(window)).await;
+        // Cleared with no other client to size it from, tmux would shrink
+        // the window to its `default-size` (80x24) and squeeze every pane,
+        // and the next Dreamer window would grow them back out of
+        // proportion. With none, the window keeps the size it was drawn at.
+        let sessions: Vec<domain::TmuxSessionId> = sessions_of(ep, window)
+            .into_iter()
+            .map(domain::TmuxSessionId)
+            .collect();
+        if tmux_backend::ops::others_size(&conn, &sessions)
+            .await
+            .unwrap_or(true)
+        {
+            let _ = tmux_backend::ops::clear_window_size(&conn, domain::TmuxWindowId(window)).await;
+        }
         // Another session's client counts for sizes only while it sizes a
         // window: with none left in its sessions, tmux leaves it out again.
         if !main {

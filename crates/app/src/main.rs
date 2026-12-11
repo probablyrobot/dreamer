@@ -1988,8 +1988,60 @@ pub(crate) fn to_tmux_buffer(text: &str) {
 /// When the process started (the GUI benchmark's launch time).
 pub(crate) static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
+/// When no terminal reads standard error (started from a launcher, Finder,
+/// or a desktop file, where it goes nowhere), send it to the desktop's log
+/// in the state directory, with Chromium's and every other child's, so a
+/// crash leaves its trace. Every panic is written with its backtrace and
+/// the time, whichever way the desktop was started.
+fn keep_a_trace() {
+    use std::io::IsTerminal as _;
+    let to_log =
+        !std::io::stderr().is_terminal() && !std::env::args().skip(1).any(|a| a == "--smoke");
+    if to_log {
+        let log = platform::desktop_log_path();
+        if let Err(e) = platform::stderr_to_log(&log) {
+            eprintln!("dreamer: standard error stays where it is: {e}");
+        }
+    }
+    eprintln!(
+        "{} dreamer {} started, pid {}",
+        unix_time(),
+        env!("CARGO_PKG_VERSION"),
+        std::process::id()
+    );
+    std::panic::set_hook(Box::new(|info| {
+        let thread = std::thread::current();
+        let said = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("Box<dyn Any>");
+        let at = info
+            .location()
+            .map(|l| format!(" at {}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_default();
+        eprintln!(
+            "{} thread '{}' panicked{at}:\n{said}\n{}",
+            unix_time(),
+            thread.name().unwrap_or("<unnamed>"),
+            std::backtrace::Backtrace::force_capture()
+        );
+    }));
+}
+
+/// Seconds since the epoch, to the millisecond, as the daemon's log has
+/// them.
+fn unix_time() -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    format!("{}.{:03}", ms / 1000, ms % 1000)
+}
+
 fn main() -> ExitCode {
     STARTED.get_or_init(std::time::Instant::now);
+    keep_a_trace();
     // Before any window takes key input.
     #[cfg(target_os = "macos")]
     macos_input::repeat_held_keys();

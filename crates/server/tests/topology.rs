@@ -397,6 +397,63 @@ async fn when_the_last_dreamer_window_goes_the_tmux_window_returns_to_the_termin
     let _ = terminal.wait();
 }
 
+/// With no terminal attached, nothing else can size the window: cleared,
+/// tmux would shrink it to its `default-size` and squeeze the panes, and
+/// the next Dreamer window would grow them back out of proportion.
+#[tokio::test]
+async fn when_the_last_dreamer_window_goes_and_no_terminal_is_attached_the_layout_is_kept() {
+    let s = Setup::new();
+    s.tmux(&["set-option", "-g", "window-size", "latest"]);
+    let mut a = s.client().await;
+    let Response::TmuxWatch(t) = a
+        .call(Request::TmuxWatch(api::TopologyParams::default()))
+        .await
+        .expect("watch")
+    else {
+        panic!("watch")
+    };
+    let window = t.topology.expect("topology").windows[0].id;
+    drop(a.pushed());
+    let r = size(&a, window, 1, 200, 50).await;
+    assert!(r.owner && r.applied, "{r:?}");
+    settle_to(&s, (200, 50)).await;
+    // A wide pane, a middle one, and a narrow one at the side.
+    s.tmux(&["split-window", "-h", "-t", "main:0"]);
+    s.tmux(&["split-window", "-h", "-t", "main:0"]);
+    s.tmux(&["resize-pane", "-t", "main:0.0", "-x", "100"]);
+    s.tmux(&["resize-pane", "-t", "main:0.2", "-x", "20"]);
+    let widths = |s: &Setup| {
+        s.tmux
+            .run_checked(&["list-panes", "-t", "main:0", "-F", "#{pane_width}"])
+            .expect("panes")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(widths(&s), ["100", "78", "20"]);
+
+    drop(a);
+    // The daemon has let go of the window when its own client no longer
+    // counts for sizes.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let flags = s
+            .tmux
+            .run_checked(&["list-clients", "-F", "#{client_flags}"])
+            .expect("clients");
+        if flags.lines().all(|f| f.contains("ignore-size")) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{flags}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for _ in 0..10 {
+        assert_eq!(window_size(&s), (200, 50));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(widths(&s), ["100", "78", "20"]);
+}
+
 #[tokio::test]
 async fn the_user_s_own_clients_hold_the_owner_grant() {
     let s = Setup::new();

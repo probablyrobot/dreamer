@@ -9,10 +9,12 @@ install yourself: `brew install tmux`, `sudo apt install tmux`,
 `sudo dnf install tmux`. On Arch the install script's package brings it.
 Check with `tmux -V`: where a system's own package is older than 3.8, take
 tmux from Homebrew or build it from its
-[releases](https://github.com/tmux/tmux/releases). With no tmux, or an
-older one, Dreamer's window has no panes to show.
+[releases](https://github.com/tmux/tmux/releases).
 The install script says so at its end when tmux is missing or older than
 3.8, with the command to install it here.
+Without tmux, Dreamer's window has no session to show: it says so, with
+the reason and what to install, and opens one by itself once tmux is
+there.
 
 On Linux the desktop also needs Wayland or X11 and a working Vulkan
 driver; the server and the `dream` tool need neither.
@@ -294,6 +296,16 @@ configure Dreamer and build pane apps for you:
 ```sh
 dream skills install
 ```
+
+The install script does this for you, and `dream update` brings the
+skills up to date: for each of the three agents whose directory is here
+(`~/.claude`, `~/.codex`, `~/.config/opencode`) it writes Dreamer's
+skills into that agent's `skills/` directory, replacing the ones an
+earlier version wrote. It makes no directory for an agent you do not
+have, so run `dream skills install` yourself after you add one.
+`--no-skills` (or `DREAMER_SKILLS=0`) leaves them alone. Uninstalling
+Dreamer leaves the skills where they are; delete the `dreamer-*`
+directories there to remove them.
 
 To let an agent see and drive your panes as well, install the Dreamer
 plugin, which bundles those skills with Dreamer's MCP server:

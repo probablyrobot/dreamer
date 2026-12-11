@@ -42,10 +42,17 @@
 #                      cannot be added
 #   --web-from SRC     add Dreamer Web from SRC instead of downloading it:
 #                      its archive, an unpacked copy, or an address
+#   --no-skills        do not write Dreamer's agent skills. Without this
+#                      the script writes them (as `dream skills install`
+#                      does) for each of Claude Code, Codex and opencode
+#                      that has its directory here (~/.claude, ~/.codex,
+#                      ~/.config/opencode), and an update brings them up
+#                      to date
 #   --uninstall        remove what this script installed
 #
 # Environment: DREAMER_VERSION, DREAMER_PREFIX and DREAMER_APP_DIR mirror
-# the options; DREAMER_WEB=1 is --web and DREAMER_WEB=0 is --no-web. Run
+# the options; DREAMER_WEB=1 is --web and DREAMER_WEB=0 is --no-web;
+# DREAMER_SKILLS=0 is --no-skills. Run
 # it again, or `dream update`, to update. A running Dreamer server is
 # restarted on the new version (tmux sessions keep running);
 # DREAMER_NO_RESTART=1 leaves it as it is. Dreamer Web is made for one
@@ -86,6 +93,8 @@ HOW=0
 WEB="${DREAMER_WEB:-}"
 WEB_FROM=""
 WEB_FAILED=0
+# Agent skills: written unless 0.
+SKILLS="${DREAMER_SKILLS:-1}"
 
 say() { printf 'dreamer: %s\n' "$*"; }
 die() { printf 'dreamer: error: %s\n' "$*" >&2; exit 1; }
@@ -102,6 +111,7 @@ while [ $# -gt 0 ]; do
     --web) WEB=1; shift ;;
     --web-from) WEB_FROM="${2:?--web-from needs an archive, a directory or an address}"; WEB=1; shift 2 ;;
     --no-web) WEB=0; shift ;;
+    --no-skills) SKILLS=0; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     -h|--help) sed -n '2,/^# Arch layout:/p' "$0" 2>/dev/null | sed -e '$d' -e 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
@@ -325,6 +335,30 @@ server_running() {
   fi
 }
 
+# Dreamer's skills for the coding agents this user has, from the version
+# just installed, so an update brings them up to date. An agent is here
+# when its own directory is; none is made for an agent that is not. Only
+# the skills Dreamer ships are written, each in its own directory. A
+# failure is only said: Dreamer is installed without them.
+add_skills() {
+  [ "$SKILLS" = 0 ] && return 0
+  SKILL_AGENTS=""
+  [ -d "$HOME/.claude" ] && SKILL_AGENTS="$SKILL_AGENTS --claude"
+  [ -d "$HOME/.codex" ] && SKILL_AGENTS="$SKILL_AGENTS --codex"
+  # As `dream skills install` reads it: a relative XDG_CONFIG_HOME is ignored.
+  case "${XDG_CONFIG_HOME:-}" in /*) OPENCODE="$XDG_CONFIG_HOME/opencode" ;; *) OPENCODE="$HOME/.config/opencode" ;; esac
+  [ -d "$OPENCODE" ] && SKILL_AGENTS="$SKILL_AGENTS --opencode"
+  [ -n "$SKILL_AGENTS" ] || return 0
+  # shellcheck disable=SC2086
+  if WHY="$("$DREAM" skills install $SKILL_AGENTS 2>&1)"; then
+    say "wrote Dreamer's skills for your agents ($(echo $SKILL_AGENTS | sed -e 's/--//g' -e 's/ /, /g'); --no-skills leaves them out)"
+  else
+    say "could not write Dreamer's agent skills: $WHY"
+    say "  write them later with: $DREAM skills install"
+  fi
+  return 0
+}
+
 # A running Dreamer server from the version this replaced: restart it now,
 # so the new version serves. tmux and its sessions keep running, and open
 # windows reconnect. DREAMER_NO_RESTART=1 leaves it running.
@@ -443,6 +477,7 @@ if [ "$OS" = Darwin ]; then
   "$PREFIX/bin/dream" --version >/dev/null 2>&1 || say "warning: $PREFIX/bin/dream does not run on this system"
   restart_server
   add_web
+  add_skills
   path_note
   if [ "$RUNNING" = 1 ]; then
     say "Dreamer is open: quit and reopen it to use $VER (your tmux sessions keep running)"
@@ -497,6 +532,7 @@ if [ "$MODE" = pacman ]; then
   "$DREAM" --version >/dev/null 2>&1 || say "warning: $DREAM does not run on this system"
   restart_server
   add_web
+  add_skills
   say "run \`dreamer\` (or find Dreamer in your app launcher)"
   exit "$WEB_FAILED"
 fi
@@ -549,6 +585,7 @@ say "installed $VER into $HOME_DIR"
 "$PREFIX/bin/dream" --version >/dev/null 2>&1 || say "warning: $PREFIX/bin/dream does not run on this system"
 restart_server
 add_web
+add_skills
 path_note
 say "run \`dreamer\` (or find Dreamer in your app launcher)"
 tmux_note
