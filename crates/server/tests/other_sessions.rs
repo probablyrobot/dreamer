@@ -19,11 +19,22 @@ struct Setup {
     root: PathBuf,
     tmux: TmuxServer,
     daemon: Child,
+    /// A tmux client of the test's own, attached for as long as the test runs.
+    attached: Option<Child>,
 }
 
 impl Setup {
     /// A server with `main` plus `sessions`, created before the daemon starts.
     fn new(sessions: &[&str]) -> Setup {
+        Setup::with_main_client_in(sessions, None)
+    }
+
+    /// As [`Setup::new`], and the daemon's main control client attaches to
+    /// session `main_in`. The daemon picks the session a client is
+    /// attached to, so the test attaches one of its own there first; with
+    /// `None` it picks the most recently active, which is whichever
+    /// session was made in the later second.
+    fn with_main_client_in(sessions: &[&str], main_in: Option<&str>) -> Setup {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let root = PathBuf::from(format!(
             "/tmp/drm-oses-{}-{}",
@@ -39,6 +50,29 @@ impl Setup {
             tmux.run_checked(&["new-session", "-d", "-s", name, "/bin/sh"])
                 .expect("session");
         }
+        let attached = main_in.map(|session| {
+            // Left out of window sizes, as the daemon's own clients are, so
+            // it changes nothing but which session has a client.
+            let client = tmux
+                .command()
+                .args(["-C", "attach-session", "-f", "ignore-size", "-t", session])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("a tmux client");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while tmux
+                .run_checked(&["list-clients", "-t", session, "-F", "#{client_name}"])
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
+            {
+                assert!(Instant::now() < deadline, "no client attached to {session}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            client
+        });
         let daemon = Command::new(EXE)
             .args(["--background", "--tmux-socket", tmux.socket(), "--tmux"])
             .arg(tmux_program())
@@ -52,7 +86,12 @@ impl Setup {
             .stderr(Stdio::null())
             .spawn()
             .expect("dreamerd");
-        Setup { root, tmux, daemon }
+        Setup {
+            root,
+            tmux,
+            daemon,
+            attached,
+        }
     }
 
     async fn client(&self) -> Client {
@@ -118,6 +157,10 @@ impl Drop for Setup {
         }
         let _ = self.daemon.kill();
         let _ = self.daemon.wait();
+        if let Some(client) = &mut self.attached {
+            let _ = client.kill();
+            let _ = client.wait();
+        }
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
@@ -468,13 +511,32 @@ async fn until_size(s: &Setup, target: &str, want: (u32, u32)) {
 /// session's client, and handed back the same way.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_window_in_another_session_is_sized_and_handed_back() {
-    let s = Setup::new(&["work"]);
+    sized_and_handed_back("main").await;
+}
+
+/// The same with the sessions the other way round: the window handed back
+/// is in the main connection's session, and the window Dreamer still
+/// sizes is in another. The main connection is left out of sizing again
+/// too, though Dreamer has not stopped sizing windows altogether.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_in_the_main_session_is_handed_back_while_another_session_s_is_sized() {
+    sized_and_handed_back("work").await;
+}
+
+/// Size a window of `work` and one of `main`, then hand `work`'s back,
+/// with the daemon's main connection attached to session `main_in`.
+async fn sized_and_handed_back(main_in: &str) {
+    let s = Setup::with_main_client_in(&["work"], Some(main_in));
     // As a user's server is: the test server holds its windows at one size.
     s.tmux
         .run_checked(&["set-option", "-g", "window-size", "latest"])
         .expect("window-size");
     let c = s.client().await;
+    // Both sessions' clients are up: a window whose session has no client
+    // yet would be sized through the main connection, which does not
+    // count for it.
     wait_live(&c, s.pane_of("work:")).await;
+    wait_live(&c, s.pane_of("main:")).await;
     let (main, work) = (window_of(&s, "main:"), window_of(&s, "work:"));
 
     // The other session's window takes the size asked for.
@@ -504,7 +566,10 @@ async fn a_window_in_another_session_is_sized_and_handed_back() {
         if flags.lines().all(|f| f.contains("ignore-size")) {
             break;
         }
-        assert!(Instant::now() < deadline, "{flags}");
+        assert!(
+            Instant::now() < deadline,
+            "a client of `work` still counts for sizes (the main connection is in `{main_in}`):\n{flags}"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(window_size(&s, "main:"), (90, 28));

@@ -660,7 +660,7 @@ async fn release_sizes(state: &State, clients: &[u64], only: Option<u32>) {
             tmux_backend::ops::size_window(&conn, domain::TmuxWindowId(window), cols, rows).await;
     }
     for window in clear {
-        let (conn, main) = sizer(state, ep, window).await;
+        let (conn, of_session) = sizer(state, ep, window).await;
         // Cleared with no other client to size it from, tmux would shrink
         // the window to its `default-size` (80x24) and squeeze every pane,
         // and the next Dreamer window would grow them back out of
@@ -675,9 +675,13 @@ async fn release_sizes(state: &State, clients: &[u64], only: Option<u32>) {
         {
             let _ = tmux_backend::ops::clear_window_size(&conn, domain::TmuxWindowId(window)).await;
         }
-        // Another session's client counts for sizes only while it sizes a
-        // window: with none left in its sessions, tmux leaves it out again.
-        if !main {
+        // A session's client counts for sizes only while it sizes a
+        // window: with none left in its sessions, tmux leaves it out
+        // again. The main connection too: Dreamer may still size a window
+        // of another session, through that session's client, and the
+        // main connection would otherwise go on counting in its own
+        // session with its default size.
+        if of_session {
             let mine = sessions_of(ep, window);
             let sizes_another = still
                 .iter()
@@ -702,21 +706,24 @@ fn sessions_of(ep: &Endpoint, window: u32) -> Vec<u32> {
         .unwrap_or_default()
 }
 
-/// The control client that sizes `window`, and whether it is the main
-/// connection. tmux counts a control client's window size only for the
-/// windows of the session it is attached to, so a window outside the main
-/// connection's session is sized through the client the mirrors keep on
-/// its own session. A window tmux does not know (yet), or whose session's
-/// client is not up, falls to the main connection, as before.
+/// The control client that sizes `window`, and whether it is the client
+/// of a session that holds the window. tmux counts a control client's
+/// window size only for the windows of the session it is attached to, so
+/// a window outside the main connection's session is sized through the
+/// client the mirrors keep on its own session. A window tmux does not
+/// know (yet), or whose session's client is not up, falls to the main
+/// connection, as before, which is then not known to be in a session of
+/// the window.
 async fn sizer(state: &State, ep: &Endpoint, window: u32) -> (tmux_backend::Connection, bool) {
     let sessions = sessions_of(ep, window);
     let mirrors = state.mirrors.read().await.clone();
-    match mirrors {
-        Some(host) if !sessions.is_empty() => host
-            .client_for(sessions)
-            .await
-            .unwrap_or_else(|| (ep.conn.clone(), true)),
-        _ => (ep.conn.clone(), true),
+    let found = match mirrors {
+        Some(host) if !sessions.is_empty() => host.client_for(sessions).await,
+        _ => None,
+    };
+    match found {
+        Some((conn, _)) => (conn, true),
+        None => (ep.conn.clone(), false),
     }
 }
 
