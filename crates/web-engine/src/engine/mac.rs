@@ -196,6 +196,11 @@ impl Surface {
         unsafe { appkit::set_hidden(view(browser), !visible) };
     }
 
+    /// Out of sight where it was placed, outside the window's area, and
+    /// not hidden: AppKit tells Chromium of a hidden view, and the page
+    /// then drops clicks and keys.
+    pub(super) fn set_aside(&self, _browser: &Browser) {}
+
     pub(super) fn take_focus(&self, browser: &Browser) {
         // SAFETY: CEF's live view or null; main thread.
         unsafe { appkit::make_first_responder(view(browser)) };

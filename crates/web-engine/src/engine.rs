@@ -1456,6 +1456,20 @@ impl WebView {
         }
     }
 
+    /// Take the view off the screen while Chromium goes on treating the
+    /// page as shown, so it still takes input events: for a page that is
+    /// read and driven where nobody sees it. (A page Chromium was told is
+    /// hidden drops clicks and keys when it is drawn offscreen.)
+    /// [`WebView::set_visible`] shows it, and hides it in full after that.
+    /// The caller has placed the view outside the window's area first: on
+    /// macOS that is all that keeps it out of sight, since a hidden view
+    /// there is a hidden page to Chromium whatever it is told.
+    pub fn set_aside(&self) {
+        if self.visible.replace(false) {
+            self.surface.set_aside(&self.browser);
+        }
+    }
+
     pub fn visible(&self) -> bool {
         self.visible.get()
     }

@@ -1266,6 +1266,90 @@ impl WebPane {
         }
     }
 
+    /// Load the page though its pane is not drawn: it opened in a tab that
+    /// is not shown. The view is made at the pane's `size`, outside the
+    /// window's area and not visible, and takes its place when the pane is
+    /// first drawn. Tried again for a while when the page cannot open yet
+    /// (its profile, or how a host's page loads, is not known).
+    #[cfg(feature = "web")]
+    pub(crate) fn load_unshown(
+        &mut self,
+        size: gpui::Size<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.place = Place::Hidden;
+        self.live = false;
+        if self.try_unshown(size, window, cx) {
+            return;
+        }
+        let any = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            use gpui::AppContext as _;
+            for _ in 0..150 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let done = cx
+                    .update_window(any, |_, window, cx| {
+                        this.update(cx, |w, cx| w.try_unshown(size, window, cx))
+                            .unwrap_or(true)
+                    })
+                    .unwrap_or(true);
+                if done {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(not(feature = "web"))]
+    pub(crate) fn load_unshown(
+        &mut self,
+        _size: gpui::Size<gpui::Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
+    /// One try of [`WebPane::load_unshown`]: whether there is nothing more
+    /// to try (the page opened, cannot, or its pane is drawn by now).
+    #[cfg(feature = "web")]
+    fn try_unshown(
+        &mut self,
+        size: gpui::Size<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.view.is_some()
+            || self.problem.is_some()
+            || self.wants_component
+            || self.place != Place::Hidden
+        {
+            return true;
+        }
+        let forwarding = self.forward.as_ref().is_some_and(|f| f.route.is_none());
+        if forwarding || !self.profile_ready(cx) {
+            return false;
+        }
+        // Past the window's far corner: nothing of it is seen even for the
+        // moment before it is hidden.
+        let outside = window.viewport_size();
+        let rect = web_engine::Rect {
+            x: f32::from(outside.width),
+            y: f32::from(outside.height),
+            width: f32::from(size.width),
+            height: f32::from(size.height),
+            scale: window.scale_factor(),
+        };
+        self.open_view(rect, window, cx);
+        if let Some(v) = &self.view {
+            v.set_aside();
+        }
+        true
+    }
+
     /// Painted at `bounds`: open the page on first paint, then keep its
     /// view on the pane.
     #[cfg(feature = "web")]
@@ -1290,7 +1374,25 @@ impl WebPane {
         if self.view.is_none() && (forwarding || !self.profile_ready(cx)) {
             return;
         }
-        if self.view.is_none() {
+        if self.view.is_none() && !self.open_view(rect, window, cx) {
+            return;
+        }
+        if let Some(v) = &self.view {
+            v.place(rect);
+            v.set_visible(self.live);
+        }
+    }
+
+    /// Open the page's view at `rect`. Whether it opened; a failure is the
+    /// pane's problem from then on.
+    #[cfg(feature = "web")]
+    fn open_view(
+        &mut self,
+        rect: web_engine::Rect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        {
             // What the page reports comes here, on the main thread; a click
             // in the page focuses this pane, as a click on a terminal pane
             // does.
@@ -1348,14 +1450,11 @@ impl WebPane {
                 Err(e) => {
                     self.problem = Some(e);
                     cx.notify();
-                    return;
+                    return false;
                 }
             }
         }
-        if let Some(v) = &self.view {
-            v.place(rect);
-            v.set_visible(self.live);
-        }
+        true
     }
 
     /// The browser's strip: the address bar or the find field, and the
