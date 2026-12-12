@@ -189,8 +189,8 @@ windows:
 
 - **Checked first.** `dream workspace check` and `up` check that each app
   is installed, as a pane app on a pane and as a window app on a window;
-  one that is not stops `up` with the file and line before anything is
-  created. `check` prints the grant each app gets.
+  one that is not stops `up`, naming the file and the app, before
+  anything is created. `check` prints the grant each app gets.
 - **Exactly that grant.** `up` launches each app with the grant its
   package declares, as `dream app launch` does: a pane app in its own pane
   (its place in the layout kept), a window app's window where the file
