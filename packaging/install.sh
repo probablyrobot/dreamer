@@ -16,7 +16,7 @@
 # `sudo pacman -U`, which also brings tmux; --user installs for this user
 # alone instead, as on any other Linux.
 #
-#   sh install.sh --version 0.22.0
+#   sh install.sh --version 0.23.0
 #   sh install.sh --from dreamer-x86_64-unknown-linux-gnu.tar.gz
 #   sh install.sh --uninstall
 #
