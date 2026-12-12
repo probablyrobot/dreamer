@@ -45,7 +45,13 @@ enum Report {
 }
 
 enum Control {
-    Reload(String, oneshot::Sender<Result<ScriptStatus, RpcError>>),
+    /// The new source, and whether `startup.yaml` asked for it: a declared
+    /// script in step with its file again has no problem left.
+    Reload(
+        String,
+        bool,
+        oneshot::Sender<Result<ScriptStatus, RpcError>>,
+    ),
     Stop(oneshot::Sender<ScriptStatus>),
 }
 
@@ -93,7 +99,24 @@ impl Entry {
 pub struct Scripts {
     entries: Mutex<HashMap<String, Arc<Entry>>>,
     /// Why `startup.yaml` was not applied as written, as last applied.
-    problems: Mutex<Vec<String>>,
+    problems: Mutex<Vec<Problem>>,
+}
+
+/// Something of `startup.yaml` that was not applied as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// The declared script it is about; `None` for the file as a whole.
+    pub script: Option<String>,
+    pub text: String,
+}
+
+impl Problem {
+    pub fn of(script: &str, text: String) -> Problem {
+        Problem {
+            script: Some(script.to_owned()),
+            text,
+        }
+    }
 }
 
 /// A loaded script, as `startup.yaml` compares it with an entry.
@@ -139,7 +162,12 @@ impl Scripts {
         scripts.sort_by(|a, b| a.name.cmp(&b.name));
         api::ScriptList {
             scripts,
-            problems: self.problems.lock().map(|p| p.clone()).unwrap_or_default(),
+            // Read after the scripts: see `settle`.
+            problems: self
+                .problems
+                .lock()
+                .map(|p| p.iter().map(|p| p.text.clone()).collect())
+                .unwrap_or_default(),
         }
     }
 
@@ -168,6 +196,7 @@ impl Scripts {
     pub fn adopt(&self, name: &str) {
         use std::sync::atomic::Ordering;
         if let Some(entry) = self.entries.lock().ok().and_then(|e| e.get(name).cloned()) {
+            self.settle(name);
             entry.declared.store(true, Ordering::SeqCst);
             entry.update(|s| s.declared = true);
         }
@@ -186,9 +215,22 @@ impl Scripts {
             .unwrap_or_default()
     }
 
-    pub fn set_problems(&self, problems: Vec<String>) {
+    pub fn set_problems(&self, problems: Vec<Problem>) {
         if let Ok(mut p) = self.problems.lock() {
             *p = problems;
+        }
+    }
+
+    /// The declared script `name` is about to be as `startup.yaml` says
+    /// (loaded, reloaded from its file, or adopted): the problems
+    /// reported for it are over. Called before the change shows in the
+    /// script's status, and [`Scripts::list`] reads the statuses before
+    /// the problems, so no list shows the new version beside a problem
+    /// of the one before. The rest of the list is replaced when
+    /// `startup.yaml` has been applied to the end.
+    fn settle(&self, name: &str) {
+        if let Ok(mut p) = self.problems.lock() {
+            p.retain(|p| p.script.as_deref() != Some(name));
         }
     }
 
@@ -201,13 +243,26 @@ impl Scripts {
     }
 
     pub async fn reload(&self, p: api::ScriptSource) -> Result<ScriptStatus, RpcError> {
+        self.reload_as(p, false).await
+    }
+
+    /// Reload a declared script from its file, for `startup.yaml`.
+    pub async fn reload_declared(&self, p: api::ScriptSource) -> Result<ScriptStatus, RpcError> {
+        self.reload_as(p, true).await
+    }
+
+    async fn reload_as(
+        &self,
+        p: api::ScriptSource,
+        declared: bool,
+    ) -> Result<ScriptStatus, RpcError> {
         script_runtime::check(&p.name, &p.source)
             .map_err(|e| RpcError::new(code::INVALID_PARAMS, e))?;
         let entry = self.get(&p.name)?;
         let (tx, rx) = oneshot::channel();
         entry
             .control
-            .send(Control::Reload(p.source, tx))
+            .send(Control::Reload(p.source, declared, tx))
             .await
             .map_err(|_| RpcError::new(code::UNAVAILABLE, "the script is stopping"))?;
         rx.await
@@ -330,6 +385,9 @@ pub async fn load_as(
                 code::CONFLICT,
                 format!("a script named `{}` is loaded", p.name),
             ));
+        }
+        if declared {
+            state.scripts.settle(&p.name);
         }
         entries.insert(p.name.clone(), entry.clone());
     }
@@ -629,7 +687,7 @@ async fn supervise(
                 }
             }
             c = control.recv() => match c {
-                Some(Control::Reload(source, reply)) => match start(&state, &entry, source.clone()).await {
+                Some(Control::Reload(source, declared, reply)) => match start(&state, &entry, source.clone()).await {
                     Ok(r) => {
                         if let Some(old) = running.replace(r) {
                             let _ = old.stop.send(true);
@@ -640,6 +698,10 @@ async fn supervise(
                             s.clone_from(&source);
                         }
                         good = source;
+                        // Before the new revision shows.
+                        if declared {
+                            state.scripts.settle(&name);
+                        }
                         entry.update(|s| {
                             s.revision += 1;
                             s.failures = 0;
