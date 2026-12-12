@@ -25,7 +25,7 @@ use environment::arrival::{Item, Kind, held};
 use workspace_config::startup::{Declared, Script};
 
 use crate::log;
-use crate::scripts::Loaded;
+use crate::scripts::{Loaded, Problem};
 use crate::service::State;
 
 /// What an entry says besides its file: a changed one means a new
@@ -58,7 +58,10 @@ pub async fn apply(state: &Arc<State>, dir: &Path) {
         Err(e) => {
             // Nothing is touched: what runs keeps running.
             log::warn(format!("startup: {e}"));
-            state.scripts.set_problems(vec![e.to_string()]);
+            state.scripts.set_problems(vec![Problem {
+                script: None,
+                text: e.to_string(),
+            }]);
             state.collectors.set_problems(vec![e.to_string()]);
             state.filters.set_problems(vec![e.to_string()]);
             return;
@@ -73,13 +76,19 @@ pub async fn apply(state: &Arc<State>, dir: &Path) {
             if state.scripts.loaded(&s.name).is_some_and(|l| l.declared) {
                 let _ = state.scripts.stop(&s.name).await;
             }
-            problems.push(crate::arrivals::why(Kind::Script, &s.name));
+            problems.push(Problem::of(
+                &s.name,
+                crate::arrivals::why(Kind::Script, &s.name),
+            ));
             continue;
         }
         let source = match std::fs::read_to_string(dir.join(&s.file)) {
             Ok(source) => source,
             Err(e) => {
-                problems.push(format!("`{}`: {}: {e}", s.name, s.file));
+                problems.push(Problem::of(
+                    &s.name,
+                    format!("`{}`: {}: {e}", s.name, s.file),
+                ));
                 continue;
             }
         };
@@ -129,7 +138,7 @@ pub async fn apply(state: &Arc<State>, dir: &Path) {
                 } else if running != source {
                     state
                         .scripts
-                        .reload(api::ScriptSource {
+                        .reload_declared(api::ScriptSource {
                             name: s.name.clone(),
                             source,
                         })
@@ -142,7 +151,7 @@ pub async fn apply(state: &Arc<State>, dir: &Path) {
             }
         };
         if let Err(why) = loaded {
-            problems.push(format!("`{}`: {why}", s.name));
+            problems.push(Problem::of(&s.name, format!("`{}`: {why}", s.name)));
         }
     }
     // An entry that is gone: its script stops.
@@ -155,7 +164,7 @@ pub async fn apply(state: &Arc<State>, dir: &Path) {
         }
     }
     for p in &problems {
-        log::warn(format!("startup: {p}"));
+        log::warn(format!("startup: {}", p.text));
     }
     state.scripts.set_problems(problems);
     collectors(state, dir, &startup.collectors, &waiting).await;

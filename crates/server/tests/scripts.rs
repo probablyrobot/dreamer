@@ -333,3 +333,95 @@ async fn a_runaway_script_is_terminated_reported_and_restarted() {
         .await
         .expect("the daemon answers");
 }
+
+async fn listed(c: &Client) -> api::ScriptList {
+    match call(c, Request::ScriptsList(api::Empty {})).await {
+        Ok(Response::ScriptsList(l)) => l,
+        other => panic!("list: {other:?}"),
+    }
+}
+
+/// `scripts.list` gives a declared script's revision and the problems of
+/// `startup.yaml` in one answer. A script whose file was broken and is
+/// mended is reloaded, and that settles its problem: no answer shows the
+/// new revision beside the problem of the version before it. A caller
+/// that waits for the revision and then reads the problems, as `dream
+/// scripts` users and tests do, would otherwise be told of a problem
+/// that is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reloaded_declared_script_is_never_listed_with_the_problem_it_settled() {
+    let s = Setup::new();
+    let config = s.root.join("cfg");
+    std::fs::create_dir_all(config.join("scripts")).expect("config");
+    let hello = config.join("scripts/hello.luau");
+    std::fs::write(&hello, "local a = 1\n").expect("script");
+    std::fs::write(
+        config.join("startup.yaml"),
+        "scripts:\n  - name: hello\n    file: scripts/hello.luau\n    methods: [daemon.version]\n",
+    )
+    .expect("startup.yaml");
+    let c = s.client().await;
+    let revision = |l: &api::ScriptList| {
+        l.scripts
+            .iter()
+            .find(|x| x.name == "hello")
+            .map(|x| x.revision)
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while revision(&listed(&c).await).is_none() {
+        assert!(Instant::now() < deadline, "the declared script never ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    for round in 0..3 {
+        // Broken: the version that ran keeps running, and a problem says so.
+        std::fs::write(&hello, format!("local = = {}\n", "x".repeat(round + 1))).expect("script");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let before = loop {
+            let l = listed(&c).await;
+            if !l.problems.is_empty() {
+                break revision(&l).expect("still running");
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the broken file was never reported"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        // Mended. Several callers ask without a pause, so some answers
+        // are made in the moment of the reload; each caller checks the
+        // first answer that shows the new revision.
+        std::fs::write(&hello, format!("local a = {}\n", "2".repeat(round + 2))).expect("script");
+        let mut callers = Vec::new();
+        for _ in 0..4 {
+            let c = s.client().await;
+            callers.push(tokio::spawn(async move {
+                let deadline = Instant::now() + Duration::from_secs(30);
+                loop {
+                    let l = listed(&c).await;
+                    let now = l
+                        .scripts
+                        .iter()
+                        .find(|x| x.name == "hello")
+                        .map(|x| x.revision);
+                    if now != Some(before) {
+                        return l;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "the mended file was never loaded"
+                    );
+                }
+            }));
+        }
+        for caller in callers {
+            let l = caller.await.expect("caller");
+            assert_eq!(revision(&l), Some(before + 1), "{l:?}");
+            assert!(
+                l.problems.is_empty(),
+                "revision {} listed with the problem of revision {before}: {l:?}",
+                before + 1
+            );
+        }
+    }
+}
