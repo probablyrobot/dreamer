@@ -590,7 +590,11 @@ fn with_view<T>(
     f: impl FnOnce(&web_engine::WebView) -> T,
 ) -> T {
     read(any, ws, cx, |w, cx| {
-        let page = w.panes.get(&pane)?.pages(cx).into_iter().next()?;
+        // Also a page on a tab that is not shown (an agent's).
+        let page = match w.panes.get(&pane) {
+            Some(view) => view.pages(cx).into_iter().next()?,
+            None => w.page_of(pane, cx)?,
+        };
         page.read(cx).view.as_ref().map(f)
     })
     .flatten()
@@ -1525,6 +1529,8 @@ async fn inspect(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
     let blind = Agent::start(socket.clone(), Some(grant.clone()));
     grant.methods.push(api::INSPECT_WEB.to_owned());
     let agent = Agent::start(socket, Some(grant));
+    let shown_before = read(any, ws, cx, |w, _| w.active_window().map(|a| a.id))
+        .unwrap_or_else(|| fail("the workspace is gone"));
     // The agent opens the form in a window of its own: its own pane.
     let opened = agent
         .call(api::Request::WebOpen(api::WebOpen {
@@ -1581,6 +1587,22 @@ async fn inspect(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
             page.text, page.nodes
         ));
     };
+    // The agent's tab was never shown: the tab in view is the one it was.
+    let (after, drawn) = read(any, ws, cx, |w, _| {
+        (
+            w.active_window().map(|a| a.id),
+            w.visible().iter().any(|p| p.id == pane),
+        )
+    })
+    .unwrap_or_else(|| fail("the workspace is gone"));
+    if after != shown_before || drawn {
+        fail(&format!(
+            "the agent's page took the tab in view: window {shown_before:?} before, {after:?} after, its pane drawn: {drawn}"
+        ));
+    }
+    println!(
+        "smoke: web inspect: the agent's page loaded in a tab of its own, and the tab in view stayed"
+    );
     println!(
         "smoke: web inspect: web.read read the form ({} nodes) and found its field, node {field}",
         page.nodes.len()

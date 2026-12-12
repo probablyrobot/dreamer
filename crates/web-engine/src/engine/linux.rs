@@ -289,6 +289,12 @@ impl Surface {
         }
     }
 
+    /// Off the screen: the X11 window unmapped, the Wayland surface
+    /// without a buffer. Chromium is not told the page is hidden.
+    pub(super) fn set_aside(&self, browser: &Browser) {
+        self.set_visible(browser, false);
+    }
+
     /// CEF focuses its X11 window as it is told to take focus; nothing more
     /// to do here.
     pub(super) fn take_focus(&self, _browser: &Browser) {}
