@@ -121,22 +121,45 @@ async fn prompted(c: &Client, pane: u32) {
 
 /// Wait until every pane shows its marker. Shells in many panes start
 /// slowly under emulation (the arm64 gate stage), so the wait is generous.
-async fn shown(c: &Client, panes: &[(u32, &str)]) {
+async fn shown(s: &Setup, c: &Client, panes: &[(u32, &str)]) {
     let deadline = Instant::now() + Duration::from_secs(30);
     for (pane, marker) in panes {
         loop {
-            if let Ok(Response::TerminalRead(t)) = c
+            let read = c
                 .call(Request::TerminalRead(api::ReadParams {
                     pane: *pane,
                     history: Some(100),
                     endpoint: None,
                 }))
-                .await
-                && t.lines.iter().any(|l| l == marker)
+                .await;
+            // Output of a command typed ahead of the shell lands after the
+            // prompt, on its line (`$ in9`), in a shell that does not redraw
+            // its line (dash): the marker may follow a prompt.
+            if let Ok(Response::TerminalRead(t)) = &read
+                && t.lines.iter().any(|l| {
+                    l == marker
+                        || l.strip_suffix(marker)
+                            .is_some_and(|before| matches!(before, "$ " | "# "))
+                })
             {
                 break;
             }
-            assert!(Instant::now() < deadline, "%{pane} never showed {marker}");
+            // What the daemon's mirror holds beside what tmux holds tells a
+            // mirror that fell behind from input that never arrived.
+            assert!(
+                Instant::now() < deadline,
+                "%{pane} never showed {marker}\nthe daemon read: {read:#?}\ntmux holds:\n{}",
+                s.tmux
+                    .run_checked(&[
+                        "capture-pane",
+                        "-p",
+                        "-S",
+                        "-100",
+                        "-t",
+                        &format!("%{pane}")
+                    ])
+                    .unwrap_or_else(|e| format!("(capture failed: {e})"))
+            );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
@@ -169,7 +192,12 @@ async fn queries_find_panes_within_bounds_and_never_hold_up_input() {
         panes[2],
         "for i in 1 2 3 4 5; do echo error $i; done; echo m2",
     );
-    shown(&c, &[(panes[0], "m0"), (panes[1], "m1"), (panes[2], "m2")]).await;
+    shown(
+        &s,
+        &c,
+        &[(panes[0], "m0"), (panes[1], "m1"), (panes[2], "m2")],
+    )
+    .await;
 
     // Matching lines, per pane, with offsets.
     let r = ask(&c, query(r"FAILED|^error [0-9]$"))
@@ -252,6 +280,6 @@ async fn queries_find_panes_within_bounds_and_never_hold_up_input() {
             started.elapsed()
         );
     }
-    shown(&c, &[(panes[1], "in9")]).await;
+    shown(&s, &c, &[(panes[1], "in9")]).await;
     busy.await.expect("queries");
 }
