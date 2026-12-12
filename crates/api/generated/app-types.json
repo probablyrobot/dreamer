@@ -3200,6 +3200,10 @@
           "repeated": false,
           "type": "string"
         },
+        "notes": {
+          "repeated": true,
+          "type": "string"
+        },
         "plan_id": {
           "repeated": false,
           "type": "string"
@@ -3228,6 +3232,10 @@
           "repeated": true,
           "type": "string"
         },
+        "system": {
+          "repeated": false,
+          "type": "SystemInstall"
+        },
         "target": {
           "repeated": false,
           "type": "string"
@@ -3253,6 +3261,10 @@
     "InstallResult": {
       "fields": {
         "check": {
+          "repeated": false,
+          "type": "string"
+        },
+        "note": {
           "repeated": false,
           "type": "string"
         },
@@ -5438,6 +5450,46 @@
         }
       }
     },
+    "SystemInstall": {
+      "fields": {
+        "desktop": {
+          "repeated": false,
+          "type": "string"
+        },
+        "dream": {
+          "repeated": false,
+          "type": "string"
+        },
+        "manager": {
+          "repeated": false,
+          "type": "string"
+        },
+        "matches": {
+          "repeated": false,
+          "type": "bool"
+        },
+        "package": {
+          "repeated": false,
+          "type": "string"
+        },
+        "package_file": {
+          "repeated": false,
+          "type": "string"
+        },
+        "package_url": {
+          "repeated": false,
+          "type": "string"
+        },
+        "update": {
+          "repeated": false,
+          "type": "string"
+        },
+        "version": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
     "SystemUsage": {
       "fields": {
         "latest": {
@@ -6981,5 +7033,5 @@
       }
     }
   },
-  "version": "1.89"
+  "version": "1.90"
 }

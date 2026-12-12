@@ -100,7 +100,7 @@ and [running as a service](daemon.md#running-as-a-service).
 | `dream hosts connect NAME` | Connect to the profile of that name in `hosts.yaml` ([remote.md](remote.md#profiles)); with no such profile, `NAME` is the destination, as in `ssh NAME`. `--auto-reconnect` or `--manual` overrides its policy (also for a destination given directly) |
 | `dream hosts verify NAME [--wait]` | Run your own `ssh` to the host in this terminal so you can answer its questions (host key, passphrase), then connect the coordinator. See [remote.md](remote.md#first-connection) |
 | `dream hosts install NAME [--artifacts DIR] [--yes] [--wait]` | Install this version's server on the host after showing the plan; see [remote.md](remote.md#installing-a-server) |
-| `dream hosts upgrade NAME [--artifacts DIR] [--yes] [--allow-older] [--wait]` | Install, restart the host's daemon on the new version (tmux keeps running), and reconnect; see [remote.md](remote.md#upgrading-a-server) |
+| `dream hosts upgrade NAME [--artifacts DIR] [--yes] [--allow-older] [--wait]` | Install, restart the host's daemon on the new version (tmux keeps running), and reconnect; see [remote.md](remote.md#upgrading-a-server). A Dreamer the host has from a system package is not replaced: the plan says so and names the command that updates it there ([remote.md](remote.md#a-host-with-its-own-dreamer)) |
 | `dream hosts reconnect NAME` | Connect again now, also after a failure that is not retried automatically |
 | `dream hosts list [--json]` | Every host, its state, the remote daemon, and why a host is not live |
 | `dream hosts call NAME METHOD [JSON]` | Forward one typed call, for example `dream hosts call devbox tmux.topology`, and print the remote result as JSON |
@@ -680,7 +680,9 @@ under way.
 
 `dream update` runs the release's own installer, so it applies to
 installations made by the install script. It leaves one made by `apt`,
-`dnf`, or `pacman` alone and says which package to get. An installed
+`dnf`, or `pacman` alone and says which package to get. It updates
+the machine it runs on: on another host, run it there
+([a host with its own Dreamer](remote.md#a-host-with-its-own-dreamer)). An installed
 Dreamer Web is kept, and replaced only when the new version needs
 another. See
 [Installing Dreamer](install.md#update).

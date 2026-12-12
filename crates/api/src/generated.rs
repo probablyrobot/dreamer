@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 89;
+pub const PROTOCOL_MINOR: u32 = 90;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3215,6 +3215,53 @@ pub struct InstallPlan {
     pub steps: Vec<String>,
     #[prost(string, tag = "14")]
     pub plan_id: String,
+    /// The host's own Dreamer, when the `dream` on its PATH is not the server this plan installs.
+    #[prost(message, optional, tag = "15")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system: Option<SystemInstall>,
+    /// What installing leaves as it is on the host, in plain words: with a system install, that it is not replaced, whether it will match afterwards, and how to update it there.
+    #[prost(string, repeated, tag = "16")]
+    pub notes: Vec<String>,
+}
+
+/// A Dreamer on a host outside the per-user directory that hosts.install writes to: one a package manager installed, or any other `dream` on the PATH of the host's SSH sessions. hosts.install and hosts.upgrade never replace it.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SystemInstall {
+    /// Its dream executable, with links resolved, such as /usr/bin/dream.
+    #[prost(string, tag = "1")]
+    pub dream: String,
+    /// The version that dream reports, if it ran.
+    #[prost(string, optional, tag = "2")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The dreamer desktop executable beside it, if there is one.
+    #[prost(string, optional, tag = "3")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<String>,
+    /// The package manager that owns it: pacman, dpkg, or rpm. Absent when none of them does.
+    #[prost(string, optional, tag = "4")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manager: Option<String>,
+    /// The name of the package that owns it.
+    #[prost(string, optional, tag = "5")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    /// It is the version the plan installs.
+    #[prost(bool, tag = "6")]
+    pub matches: bool,
+    /// The package that the release of the plan's version publishes for this host's package manager and architecture, if it publishes one.
+    #[prost(string, optional, tag = "7")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_file: Option<String>,
+    /// Where that release publishes package_file.
+    #[prost(string, optional, tag = "8")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_url: Option<String>,
+    /// The command that brings it to the plan's version, to run on the host by hand: it may need root, so nothing here runs it.
+    #[prost(string, optional, tag = "9")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<String>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -3244,6 +3291,10 @@ pub struct InstallResult {
     /// What the installed dream --version printed on the host.
     #[prost(string, tag = "4")]
     pub check: String,
+    /// With a system install of another version on the host: that it was not changed, and how to update it.
+    #[prost(string, optional, tag = "5")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]

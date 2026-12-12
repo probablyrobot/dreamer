@@ -721,6 +721,86 @@ async fn an_incompatible_host_is_refused_in_the_handshake_and_an_upgrade_fixes_i
     );
 }
 
+/// Give the stand-in host a Dreamer `has` from pacman's package: `dream`
+/// and `dreamer` on its PATH, and a `pacman` that owns them.
+fn packaged_host(two: &Two, has: &str) -> PathBuf {
+    let fakebin = two.root.join("far/fakebin");
+    let write_exe = |name: &str, body: String| {
+        let path = fakebin.join(name);
+        std::fs::write(&path, body).expect("write");
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("chmod");
+    };
+    write_exe(
+        "dream",
+        format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 'dream {has}'\n"),
+    );
+    write_exe("dreamer", "#!/bin/sh\n".into());
+    write_exe(
+        "pacman",
+        "#!/bin/sh\n[ \"$1\" = -Qqo ] && echo dreamer\n".into(),
+    );
+    std::fs::canonicalize(&fakebin).expect("fakebin")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_packaged_host_keeps_its_package_and_the_plan_and_the_result_say_so() {
+    let two = Two::new();
+    let artifacts = fake_host_with(&two, "0.0.9");
+    let bin = packaged_host(&two, "0.0.9");
+    let c = two.client().await;
+    connect_devbox(&two, &c).await;
+    let version = env!("CARGO_PKG_VERSION");
+
+    let Response::HostsInstallPlan(plan) = c
+        .call(Request::HostsInstallPlan(api::InstallPlanParams {
+            name: "devbox".into(),
+            artifacts: Some(artifacts.display().to_string()),
+        }))
+        .await
+        .expect("plan")
+    else {
+        panic!("plan");
+    };
+    let sys = plan.system.clone().expect("the packaged Dreamer");
+    assert_eq!(PathBuf::from(&sys.dream), bin.join("dream"));
+    assert_eq!(sys.version.as_deref(), Some("0.0.9"));
+    assert_eq!(
+        PathBuf::from(sys.desktop.expect("desktop")),
+        bin.join("dreamer")
+    );
+    assert_eq!(sys.manager.as_deref(), Some("pacman"));
+    assert_eq!(sys.package.as_deref(), Some("dreamer"));
+    assert!(!sys.matches);
+    let update = format!("dream update --version {version}");
+    assert_eq!(sys.update.as_deref(), Some(update.as_str()));
+    assert_eq!(plan.notes.len(), 4, "{:?}", plan.notes);
+    assert!(
+        plan.notes[1].starts_with("It is not replaced"),
+        "{:?}",
+        plan.notes
+    );
+    assert!(plan.notes[3].contains(&update), "{:?}", plan.notes);
+
+    // The upgrade installs the server alone, and says what it left.
+    let r = upgrade(&c, &artifacts, false).await.expect("upgrade");
+    assert!(r.restarted, "{r:?}");
+    assert!(
+        r.note.contains("was not changed and does not match") && r.note.contains(&update),
+        "{}",
+        r.note
+    );
+    assert_eq!(
+        std::fs::read_to_string(bin.join("dream")).expect("the package's dream"),
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo 'dream 0.0.9'\n"
+    );
+
+    // Run again with nothing to do, it still says so.
+    let r = upgrade(&c, &artifacts, false).await.expect("upgrade again");
+    assert!(!r.restarted, "{r:?}");
+    assert!(r.note.contains("does not match"), "{}", r.note);
+}
+
 async fn install_plan(c: &Client) -> Result<api::InstallPlan, client::ClientError> {
     match c
         .call(Request::HostsInstallPlan(api::InstallPlanParams {

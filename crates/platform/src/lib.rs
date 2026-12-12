@@ -8,6 +8,7 @@
 //! | state (logs, action ledger) | `$XDG_STATE_HOME/dreamer`, else `~/.local/state/dreamer` | `DREAMER_STATE_DIR` |
 //! | data (managed agent installs, Dreamer Web) | `$XDG_DATA_HOME/dreamer`, else `~/.local/share/dreamer` | `DREAMER_DATA_DIR` |
 
+pub mod install;
 pub mod usage;
 
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};

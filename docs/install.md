@@ -144,6 +144,11 @@ it the same way, with `sudo pacman -U`. If you installed a `.deb` or
 `.rpm`, `dream update` leaves it alone and tells you so. Install the newer
 package the same way you installed the first one.
 
+`dream hosts upgrade NAME`, run from another machine, does not update a
+packaged Dreamer on that host: it installs the server alone, for your
+user, and tells you the command to run on the host for the package. See
+[A host with its own Dreamer](remote.md#a-host-with-its-own-dreamer).
+
 ## Uninstall
 
 ```sh
