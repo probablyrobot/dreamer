@@ -465,6 +465,13 @@ with `hosts.watch`, `hosts.subscribe`, and `hosts.call`.
   closes SSH; the host's daemon, tmux, and programs keep running.
 - **Launch.** `dreamer --host NAME` opens a window on that host,
   connecting it first.
+- **A host that cannot be reached.** A window on a host with nothing to
+  show says so where the panes would be: that it cannot reach the host,
+  SSH's own reason, and whether Dreamer keeps trying or what it needs
+  (your answer to SSH, or the server installed there). Under that,
+  **Back to this machine** shows this machine in the window, and **Try
+  again** connects once more. The place strip keeps this machine's tab,
+  and Next host and Previous host step from there as from anywhere.
 - **Stale.** While the host is not live, the window's tab strip says
   "reconnecting: host NAME: why", and the panes keep their last content.
   When the host comes back, panes resume from the host's journal (no new
@@ -503,7 +510,13 @@ field at a time:
 Enter moves to the next field, Up and Down move between fields, and the
 last Enter saves. The new file is checked with the same rules as reading
 it before anything is written. A refused profile reopens the form with the
-reason, and the file stays as it was. Saving keeps the file's leading
+reason, and the file stays as it was. A destination whose name SSH cannot
+find (asked of your own `ssh`, with no questions and a wait of a few
+seconds) is refused that way once, with SSH's words; Enter again, with
+nothing changed, saves it anyway, for a machine that is only away. Any
+other trouble reaching it (a host key, a passphrase, a machine that is
+off) is not looked at here: the profile is saved, and the first
+connection says it. Saving keeps the file's leading
 comments and the order of the profiles. Settings the form does not show
 (the remote tmux executable, a socket path, the workspace, the reconnect
 policy) are kept from the profile being edited. Removing a profile never
