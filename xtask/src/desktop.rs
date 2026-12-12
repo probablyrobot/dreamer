@@ -436,6 +436,14 @@ fn web_pane(root: &std::path::Path, backend: &'static str) -> Run {
         );
         return r;
     }
+    if crate::scenes::session_locked() {
+        let r = not_run("the session is locked; unlock it and run again".into());
+        println!(
+            "linux-desktop: {backend:<7} {:<18} NOT RUN ({})",
+            "web", r.detail
+        );
+        return r;
+    }
     let path = crate::util::cargo_target(root)
         .join("gate/linux-desktop")
         .join(format!("web-pane-{backend}.png"));

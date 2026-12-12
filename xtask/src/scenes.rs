@@ -621,6 +621,9 @@ pub fn screenshot(args: &[String]) -> Result<(), String> {
     if display_asleep() {
         return Err("screenshot: the display is asleep, so the window is not drawn".into());
     }
+    if session_locked() {
+        return Err("screenshot: the session is locked, so a capture shows the lock screen".into());
+    }
     if !["dark", "light"].contains(&skin.as_str()) {
         return Err(format!("--skin {skin}: use dark or light"));
     }
@@ -1114,6 +1117,22 @@ fn capture_window(pid: u32, path: &Path, settle: f64) -> Result<(), String> {
     // places it after its first frame).
     let id = window_of(pid).unwrap_or(id);
     grab(&id, path)
+}
+
+/// The session is locked, so a capture shows the lock screen and not the
+/// window: Linux under Hyprland (`hyprctl -j locked`). macOS has its own
+/// check (`package::screen_locked`).
+pub(crate) fn session_locked() -> bool {
+    if cfg!(target_os = "macos") {
+        return false;
+    }
+    Command::new("hyprctl")
+        .args(["-j", "locked"])
+        .output()
+        .ok()
+        .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out.stdout).ok())
+        .and_then(|v| v["locked"].as_bool())
+        .unwrap_or(false)
 }
 
 /// Every output is off (DPMS), so nothing is drawn: Linux under Hyprland.

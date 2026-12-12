@@ -56,7 +56,8 @@ on Linux, and before a release.
    a subsurface the compositor draws. The captures are
    `target/gate/linux-desktop/web-pane-wayland.png` and
    `web-pane-x11.png`. Without CEF, outside Hyprland (captures use
-   `hyprctl` and `grim`), or with the display asleep, the `web` runs are
+   `hyprctl` and `grim`), with the display asleep, or with the session
+   locked (a capture would show the lock screen), the `web` runs are
    reported as NOT RUN. `cargo xtask screenshot --scene web-pane [--x11]`
    makes the same capture alone.
 8. Writes `target/gate/linux-desktop/<commit>.json` (the commit's first
