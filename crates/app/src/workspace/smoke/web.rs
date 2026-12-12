@@ -2053,6 +2053,11 @@ pub(crate) async fn install(
         if found == web_component::State::Missing {
             fail("this check needs another version's Dreamer Web in the data directory");
         }
+    } else if how == InstallSmoke::System
+        && web_component::linked_to(&web_component::installed_dir()).is_some()
+    {
+        // Looked at after the start linked the copy on the system, which
+        // is what this check goes on to see.
     } else if found != web_component::State::Missing {
         fail(&format!(
             "Dreamer Web is already in the data directory ({}): this check needs an empty one",
