@@ -3,7 +3,7 @@
 //! its tmux cell rectangle. tmux is authoritative for geometry; the view
 //! follows `tmux.watch` and never assumes an action's result.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -289,6 +289,11 @@ pub(crate) struct Workspace {
     /// waiting for a new checkpoint. At most `HIDDEN_VIEWS`, the oldest
     /// hidden going first.
     hidden: HashMap<u32, (PaneView, std::time::Instant)>,
+    /// The panes of the topology before this one; `None` until the first.
+    /// A page whose pane is new and is not shown (opened by an agent or
+    /// an app in a tab of its own) is loaded where it is; the pages that
+    /// were there when this window opened load when they are first shown.
+    known: Option<HashSet<u32>>,
     /// A tab clicked here and not yet confirmed by tmux: shown at once (its
     /// panes' last frames, when hidden views have them), until the
     /// topology reports it active or `SELECT_GRACE` passes. tmux stays
@@ -435,6 +440,7 @@ impl Workspace {
             session: None,
             panes: HashMap::new(),
             hidden: HashMap::new(),
+            known: None,
             selecting: None,
             focused: None,
             tmux_active: None,
@@ -1816,11 +1822,31 @@ impl Workspace {
     /// The page pane `pane` shows: a web pane's, or that of an app pane
     /// whose view is a page (a web app).
     pub(crate) fn page_of(&self, pane: u32, cx: &gpui::App) -> Option<Entity<crate::web::WebPane>> {
-        match self.panes.get(&pane)? {
+        // Also a page whose pane is on a tab that is not shown.
+        let view = self
+            .panes
+            .get(&pane)
+            .or_else(|| self.hidden.get(&pane).map(|(v, _)| v))?;
+        match view {
             PaneView::Web { view, .. } => Some(view.clone()),
             PaneView::App { view, .. } => view.read(cx).root_page(),
             PaneView::Terminal(_) => None,
         }
+    }
+
+    /// The page of a web pane on a tab that is not shown, kept loaded
+    /// there (see `sync_panes`).
+    pub(crate) fn unshown_page(
+        &self,
+        pane: u32,
+        cx: &gpui::App,
+    ) -> Option<Entity<crate::web::WebPane>> {
+        if self.via != replica::Via::Local || self.panes.contains_key(&pane) {
+            return None;
+        }
+        self.hidden
+            .contains_key(&pane)
+            .then(|| self.page_of(pane, cx))?
     }
 
     /// The panes the next-pane command visits: pinned panes only with
@@ -2996,6 +3022,73 @@ impl Workspace {
             self.panes.remove(&id);
             refocus |= self.focused == Some(id);
         }
+        // A page opened since the last topology in a tab that is not shown
+        // loads there, so whoever opened it can read and drive it, and the
+        // tab in view stays the one in view.
+        let all: HashSet<u32> = current
+            .iter()
+            .flat_map(|t| t.panes.iter().map(|p| p.id))
+            .collect();
+        if let (Some(known), Some(t)) = (self.known.as_ref(), current.as_ref()) {
+            let unshown: Vec<api::Pane> = t
+                .panes
+                .iter()
+                .filter(|p| {
+                    !known.contains(&p.id)
+                        && !self.panes.contains_key(&p.id)
+                        && !self.hidden.contains_key(&p.id)
+                        && !visible.iter().any(|v| v.id == p.id)
+                        && web_drawn(p, &self.via).is_some()
+                        && t.windows.iter().any(|w| {
+                            w.id == p.window
+                                && self.session.is_some_and(|s| w.sessions.contains(&s))
+                        })
+                })
+                .cloned()
+                .collect();
+            let (cw, ch) = self
+                .cell
+                .map_or((8.0, 16.0), |(w, h)| (f32::from(w), f32::from(h)));
+            // tmux keeps a window nobody has shown at its default size,
+            // so the page is laid out as its pane would be in a window
+            // the size of the one in view.
+            let extent = |window: Option<u32>, panes: &[api::Pane]| {
+                panes
+                    .iter()
+                    .filter(|p| window.is_none_or(|w| p.window == w))
+                    .fold((0, 0), |(w, h), p| {
+                        (w.max(p.left + p.width), h.max(p.top + p.height))
+                    })
+            };
+            let shown = extent(None, &visible);
+            for p in unshown {
+                let own = extent(Some(p.window), &t.panes);
+                let grown = |cells: u32, shown: u32, own: u32| {
+                    if shown == 0 || own == 0 {
+                        cells as f32
+                    } else {
+                        cells as f32 * shown as f32 / own as f32
+                    }
+                };
+                let size = gpui::size(
+                    px(cw * grown(p.width, shown.0, own.0)),
+                    px(ch * grown(p.height, shown.1, own.1)),
+                );
+                if let Some(view) = self.open_pane(&p, window, cx) {
+                    // The new window gets this view's size in tmux too,
+                    // once, so its first frame when shown is not one at
+                    // the size tmux made it with.
+                    if let Some((cols, rows)) = self.area {
+                        self.topology.size_window(p.window, cols, rows);
+                    }
+                    for page in view.pages(cx) {
+                        page.update(cx, |w, cx| w.load_unshown(size, window, cx));
+                    }
+                    self.hidden.insert(p.id, (view, now));
+                }
+            }
+        }
+        self.known = Some(all);
         while self.hidden.len() > HIDDEN_VIEWS {
             let Some(oldest) = self
                 .hidden
