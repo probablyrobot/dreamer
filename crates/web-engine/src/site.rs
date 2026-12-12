@@ -50,6 +50,9 @@ pub struct AppPage {
     /// Whether the page may save downloads, after the pane's prompt (the
     /// app holds `web.download`).
     pub download: bool,
+    /// The package's files are served with the headers that make the page
+    /// cross-origin isolated, so it may share memory between threads.
+    pub isolated: bool,
     /// Passes each bridge call on; called on one of Chromium's threads.
     pub bridge: Arc<dyn Fn(BridgeCall) + Send + Sync>,
 }
@@ -171,6 +174,17 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// The headers a cross-origin isolated app's files are served with: the
+/// page is in a browsing context group of its own, loads only what its
+/// own origin serves or what another origin allows, and so may have
+/// `SharedArrayBuffer`. Every file says it is the origin's own, so a
+/// worker and what it imports load too.
+pub const ISOLATED: &[(&str, &str)] = &[
+    ("Cross-Origin-Opener-Policy", "same-origin"),
+    ("Cross-Origin-Embedder-Policy", "require-corp"),
+    ("Cross-Origin-Resource-Policy", "same-origin"),
+];
+
 /// The content type of a served file, by its extension.
 pub fn mime(path: &Path) -> &'static str {
     let ext = path
@@ -237,6 +251,7 @@ mod tests {
             dir,
             allow: vec!["https://example.com".into()],
             download: false,
+            isolated: false,
             bridge: Arc::new(|_| {}),
         }
     }

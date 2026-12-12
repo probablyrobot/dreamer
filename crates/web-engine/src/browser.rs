@@ -176,6 +176,7 @@ mod tests {
             dir: None,
             allow: Vec::new(),
             download: false,
+            isolated: false,
             bridge: std::sync::Arc::new(|_| {}),
         };
         assert!(!downloads_allowed(Some(&page)));

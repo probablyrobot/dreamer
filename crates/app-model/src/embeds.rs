@@ -65,6 +65,9 @@ pub struct Site {
     pub url: Option<String>,
     pub allow: Vec<String>,
     pub download: bool,
+    /// The package's pages are served cross-origin isolated
+    /// (`web.isolated`).
+    pub isolated: bool,
 }
 
 impl Site {
@@ -72,13 +75,14 @@ impl Site {
         let web = m.web.clone().unwrap_or_default();
         Site {
             app: m.id.clone(),
-            url: web.url,
+            url: web.url.clone(),
             allow: web
                 .allow
                 .iter()
                 .filter_map(|a| view_tree::web::origin(a))
                 .collect(),
             download: m.downloads(),
+            isolated: web.isolated,
         }
     }
 }
@@ -246,6 +250,7 @@ impl Embeds {
                             dir: root.map(|r| r.display().to_string()).unwrap_or_default(),
                             allow: site.allow.clone(),
                             download: site.download,
+                            isolated: site.isolated,
                         };
                         refused.clear();
                     }
@@ -438,6 +443,7 @@ mod tests {
             url: None,
             allow: vec!["https://docs.example".into()],
             download: false,
+            isolated: false,
         };
         let p = web_page(&site, "").expect("the entry");
         assert_eq!(p.url, "dreamer-app://local.web/index.html");

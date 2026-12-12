@@ -590,6 +590,15 @@ mod handlers {
                         Some(&CefString::from("no-store")),
                         1,
                     );
+                    if self.shared.app.as_ref().is_some_and(|a| a.isolated) {
+                        for (name, value) in crate::site::ISOLATED {
+                            r.set_header_by_name(
+                                Some(&CefString::from(*name)),
+                                Some(&CefString::from(*value)),
+                                1,
+                            );
+                        }
+                    }
                 }
                 if let Some(l) = response_length {
                     *l = b.bytes.len() as i64;

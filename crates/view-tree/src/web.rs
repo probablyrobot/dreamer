@@ -27,6 +27,9 @@ pub struct Resolved {
     pub allow: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub download: bool,
+    /// The package's pages are served cross-origin isolated.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isolated: bool,
 }
 
 /// The scheme the desktop serves an app package's `web/` directory on.

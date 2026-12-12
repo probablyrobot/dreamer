@@ -197,6 +197,13 @@ pub struct WebSpec {
     /// they never get the bridge.
     #[serde(default)]
     pub allow: Vec<String>,
+    /// The pages are cross-origin isolated, which shared memory needs
+    /// (`SharedArrayBuffer`, so WebAssembly threads): the package's files
+    /// are served with `Cross-Origin-Opener-Policy: same-origin` and
+    /// `Cross-Origin-Embedder-Policy: require-corp`. An isolated page
+    /// loads another origin's resource only when that origin allows it.
+    #[serde(default)]
+    pub isolated: bool,
 }
 
 /// The node key of a web app's one page.
@@ -1708,6 +1715,12 @@ impl Manifest {
                 "web.url: `{u}` is not a local address (http or https on localhost, 127.0.0.1, or [::1])"
             ));
         }
+        if w.isolated && w.url.is_some() {
+            errors.push(
+                "web.isolated: with web.url the pages come from your server, which sends the headers itself (Cross-Origin-Opener-Policy: same-origin, Cross-Origin-Embedder-Policy: require-corp); leave isolated out, or url"
+                    .into(),
+            );
+        }
         for a in &w.allow {
             let origin = view_tree::web::origin(a);
             let web = a.starts_with("https://") || a.starts_with("http://");
@@ -3020,6 +3033,20 @@ src = "img/logo.png"
         );
         assert!(
             has("web.allow: `ftp://b.example` is not an origin"),
+            "{errors:?}"
+        );
+
+        // Isolated pages are the package's own: a server of yours sends
+        // its own headers.
+        let m = Manifest::parse(&format!("{base}[web]\nisolated = true\n")).expect("isolated");
+        assert!(m.web.as_ref().is_some_and(|w| w.isolated));
+        assert!(crate::embeds::Site::of(&m).isolated);
+        let errors = Manifest::parse(&format!(
+            "{base}[web]\nurl = \"http://localhost:5173\"\nisolated = true\n"
+        ))
+        .expect_err("isolated with a url");
+        assert!(
+            errors.iter().any(|e| e.starts_with("web.isolated:")),
             "{errors:?}"
         );
 
