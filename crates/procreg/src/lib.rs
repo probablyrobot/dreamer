@@ -184,6 +184,16 @@ pub fn provider_of(p: &Proc) -> Option<(Provider, Confidence, &'static str)> {
     let words: Vec<&str> = p.args.split_whitespace().collect();
     let base = |w: &str| w.rsplit('/').next().unwrap_or(w).to_owned();
     let argv0 = words.first().map(|w| base(w)).unwrap_or_default();
+    // Claude Code's native installer runs the CLI as
+    // `.../claude/versions/<version>`: its program is named after its
+    // version, never `claude`.
+    if words.first().is_some_and(|w| native_claude(w)) {
+        return Some((
+            Provider::Claude,
+            Confidence::High,
+            "the program is the provider's CLI, from its native installer",
+        ));
+    }
     for (provider, name, package) in [
         (Provider::Claude, "claude", "@anthropic-ai/claude-code"),
         (Provider::Codex, "codex", "@openai/codex"),
@@ -214,6 +224,24 @@ pub fn provider_of(p: &Proc) -> Option<(Provider, Confidence, &'static str)> {
         }
     }
     None
+}
+
+/// Whether `path` is a Claude Code CLI put there by its native installer:
+/// a version (`2.1.345`, also `2.2.0-beta.1`) in a `versions` directory in
+/// a `claude` directory, such as `~/.local/share/claude/versions/2.1.345`.
+fn native_claude(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let (Some(version), Some("versions"), Some("claude")) =
+        (parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    // The release number: digits, with at least one dot between them.
+    let release = version.split(['-', '+']).next().unwrap_or_default();
+    release.contains('.')
+        && release
+            .split('.')
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// A pane: its id and the pid of its program.
@@ -377,5 +405,44 @@ mod tests {
         assert!(get(600).run.is_none());
         // Nothing invented: no terminal, no pane.
         assert_eq!(get(1).pane, None);
+    }
+
+    #[test]
+    fn claude_from_its_native_installer_is_a_run() {
+        // The native installer's CLI is named after its version (#782).
+        let ps = "\
+  100 1 100 501 ttys001 1.5 2048 01:00:00 -zsh
+  200 100 200 501 ttys001 1.5 2048 10:00 /Users/u/.local/share/claude/versions/2.1.345 --resume
+  210 200 200 501 ttys001 1.5 2048 09:00 /bin/zsh -c cargo test
+";
+        let r = registry(&parse_ps(ps, 1_000_000), &[Pane { id: 1, pid: 100 }]);
+        let get = |pid| r.iter().find(|e| e.proc.pid == pid).expect("entry");
+        assert_eq!(
+            get(200).run.map(|r| (r.0, r.1)),
+            Some((Provider::Claude, Confidence::High))
+        );
+        assert_eq!(get(200).pane, Some((1, PaneEvidence::Ancestry)));
+        assert_eq!(get(210).helper_of, Some(200), "its tools are helpers");
+
+        let run = |args: &str| {
+            let line = format!("  1 1 1 501 ttys001 1.5 2048 01:00 {args}\n");
+            provider_of(&parse_ps(&line, 1_000_000)[0]).map(|r| r.0)
+        };
+        assert_eq!(
+            run("/home/u/.local/share/claude/versions/2.2.0-beta.1"),
+            Some(Provider::Claude)
+        );
+        // A version elsewhere, or something else in claude/versions, is not.
+        assert_eq!(run("/opt/tool/versions/2.1.345"), None);
+        assert_eq!(run("/Users/u/.local/share/claude/versions/notes"), None);
+        assert_eq!(
+            run("/Users/u/.local/share/claude/versions/2.1.345.bak"),
+            None
+        );
+        assert_eq!(run("/Users/u/.local/share/claude/versions/2"), None);
+        assert_eq!(
+            run("cat /Users/u/.local/share/claude/versions/2.1.345"),
+            None
+        );
     }
 }
