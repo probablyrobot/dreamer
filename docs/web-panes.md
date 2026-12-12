@@ -484,9 +484,16 @@ typing:
 - A page an agent or an app opens beside a pane (`browser_open`,
   `web.open` from a narrowed grant) appears next to the work, and the
   pane you were in stays selected. A page you open yourself
-  (`dream web open`, the palette) is selected. A page opened in a tab of
-  its own, or beside a pane in another tab, shows that tab: a page loads
-  in the window that draws it.
+  (`dream web open`, the palette) is selected, and a page you open in a
+  tab of its own, or beside a pane in another tab, shows that tab.
+- A page an agent or an app opens in a tab of its own, or beside a pane
+  in another tab, leaves the tab in view where it is. The page loads in
+  its tab without being shown, laid out at the size of the tab in view,
+  and whoever opened it can read it, type and click in it, and take its
+  picture there (`web.read`, `web.type`, `web.click`, `web.screenshot`).
+  Until its tab has been shown once, such a page runs as a shown one
+  does (its animations and timers are not slowed); after that, a page
+  on a tab that is not shown stops drawing.
 - A page that loads, navigates or reloads does not take the keys either;
   a click in the page does, and so does choosing its pane.
 

@@ -222,6 +222,26 @@ async fn find(
                 break;
             }
         }
+        // A page in a tab that is not shown is read and driven where it
+        // is: nothing of it is drawn in the window, so there is no frame
+        // to wait for.
+        if found.is_none() && cfg!(feature = "web") {
+            for any in cx.update(|cx| cx.windows()) {
+                let Some(handle) = any.downcast::<Workspace>() else {
+                    continue;
+                };
+                let unshown = handle.update(cx, |ws, window, cx| {
+                    ws.unshown_page(r.pane, cx).map(|p| (window.bounds(), p))
+                });
+                if let Ok(Some((window, page))) = unshown {
+                    let target = Target {
+                        window,
+                        pane: Bounds::default(),
+                    };
+                    return Ok((target, Some(page)));
+                }
+            }
+        }
         // A window just opened in tmux reaches this window's topology a
         // moment later.
         let Some((any, (window, pane, painted, page))) = found else {

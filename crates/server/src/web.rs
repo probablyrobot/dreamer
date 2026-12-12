@@ -228,14 +228,15 @@ async fn place(state: &Arc<State>, p: api::WebOpen) -> Result<TmuxPaneId, RpcErr
         .refresh()
         .await
         .map_err(|e| RpcError::new(code::UNAVAILABLE, format!("cannot read tmux: {e}")))?;
-    // The page's window is shown: a page is loaded by the desktop that
-    // draws it. Beside a pane, only the user's own client moves the keys
-    // to it; an agent's or an app's page opens beside the work, and the
-    // keys stay in the pane they are being typed in.
-    if let Some(window) = ep.tracker.inventory().panes.get(&pane).map(|p| p.window) {
+    // The user's own page is shown: its window is selected and it takes
+    // the keys. An agent's or an app's page opens beside the work: the
+    // window in view stays in view (the desktop loads a page in a window
+    // that is not shown), and beside a pane the keys stay in the pane they
+    // are being typed in.
+    let theirs = crate::leases::caller().is_none_or(|c| c.owner);
+    if theirs && let Some(window) = ep.tracker.inventory().panes.get(&pane).map(|p| p.window) {
         let _ = ops::select_window(conn, window).await;
     }
-    let theirs = crate::leases::caller().is_none_or(|c| c.owner);
     if theirs || p.pane.is_none() {
         ops::select_pane(conn, pane)
             .await
