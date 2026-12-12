@@ -361,7 +361,7 @@ pinned:
   - web: http://localhost:6006/             # a web pane showing this page
     side: right
     existing: true     # also add it to windows already open
-  - app: notifications # an installed app, one instance for every window
+  - app: dreamer.notifications  # an installed app, one instance for every window
     side: left
 ```
 
@@ -372,14 +372,14 @@ Each pin has exactly one of:
 | `run` | Your shell, with this one-line command typed into it. The shell stays when the command ends. |
 | `exec` | This program as the pane's process: a list of arguments, no shell. |
 | `shell` | This command with `/bin/sh -c`. The pane closes when it ends. |
-| `web` | A [web pane](web-panes.md) showing this page. |
+| `web` | A [web pane](web-panes.md) showing this page: a full URL with its scheme (`http://localhost:3000/`, not `localhost:3000`). |
 | `app` | An installed pane app, by its installed name: a [view pane](termapp.md#view-panes) of one instance of it. `view: NAME` picks the view (default `main`). |
 
 | Key | Meaning |
 | --- | --- |
-| `side` | `left`, `right` (default), `top`, or `bottom`. The pane spans the window's whole height (left, right) or width (top, bottom). |
-| `size` | `30%`: a share of the window's width (sides) or height (top, bottom), 5% to 80%. `34`: columns or rows, 1 to 500. Default `25%`. |
-| `name` | Letters, digits, `-` and `_`, unique among the pins. Default: the program's name, the page's host, or the app's name. |
+| `side` | `left`, `right` (default), `top`, or `bottom`. The pane spans the window's whole height (left, right) or width (top, bottom); with pins on several sides, a later pin spans what the earlier ones left. |
+| `size` | `30%`: a share of the window's width (sides) or height (top, bottom), 5% to 80%. `34`: columns or rows, 1 to 500. Default `25%`. With several pins on one side, a share is of what the pins before it left. |
+| `name` | Letters, digits, `-` and `_`, unique among the pins. At most 40 characters. Default: the program's name, the page's host, or the app's name, with `-` for any other character (`dreamer.notifications` is `dreamer-notifications`, `example.com` is `example-com`) and `-2`, `-3` for a repeat. `dream pin list` shows each pin's name. |
 | `windows.except` | Window names that get no pin. |
 | `existing` | `true` also adds it to windows that were open when the pin came into force. Default `false`: open windows are left as they are. |
 
@@ -393,7 +393,7 @@ Each pin has exactly one of:
   other windows keep theirs. `dream pin show NAME` adds it back to the
   current window, and `dream pin hide NAME` closes it there. Hiding a pin
   and showing it again leaves the window's other panes the sizes they
-  had.
+  had when it is the window's only pin.
 - **Sizes.** A share (`30%`) scales with the window; a number of cells
   is put back when the window is resized (tmux alone would take a shrink
   from the last pane). Resize a pinned pane yourself, or move it away
@@ -428,8 +428,8 @@ Each pin has exactly one of:
   `dream app launch`. Closing its pane in every window leaves the
   instance running while the pin is configured; removing the pin closes
   its panes and stops the instance. An app that is not installed, is a
-  window app, or fails its check gets no panes: `dream pin list` and
-  `dream config check` say why.
+  window app, or fails its check gets no panes: `dream config check` says why at once, and `dream pin
+  list` once a window was to get it.
 
 A window app's window gets the pins like any other window, unless its
 `window.yaml` says `pinned: false`.

@@ -1096,7 +1096,8 @@ dream app view local.monitor-3fa2c1 --session '$0'   # main view, new window
   in a manifest app, clicks and wheel steps work in a named view, and
   keys go to the main view.
 - **Its grant** is to read its own view and type into it, nothing else.
-- **The pane is tagged** `@dreamer_view=INSTANCE/VIEW`; the topology
+- **The pane is tagged** `@dreamer_view=INSTANCE/VIEW` (`INSTANCE/` for
+  the main view); the topology
   marks it (`shows_view`, and `app` with `view_pane`).
 - **The desktop draws it natively**, from the instance's tree for that
   view, with the same keys, clicks, and text input (IME) as an app pane;
@@ -1105,8 +1106,8 @@ dream app view local.monitor-3fa2c1 --session '$0'   # main view, new window
   reason, until it is back. Pages (`web` nodes) in a view pane cannot
   call the app. In a remote host's session, view panes and app panes are
   drawn natively too, from the host's daemon through the local one.
-- **When the instance is stopped**, its view panes stay open and say so;
-  close them as any pane.
+- **When the instance is stopped** (`dream app stop`), its view panes
+  close; a window's real terminals stay.
 - **Closing it** leaves the instance and its other panes running. Keys
   in a view pane never quit the app.
 - With the daemon away, it shows the last view, marked stale. When the
@@ -1179,11 +1180,13 @@ layout:
 - **Your own layout.** `<config>/windows/<app id>.yaml` replaces the
   package's `window.yaml` for that app, in the same grammar with the same
   checks. `dream app window edit NAME` copies the package's layout there
-  (when you have none yet) and opens `$EDITOR`; `dream app window show
+  (when you have none yet) and opens `$VISUAL` or `$EDITOR` (`vi` with
+  neither set); `dream app window show
   NAME` prints the layout in force and where it comes from (`--json` for
   data); `dream app window reset NAME` removes yours. `dream config
-  check` validates these files. One that does not validate is named with
-  its line at launch, and the package's layout opens instead. A change
+  check` validates these files. One that does not validate is named at launch with what is wrong
+  (the line of an unknown key, or the place in the layout of a bad
+  value), and the package's layout opens instead. A change
   applies to windows opened afterwards, never to an open one. The files
   are part of the [environment](cli.md#the-environment): saved, restored and
   cloned with it.
