@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 89 }
+version: { major: 1, minor: 90 }
 package: dreamer.v1
 
 types:
@@ -952,6 +952,25 @@ types:
       - { n: 12, name: remote_dir, type: string }
       - { n: 13, name: steps, type: string, repeated: true, doc: "Each change, in order, in plain words." }
       - { n: 14, name: plan_id, type: string }
+      - { n: 15, name: system, type: SystemInstall, doc: "The host's own Dreamer, when the `dream` on its PATH is not the server this plan installs." }
+      - { n: 16, name: notes, type: string, repeated: true, doc: "What installing leaves as it is on the host, in plain words: with a system install, that it is not replaced, whether it will match afterwards, and how to update it there." }
+
+  - message: SystemInstall
+    doc: >-
+      A Dreamer on a host outside the per-user directory that hosts.install
+      writes to: one a package manager installed, or any other `dream` on
+      the PATH of the host's SSH sessions. hosts.install and hosts.upgrade
+      never replace it.
+    fields:
+      - { n: 1, name: dream, type: string, doc: "Its dream executable, with links resolved, such as /usr/bin/dream." }
+      - { n: 2, name: version, type: string, optional: true, doc: "The version that dream reports, if it ran." }
+      - { n: 3, name: desktop, type: string, optional: true, doc: "The dreamer desktop executable beside it, if there is one." }
+      - { n: 4, name: manager, type: string, optional: true, doc: "The package manager that owns it: pacman, dpkg, or rpm. Absent when none of them does." }
+      - { n: 5, name: package, type: string, optional: true, doc: "The name of the package that owns it." }
+      - { n: 6, name: matches, type: bool, doc: "It is the version the plan installs." }
+      - { n: 7, name: package_file, type: string, optional: true, doc: "The package that the release of the plan's version publishes for this host's package manager and architecture, if it publishes one." }
+      - { n: 8, name: package_url, type: string, optional: true, doc: "Where that release publishes package_file." }
+      - { n: 9, name: update, type: string, optional: true, doc: "The command that brings it to the plan's version, to run on the host by hand: it may need root, so nothing here runs it." }
 
   - message: InstallParams
     fields:
@@ -965,6 +984,7 @@ types:
       - { n: 2, name: remote_dream, type: string, doc: "The installed dream, as run on the host." }
       - { n: 3, name: previous, type: string, optional: true }
       - { n: 4, name: check, type: string, doc: "What the installed dream --version printed on the host." }
+      - { n: 5, name: note, type: string, optional: true, doc: "With a system install of another version on the host: that it was not changed, and how to update it." }
 
   - message: UpgradeParams
     fields:

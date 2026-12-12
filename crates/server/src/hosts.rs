@@ -739,6 +739,10 @@ impl Hosts {
             ));
         }
         let from = crate::install::installed_version(plan.installed.as_deref());
+        // The host's own Dreamer from a system package stays as it is.
+        let system = crate::install::system_note(&plan)
+            .map(|n| format!(". {n}"))
+            .unwrap_or_default();
         let host = self.get(&p.name).await.ok();
         let running = host.as_ref().and_then(|h| {
             let l = lock(&h.link);
@@ -761,7 +765,7 @@ impl Hosts {
                 pid_before: running.and_then(|r| r.1),
                 pid_after: None,
                 note: format!(
-                    "`{}` already runs {}; nothing changed",
+                    "`{}` already runs {}; nothing changed{system}",
                     p.name, plan.version
                 ),
             });
@@ -830,7 +834,7 @@ impl Hosts {
             pid_before,
             pid_after: status.remote_pid,
             note: format!(
-                "`{}`'s daemon was restarted on {}: tmux sessions and panes kept running; views start again from fresh checkpoints",
+                "`{}`'s daemon was restarted on {}: tmux sessions and panes kept running; views start again from fresh checkpoints{system}",
                 p.name, plan.version
             ),
         })

@@ -221,6 +221,13 @@ fn install_inner(
             plan.steps.len() + 1
         );
     }
+    // Printed with `--yes` too: what the install leaves as it is.
+    if !plan.notes.is_empty() {
+        println!("not changed by this:");
+        for note in &plan.notes {
+            println!("  - {note}");
+        }
+    }
     if !yes {
         print!("Install? [y/N] ");
         use std::io::Write as _;
@@ -282,6 +289,9 @@ fn install_inner(
                 .map(|p| format!("; previous: {p}"))
                 .unwrap_or_default()
         );
+        if let Some(note) = &r.note {
+            println!("{note}");
+        }
         match call(
             &mut c,
             Request::HostsReconnect(api::HostRef { name: name.into() }),

@@ -14,6 +14,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use platform::install::{FIRST_PACMAN, Layout, Manager, PACKAGE, layout, version_numbers as parse};
+
 pub const USAGE: &str = "usage:
   dream update              install the latest release over this one
   dream update --check      say whether a newer release exists
@@ -40,28 +42,11 @@ enum Installed {
 }
 
 fn installed(exe: &Path) -> Installed {
-    let up = |n: usize| exe.ancestors().nth(n);
-    let named = |n: usize, name: &str| {
-        up(n).and_then(Path::file_name).and_then(|f| f.to_str()) == Some(name)
-    };
-    // PREFIX/share/dreamer/versions/<version>/bin/dream
-    if named(1, "bin")
-        && named(3, "versions")
-        && named(4, "dreamer")
-        && named(5, "share")
-        && let Some(prefix) = up(6)
-    {
-        return Installed::Prefix(prefix.to_owned());
+    match layout(exe) {
+        Layout::Prefix(prefix) => Installed::Prefix(prefix),
+        Layout::App(dir) => Installed::App(dir),
+        Layout::Other => Installed::Other(exe.to_owned()),
     }
-    // DIR/Dreamer.app/Contents/MacOS/dream
-    if named(1, "MacOS")
-        && named(2, "Contents")
-        && let (Some(app), Some(dir)) = (up(3), up(4))
-        && app.extension().is_some_and(|e| e == "app")
-    {
-        return Installed::App(dir.to_owned());
-    }
-    Installed::Other(exe.to_owned())
 }
 
 /// Whether pacman's `dreamer` package owns `exe`.
@@ -70,18 +55,7 @@ fn pacman_owns(exe: &Path) -> bool {
         .arg("-Qqo")
         .arg(exe)
         .output()
-        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "dreamer")
-}
-
-/// The first release with a pacman package, which its `install.sh` knows.
-const FIRST_PACMAN: (u64, u64, u64) = (0, 17, 3);
-
-/// `1.2.3` (or `v1.2.3`) as numbers; anything else is `None`.
-fn parse(version: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = version.trim().trim_start_matches('v').split('.');
-    let mut next = || parts.next()?.parse::<u64>().ok();
-    let v = (next()?, next()?, next()?);
-    parts.next().is_none().then_some(v)
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == PACKAGE)
 }
 
 /// The latest release's version: where `releases/latest` redirects to.
@@ -158,10 +132,12 @@ pub fn run(args: &[&str]) -> Result<(), String> {
             return Err(format!(
                 "this Dreamer ({}) was not installed by install.sh, so `dream update` leaves it \
                  alone. If a package manager installed it, get the {target} package from \
-                 {}/tag/v{target} and install it the same way (`apt install ./FILE.deb`, \
-                 `dnf install ./FILE.rpm`, `pacman -U FILE`).",
+                 {}/tag/v{target} and install it the same way (`{}`, `{}`, `{}`).",
                 exe.display(),
-                releases()
+                releases(),
+                Manager::Dpkg.install_command("FILE.deb"),
+                Manager::Rpm.install_command("FILE.rpm"),
+                Manager::Pacman.install_command("FILE"),
             ));
         }
     };
@@ -216,15 +192,6 @@ mod tests {
                 Installed::Other(other.into()),
                 "{other}"
             );
-        }
-    }
-
-    #[test]
-    fn versions_compare_as_numbers() {
-        assert!(parse("0.10.0") > parse("0.9.3"));
-        assert_eq!(parse("v1.2.3"), Some((1, 2, 3)));
-        for bad in ["1.2", "1.2.3.4", "1.2.x", "latest", ""] {
-            assert_eq!(parse(bad), None, "{bad}");
         }
     }
 }

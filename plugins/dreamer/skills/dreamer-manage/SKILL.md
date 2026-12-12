@@ -133,6 +133,12 @@ dream hosts disconnect NAME
 Connect first; `install` and `verify` work on a host the daemon knows.
 Host profiles live in `hosts.yaml` in the configuration directory.
 
+`install` and `upgrade` put the server alone under the user's home on the
+host. They never replace a Dreamer the host has from a system package
+(pacman, `.deb`, `.rpm`): the plan lists it under "not changed by this:"
+with the command that updates it. That command needs `sudo`, so tell the
+user to run it at a terminal on the host; do not run it for them.
+
 ## Web pages in panes
 
 Web panes need Dreamer Web, a Chromium component installed apart from the

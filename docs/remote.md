@@ -145,14 +145,17 @@ from the headless archives ([packaging.md](packaging.md#headless-server-archive)
 It is one reviewable operation:
 
 1. **Probe.** `hosts.install_plan` runs a fixed script on the host over
-   SSH: `uname -s`, `uname -m`, `$HOME`, and the installed `VERSION`, if
-   any. Linux x86-64, Linux ARM64, and macOS ARM64 have archives. The
+   SSH: `uname -s`, `uname -m`, `$HOME`, the installed `VERSION`, if
+   any, and whether the host has a Dreamer of its own
+   ([A host with its own Dreamer](#a-host-with-its-own-dreamer)). Linux
+   x86-64, Linux ARM64, and macOS ARM64 have archives. The
    archive for that target and this exact version is found
    ([Where the archive comes from](#where-the-archive-comes-from)), with
    its size and SHA-256.
 2. **Review.** The plan lists every change in plain words, with the
    archive (a file, or the address it is downloaded from), its size and
-   SHA-256, and the remote paths. It has an id.
+   SHA-256, and the remote paths. It also says what it leaves as it is
+   (`notes`). It has an id.
 3. **Install.** `hosts.install` probes again and refuses if the plan is no
    longer the one reviewed: another host, version, archive, or checksum.
    An archive to download is downloaded now, and kept only if its size
@@ -210,6 +213,71 @@ a host that failed as `not_installed` or `incompatible` says "click to
 install"; the click, or "Install or update the server on a host…" in the
 palette, opens a local tmux window running that command.
 
+### A host with its own Dreamer
+
+A host may have Dreamer installed for use at its own screen: from the
+install script's pacman package, a `.deb`, or an `.rpm`, with `dream` and
+the desktop in `/usr/bin`. Installing or upgrading the server from another
+machine never replaces that one. It uses no root and no package manager,
+so it cannot; it puts the server alone, with no desktop, under
+`~/.local/share/dreamer`, and connections from other machines use that
+copy first.
+
+So after `dream hosts upgrade NAME` such a host has two versions: the
+daemon runs the new server, and the host's own desktop and the `dream` on
+its `PATH` stay at the package's version until you update the package on
+the host.
+
+The probe looks for this. It takes the `dream` on the `PATH` of the
+host's SSH sessions, follows its links, and, unless it is the server
+under `~/.local/share/dreamer` itself, runs its `--version`, looks for
+`dreamer` beside it, and asks `pacman -Qqo`, `dpkg-query -S`, or
+`rpm -qf` which package owns it. Nothing is changed. The plan then has:
+
+- **`system`**: the `dream` found, its version, the desktop beside it,
+  the package manager and package that own it, whether it is the version
+  being installed (`matches`), the package this version's release has
+  for that manager and architecture (`package_file`, `package_url`), and
+  the command that updates it (`update`).
+- **`notes`**: the same in plain words, which `dream hosts install` and
+  `dream hosts upgrade` print under "not changed by this:" before asking,
+  and with `--yes` too.
+
+```text
+not changed by this:
+  - This host has its own Dreamer 0.21.0 (/usr/bin/dream, pacman's package `dreamer`), installed from a system package, with the desktop /usr/bin/dreamer.
+  - It is not replaced: nothing here uses root or a package manager. Only the server (no desktop) goes under ~/.local/share/dreamer, where connections from other machines look first.
+  - The host's own desktop and the `dream` on its PATH stay at 0.21.0, which will not match the 0.22.0 daemon this starts there.
+  - To update the package too, run this at a terminal on the host; it asks for the sudo password, so it cannot be run from here: dream update --version 0.22.0 (it installs dreamer-0.22.0-x86_64-unknown-linux-gnu.pkg.tar.zst with `sudo pacman -U FILE`, and removes the copy under ~/.local/share/dreamer, so the package is the one used)
+```
+
+The command to update depends on what owns the host's Dreamer:
+
+| The host's Dreamer | To update it, on the host |
+| --- | --- |
+| Dreamer's pacman package (the install script on Arch), x86-64 | `dream update --version V` at a terminal: it runs `sudo pacman -U`, which asks for your password. It also removes the copy under `~/.local/share/dreamer`, so connections from other machines use the package afterwards |
+| A `.deb` or `.rpm` | Download this version's package from the release and install it as the first one was: `sudo apt install ./FILE.deb`, or `sudo dnf install ./FILE.rpm`. The plan gives the whole command |
+| A package the release has no file for (pacman on ARM64, a package under another name) | The way it was installed; the plan says there is no package to offer |
+| An install script's `--prefix`, or `Dreamer.app` | `dream update --version V` |
+| Anything else, such as a build from source | The way it was installed |
+
+- If the host's Dreamer is already the version being installed, the plan
+  says they match and names no command.
+- If it is newer, the plan says so and names no command: update Dreamer
+  on this machine instead.
+- Once installed, the result repeats in one sentence that the host's own
+  Dreamer was not changed, if it is another version (`note` in the
+  result of `hosts.install`, and the end of `note` in `hosts.upgrade`'s).
+  `dream hosts upgrade NAME` run again says it again.
+- `dream hosts list` shows the version of the daemon that is running on
+  the host, not the package's. `dream --version` on the host shows the
+  package's.
+
+Nothing here runs `sudo` or a package manager on the host. Updating the
+package first, at the host, is the other order: when the host has no
+copy under `~/.local/share/dreamer`, connections use the package's
+`dream`, and there is nothing to upgrade from here.
+
 ## Incompatible hosts
 
 A host's daemon that speaks another protocol major version, or comes from
@@ -245,7 +313,9 @@ result says so, with the daemon's process ID before and after.
   (`dream hosts upgrade NAME --allow-older`).
 
 `dream hosts upgrade NAME [--artifacts DIR] [--yes] [--allow-older]` shows
-the plan plus the restart step and asks first. The desktop's "Install or
+the plan plus the restart step and asks first. On a host that has Dreamer
+from a system package, the package is not upgraded
+([A host with its own Dreamer](#a-host-with-its-own-dreamer)). The desktop's "Install or
 update the server on a host…", and its "click to install" on a host,
 run `dream hosts upgrade NAME`, which installs where nothing is installed.
 
