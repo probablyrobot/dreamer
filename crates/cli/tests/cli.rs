@@ -1500,6 +1500,40 @@ impl Cli {
     }
 }
 
+/// A daemon that is stopping closes its socket before it lets go of its
+/// lock. One asked for in that moment finds the lock held and gives way,
+/// though nothing answers: `dream ensure-running` starts another, and has
+/// a daemon as soon as the old one is gone, not a time-out with none.
+#[test]
+fn a_daemon_asked_for_while_the_last_one_is_still_stopping_starts() {
+    use std::os::unix::fs::DirBuilderExt;
+    let cli = Cli::new();
+    // The lock as a stopping daemon holds it: taken, and no socket.
+    let rt = cli.root.join("rt");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&rt)
+        .expect("runtime dir");
+    let lock = std::fs::File::create(rt.join("dreamerd.lock")).expect("lock file");
+    lock.lock().expect("lock");
+    let started = Instant::now();
+    let asked = std::thread::scope(|s| {
+        let asking = s.spawn(|| cli.on_tmux(&["ensure-running"]));
+        // Long enough that the first daemon started has given way.
+        std::thread::sleep(Duration::from_millis(1500));
+        drop(lock);
+        asking.join().expect("dream")
+    });
+    assert!(
+        asked.status.success(),
+        "no daemon {:?} after it was asked for, with the lock free after 1.5 s:\n{}",
+        started.elapsed(),
+        String::from_utf8_lossy(&asked.stderr)
+    );
+    assert!(cli.run(&["status"]).status.success());
+    assert!(cli.run(&["shutdown"]).status.success());
+}
+
 /// The script named `name` in a `scripts.list` answer.
 fn script<'a>(all: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
     all["scripts"]

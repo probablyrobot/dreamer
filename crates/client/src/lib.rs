@@ -499,7 +499,9 @@ async fn start_and_connect(launch: &Launch, role: &str) -> Result<(Client, bool)
         match Client::connect(&launch.socket, role).await {
             Ok(c) => return Ok((c, true)),
             Err(ClientError::NotRunning(_)) if tokio::time::Instant::now() < deadline => {
-                exited(&mut child)?;
+                if gave_way(&mut child)? {
+                    child = start(launch)?;
+                }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             Err(ClientError::NotRunning(_)) => return Err(start_timeout()),
@@ -526,7 +528,9 @@ pub async fn ensure_running_raw(launch: &Launch) -> Result<(UnixStream, bool), C
         match connect().await {
             Ok(s) => return Ok((s, true)),
             Err(_) if tokio::time::Instant::now() < deadline => {
-                exited(&mut child)?;
+                if gave_way(&mut child)? {
+                    child = start(launch)?;
+                }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             Err(_) => return Err(start_timeout()),
@@ -558,14 +562,21 @@ fn start(launch: &Launch) -> Result<std::process::Child, ClientError> {
 }
 
 /// `Err` with the daemon's reason when it has stopped during startup. One
-/// that found another daemon already running (exit 3) is not a failure:
-/// that one answers.
-fn exited(child: &mut std::process::Child) -> Result<(), ClientError> {
+/// that found another daemon holding the lock (exit 3) is not a failure,
+/// and `Ok(true)` says so. That other daemon answers, unless it is on its
+/// way out: a stopping daemon closes its socket before it lets go of the
+/// lock. The caller, to whom nothing answered, starts another, which gets
+/// the lock once the old daemon is gone; without that nothing would start
+/// one, and the wait would run out with no daemon.
+fn gave_way(child: &mut std::process::Child) -> Result<bool, ClientError> {
     let Ok(Some(status)) = child.try_wait() else {
-        return Ok(());
+        return Ok(false);
     };
-    if status.success() || status.code() == Some(3) {
-        return Ok(());
+    if status.code() == Some(3) {
+        return Ok(true);
+    }
+    if status.success() {
+        return Ok(false);
     }
     let err = child.stderr.take().map(written).unwrap_or_default();
     let why = err
