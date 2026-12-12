@@ -32,6 +32,7 @@ A process is a run of a provider when its program says so:
 | `evidence` | `confidence` |
 | --- | --- |
 | The program is the provider's CLI (`claude`, `codex`) | `high` |
+| The program is a version of the CLI as its own installer keeps them (`.../claude/versions/2.1.345`) | `high` |
 | A runtime (`node`, `bun`, `deno`) runs the provider's package (`@anthropic-ai/claude-code`, `@openai/codex`) | `high` |
 | A runtime runs a script named like the CLI | `medium` |
 
@@ -98,7 +99,10 @@ ending. The report also gives the run its `session_id`.
 Code (for example `~/.claude/settings.json`). `dream agents hooks --write
 FILE` adds them to that file: it keeps everything already there, adds each
 hook only once, and first copies the file to `FILE.bak`. Nothing changes a
-settings file unless asked this way.
+settings file unless asked this way. Claude Code reads the settings of the
+profile it runs with, so with several profiles (`CLAUDE_CONFIG_DIR`, for
+example `~/.claude-work` and `~/.claude-personal`) run `--write` once for
+each profile's `settings.json`.
 
 **The hook helper.** Each hook runs `dream hook claude`. It reads the
 report from standard input, sends it to the local daemon within 0.8 s,

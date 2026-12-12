@@ -196,6 +196,16 @@ pub fn provider_of(p: &Proc) -> Option<(Provider, Confidence, &'static str)> {
                 "the program is the provider's CLI",
             ));
         }
+        // The CLI as its own installer keeps it: one program per version,
+        // named after the version (`.../claude/versions/2.1.345`), which
+        // the `claude` on the PATH links to.
+        if words.first().is_some_and(|w| installed_version_of(w, name)) {
+            return Some((
+                provider,
+                Confidence::High,
+                "the program is a version of the provider's CLI, as its installer keeps them",
+            ));
+        }
         // A runtime (node, bun) running the CLI's package or script.
         let runtime = ["node", "bun", "deno"].contains(&argv0.as_str());
         if runtime && words.iter().skip(1).any(|w| w.contains(package)) {
@@ -214,6 +224,18 @@ pub fn provider_of(p: &Proc) -> Option<(Provider, Confidence, &'static str)> {
         }
     }
     None
+}
+
+/// Whether `path` is `.../<name>/versions/<version>`, the version a dotted
+/// number (`2.1.345`).
+fn installed_version_of(path: &str, name: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let version = parts.next().unwrap_or_default();
+    let dotted = version.contains('.')
+        && version
+            .split('.')
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    dotted && parts.next() == Some("versions") && parts.next() == Some(name)
 }
 
 /// A pane: its id and the pid of its program.
@@ -346,6 +368,33 @@ mod tests {
         assert!(
             !a.same_process(&b),
             "same pid, later start: another process"
+        );
+    }
+
+    /// Claude Code from its own installer runs as a program named after
+    /// its version, never `claude`.
+    #[test]
+    fn a_cli_kept_by_version_is_its_provider_s_run() {
+        let run = |args: &str| {
+            let line = format!("  700 100 700 501 ttys001 1.5 2048 00:10 {args}\n");
+            let p = parse_ps(&line, 1_000_000);
+            provider_of(&p[0]).map(|r| (r.0, r.1))
+        };
+        let claude = Some((Provider::Claude, Confidence::High));
+        assert_eq!(run("/Users/u/.local/share/claude/versions/2.1.345"), claude);
+        assert_eq!(
+            run("/home/u/.local/share/claude/versions/2.1.345 --continue"),
+            claude
+        );
+        // Only a version, under `versions`, under the CLI's own name.
+        assert_eq!(run("/Users/u/.local/share/claude/versions/latest"), None);
+        assert_eq!(run("/Users/u/.local/share/claude/2.1.345"), None);
+        assert_eq!(run("/opt/other/versions/2.1.345"), None);
+        assert_eq!(run("/opt/claude/versions/2..1"), None);
+        // Not an argument of some other program.
+        assert_eq!(
+            run("ls /Users/u/.local/share/claude/versions/2.1.345"),
+            None
         );
     }
 
