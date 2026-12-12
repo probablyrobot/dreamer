@@ -500,8 +500,15 @@ async fn hiding_and_showing_a_pin_keeps_the_other_panes_sizes() {
         v.sort_unstable();
         v
     };
-    let t = until(&c, "the narrow pane", |t| {
-        widths(t).len() == 2 && widths(t)[0].1 == 31
+    // The sizes to compare with are the settled ones: the window was
+    // widened after the pin went in, and the daemon gives the pin its 20
+    // columns again a moment after tmux reports the new width. Until then
+    // the second pane is narrower than it is about to be.
+    let t = until(&c, "the narrow pane beside the pin at its size", |t| {
+        widths(t).len() == 2
+            && widths(t)[0].1 == 31
+            && window(t, w).width == 160
+            && width_of(t, w, "meter") == Some(20)
     })
     .await;
     let before = widths(&t);
@@ -514,7 +521,8 @@ async fn hiding_and_showing_a_pin_keeps_the_other_panes_sizes() {
     pins(&c, request(), false).await;
     until(&c, "the pin hidden", |t| pinned(t, w, "meter").is_empty()).await;
     pins(&c, request(), true).await;
-    let t = until(&c, "the pin back with the sizes as they were", |t| {
+    let what = format!("the pin back with the sizes as they were ({before:?})");
+    let t = until(&c, &what, |t| {
         pinned(t, w, "meter").len() == 1 && widths(t) == before
     })
     .await;
