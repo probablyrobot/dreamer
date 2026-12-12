@@ -93,6 +93,34 @@ pub fn verify_command(ssh_program: &str, destination: &str) -> Result<Vec<String
     ])
 }
 
+/// The argv for a quiet look at whether the destination is there at all:
+/// `ssh` running `true`, asking nothing (`BatchMode`) and not waiting long.
+/// It fails for many reasons that a visible first connection settles (an
+/// unknown host key, a passphrase); only its words say which.
+pub fn probe_command(ssh_program: &str, destination: &str) -> Result<Vec<String>, SshError> {
+    check_destination(destination)?;
+    Ok(vec![
+        ssh_program.to_owned(),
+        "-o".into(),
+        "BatchMode=yes".into(),
+        "-o".into(),
+        "ConnectTimeout=5".into(),
+        "--".into(),
+        destination.to_owned(),
+        "true".into(),
+    ])
+}
+
+/// What `ssh` said when the destination's name is not one it can find
+/// (`ssh: Could not resolve hostname NAME: ...`), from its error output.
+pub fn unresolved(stderr: &str) -> Option<String> {
+    stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| l.contains("Could not resolve hostname"))
+        .map(|l| l.trim_start_matches("ssh: ").to_owned())
+}
+
 /// The one string sshd gives the remote shell.
 pub fn remote_command(remote: &Remote) -> Result<String, SshError> {
     // With no `dream` named, prefer a server installed by `hosts.install`,
@@ -200,6 +228,42 @@ fn check_destination(d: &str) -> Result<(), SshError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The quiet look asks nothing and gives up soon, and a destination
+    /// that would be read as an option is refused as everywhere else.
+    #[test]
+    fn a_probe_asks_nothing_and_names_what_does_not_resolve() {
+        assert_eq!(
+            probe_command("ssh", "me@devbox").expect("argv"),
+            [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=5",
+                "--",
+                "me@devbox",
+                "true"
+            ]
+        );
+        assert!(probe_command("ssh", "-oProxyCommand=x").is_err());
+        assert_eq!(
+            unresolved(
+                "ssh: Could not resolve hostname no-such.invalid: nodename nor servname provided, or not known\n"
+            )
+            .as_deref(),
+            Some(
+                "Could not resolve hostname no-such.invalid: nodename nor servname provided, or not known"
+            )
+        );
+        // Anything else is for the visible first connection.
+        assert_eq!(
+            unresolved("me@devbox: Permission denied (publickey).\n"),
+            None
+        );
+        assert_eq!(unresolved("Host key verification failed.\n"), None);
+        assert_eq!(unresolved(""), None);
+    }
 
     fn remote(destination: &str) -> Remote {
         Remote {

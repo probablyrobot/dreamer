@@ -222,12 +222,33 @@ fn forwarded(url: &str, via: &replica::Via, through: bool) -> Option<(String, u1
     Some((host.to_owned(), port))
 }
 
+/// How the refusal of a destination whose name does not resolve starts.
+const UNRESOLVED: &str = "SSH cannot find this destination:";
+
+/// Why SSH cannot find `destination`, when its name does not resolve
+/// (asked of the user's own `ssh`, which reads their configuration, with
+/// no questions and a short wait). `None` for anything else: a host that
+/// is there but wants a host key or a passphrase is settled by the
+/// visible first connection, and one that is only away is still a host.
+fn unresolved_destination(destination: &str) -> Option<String> {
+    let ssh = std::env::var("DREAMER_SSH").unwrap_or_else(|_| "ssh".into());
+    let argv = client::ssh::probe_command(&ssh, destination).ok()?;
+    let out = std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    client::ssh::unresolved(&String::from_utf8_lossy(&out.stderr))
+}
+
 /// The place after (or before) `now` among this machine and `hosts`, in
 /// that order and around at the ends; `None` when there is nowhere else.
-/// A host no longer listed steps as this machine does.
+/// A host no longer listed steps as this machine does, and with no host
+/// listed at all it steps back to this machine.
 fn place_after(now: &replica::Via, hosts: &[String], next: bool) -> Option<replica::Via> {
     if hosts.is_empty() {
-        return None;
+        return (*now != replica::Via::Local).then_some(replica::Via::Local);
     }
     let count = hosts.len() + 1;
     let at = now
@@ -475,6 +496,12 @@ impl Workspace {
     ) -> Workspace {
         let mut ws = Workspace::new(cx, topology, socket, daemon_args);
         ws.via = via;
+        // A window on a host follows the hosts from the start, not from
+        // the host's first topology: one that cannot be reached never
+        // sends any, and the place strip is the way back.
+        if ws.via != replica::Via::Local {
+            ws.follow_hosts(cx);
+        }
         ws.with_state(store, key, saved);
         // Remember where the window is.
         ws._bounds = Some(cx.observe_window_bounds(window, |ws, window, cx| {
@@ -1167,7 +1194,17 @@ impl Workspace {
             .collect();
         let replacing = form.replacing.clone();
         let any = cx.entity();
+        // A name SSH cannot find is said before it becomes a host one can
+        // click into; Enter again, with nothing changed, saves it anyway
+        // (a machine that is only away for now).
+        let said = form
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(UNRESOLVED) && e.contains(&destination));
         let task = cx.background_executor().spawn(async move {
+            if !said && let Some(why) = unresolved_destination(&destination) {
+                return Err(format!("{UNRESOLVED} {why}. Enter again saves it anyway."));
+            }
             let path = hosts_path().ok_or("no configuration directory (HOME unset)")?;
             // An edit keeps what the form does not show.
             let mut profile = replacing
@@ -1256,9 +1293,15 @@ impl Workspace {
             crate::theme_pick::cancel(cx);
         }
         self.palette = None;
-        if let Some(view) = self.focused.and_then(|f| self.panes.get(&f)) {
-            let handle = view.focus(cx);
-            window.focus(&handle, cx);
+        match self.focused.and_then(|f| self.panes.get(&f)) {
+            Some(view) => {
+                let handle = view.focus(cx);
+                window.focus(&handle, cx);
+            }
+            // No pane to take the keys (a host that is not connected, a
+            // window with no session): the window itself does, or its
+            // shortcuts would stop until something was clicked.
+            None => window.focus(&self.focus, cx),
         }
         cx.notify();
     }
@@ -3166,6 +3209,87 @@ pub(crate) fn no_session(status: &replica::topology::TopologyStatus) -> Option<V
     Some(lines)
 }
 
+/// What a window on host `name` says while it has nothing of the host to
+/// show: a headline, the reason, and what happens next or what to do.
+/// `host` is the host as this machine's daemon lists it. `None` once the
+/// host is live and its sessions are on their way.
+pub(crate) fn host_not_shown(
+    name: &str,
+    host: Option<&api::HostStatus>,
+    status: &replica::topology::TopologyStatus,
+) -> Option<Vec<String>> {
+    use replica::topology::TopologyStatus;
+    let said = match status {
+        TopologyStatus::Reconnecting(why) | TopologyStatus::CannotStart(why) => Some(why.clone()),
+        TopologyStatus::Connecting | TopologyStatus::Following => None,
+    };
+    let Some(h) = host else {
+        let mut lines = vec![format!("This machine knows no host named {name}.")];
+        lines.extend(said);
+        return Some(lines);
+    };
+    let at = if h.destination.is_empty() || h.destination == name {
+        name.to_owned()
+    } else {
+        format!("{name} ({})", h.destination)
+    };
+    let why = h.detail.clone().filter(|d| !d.trim().is_empty()).or(said);
+    let state = api::LinkState::try_from(h.state).unwrap_or(api::LinkState::Unspecified);
+    let mut lines = Vec::new();
+    match state {
+        api::LinkState::Live => {
+            // Connected: its sessions come with its first topology.
+            if matches!(
+                status,
+                TopologyStatus::Connecting | TopologyStatus::Following
+            ) {
+                return None;
+            }
+            lines.push(format!(
+                "{at} is connected, but has no session to show yet."
+            ));
+            lines.extend(why);
+        }
+        api::LinkState::Connecting => {
+            lines.push(format!("Connecting to {at}…"));
+            lines.extend(why);
+        }
+        api::LinkState::Failed => {
+            lines.push(format!("Cannot reach {at}."));
+            lines.push(why.unwrap_or_else(|| "The connection failed.".to_owned()));
+            let failure =
+                api::HostFailure::try_from(h.failure).unwrap_or(api::HostFailure::Unspecified);
+            lines.push(match failure {
+                api::HostFailure::Auth | api::HostFailure::HostKey => {
+                    "SSH needs your answer (a host key or a passphrase). On this machine, \
+                     \"Verify host in a terminal…\" in the palette connects where you can give it."
+                        .to_owned()
+                }
+                api::HostFailure::NotInstalled | api::HostFailure::Incompatible => {
+                    "Dreamer's server is missing there or is another version. On this machine, \
+                     \"Install or update the server on a host…\" in the palette puts this version there."
+                        .to_owned()
+                }
+                api::HostFailure::Transient | api::HostFailure::Unspecified => {
+                    match h.next_retry_unix_ms {
+                        Some(_) => format!(
+                            "Dreamer keeps trying (tried {} time{}).",
+                            h.attempts,
+                            if h.attempts == 1 { "" } else { "s" }
+                        ),
+                        None => "Dreamer is not trying again by itself.".to_owned(),
+                    }
+                }
+            });
+        }
+        api::LinkState::Closed | api::LinkState::Unspecified => {
+            lines.push(format!("{at} is not connected."));
+            lines.extend(why);
+        }
+    }
+    Some(lines)
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         DRAWS.fetch_add(1, Ordering::Relaxed);
@@ -3885,6 +4009,66 @@ impl Render for Workspace {
                     .child("This window uses a layout Dreamer cannot draw yet (floating panes). Open it in an ordinary tmux client:")
                     .children(attach.map(|a| self.fallback_ui(t, 0, a, cx))),
             )
+        } else if let (None, replica::Via::Host(name)) = (&w, self.via.clone()) {
+            // A host with nothing to show: why, and the ways on from
+            // here, so the window is never a dead end.
+            let host = match self.hosts.as_ref().and_then(|f| f.list()) {
+                Some(l) => l.hosts.into_iter().find(|h| h.name == name),
+                // The hosts are not read yet: on its way, as far as is
+                // known.
+                None => Some(api::HostStatus {
+                    name: name.clone(),
+                    state: api::LinkState::Connecting as i32,
+                    ..Default::default()
+                }),
+            };
+            host_not_shown(&name, host.as_ref(), &self.topology.status()).map(|lines| {
+                let mut lines = lines.into_iter();
+                let button = |id: &'static str, label: &'static str| {
+                    div()
+                        .id(id)
+                        .px_2()
+                        .rounded_sm()
+                        .bg(c(t.selected))
+                        .text_color(c(t.text))
+                        .hover(|d| d.bg(c(t.raised)))
+                        .child(label)
+                };
+                let again = name.clone();
+                div()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_color(c(t.muted))
+                    .children(lines.next().map(|l| div().text_color(c(t.text)).child(l)))
+                    .children(
+                        lines
+                            .next()
+                            .map(|l| div().text_color(c(t.warning)).child(l)),
+                    )
+                    .children(lines.map(|l| div().child(l)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_2()
+                            .pt_1()
+                            .child(button("host-back", "Back to this machine").on_click(
+                                cx.listener(|ws, _, window, cx| {
+                                    ws.switch_place(replica::Via::Local, window, cx);
+                                }),
+                            ))
+                            .child(button("host-again", "Try again").on_click(cx.listener(
+                                move |ws, _, _, cx| {
+                                    if let Some(h) = ws.hosts_feed() {
+                                        h.reconnect(&again);
+                                    }
+                                    cx.notify();
+                                },
+                            ))),
+                    )
+            })
         } else if w.is_none() {
             // Nothing to draw: say why in the window itself, not only in
             // the strip's corner.
@@ -6974,6 +7158,9 @@ mod tests {
         );
         // Nowhere else to go.
         assert_eq!(place_after(&Via::Local, &[], true), None);
+        // A host in view with none listed: back to this machine, either way.
+        assert_eq!(place_after(&host("gone"), &[], true), Some(Via::Local));
+        assert_eq!(place_after(&host("gone"), &[], false), Some(Via::Local));
     }
 
     #[test]
@@ -7201,7 +7388,7 @@ mod tests {
 
 #[cfg(test)]
 mod no_session_tests {
-    use super::no_session;
+    use super::{host_not_shown, no_session};
     use replica::topology::TopologyStatus;
 
     /// An empty window says why in the window, and a tmux that cannot be
@@ -7228,5 +7415,80 @@ mod no_session_tests {
 
         assert_eq!(no_session(&TopologyStatus::Connecting), None);
         assert_eq!(no_session(&TopologyStatus::Following), None);
+    }
+
+    /// A window on a host that is not there says which host, SSH's reason
+    /// and what happens next; a live host whose sessions are on their way
+    /// says nothing.
+    #[test]
+    fn a_host_with_nothing_to_show_says_why() {
+        let not_connected = TopologyStatus::Reconnecting("host `devbox` is not connected".into());
+        let host = |state: api::LinkState, failure: api::HostFailure| api::HostStatus {
+            name: "devbox".into(),
+            destination: "me@devbox.example".into(),
+            state: state as i32,
+            failure: failure as i32,
+            detail: Some("ssh: Could not resolve hostname devbox.example".into()),
+            attempts: 3,
+            next_retry_unix_ms: Some(1),
+            ..Default::default()
+        };
+        let said = |h: Option<&api::HostStatus>, s: &TopologyStatus| {
+            host_not_shown("devbox", h, s).map(|l| l.join("\n"))
+        };
+        let failed = said(
+            Some(&host(api::LinkState::Failed, api::HostFailure::Transient)),
+            &not_connected,
+        )
+        .expect("said");
+        assert!(
+            failed.starts_with("Cannot reach devbox (me@devbox.example)."),
+            "{failed}"
+        );
+        assert!(
+            failed.contains("Could not resolve hostname devbox.example"),
+            "{failed}"
+        );
+        assert!(failed.contains("keeps trying (tried 3 times)"), "{failed}");
+
+        let auth = said(
+            Some(&host(api::LinkState::Failed, api::HostFailure::Auth)),
+            &not_connected,
+        )
+        .expect("said");
+        assert!(auth.contains("Verify host in a terminal"), "{auth}");
+        let missing = said(
+            Some(&host(
+                api::LinkState::Failed,
+                api::HostFailure::NotInstalled,
+            )),
+            &not_connected,
+        )
+        .expect("said");
+        assert!(
+            missing.contains("Install or update the server"),
+            "{missing}"
+        );
+
+        let connecting = said(
+            Some(&host(
+                api::LinkState::Connecting,
+                api::HostFailure::Unspecified,
+            )),
+            &TopologyStatus::Connecting,
+        )
+        .expect("said");
+        assert!(
+            connecting.starts_with("Connecting to devbox"),
+            "{connecting}"
+        );
+
+        let unknown = said(None, &not_connected).expect("said");
+        assert!(unknown.contains("no host named devbox"), "{unknown}");
+        assert!(unknown.contains("is not connected"), "{unknown}");
+
+        let live = host(api::LinkState::Live, api::HostFailure::Unspecified);
+        assert_eq!(said(Some(&live), &TopologyStatus::Following), None);
+        assert_eq!(said(Some(&live), &TopologyStatus::Connecting), None);
     }
 }

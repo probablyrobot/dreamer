@@ -115,6 +115,17 @@ const SCENES: &[Scene] = &[
         hosts: &["devbox", "build-farm"],
     },
     Scene {
+        name: "host-unreachable",
+        what: "a window on a host that cannot be reached: why, in the window, with a way back to this machine and one to try again; the place strip keeps this machine's tab",
+        setup: &[],
+        type_all: None,
+        args: &["--host", "devbox"],
+        after: &[],
+        app: None,
+        web: None,
+        hosts: &["devbox"],
+    },
+    Scene {
         name: "rename",
         what: "the session's name being edited in its place in the strip at the bottom, all of it selected",
         setup: &[
