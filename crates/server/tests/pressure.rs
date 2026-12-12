@@ -277,9 +277,13 @@ async fn a_pane_that_outruns_its_mirror_is_reattached_without_stalling_others() 
         reattaches(&c, 0).await
     );
     // A router waiting on %0 would delay every round trip, so all but two
-    // must be quick. Two may be slow: on a loaded machine one round trip
-    // per reattach of %0 has been seen to take a little over the bound.
-    // None may take long.
+    // must be quick. Two may be slow: the round trip under way when %0 is
+    // captured again waits for the capture, and that wait is tmux's own.
+    // tmux runs one command at a time, and writing out a full history
+    // (50,000 lines here, about 3.4 MB) takes it 160 to 250 ms on a
+    // 24-core x86-64 machine; a `send-keys` from any other client waits
+    // as long, with no Dreamer running. With a history of 1,000 lines the
+    // slow round trip is gone. None may take long.
     let bound = Duration::from_millis(250).max(p95(&quiet) * 5);
     let all_but_two = busy[busy.len() - 3];
     assert!(
