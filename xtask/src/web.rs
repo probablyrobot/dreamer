@@ -895,6 +895,36 @@ const SENT_NAME: &str = "Ada Lovelace";
 /// login's session cookie after a restart.
 const BROWSER_CHECKS: usize = 14;
 
+/// The WebAssembly checks the web smoke reports passing (`smoke: web
+/// wasm:`), when the example could be built: its Rust module draws, its
+/// page is cross-origin isolated, and its bridge answers.
+const WASM_CHECKS: usize = 3;
+
+/// The example whose page is Rust compiled to WebAssembly
+/// (`examples/apps/particles`), built with the bundle's `dream app
+/// build`. An error says why it could not be built here (no wasm target,
+/// no `wasm-bindgen`, its crates not downloaded): the smoke's WebAssembly
+/// stage is then not run.
+fn wasm_example(app: &Path) -> Result<PathBuf, String> {
+    let dir = crate::util::repo_root().join("examples/apps/particles");
+    let out = Command::new(app.join("Contents/MacOS/dream"))
+        .args(["app", "build"])
+        .arg(&dir)
+        .output()
+        .map_err(|e| format!("dream app build: {e}"))?;
+    if out.status.success() {
+        return Ok(dir);
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    Err(format!(
+        "the example was not built: {}",
+        said.lines()
+            .last()
+            .unwrap_or("dream app build failed")
+            .trim()
+    ))
+}
+
 /// The color checks the web smoke reports (`smoke: web color:`), in its
 /// two `--smoke-web-color` runs, three in each: the page's sRGB red is
 /// the window's (color matched), the snapshot matches the live page, and
@@ -1040,10 +1070,13 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
         tmux_path.display(),
     );
     let host = site::start()?;
+    let wasm = wasm_example(app);
+    let wasm_dir = wasm.clone().unwrap_or_default();
     let dreamer = |first: &[&std::ffi::OsStr]| {
         let mut c = Command::new(app.join("Contents/MacOS/dreamer"));
         c.args(first)
             .env("DREAMER_SMOKE_WEB_SITE", &host)
+            .env("DREAMER_SMOKE_WASM_APP", &wasm_dir)
             .args(["-L", &socket, "--tmux", &tmux])
             .env("DREAMER_RUNTIME_DIR", root.join("rt"))
             .env("DREAMER_STATE_DIR", root.join("st"))
@@ -1317,6 +1350,21 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
             "the web smoke passed {inspect} of {INSPECT_CHECKS} agent checks\n{}",
             lines.join("\n")
         ));
+    }
+    match &wasm {
+        Ok(_) => {
+            let passed = lines
+                .iter()
+                .filter(|l| l.starts_with("smoke: web wasm:"))
+                .count();
+            if passed < WASM_CHECKS {
+                return Err(format!(
+                    "the web smoke passed {passed} of {WASM_CHECKS} WebAssembly checks\n{}",
+                    lines.join("\n")
+                ));
+            }
+        }
+        Err(e) => lines.push(format!("web wasm: not run: {e}")),
     }
     // What the agent typed reached the site, and its screenshot is the
     // form's page: its color nearly everywhere.

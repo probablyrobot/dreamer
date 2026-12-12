@@ -1,0 +1,20 @@
+# A web app whose page is Rust compiled to WebAssembly: a field of
+# particles moved in Rust and drawn with WebGL2, with the frame rate and
+# the number of panes (through the bridge) in its corner.
+# Build it with: dream app build examples/apps/particles
+# then: dream app install examples/apps/particles, and dream app launch NAME
+schema_version = 2
+id = "dreamer.particles"
+version = "0.1.0"
+title = "Particles"
+capabilities = ["tmux.topology"]
+
+[package]
+description = "A particle field in Rust and WebGL2, as a web page"
+license = "Apache-2.0"
+repository = "https://github.com/probablyrobot/dreamer"
+
+[web]
+
+[build]
+builder = "rust-wasm"   # the crate in wasm/, built into web/pkg/
