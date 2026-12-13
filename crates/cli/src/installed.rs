@@ -65,7 +65,10 @@ pub(crate) fn record(
     let sha = app_package::sha256_hex(bytes);
     let (dreamer, capabilities) = entry_of(manifest);
     let entry = match from {
-        Some(o) => Version::git(version, &sha, dreamer, capabilities, &o.url, &o.rev),
+        Some(o) => match &o.registry {
+            Some(url) => Version::registry(version, &sha, dreamer, capabilities, url),
+            None => Version::git(version, &sha, dreamer, capabilities, &o.url, &o.rev),
+        },
         None => Version::local(version, &sha, dreamer, capabilities),
     };
     match reg.add(&lock, id, entry, bytes)? {

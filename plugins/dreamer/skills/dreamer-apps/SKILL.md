@@ -400,7 +400,9 @@ Before building, see whether one exists: `dream app search WORDS`
 repositories. Each row has the id, the version, the tier, the kind and
 the repository it is from.
 
-- `official` is from Dreamer's own repository. `unlisted` is from a
+- `official` is from Dreamer's own repository. `reviewed` and `listed`
+  are from the app registry the user reads: `reviewed` was looked at by
+  its maintainers, `listed` only passed its checks. `unlisted` is from a
   repository the user added, which nobody has looked at for them.
 - Tell the user an app's id, its tier and its origin before proposing to
   install it, never the title alone: titles are free text.

@@ -2037,7 +2037,7 @@ A failed check exits non-zero with the reason under it. `--json` prints
 | --- | --- | --- |
 | `local` | Added on this machine | Yes |
 | `git+URL#REV` | Commit REV of the repository at URL | Yes: `dream app install URL` |
-| `registry+URL` | Served by the registry at URL | Not available yet |
+| `registry+URL` | Listed by the app registry at URL, which names its commit and its package's hash | Yes: `dream app install ID`, when this machine reads that registry ([app-catalog.md](app-catalog.md#the-registry)) |
 
 The index and `env.lock` read and write all three unchanged, with
 `yanked` and `signature`. A yanked version is never chosen unless you

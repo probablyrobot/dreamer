@@ -2180,11 +2180,13 @@ fn app_publish_runs_its_checks_and_sends_nothing() {
     let v: serde_json::Value =
         serde_json::from_str(&e.ok(&["app", "versions", "me.good", "--json"])).expect("json");
     assert_eq!(v["versions"][1]["signature"], "ed25519:c2ln", "{v}");
-    // The newest that is not yanked is the registry's, which is refused.
+    // The newest that is not yanked is a registry's this machine does not
+    // read: it says so.
     for spec in ["me.good", "me.good@2.0.0"] {
         let refused = e.fails(&["app", "install", spec]);
         assert!(
-            refused.contains("is not available yet"),
+            refused.contains("comes from the registry at https://apps.example/index")
+                && refused.contains("is not held on this machine"),
             "{spec}: {refused}"
         );
     }

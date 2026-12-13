@@ -228,7 +228,7 @@ fn distance(a: &str, b: &str) -> usize {
 
 /// A known id that `id` could be taken for: it reads alike, or differs by
 /// one character (two when both are long).
-fn close_to<'a>(id: &str, known: &'a BTreeSet<String>) -> Option<&'a str> {
+pub(crate) fn close_to<'a>(id: &str, known: &'a BTreeSet<String>) -> Option<&'a str> {
     known.iter().map(String::as_str).find(|k| {
         if *k == id {
             return false;
@@ -849,6 +849,8 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     });
     let path = report_path(&sha256);
     if let Some(parent) = path.parent() {
+        // The state directory is the user's alone, as the daemon makes it.
+        platform::private_dir(&platform::state_dir())?;
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;

@@ -148,6 +148,8 @@ in [termapp.md](termapp.md#building-an-app).
 | `dream app repo add URL[#REF] [--name NAME]` | Look in a git repository of apps too. Nothing of it is installed or run |
 | `dream app repo list [--json]`, `update [NAME...]`, `remove NAME` | The app repositories; fetch them again; stop looking in one |
 | `dream app install ID [--yes]` | When this machine does not hold `ID`: install it from the app repository that has it, asking first |
+| `dream app repo registry [URL\|none\|default]` | Read the app registry at `URL`, say which one is read, read none, or read Dreamer's own again, which is the one read unless you say otherwise ([app-catalog.md](app-catalog.md#the-registry)) |
+| `dream registry entry\|check\|build` | For a registry's maintainers: write an app's index file, check submissions, and generate the catalog ([app-catalog.md](app-catalog.md#keeping-a-registry)) |
 | `dream app verify PATH\|NAME\|ID\|URL [--app FOLDER] [--no-review] [--with claude\|codex] [--json]` | A report on an app, kept by its package's SHA-256 and shown at install and update: what code checks found, and what an agent on your own login found reading its files ([app-catalog.md](app-catalog.md#reports)) |
 | `dream app update [NAME...] [--dry-run] [--yes]` | Fetch the repository each app was installed from and install what changed: every such app, or the ones named. `--dry-run` only says what would change. Asks before installing, for each app when several changed |
 | `dream app list` | Installed packages, and which differ from their package |

@@ -64,6 +64,7 @@ mod mcp;
 mod memory;
 mod preview;
 mod profile;
+mod registry;
 mod remote;
 mod service;
 mod sessions;
@@ -254,6 +255,7 @@ fn main() -> ExitCode {
         ["app", "pack", rest @ ..] => build::pack(&to_owned(rest)),
         ["app", "install", rest @ ..] => build::install(&to_owned(rest)),
         ["app", "update", rest @ ..] => gitapps::update(&to_owned(rest)),
+        ["registry", rest @ ..] => registry::run(&to_owned(rest)),
         ["app", "verify", rest @ ..] => {
             return match verify::run(&to_owned(rest)) {
                 Ok(code) => code,
