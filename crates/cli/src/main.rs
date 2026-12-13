@@ -72,6 +72,7 @@ mod templates;
 mod typecheck;
 mod update;
 mod usage;
+mod wasm;
 mod webcomp;
 mod workspace_apps;
 mod workspace_save;
@@ -243,6 +244,7 @@ fn main() -> ExitCode {
             })
         }
         ["app", "new", rest @ ..] => templates::new(&to_owned(rest)),
+        ["app", "build", rest @ ..] => wasm::build(&to_owned(rest)),
         ["app", "check", rest @ ..] => build::check(&to_owned(rest)),
         ["app", "test", rest @ ..] => build::test(&to_owned(rest)),
         ["app", "preview", rest @ ..] => {

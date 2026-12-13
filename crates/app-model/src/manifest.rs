@@ -72,6 +72,10 @@ pub struct Manifest {
     /// `root`, script, or process) is a web app: its view is the page.
     #[serde(default)]
     pub web: Option<WebSpec>,
+    /// What `dream app build` makes for the package before it is checked,
+    /// packed or installed: a named builder, never a command.
+    #[serde(default)]
+    pub build: Option<BuildSpec>,
     /// The hosts a script app's `fetch` may reach. Needs the `net.fetch`
     /// capability.
     #[serde(default)]
@@ -197,6 +201,53 @@ pub struct WebSpec {
     /// they never get the bridge.
     #[serde(default)]
     pub allow: Vec<String>,
+    /// The pages are cross-origin isolated, which shared memory needs
+    /// (`SharedArrayBuffer`, so WebAssembly threads): the package's files
+    /// are served with `Cross-Origin-Opener-Policy: same-origin` and
+    /// `Cross-Origin-Embedder-Policy: require-corp`. An isolated page
+    /// loads another origin's resource only when that origin allows it.
+    #[serde(default)]
+    pub isolated: bool,
+}
+
+/// `[build]`: what is built from sources in the package, by a builder
+/// Dreamer names. The one builder so far is `rust-wasm`: the Rust crate
+/// in `crate` compiled to WebAssembly for the package's pages, with its
+/// JavaScript bindings, into `out`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildSpec {
+    /// The builder: `rust-wasm`.
+    pub builder: String,
+    /// The crate's folder in the package (the one with its `Cargo.toml`).
+    #[serde(default = "BuildSpec::default_crate", rename = "crate")]
+    pub krate: String,
+    /// Where the built files go: a folder under `web/`.
+    #[serde(default = "BuildSpec::default_out")]
+    pub out: String,
+}
+
+impl BuildSpec {
+    /// The builders `dream app build` knows.
+    pub const BUILDERS: &'static [&'static str] = &["rust-wasm"];
+
+    fn default_crate() -> String {
+        "wasm".into()
+    }
+
+    fn default_out() -> String {
+        "web/pkg".into()
+    }
+}
+
+/// A folder named in the manifest: relative, inside the package, with no
+/// `.` or `..` part.
+fn inside(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 /// The node key of a web app's one page.
@@ -1571,6 +1622,9 @@ impl Manifest {
         if let Some(w) = &self.web {
             self.validate_web(w, &mut errors);
         }
+        if let Some(b) = &self.build {
+            self.validate_build(b, &mut errors);
+        }
         self.validate_net(&mut errors);
         if let Some(m) = &self.module
             && (m.is_empty() || m.contains("..") || m.starts_with('/'))
@@ -1714,6 +1768,30 @@ impl Manifest {
 
     /// A process app has a program, the `process` capability, and none of
     /// the parts its program replaces.
+    fn validate_build(&self, b: &BuildSpec, errors: &mut Vec<String>) {
+        if !BuildSpec::BUILDERS.contains(&b.builder.as_str()) {
+            errors.push(format!(
+                "build.builder: `{}` is not a builder ({})",
+                b.builder,
+                BuildSpec::BUILDERS.join(", ")
+            ));
+        }
+        if !inside(&b.krate) {
+            errors.push(format!(
+                "build.crate: `{}` is not a folder in the package",
+                b.krate
+            ));
+        }
+        if !inside(&b.out) || !b.out.starts_with("web/") {
+            errors.push(format!("build.out: `{}` is not a folder under web/", b.out));
+        }
+        if self.web.is_none() {
+            errors.push(
+                "build: the rust-wasm builder builds for the package's pages; add [web]".into(),
+            );
+        }
+    }
+
     fn validate_web(&self, w: &WebSpec, errors: &mut Vec<String>) {
         if !self.is_tree() {
             errors.push("web: web pages need schema_version = 2".into());
@@ -1724,6 +1802,12 @@ impl Manifest {
             errors.push(format!(
                 "web.url: `{u}` is not a local address (http or https on localhost, 127.0.0.1, or [::1])"
             ));
+        }
+        if w.isolated && w.url.is_some() {
+            errors.push(
+                "web.isolated: with web.url the pages come from your server, which sends the headers itself (Cross-Origin-Opener-Policy: same-origin, Cross-Origin-Embedder-Policy: require-corp); leave isolated out, or url"
+                    .into(),
+            );
         }
         for a in &w.allow {
             let origin = view_tree::web::origin(a);
@@ -3037,6 +3121,39 @@ src = "img/logo.png"
         );
         assert!(
             has("web.allow: `ftp://b.example` is not an origin"),
+            "{errors:?}"
+        );
+
+        // A build is a named builder, a crate in the package and a folder
+        // under web/.
+        let m = Manifest::parse(&format!("{base}[web]\n[build]\nbuilder = \"rust-wasm\"\n"))
+            .expect("a build");
+        let b = m.build.expect("build");
+        assert_eq!((b.krate.as_str(), b.out.as_str()), ("wasm", "web/pkg"));
+        let errors = Manifest::parse(&format!(
+            "{base}[build]\nbuilder = \"make\"\ncrate = \"../x\"\nout = \"dist\"\n"
+        ))
+        .expect_err("a bad build");
+        for want in [
+            "build.builder: `make` is not a builder (rust-wasm)",
+            "build.crate: `../x` is not a folder in the package",
+            "build.out: `dist` is not a folder under web/",
+            "build: the rust-wasm builder builds for the package's pages; add [web]",
+        ] {
+            assert!(errors.iter().any(|e| e == want), "{want}: {errors:?}");
+        }
+
+        // Isolated pages are the package's own: a server of yours sends
+        // its own headers.
+        let m = Manifest::parse(&format!("{base}[web]\nisolated = true\n")).expect("isolated");
+        assert!(m.web.as_ref().is_some_and(|w| w.isolated));
+        assert!(crate::embeds::Site::of(&m).isolated);
+        let errors = Manifest::parse(&format!(
+            "{base}[web]\nurl = \"http://localhost:5173\"\nisolated = true\n"
+        ))
+        .expect_err("isolated with a url");
+        assert!(
+            errors.iter().any(|e| e.starts_with("web.isolated:")),
             "{errors:?}"
         );
 

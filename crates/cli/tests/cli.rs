@@ -4563,7 +4563,7 @@ fn each_template_checks_previews_and_passes_its_test_straight_after_new() {
     assert!(dream(&["app", "test", &path, "--update"]).status.success());
     assert!(dream(&["app", "test", &path]).status.success());
 
-    // There is no web template yet: said, not faked.
+    // There is no plain web template yet: said, not faked.
     let web_dir = root.join("web");
     let web = dream(&[
         "app",
@@ -4574,8 +4574,34 @@ fn each_template_checks_previews_and_passes_its_test_straight_after_new() {
         "--dir",
         &web_dir.display().to_string(),
     ]);
-    assert!(!web.status.success() && said(&web).contains("no web template"));
+    assert!(!web.status.success() && said(&web).contains("no plain web template"));
     assert!(!web_dir.exists());
+
+    // The Rust page template writes a package that says it is not built
+    // yet, and how to build it; nothing is built for it here.
+    let rust_dir = root.join("rust");
+    let rust = rust_dir.display().to_string();
+    let made = dream(&[
+        "app",
+        "new",
+        "my-view",
+        "--template",
+        "web-rust",
+        "--dir",
+        &rust,
+    ]);
+    assert!(made.status.success(), "{}", said(&made));
+    let cargo = std::fs::read_to_string(rust_dir.join("wasm/Cargo.toml")).expect("Cargo.toml");
+    assert!(cargo.contains("name = \"my-view\"") && cargo.contains("crate-type = [\"cdylib\"]"));
+    let page = std::fs::read_to_string(rust_dir.join("web/index.html")).expect("index.html");
+    assert!(page.contains("from \"./pkg/my_view.js\""), "{page}");
+    let unbuilt = dream(&["app", "check", &rust]);
+    assert!(
+        !unbuilt.status.success()
+            && said(&unbuilt).contains("build: web/pkg is not built yet; run `dream app build "),
+        "{}",
+        said(&unbuilt)
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

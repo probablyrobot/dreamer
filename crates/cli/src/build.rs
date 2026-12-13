@@ -18,6 +18,7 @@ use crate::daemon::DaemonArgs;
 pub const USAGE: &str = "usage:
   dream app new NAME [--template table|form|monitor|browse|chat|window] [--dir DIR]
                                           a working package to start from
+  dream app build PATH [--json]           build what the package's [build] names: its Rust crate to WebAssembly for its pages
   dream app check PATH [--json]           validate a package (a directory or its app.toml); build and check its app.ts
   dream app types DIR                     write types/dreamer.d.ts (and a tsconfig.json) for editors
   dream app preview PATH [--text] [--size WxH] [--view NAME]
@@ -164,7 +165,7 @@ pub fn check(args: &[String]) -> Result<(), String> {
         _ => return Err(USAGE.into()),
     };
     let m = manifest(path);
-    if let Err(e) = crate::strip::build(&m) {
+    if let Err(e) = crate::strip::build(&m).and_then(|()| crate::wasm::fresh(&m)) {
         if json {
             println!(
                 "{}",
@@ -535,6 +536,7 @@ pub fn pack(args: &[String]) -> Result<(), String> {
         return Err("pack a package directory, whose manifest is app.toml".into());
     }
     crate::strip::build(&m)?;
+    crate::wasm::fresh(&m)?;
     let problems = crate::strip::type_problems(&m);
     if !problems.is_empty() {
         let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
@@ -790,6 +792,7 @@ pub(crate) fn prepare(path: &str) -> Result<Ready, String> {
         return Err("install a package directory, whose manifest is app.toml".into());
     }
     crate::strip::build(&m)?;
+    crate::wasm::fresh(&m)?;
     let problems = crate::strip::type_problems(&m);
     if !problems.is_empty() {
         let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();

@@ -1771,6 +1771,7 @@ dependencies = [
 name = "dreamer-cli"
 version = "0.23.0"
 dependencies = [
+ "app-model",
  "dreamer-api",
  "dreamer-app-package",
  "dreamer-app-protocol",
