@@ -118,7 +118,7 @@ fn git(dir: &Path) -> Command {
     c
 }
 
-fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = git(dir).args(args).output().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             environment::NO_GIT.to_owned()
@@ -491,7 +491,7 @@ impl Asks {
     }
 }
 
-fn asks(manifest: &str) -> String {
+pub(crate) fn asks(manifest: &str) -> String {
     Asks::of(manifest).lines()
 }
 
@@ -506,7 +506,7 @@ pub(crate) fn shown(text: &str) -> String {
 
 /// The namespace of Dreamer's own apps, and the repositories they are
 /// installed from by address.
-const OWN_NAMESPACE: &str = "dreamer.";
+pub(crate) const OWN_NAMESPACE: &str = "dreamer.";
 const OWN_REPOSITORIES: &[&str] = &["github.com/probablyrobot/dreamer"];
 
 /// `url` without its scheme, user, `.git` and trailing `/`, in lowercase,
@@ -527,7 +527,7 @@ fn repository_key(url: &str) -> String {
 
 /// Refuse an app that takes one of Dreamer's own names from somewhere
 /// else: `dreamer.` ids come only from Dreamer's repositories.
-fn own_name(id: &str, url: &str) -> Result<(), String> {
+pub(crate) fn own_name(id: &str, url: &str) -> Result<(), String> {
     if !id.starts_with(OWN_NAMESPACE) || OWN_REPOSITORIES.contains(&repository_key(url).as_str()) {
         return Ok(());
     }
@@ -550,14 +550,14 @@ fn installed_manifest(config: &Path, name: &str) -> Option<String> {
 }
 
 /// The text of the manifest in package folder `dir`.
-fn manifest_in(dir: &Path) -> Result<String, String> {
+pub(crate) fn manifest_in(dir: &Path) -> Result<String, String> {
     let path = dir.join(app_package::MANIFEST);
     std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Ask before code from a repository is installed, unless `yes`. Where
 /// there is no terminal to ask on, only `--yes` goes on.
-fn agree(question: &str, yes: bool) -> Result<(), String> {
+pub(crate) fn agree(question: &str, yes: bool) -> Result<(), String> {
     if yes {
         return Ok(());
     }
@@ -588,7 +588,7 @@ fn one_at_a_time(count: usize, yes: bool) -> bool {
 }
 
 /// Install `ready` as `name`, taken from `origin`.
-fn take(ready: &Ready, name: Option<String>, origin: Origin) -> Result<(), String> {
+pub(crate) fn take(ready: &Ready, name: Option<String>, origin: Origin) -> Result<(), String> {
     ready.install(name, false, Some(origin)).map_err(|e| {
         if e.contains("with other contents") {
             format!(
@@ -673,6 +673,7 @@ pub(crate) fn install(
             rev: checkout.rev.clone(),
             path: f.path.clone(),
             follows: reference.clone(),
+            registry: None,
         };
         let dir = checkout.dir.join(&f.path);
         let done = prepare(&dir.display().to_string())
@@ -732,6 +733,7 @@ fn followed(config: &Path) -> (Vec<Followed>, Vec<String>) {
                         rev,
                         path: e.path.clone().unwrap_or_default(),
                         follows: e.follows.clone(),
+                        registry: None,
                     }),
                     _ => None,
                 }
@@ -790,6 +792,21 @@ pub fn update(args: &[String]) -> Result<(), String> {
             "no installed app comes from a repository; `dream app install URL` installs one that does"
         );
         return Ok(());
+    }
+    // An app installed by its entry in the registry follows the registry:
+    // the newest version listed there, at the commit and with the package
+    // the registry names.
+    let mut listed: BTreeMap<String, String> = BTreeMap::new();
+    for a in &mut apps {
+        let Some(url) = a.origin.registry.clone() else {
+            continue;
+        };
+        if let Some(r) = crate::registry::newer(&url, &a.id, &a.version) {
+            listed.insert(a.name.clone(), r.sha256.clone());
+            a.origin.url = r.source;
+            a.origin.path = r.path;
+            a.origin.follows = Some(r.commit);
+        }
     }
     // One fetch for each repository and branch.
     let mut groups: BTreeMap<(String, Option<String>), Vec<Followed>> = BTreeMap::new();
@@ -851,6 +868,13 @@ pub fn update(args: &[String]) -> Result<(), String> {
                     a.name,
                     shown(&value("id")),
                     a.id
+                ));
+            } else if listed.get(&a.name).is_some_and(|want| want != &sha256) {
+                problems.push(format!(
+                    "{}: the package at {} of {url} has sha256 {sha256}, and the registry lists {}: it is not the package that was listed",
+                    a.name,
+                    short(&checkout.rev),
+                    listed[&a.name]
                 ));
             } else if sha256 == a.sha256 {
                 println!("{} {} is up to date", a.name, a.version);

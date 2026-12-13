@@ -10,9 +10,9 @@
 //!
 //! A line of the index: `version`, `sha256`, `dreamer` (the Dreamer
 //! versions it needs, or `null`), `capabilities` (the grant it asks for),
-//! `yanked`, `source` (`local`, or `git+URL#REV` for a version taken from a
-//! git repository; `registry+URL` is read and kept, and installing from
-//! one is not available yet), `added`
+//! `yanked`, `source` (`local`, `git+URL#REV` for a version taken from a
+//! git repository, or `registry+URL` for one taken by its entry in the
+//! app registry at URL), `added`
 //! (UTC, RFC 3339), and `signature` when the version has one. Unknown keys are kept as they
 //! are read, so an index a later Dreamer wrote still reads. It is the
 //! form a remote registry would serve as static files.
@@ -147,22 +147,28 @@ impl Version {
         }
     }
 
+    /// A version taken now by its entry in the app registry at `url`.
+    pub fn registry(
+        version: &str,
+        sha256: &str,
+        dreamer: Option<String>,
+        capabilities: Vec<String>,
+        url: &str,
+    ) -> Version {
+        Version {
+            source: Source::Registry(url.to_owned()).to_string(),
+            ..Version::local(version, sha256, dreamer, capabilities)
+        }
+    }
+
     /// Where the version came from, as its `source` says.
     pub fn origin(&self) -> Result<Source, String> {
         Source::parse(&self.source)
     }
 
-    /// Whether this Dreamer can install it from this registry: what was
-    /// added on this machine, or taken from a git repository (its package
-    /// is held here).
-    pub fn installable(&self, id: &str) -> Result<(), String> {
-        match self.origin()? {
-            Source::Local | Source::Git { .. } => Ok(()),
-            from => Err(format!(
-                "{id} {} comes from {from}; installing from a registry is not available yet",
-                self.version
-            )),
-        }
+    /// Whether its `source` is one this Dreamer reads.
+    pub fn installable(&self, _id: &str) -> Result<(), String> {
+        self.origin().map(|_| ())
     }
 
     /// Whether Dreamer `dreamer` runs it: its requirement matches the
@@ -212,6 +218,10 @@ pub struct Origin {
     /// repository's default branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
+    /// The app registry that named this commit and the package's hash,
+    /// when the install was by its entry there: its address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<String>,
 }
 
 impl Installed {
@@ -672,14 +682,13 @@ mod tests {
             })
         );
         assert_eq!(all[1].origin().expect("git").to_string(), all[1].source);
-        // The yanked one is never chosen by default. One a registry
-        // serves does not install; one taken from git is held here.
+        // The yanked one is never chosen by default.
         let chosen = r.choose("me.app", None, "0.16.3").expect("choose");
         assert_eq!(chosen.version, "1.0.0");
-        let why = chosen.installable("me.app").expect_err("not local");
-        assert!(
-            why.contains("not available yet") && why.contains("registry+"),
-            "{why}"
+        assert!(chosen.installable("me.app").is_ok());
+        assert_eq!(
+            Version::registry("1.3.0", "dd", None, vec![], "https://apps.example/index").source,
+            "registry+https://apps.example/index"
         );
         assert!(all[1].installable("me.app").is_ok());
         let taken = Version::git(

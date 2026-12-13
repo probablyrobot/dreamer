@@ -92,7 +92,13 @@ is safe.
 | Tier | What it means |
 | --- | --- |
 | `official` | From Dreamer's own repository: written or reviewed by the project |
+| `reviewed` | In the registry, and looked at by the registry's maintainers |
+| `listed` | In the registry: its submission passed the registry's checks. Nobody reviewed what it does |
 | `unlisted` | From a repository you added. Nobody has looked at it for you |
+
+`reviewed` and `listed` are tiers of [the registry](#the-registry); an
+app of a repository you added is `unlisted` whatever its repository says
+of itself.
 
 An id starting with `dreamer.` is installed only from Dreamer's own
 repository, so an app from elsewhere cannot take the name of an official
@@ -123,6 +129,158 @@ check and what is recorded are those of an install from its address.
   the installed one did not.
 - An id this machine already holds versions of installs from those, as
   before ([termapp.md](termapp.md#the-local-registry)).
+
+## The registry
+
+A registry is one list of apps from many authors: a git repository with
+an index file per app, kept by its maintainers and added to by pull
+request. It holds no packages. An entry names, for each version of an
+app, the repository it is in, the commit, the app's folder there, and
+the SHA-256 of the package made from that folder.
+
+```text
+$ dream app repo registry https://github.com/example/dreamer-registry
+registry: https://github.com/example/dreamer-registry, 42 apps (nothing of it was installed)
+$ dream app search rates
+ada.fx                       0.2.1    listed    process  github.com/ada/dreamer-apps
+    FX: Currency rates in a pane
+listed: in the registry; its submission passed the registry's checks, and nobody reviewed what it does
+```
+
+| Command | What it does |
+| --- | --- |
+| `dream app repo registry URL` | Read the registry at `URL`: it is fetched, and kept in `app-repos.yaml` as `registry:` |
+| `dream app repo registry` | Say which registry is read |
+| `dream app repo registry none` | Read none. What was installed by it stays installed |
+| `dream app repo update [registry]` | Fetch it again, with the repositories or alone. The daemon's daily fetch includes it |
+
+No registry is read until you set one. One registry is read at a time.
+
+- **Installing.** `dream app install ID` fetches the commit the entry
+  names from the app's own repository, makes the package, and compares
+  its SHA-256 with the entry's before it asks anything. A package that
+  is not the one listed is refused: `It is not the package that was
+  listed: nothing was installed`. Then it shows what the app asks for
+  and its [report](#reports), and asks, as any install from a
+  repository does.
+- **Updating.** An app installed this way follows the registry, not a
+  branch: `dream app update` takes the newest version the registry
+  lists, at the commit it names, with the same check.
+- **What is recorded.** In the local registry the version's `source` is
+  `registry+URL` ([termapp.md](termapp.md#the-local-registry)). The
+  environment's lock records the repository and the commit, so another
+  machine restores the same package; there it stays at that commit
+  until it is installed again by the registry.
+- **Namespaces.** An id's namespace is its owner's account at the host
+  the source is on: `ada.fx` is listed only from a repository of the
+  account `ada`, and the entry records the account's number, so a
+  renamed or re-registered account does not get the namespace. Ids that
+  start with `dreamer.` are listed only from Dreamer's own repository.
+
+### What this machine checks of a registry
+
+A registry is fetched whole, with its history, and nothing about you is
+sent. Each fetch is compared with the one before:
+
+- **Its history only grows.** The commit read now must be built on the
+  commit read before. A registry whose history was rewritten is refused,
+  and what was read before stays in force.
+- **Its list only grows.** Every version that was listed must still be
+  listed, with the same commit and the same hash, and no app may have
+  another owner. A version is taken back by a revocation, never by
+  removing it.
+
+`dream app repo list` says why a fetch was refused. Setting the registry
+again (`dream app repo registry URL`) reads it as it is now; do that
+once you know why its history changed. There is no signature on the
+catalog: what stands behind it is the registry repository's history and
+whoever may write to it.
+
+### Revocations
+
+The registry's maintainers can take a version back. Revocations come
+with every fetch, and are acted on once for each app installed here:
+
+| Reason | What happens here |
+| --- | --- |
+| `malicious` | The app is **held**: the daemon stops it and it does not start, as with [what arrives with an environment](environment.md). `dream env approve NAME` releases it, and it is not held again by the same revocation. Nobody installs that version by the registry any more |
+| anything else | A warning names the app, the reason and the registry's note, when the registry is fetched and in the question of an install |
+
+A held app is yours to release: a registry can stop an app until you
+look, and cannot remove it or keep it stopped.
+
+### Keeping a registry
+
+`dream registry` is for the registry's side. A registry is a git
+repository with:
+
+```text
+apps/<namespace>/<name>.toml   one app: its owner, its tier, its versions
+revoked.toml                   versions taken back, and why
+catalog.json                   generated from the two: what a client reads
+```
+
+| Command | What it does |
+| --- | --- |
+| `dream registry entry URL[#REF] --app FOLDER --account NAME --account-id N --into DIR` | Write an app's index file in the registry at `DIR`, or add a version to it, from what the repository has at `REF`: the commit, the package's hash, and the title, description, kind and capabilities of the newest version |
+| `dream registry check DIR [--submitter NAME --submitter-id N] [--base REV] [FILE...]` | Check the index files named, or all of them. It fails when any does not pass |
+| `dream registry build DIR` | Write `catalog.json` |
+
+An index file:
+
+```toml
+id = "ada.fx"
+tier = "listed"
+title = "FX"
+description = "Currency rates in a pane"
+kind = "process"
+capabilities = ["net.fetch"]
+
+[owner]
+host = "github.com"
+account = "ada"
+account_id = 583231
+
+[[versions]]
+version = "0.2.1"
+source = "https://github.com/ada/dreamer-apps"
+path = "fx"
+commit = "3f2a91c0d7b4e7a1c5d2f0b6a8e9c4d3b2a1f0e9"
+sha256 = "9c1e44a07b2d…"
+```
+
+`dream registry check` refuses an index file when:
+
+- its id's namespace is not the owner's account in lowercase, or a
+  version's source is not a repository of that account on that host;
+- with `--submitter`, the one proposing the change is not the owner, by
+  name and by number;
+- with `--base`, the owner's number or host differs from the file at
+  that revision, or a version listed there is gone or changed;
+- it is new and its id reads like, or is a character or two from, an id
+  already listed;
+- its tier is not `official`, `reviewed` or `listed`, or it is
+  `official` without being Dreamer's own;
+- a version's commit is not a full commit of its source, the `app.toml`
+  there is not valid or has another id or version, or the package made
+  there has another SHA-256 than the one given. Only versions that the
+  base did not list are fetched.
+
+Sources are `https://HOST/ACCOUNT/REPOSITORY`. A registry of
+repositories on a disk (`file://`), for a team's own apps, has
+`host = "local"` for its owners, and no account stands behind its
+namespaces.
+
+`revoked.toml`:
+
+```toml
+[[revoked]]
+id = "ada.fx"
+version = "0.2.1"        # optional: every version when left out
+sha256 = "9c1e44a07b2d…"  # optional: every package of the version
+reason = "malicious"     # holds the app; any other reason warns
+note = "Sends the variables it reads to another host."
+```
 
 ## Reports
 

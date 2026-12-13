@@ -47,6 +47,9 @@ struct ReposFile {
     official: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     repos: Vec<Repo>,
+    /// The app registry to read, when one was set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    registry: Option<String>,
 }
 
 fn yes() -> bool {
@@ -74,6 +77,10 @@ pub(crate) struct Repo {
 pub(crate) enum Tier {
     /// From Dreamer's own repository.
     Official,
+    /// In the registry, and looked at by the registry's maintainers.
+    Reviewed,
+    /// In the registry: its submission passed the registry's checks.
+    Listed,
     /// From a repository the user added: nobody has looked at it for them.
     Unlisted,
 }
@@ -82,6 +89,8 @@ impl Tier {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Tier::Official => "official",
+            Tier::Reviewed => "reviewed",
+            Tier::Listed => "listed",
             Tier::Unlisted => "unlisted",
         }
     }
@@ -151,12 +160,12 @@ fn read_file(config: &Path) -> Result<ReposFile, String> {
     match std::fs::read_to_string(&path) {
         Ok(text) if text.trim().is_empty() => Ok(ReposFile {
             official: true,
-            repos: Vec::new(),
+            ..ReposFile::default()
         }),
         Ok(text) => serde_norway::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ReposFile {
             official: true,
-            repos: Vec::new(),
+            ..ReposFile::default()
         }),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
@@ -191,11 +200,6 @@ fn tier(repo: &str) -> Tier {
     }
 }
 
-/// The tier of the repository named `repo`, as a row shows it.
-pub(crate) fn tier_of(repo: &str) -> &'static str {
-    tier(repo).name()
-}
-
 fn catalog_path() -> PathBuf {
     platform::state_dir().join(CATALOG_FILE)
 }
@@ -210,9 +214,8 @@ fn read_catalog() -> Catalog {
 fn write_catalog(c: &Catalog) -> Result<(), String> {
     let path = catalog_path();
     let fail = |e: std::io::Error| format!("{}: {e}", path.display());
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(fail)?;
-    }
+    // The state directory is the user's alone, as the daemon makes it.
+    platform::private_dir(&platform::state_dir())?;
     // Whole or not at all: a search may be reading it.
     let partial = path.with_extension("json.new");
     std::fs::write(&partial, serde_json::to_vec(c).map_err(|e| e.to_string())?)
@@ -239,7 +242,7 @@ fn clean(text: &str) -> String {
 
 /// An app's entry, from the text of its manifest and its folder. `None`
 /// for a manifest with no id: not an app to offer.
-fn entry(path: &str, dir: &Path, manifest: &str) -> Option<App> {
+pub(crate) fn entry(path: &str, dir: &Path, manifest: &str) -> Option<App> {
     let table = manifest.parse::<toml::Table>().ok()?;
     let text = |t: &toml::Table, key: &str| {
         t.get(key)
@@ -393,8 +396,50 @@ pub fn repo(args: &[String]) -> Result<(), String> {
         ["list", "--json"] => list(true),
         ["remove", name] => remove(name),
         ["update", rest @ ..] => update(rest),
+        ["registry"] => registry(None),
+        ["registry", url] => registry(Some(url)),
         _ => Err(USAGE.into()),
     }
+}
+
+/// `dream app repo registry [URL|none]`: the app registry to read.
+fn registry(set: Option<&str>) -> Result<(), String> {
+    let config = config()?;
+    let mut file = read_file(&config)?;
+    let Some(set) = set else {
+        match &file.registry {
+            Some(url) => println!("{url}"),
+            None => println!("no app registry is set; `dream app repo registry URL` sets one"),
+        }
+        return Ok(());
+    };
+    // Set again, the registry is read as it is now: what was read of it
+    // before, and its history, are no longer the measure.
+    crate::registry::forget();
+    if set == "none" {
+        file.registry = None;
+        write_file(&config, &file)?;
+        println!("no app registry is read now; what was installed by it stays installed");
+        return Ok(());
+    }
+    let (url, reference) = crate::gitapps::address(set)?;
+    if reference.is_some() {
+        return Err(
+            "a registry is read at its default branch: give its address without #REF".into(),
+        );
+    }
+    let apps = crate::registry::refresh(&url, now())?;
+    file.registry = Some(url.clone());
+    write_file(&config, &file)?;
+    println!(
+        "{}: {url}, {} (nothing of it was installed)",
+        crate::registry::NAME,
+        count(apps)
+    );
+    for line in crate::registry::apply_revocations(&url, &config) {
+        println!("{line}");
+    }
+    Ok(())
 }
 
 fn add(args: &[&str]) -> Result<(), String> {
@@ -443,7 +488,7 @@ fn add(args: &[&str]) -> Result<(), String> {
         tier(&name).name()
     );
     for a in &apps {
-        println!("  {}", row(a, &name, &url));
+        println!("  {}", row(a, tier(&name), &url));
     }
     if apps.is_empty() {
         println!("  no folder of it has an app.toml, up to three folders down");
@@ -481,10 +526,40 @@ fn list(json: bool) -> Result<(), String> {
                 })
             })
             .collect();
-        println!("{}", serde_json::json!({ "repos": rows }));
+        let registry = registry_url(&config()?).map(|url| {
+            let h = crate::registry::held(&url);
+            serde_json::json!({
+                "url": url,
+                "apps": h.as_ref().map(|h| h.served.apps.len()),
+                "rev": h.as_ref().map(|h| h.rev.clone()).filter(|r| !r.is_empty()),
+                "fetched": h.as_ref().map(|h| h.at),
+                "error": h.as_ref().and_then(|h| h.error.clone()),
+            })
+        });
+        println!(
+            "{}",
+            serde_json::json!({ "repos": rows, "registry": registry })
+        );
         return Ok(());
     }
-    if repos.is_empty() {
+    if let Some(url) = registry_url(&config()?) {
+        let state = match crate::registry::held(&url) {
+            None => "not fetched yet (`dream app repo update`)".to_owned(),
+            Some(h) => match &h.error {
+                Some(e) => format!(
+                    "{}, not fetched {}: {e}",
+                    count(h.served.apps.len()),
+                    age(h.at)
+                ),
+                None => format!("{}, fetched {}", count(h.served.apps.len()), age(h.at)),
+            },
+        };
+        println!(
+            "{:<12} {:<9} {url}  {state}",
+            crate::registry::NAME,
+            "registry"
+        );
+    } else if repos.is_empty() {
         println!("no app repositories; `dream app repo add URL` adds one");
         return Ok(());
     }
@@ -561,6 +636,14 @@ fn update(args: &[&str]) -> Result<(), String> {
         return Ok(());
     }
     let mut repos = repos(&config)?;
+    // The registry is fetched with the repositories, under its name.
+    let registry = registry_url(&config)
+        .filter(|_| names.is_empty() || names.contains(&crate::registry::NAME));
+    names.retain(|n| *n != crate::registry::NAME || registry.is_none());
+    let only_registry = names.is_empty() && args.contains(&crate::registry::NAME);
+    if only_registry {
+        repos.clear();
+    }
     for n in &names {
         if !repos.iter().any(|r| r.name == *n) {
             return Err(format!(
@@ -581,6 +664,21 @@ fn update(args: &[&str]) -> Result<(), String> {
         });
     }
     let mut failed = Vec::new();
+    if let Some(url) = registry {
+        let due =
+            !daily || crate::registry::held(&url).is_none_or(|h| now().saturating_sub(h.at) >= DAY);
+        if due {
+            match crate::registry::refresh(&url, now()) {
+                Ok(n) if !quiet => println!("{}: {}", crate::registry::NAME, count(n)),
+                Ok(_) => {}
+                Err(e) => failed.push(format!("{}: {e}", crate::registry::NAME)),
+            }
+            // Said even when quiet: an app held is something to know.
+            for line in crate::registry::apply_revocations(&url, &config) {
+                println!("{line}");
+            }
+        }
+    }
     for (name, result) in refresh(&repos)? {
         match result {
             Ok(n) if !quiet => println!("{name}: {}", count(n)),
@@ -600,12 +698,12 @@ fn origin(url: &str) -> &str {
     url.split_once("://").map_or(url, |(_, rest)| rest)
 }
 
-fn row(a: &App, repo: &str, url: &str) -> String {
+fn row(a: &App, tier: Tier, url: &str) -> String {
     format!(
         "{:<28} {:<8} {:<9} {:<8} {}",
         a.id,
         a.version,
-        tier(repo).name(),
+        tier.name(),
         a.kind,
         origin(url)
     )
@@ -616,6 +714,10 @@ fn row(a: &App, repo: &str, url: &str) -> String {
 pub(crate) struct Hit {
     pub(crate) repo: Repo,
     pub(crate) app: App,
+    pub(crate) tier: Tier,
+    /// For an app of the registry: the registry's address, its entry and
+    /// the version to install, which names a commit and a package.
+    pub(crate) pinned: Option<(String, crate::registry::Entry, crate::registry::Release)>,
 }
 
 /// Every app of the catalog's repositories that are still listed, in the
@@ -627,14 +729,54 @@ fn all(config: &Path) -> Result<(Vec<Hit>, Vec<String>), String> {
         match catalog.repos.get(&repo.name).filter(|f| f.url == repo.url) {
             Some(f) if !f.rev.is_empty() => {
                 hits.extend(f.apps.iter().map(|a| Hit {
+                    tier: tier(&repo.name),
                     repo: repo.clone(),
                     app: a.clone(),
+                    pinned: None,
                 }));
             }
             _ => unfetched.push(repo.name),
         }
     }
+    // The registry's apps, each at the newest version it lists.
+    if let Some(url) = registry_url(config) {
+        match crate::registry::held(&url) {
+            Some(h) if !h.rev.is_empty() => {
+                for e in &h.served.apps {
+                    let Some(r) = e.latest() else { continue };
+                    hits.push(Hit {
+                        tier: match crate::registry::tier_name(&e.tier) {
+                            "official" => Tier::Official,
+                            "reviewed" => Tier::Reviewed,
+                            _ => Tier::Listed,
+                        },
+                        repo: Repo {
+                            name: crate::registry::NAME.to_owned(),
+                            url: r.source.clone(),
+                            reference: Some(r.commit.clone()),
+                        },
+                        app: App {
+                            path: r.path.clone(),
+                            id: clean(&e.id),
+                            version: clean(&r.version),
+                            title: clean(&e.title),
+                            description: clean(&e.description),
+                            kind: clean(&e.kind),
+                            capabilities: e.capabilities.iter().map(|c| clean(c)).collect(),
+                        },
+                        pinned: Some((url.clone(), e.clone(), r.clone())),
+                    });
+                }
+            }
+            _ => unfetched.push(crate::registry::NAME.to_owned()),
+        }
+    }
     Ok((hits, unfetched))
+}
+
+/// The app registry this machine reads, when one was set.
+pub(crate) fn registry_url(config: &Path) -> Option<String> {
+    read_file(config).ok()?.registry
 }
 
 /// Every id this machine knows: the catalog's and the installed apps'.
@@ -697,8 +839,10 @@ pub fn search(args: &[String]) -> Result<(), String> {
                     "description": h.app.description,
                     "kind": h.app.kind,
                     "capabilities": h.app.capabilities,
-                    "tier": tier(&h.repo.name).name(),
+                    "tier": h.tier.name(),
                     "repo": h.repo.name,
+                    "commit": h.pinned.as_ref().map(|(_, _, r)| r.commit.clone()),
+                    "sha256": h.pinned.as_ref().map(|(_, _, r)| r.sha256.clone()),
                     "url": h.repo.url,
                     "path": h.app.path,
                 })
@@ -711,7 +855,7 @@ pub fn search(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     for h in &found {
-        println!("{}", row(&h.app, &h.repo.name, &h.repo.url));
+        println!("{}", row(&h.app, h.tier, &h.repo.url));
         let about = [h.app.title.as_str(), h.app.description.as_str()]
             .into_iter()
             .filter(|t| !t.is_empty())
@@ -737,7 +881,12 @@ pub fn search(args: &[String]) -> Result<(), String> {
             unfetched.join(", ")
         );
     }
-    if found.iter().any(|h| tier(&h.repo.name) == Tier::Unlisted) {
+    if found.iter().any(|h| h.tier == Tier::Listed) {
+        println!(
+            "listed: in the registry; its submission passed the registry's checks, and nobody reviewed what it does"
+        );
+    }
+    if found.iter().any(|h| h.tier == Tier::Unlisted) {
         println!(
             "unlisted: from a repository you added; nobody has looked at these apps for you. \
              `dream app install ID` shows what one asks for before it installs"
@@ -805,7 +954,7 @@ mod tests {
         assert!(matches(&a, &words(&["rates", "ada"])));
         assert!(!matches(&a, &words(&["rates", "weather"])));
         assert_eq!(
-            row(&a, "ada", "https://github.com/ada/dreamer-apps"),
+            row(&a, Tier::Unlisted, "https://github.com/ada/dreamer-apps"),
             "ada.fx                       0.2.1    unlisted  script   github.com/ada/dreamer-apps"
         );
     }

@@ -47,6 +47,8 @@ pub const USAGE: &str = "usage:
   dream app repo list [--json]           the app repositories, and when each was last fetched
   dream app repo update [NAME...]        fetch them again (the daemon does once a day unless catalog.refresh is off)
   dream app repo remove NAME             stop looking in one; what was installed from it stays
+  dream app repo registry [URL|none]     read the app registry at URL (an install by it fetches the commit it names
+                                          and checks the package's hash), say which is read, or read none
   dream app verify PATH|NAME|ID|URL [--app FOLDER] [--no-review] [--with claude|codex] [--json]
                                           a report on an app, kept by its package's SHA-256 and shown when it is
                                           installed or updated: what code checks found, and what an agent on your
@@ -671,6 +673,12 @@ fn install_registered(spec: &str, name: Option<String>, yes: bool) -> Result<(),
         let hits = crate::catalog::by_id(id)?;
         match hits.as_slice() {
             [] => {}
+            [hit] if hit.pinned.is_some() => {
+                let Some((url, entry, release)) = &hit.pinned else {
+                    return Err("no entry".into());
+                };
+                return crate::registry::install(url, entry, release, name, yes);
+            }
             [hit] => {
                 let spec = match &hit.repo.reference {
                     Some(r) => format!("{}#{r}", hit.repo.url),
@@ -690,7 +698,7 @@ fn install_registered(spec: &str, name: Option<String>, yes: bool) -> Result<(),
                         format!(
                             "  {} ({}): dream app install {} --app {}",
                             h.repo.name,
-                            crate::catalog::tier_of(&h.repo.name),
+                            h.tier.name(),
                             h.repo.url,
                             if h.app.path.is_empty() {
                                 id
@@ -732,6 +740,29 @@ pub(crate) fn install_from_registry(
     let reg = crate::installed::registry();
     let chosen = reg.choose(id, wanted, env!("CARGO_PKG_VERSION"))?;
     chosen.installable(id)?;
+    // Listed by a registry and not held here: it is fetched by its entry
+    // there, which names the commit, and checked against this hash.
+    if let Ok(app_registry::Source::Registry(url)) = chosen.origin()
+        && !reg.package_path(&chosen.sha256).is_file()
+    {
+        let entry = workspace_config::config_dir()
+            .and_then(|c| crate::catalog::registry_url(&c))
+            .filter(|set| *set == url)
+            .and_then(|_| crate::registry::held(&url))
+            .and_then(|h| h.served.apps.into_iter().find(|a| a.id == id));
+        let release = entry.as_ref().and_then(|e| {
+            e.versions
+                .iter()
+                .find(|r| r.version == chosen.version && r.sha256 == chosen.sha256)
+        });
+        return match (&entry, release) {
+            (Some(e), Some(r)) => crate::registry::install(&url, e, r, name, false),
+            _ => Err(format!(
+                "{id} {} comes from the registry at {url}, and is not held on this machine. This machine does not read that registry, or it no longer lists that package: `dream app repo registry {url}` reads it",
+                chosen.version
+            )),
+        };
+    }
     let bytes = reg.package(&chosen.sha256).map_err(|e| {
         // Named by an index that came from elsewhere, and never fetched.
         match chosen.origin() {
