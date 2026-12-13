@@ -33,6 +33,7 @@ pub struct Settings {
     pub web: WebSettings,
     pub render: RenderSettings,
     pub env: EnvSettings,
+    pub catalog: CatalogSettings,
     pub remote: RemoteSettings,
     pub tmux: TmuxSettings,
     /// Panes added across a side of every new window (`pinned:`).
@@ -91,6 +92,20 @@ pub struct EnvSettings {
 pub struct RemoteSettings {
     /// What it may connect to when it loads a page for a coordinator.
     pub outbound: crate::outbound::Outbound,
+}
+
+/// The app catalog: what `dream app search` looks in (`catalog:`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatalogSettings {
+    /// Fetch the app repositories again once a day, so the catalog knows
+    /// what they hold now. Off: only `dream app repo update` fetches.
+    pub refresh: bool,
+}
+
+impl Default for CatalogSettings {
+    fn default() -> Self {
+        CatalogSettings { refresh: true }
+    }
 }
 
 impl Default for EnvSettings {
@@ -700,6 +715,7 @@ impl Default for Settings {
             web: WebSettings::default(),
             render: RenderSettings::default(),
             env: EnvSettings::default(),
+            catalog: CatalogSettings::default(),
             remote: RemoteSettings::default(),
             tmux: TmuxSettings::default(),
             pinned: Vec::new(),
@@ -739,6 +755,8 @@ struct File {
     #[serde(default)]
     env: EnvFile,
     #[serde(default)]
+    catalog: CatalogFile,
+    #[serde(default)]
     remote: RemoteFile,
     #[serde(default)]
     tmux: TmuxFile,
@@ -757,6 +775,12 @@ struct TmuxFile {
 #[serde(deny_unknown_fields)]
 struct EnvFile {
     autosave: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CatalogFile {
+    refresh: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1722,6 +1746,9 @@ pub fn parse_settings(text: &str, origin: Option<&Path>) -> Result<Settings, Con
             }
         };
     }
+    if let Some(r) = file.catalog.refresh {
+        s.catalog.refresh = r;
+    }
     if let Some(a) = file.env.autosave {
         s.env.autosave = a;
     }
@@ -2414,6 +2441,10 @@ mod tests {
         }
         let s = parse_settings("env:\n  autosave: false\n", None).expect("parse");
         assert!(!s.env.autosave);
+        // The catalog's daily fetch likewise.
+        assert!(Settings::default().catalog.refresh);
+        let c = parse_settings("catalog:\n  refresh: false\n", None).expect("parse");
+        assert!(!c.catalog.refresh);
         let e = parse_settings("env:\n  autosave: sometimes\n", None).expect_err("bad");
         assert!(e.to_string().contains("autosave"), "{e}");
     }

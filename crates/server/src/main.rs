@@ -425,6 +425,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
         collectors::start_all(&state).await;
         tokio::spawn(jobs::watch(state.clone()));
         tokio::spawn(config_watch::run(state.clone(), config_seen));
+        tokio::spawn(config_watch::refresh_catalog());
         tokio::spawn(tiers::run(state.clone()));
         // A harness whose reports stopped before it ended: the user is
         // told once.

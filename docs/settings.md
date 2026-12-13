@@ -91,6 +91,8 @@ render:
   frames_hold: 2s                        # on the stream after selecting
 env:
   autosave: true                         # default; save the environment when Dreamer changes it
+catalog:
+  refresh: true                          # default; fetch the app repositories again once a day
 tmux:
   server: dreamer                        # dreamer (default, Dreamer's own), default (yours), or a socket name
   # server_path: ~/.tmux-work.sock       # or a socket path, instead of server
@@ -534,6 +536,18 @@ change still happens and Dreamer says the environment was not saved.
 ```yaml
 env:
   autosave: false
+```
+
+## The app catalog
+
+The daemon fetches your app repositories again once a day, so `dream app
+search` knows what they hold now ([app-catalog.md](app-catalog.md)). A
+fetch downloads a repository whole and sends nothing about what is
+installed. Turn it off to fetch only with `dream app repo update`:
+
+```yaml
+catalog:
+  refresh: false
 ```
 
 ## What a host connects to

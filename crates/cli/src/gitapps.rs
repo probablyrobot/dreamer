@@ -266,6 +266,12 @@ fn find(root: &Path) -> Vec<Found> {
     found
 }
 
+/// The package folders of the repository checked out at `root`, by path
+/// from its root (empty for the root itself).
+pub(crate) fn folders(root: &Path) -> Vec<String> {
+    find(root).into_iter().map(|f| f.path).collect()
+}
+
 /// The apps of `found` to install: all of them, the ones `names` name, or
 /// the only one there is.
 fn choose(found: &[Found], names: &[String], all: bool) -> Result<Vec<Found>, String> {

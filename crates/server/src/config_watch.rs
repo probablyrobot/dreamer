@@ -173,6 +173,51 @@ async fn sync_apps() {
     }
 }
 
+/// Keep the app catalog current: a few minutes after the daemon starts,
+/// and every hour after, run `dream app repo update --daily`, which
+/// fetches the app repositories last fetched more than a day ago, and
+/// none when `catalog.refresh` is off. A fetch downloads a repository
+/// whole and sends nothing about what is installed here.
+pub async fn refresh_catalog() {
+    // A test daemon that was not given its own configuration and data
+    // directories never writes for the user.
+    let private = |v: &str| std::env::var_os(v).is_some();
+    if private("DREAMER_FORBID_DEFAULT_TMUX")
+        && !(private("DREAMER_CONFIG_DIR") && private("DREAMER_STATE_DIR"))
+    {
+        return;
+    }
+    let dream = std::env::var_os("DREAMER_DREAM")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|e| Some(e.parent()?.join("dream")))
+        })
+        .filter(|p| p.is_file());
+    let Some(dream) = dream else {
+        return;
+    };
+    let mut wait = Duration::from_secs(180);
+    loop {
+        tokio::time::sleep(wait).await;
+        wait = Duration::from_secs(3600);
+        let out = tokio::process::Command::new(&dream)
+            .args(["app", "repo", "update", "--daily", "--quiet"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .await;
+        match out {
+            Ok(o) if !o.status.success() => log::warn(format!(
+                "app catalog: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
+            Ok(_) => {}
+            Err(e) => log::warn(format!("app catalog: {}: {e}", dream.display())),
+        }
+    }
+}
+
 /// Read the configuration again and apply what changed; keep what is in
 /// force if it does not read.
 async fn apply(state: &Arc<State>) {

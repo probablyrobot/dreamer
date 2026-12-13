@@ -388,6 +388,14 @@ pub const SCHEMA: &[Key] = &[
         live: true,
     },
     Key {
+        path: "catalog.refresh",
+        kind: "bool",
+        default: "true",
+        doc: "Fetch the app repositories (dream app repo) again once a day, so dream app search knows what they hold now. Each fetch downloads a repository whole and sends nothing about what is installed here. Off: only dream app repo update fetches.",
+        example: "false",
+        live: true,
+    },
+    Key {
         path: "remote.outbound",
         kind: "any | loopback | list of names, addresses and ranges",
         default: "any",
