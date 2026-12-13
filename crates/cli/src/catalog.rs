@@ -637,6 +637,28 @@ fn all(config: &Path) -> Result<(Vec<Hit>, Vec<String>), String> {
     Ok((hits, unfetched))
 }
 
+/// Every id this machine knows: the catalog's and the installed apps'.
+pub(crate) fn known_ids() -> std::collections::BTreeSet<String> {
+    let Ok(config) = config() else {
+        return Default::default();
+    };
+    let listed = all(&config).map(|(hits, _)| hits).unwrap_or_default();
+    let installed = crate::installed::installed(&config)
+        .into_iter()
+        .filter_map(|(name, _)| {
+            let text =
+                std::fs::read_to_string(config.join("apps").join(name).join(app_package::MANIFEST))
+                    .ok()?;
+            let table = text.parse::<toml::Table>().ok()?;
+            Some(table.get("id")?.as_str()?.to_owned())
+        });
+    listed
+        .into_iter()
+        .map(|h| h.app.id)
+        .chain(installed)
+        .collect()
+}
+
 /// The apps of the catalog with id `id`.
 pub(crate) fn by_id(id: &str) -> Result<Vec<Hit>, String> {
     Ok(all(&config()?)?

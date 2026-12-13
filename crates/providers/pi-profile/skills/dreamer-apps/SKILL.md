@@ -410,6 +410,12 @@ the repository it is from.
   or one of kind `process`, unless the user said to install it.
 - Adding a repository (`dream app repo add URL`) is the user's choice:
   propose it, do not do it unasked.
+- `dream app verify ID` makes a report on an app before it is installed:
+  what code checks found, and what an agent on the user's own Claude
+  Code or Codex login found reading its files. The install question
+  shows it. Pass its findings on as they are, and never tell the user a
+  report means an app is safe: it says what was looked at and what was
+  found. It uses the user's login, so run it when they ask for it.
 
 ## Rules
 
