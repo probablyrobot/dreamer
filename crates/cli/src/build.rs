@@ -47,6 +47,10 @@ pub const USAGE: &str = "usage:
   dream app repo list [--json]           the app repositories, and when each was last fetched
   dream app repo update [NAME...]        fetch them again (the daemon does once a day unless catalog.refresh is off)
   dream app repo remove NAME             stop looking in one; what was installed from it stays
+  dream app verify PATH|NAME|ID|URL [--app FOLDER] [--no-review] [--with claude|codex] [--json]
+                                          a report on an app, kept by its package's SHA-256 and shown when it is
+                                          installed or updated: what code checks found, and what an agent on your
+                                          own Claude Code or Codex login found reading its files
   dream app update [NAME...] [--dry-run] [--yes]
                                           take the newer version of each app installed from a repository
   dream app versions ID [--json]          the versions the registry holds, and which is installed

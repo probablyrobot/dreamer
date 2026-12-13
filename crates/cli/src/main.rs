@@ -72,6 +72,7 @@ mod templates;
 mod typecheck;
 mod update;
 mod usage;
+mod verify;
 mod wasm;
 mod webcomp;
 mod workspace_apps;
@@ -253,6 +254,15 @@ fn main() -> ExitCode {
         ["app", "pack", rest @ ..] => build::pack(&to_owned(rest)),
         ["app", "install", rest @ ..] => build::install(&to_owned(rest)),
         ["app", "update", rest @ ..] => gitapps::update(&to_owned(rest)),
+        ["app", "verify", rest @ ..] => {
+            return match verify::run(&to_owned(rest)) {
+                Ok(code) => code,
+                Err(e) => {
+                    eprintln!("dream: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         ["app", "search", rest @ ..] => catalog::search(&to_owned(rest)),
         ["app", "repo", rest @ ..] => catalog::repo(&to_owned(rest)),
         ["app", "rollback", rest @ ..] => appversions::rollback(&to_owned(rest)),

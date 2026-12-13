@@ -328,23 +328,23 @@ fn choose(found: &[Found], names: &[String], all: bool) -> Result<Vec<Found>, St
 /// says: read from the text alone, so nothing of the app has run when the
 /// user is asked.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-struct Asks {
+pub(crate) struct Asks {
     /// The methods it may call.
-    may: BTreeSet<String>,
+    pub(crate) may: BTreeSet<String>,
     /// On every pane, not only its own.
-    every_pane: bool,
+    pub(crate) every_pane: bool,
     /// Variables it reads from the user's shell.
-    reads: BTreeSet<String>,
+    pub(crate) reads: BTreeSet<String>,
     /// The program a process app runs.
-    runs: Vec<String>,
+    pub(crate) runs: Vec<String>,
     /// Hosts its `fetch` may reach.
-    hosts: BTreeSet<String>,
+    pub(crate) hosts: BTreeSet<String>,
     /// Where its pages load from and may go: `web.url` and `web.allow`.
-    origins: BTreeSet<String>,
+    pub(crate) origins: BTreeSet<String>,
 }
 
 impl Asks {
-    fn of(manifest: &str) -> Asks {
+    pub(crate) fn of(manifest: &str) -> Asks {
         let table = manifest.parse::<toml::Table>().unwrap_or_default();
         let strings = |v: Option<&toml::Value>| -> Vec<String> {
             v.and_then(|v| v.as_array())
@@ -386,7 +386,7 @@ impl Asks {
 
     /// Whether it may type into panes: `terminal.input`, by name or
     /// through its service.
-    fn types(&self) -> bool {
+    pub(crate) fn types(&self) -> bool {
         ["terminal.input", "terminal.*", "*"]
             .iter()
             .any(|m| self.may.contains(*m))
@@ -498,7 +498,7 @@ fn asks(manifest: &str) -> String {
 /// A string from a manifest, as it is printed: control characters, which
 /// could move the cursor or recolor what the user reads before agreeing,
 /// become `?`.
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { '?' } else { c })
         .collect()
@@ -635,10 +635,12 @@ pub(crate) fn install(
             .unwrap_or_default()
     );
     let listed = |f: &Found| -> Result<String, String> {
+        let dir = checkout.dir.join(&f.path);
         Ok(format!(
-            "{}\n{}",
+            "{}\n{}\n{}",
             f.line(),
-            asks(&manifest_in(&checkout.dir.join(&f.path))?)
+            asks(&manifest_in(&dir)?),
+            crate::verify::summary(&dir)
         ))
     };
     if offered || one_at_a_time(picked.len(), yes) {
@@ -871,13 +873,14 @@ pub fn update(args: &[String]) -> Result<(), String> {
             .map(|old| format!("{}\n", now.since(&Asks::of(&old))))
             .unwrap_or_default();
         println!(
-            "{}  {} to {}  ({} at {})\n{changed}{}",
+            "{}  {} to {}  ({} at {})\n{changed}{}\n{}",
             a.name,
             a.version,
             shown(&version),
             origin.url,
             short(&origin.rev),
-            now.lines()
+            now.lines(),
+            crate::verify::summary(&dir)
         );
         if !each || asked(&format!("Install {} {version}?", a.name)) {
             wanted.push((a, dir, origin));
