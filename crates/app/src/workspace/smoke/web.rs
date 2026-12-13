@@ -981,6 +981,25 @@ async fn wasm_page(
     )
     .unwrap_or_else(|e| fail(&format!("could not launch the WebAssembly app: {e}")));
 
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the WebAssembly app's page loaded in its pane",
+        Duration::from_secs(30),
+        move |w, cx| {
+            let Some(PaneView::App { view, .. }) = w.panes.get(&pane) else {
+                return false;
+            };
+            view.read(cx).pages().first().is_some_and(|p| {
+                let p = p.read(cx);
+                p.url == "dreamer-app://dreamer.particles/index.html"
+                    && p.view.as_ref().is_some_and(|v| v.load_status().is_some())
+            })
+        },
+    )
+    .await;
+
     // The page's title says how it runs: `particles COUNT RATEfps FRAMES`.
     let title = |t: &str| -> Option<(u64, u64, u64)> {
         let mut words = t.strip_prefix("particles ")?.split(' ');

@@ -1206,6 +1206,14 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
             .stderr(std::process::Stdio::null())
             .status();
     }
+    // What the desktop said last, for a failure: its log goes with the
+    // run's folder.
+    let said: String = std::fs::read_to_string(root.join("st/dreamer.log"))
+        .map(|log| {
+            let lines: Vec<&str> = log.lines().collect();
+            lines[lines.len().saturating_sub(12)..].join("\n")
+        })
+        .unwrap_or_default();
     let _ = std::fs::remove_dir_all(&root);
     let result = result.map_err(|e| format!("dreamer: {e}"))?;
     let mut lines: Vec<String> = String::from_utf8_lossy(&result.stdout)
@@ -1217,7 +1225,7 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
         Some(5) => return Ok(Smoke::NotRun(lines.join("\n"))),
         _ => {
             return Err(format!(
-                "web smoke failed ({}): {}\n{}",
+                "web smoke failed ({}): {}\n{}\nthe desktop's log ended:\n{said}",
                 result.status,
                 lines.join("\n"),
                 String::from_utf8_lossy(&result.stderr).trim()

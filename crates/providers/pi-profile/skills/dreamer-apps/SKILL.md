@@ -44,7 +44,8 @@ directory: the agent's working directory, or `DREAMER_APPS_ROOT`.
    list, and the selected item's detail), `chat` (a log and an input),
    `window` (a whole window: two views and a shell). It writes a working package, its fixtures,
    `types/dreamer.d.ts`, and the test's expected screens. There is no
-   `web` template; for a page, see "Web pages" below.
+   plain `web` template; for a page, see "Web pages" below, and for a
+   page whose program is Rust, "Pages in Rust".
 2. **Edit** `app.ts`. Keep `fixtures/load.json` the same shape as what
    `load()` returns, and add every method you call to `capabilities`.
 3. **Check** until `ok` is true (see "Reading the check" below), then
@@ -195,6 +196,19 @@ input) or Ctrl-c ends the app.
   as an image to see it. A whole app can be a page (a web app: `[web]`
   in `app.toml` and no `app.ts`); see "Web pages and web apps" in
   `docs/termapp.md`.
+- **Pages in Rust.** For a view that moves a lot of data every frame (a
+  simulation, a large plot, a canvas of its own), the page's program can
+  be a Rust crate compiled to WebAssembly. `dream app new NAME --template
+  web-rust` writes one: `app.toml` with `[build] builder = "rust-wasm"`,
+  the crate in `wasm/`, and the page in `web/`. After each change to the
+  crate run `dream app build DIR`; check, pack and install refuse a page
+  that is not built or was built from older sources. The build needs
+  Rust's `wasm32-unknown-unknown` target and `wasm-bindgen`; it installs
+  neither, and prints the command for whichever is missing: tell the user
+  that command rather than running it unasked. For threads, add
+  `isolated = true` under `[web]`. There are no fixtures and no text
+  preview for such an app: preview it as an image. See "Pages in Rust:
+  WebAssembly" in `docs/termapp.md`.
 
 ## Design
 
