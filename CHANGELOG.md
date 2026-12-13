@@ -1,0 +1,567 @@
+# Changelog
+
+What changed in each version of Dreamer, newest first. Numbers in
+parentheses are pull requests in this repository. Each version from 0.8.0
+on is a [release on GitHub](https://github.com/probablyrobot/dreamer/releases)
+with its files; versions 0.1.0 to 0.7.0 were version changes in the tree
+and have no release.
+
+Under each version, "Internal" lists changes to the tests, the gate, the
+benchmarks, and the release process that do not change what Dreamer does.
+
+## 0.24.0 (2026-12-13)
+
+- A web app's page can be written in Rust and built to WebAssembly:
+  `[build] builder = "rust-wasm"` in `app.toml`, `dream app build`, the
+  `web-rust` template, and `[web] isolated = true` for a cross-origin
+  isolated page with shared memory. `examples/apps/particles` is one (#800).
+- App repositories and search: `dream app repo add|list|remove|update`,
+  `dream app search`, and `dream app install ID` from the repository that
+  has it. The daemon refreshes the catalog daily unless `catalog.refresh`
+  is off, and agents get an `app_search` tool (#806).
+- An update of an app from a repository says what the new version asks for
+  that the installed one did not, and ids that start with `dreamer.` are
+  accepted only from Dreamer's own repository (#805).
+
+Internal
+
+- The gate builds its WebAssembly example with a pinned `wasm-bindgen`
+  (#808).
+- The query test accepts output that follows a prompt (#759).
+
+## 0.23.0 (2026-12-12)
+
+- Claude Code installed by its native installer is found as a run (#783).
+- A window on a host that cannot be reached says why and offers the way
+  back (#785).
+- A page an agent opens in a tab of its own loads there, and the tab in
+  view stays (#790).
+- A host install plan says what it leaves of a packaged Dreamer (#788).
+- A reloaded declared script is no longer listed with the problem its
+  reload settled (#793).
+- The main connection stops counting for window sizes with its last sized
+  window, and a daemon asked for while the last one stops is started
+  (#794).
+- The pages on window apps and pins say what the commands do (#792).
+
+Internal
+
+- The Linux desktop gate records a locked session as not run, and the
+  install smoke allows a system copy that is linked already (#787).
+- The pressure test says where its one slow round trip per reattach comes
+  from (#795).
+
+## 0.22.0 (2026-12-11)
+
+- A pane keeps room above and below its rows inside its frame (#777).
+- An update keeps Dreamer Web unless the web engine changed (#779).
+
+## 0.21.0 (2026-12-11)
+
+- A tmux window keeps its size when the last Dreamer window leaves and no
+  terminal is attached (#765).
+- A click in a web page no longer crashes the desktop on Wayland (#763).
+- The desktop keeps its standard error and panics in `dreamer.log` when
+  started from a launcher (#761).
+- A window with no session says why, and what to do (#767).
+- The loopback is read as Chromium reads it, and a host's page never loads
+  from this machine's own (#770).
+- `install.sh` writes Dreamer's skills for the agents that are installed,
+  and an update brings them up to date (#772).
+- `install.sh` and the README state the requirements, and the installer
+  says when tmux is missing or older than 3.8 (#769).
+- The bottom strip is always drawn, and the panes keep clear of both
+  strips (#774).
+
+## 0.20.4 (2026-12-10)
+
+- The bottom strip is one name and then every window of the machine
+  (#756).
+
+Internal
+
+- The workspace smoke steps through both sessions' windows, as the strip
+  does (#758).
+
+## 0.20.3 (2026-12-10)
+
+- A window outside the daemon's main session is sized through its own
+  session's client (#749).
+- The top strip switches machines; sessions sit with the windows at the
+  bottom (#750).
+- A host's app panes are drawn natively, as local ones are (#751).
+
+Internal
+
+- The pinned-app test waits for a pane's view tag, not only its pin tag
+  (#746).
+- The hosts test asks its own address for bytes both ways before relying
+  on it (#754).
+
+## 0.20.2 (2026-12-10)
+
+- A pane app takes its pane back after the daemon restarts (#741).
+
+## 0.20.1 (2026-12-10)
+
+- A process app's named views have their pages resolved like its main view
+  (#736).
+
+Internal
+
+- The gate, the release, and the tests give the same result on any machine
+  (#738).
+
+## 0.20.0 (2026-12-09)
+
+- An app's settings and the repository it follows travel with the
+  environment (#729).
+- `dream env take`: a theme or a workspace from another repository (#731).
+- Nothing of a repository runs before the user agrees to install it
+  (#733).
+- `dream` is found on a host whose SSH `PATH` lacks it, and a name alone
+  connects (#727).
+- Apps from a repository are chosen one at a time on a terminal (#726).
+
+## 0.19.0 (2026-12-09)
+
+- Apps install from a git repository, and update from it (#724).
+
+## 0.18.5 (2026-12-08)
+
+- A window closes when the last shell exits, instead of moving on to a new
+  session (#721).
+- A mirror worker no longer sleeps on an urgent message it was just sent
+  (#720).
+
+Internal
+
+- Pressure tests time every round trip and name a hung call (#719).
+- The taps test's slow reader backs its tap up however the output is paced
+  (#718).
+
+## 0.18.4 (2026-12-08)
+
+- Stopping an app instance closes the panes that showed it (#714).
+- A burst of pane output is handled as few records, not dozens (#715).
+- The mirror router steps aside under steady output, and input asks one
+  worker (#716).
+
+## 0.18.3 (2026-12-07)
+
+- The line of a divider drag stays where the gap will be (#711).
+
+## 0.18.2 (2026-12-06)
+
+- Names are edited in place, and the machine in view is a filled tab
+  (#705).
+- The system font for the window's controls, menus on tabs, and plainer
+  tabs (#706).
+- A workspace pane can be a web page (`web:`), and a saved session keeps
+  its pages (#707).
+- Installing an app restarts its running instances; named shell variables;
+  calmer agent notifications (#708).
+- More room for the terminals, pages that do not take the keys, and page
+  apps that fill their pane (#709).
+
+Internal
+
+- Each Kosmonaut test server gets a port of its own (#704).
+
+## 0.18.1 (2026-12-06)
+
+- An installed Dreamer Web for another version is updated at the start
+  (#700).
+- Sessions are named after the machine, and the desktop renames them
+  (#701).
+- `dream workspace save` and `restore`: the running sessions as workspace
+  files (#702).
+
+## 0.18.0 (2026-12-05)
+
+- Hosts and sessions on top, windows at the bottom, and a host shown in
+  the same window (#690).
+- A host's web pages can load through the host (`hosts.proxy`,
+  `web.proxy`), when its profile says so (#692, #694).
+- Forwards and the host proxy get 2 MiB of credit per stream, so one
+  download fills the link (#695).
+- Switch between this machine and hosts from the keyboard (#696).
+- A host's window draws its lines in that host's color (#697).
+- A window size that tmux did not take is asked for again (#693).
+- Panes no longer free each other's image textures (#687).
+- A tmux hook that waits during capture is refused, not mirrored with a
+  gap (#688).
+- `install.sh` closes the data directory before adding Dreamer Web (#685).
+
+Internal
+
+- The Kitty reply is read across `od` lines, and the workspace size wait
+  says what it saw (#686).
+- The web smoke says what the web app's page is when it never lists the
+  panes (#698).
+
+## 0.17.3 (2026-12-04)
+
+- A pinned pane's `run:` command is typed as written (#679).
+- `install.sh` adds Dreamer Web unless `--no-web` (#682).
+- `install.sh` installs a pacman package on Arch and Omarchy, and a fresh
+  install gets a 0700 data directory (#681).
+- Panes are two pixels apart, and `window.pane_gap` changes it (#683).
+
+## 0.17.2 (2026-12-04)
+
+- `install.sh` adds Dreamer Web with `--web` and keeps it up to date on an
+  update (#675).
+- A hidden page gives the keyboard back (#676).
+- `agents.approvals: never` lets agents act on any pane without asking
+  (#677).
+
+## 0.17.1 (2026-12-03)
+
+- View panes ask for the whole view after a daemon restart (#672).
+- For app authors: a design guide, advice in the check, component
+  guidance, and two pattern templates (#673).
+
+## 0.17.0 (2026-12-03)
+
+- `dream env clone`: an environment onto a machine with none (#665).
+- `env.lock`: what the environment runs, by content, checked before a
+  restore installs it (#666).
+- Prepared for publishing: reserved sources, a signature field, and
+  `dream app publish` (#667).
+- The environment in the command palette (#669).
+- Agent runs close their window once the output is read (#670).
+- Documentation and skills for the environment (#668).
+
+## 0.16.3 (2026-12-03)
+
+- `dream env publish`, `push`, and `pull`, with a check of what would
+  leave the machine (#660).
+- The tab strip and the palette ask when an agent waits for approval
+  (#661).
+- What a restore or a pull brings is off until approved (#662).
+- `dream app versions`, `info`, `rollback` to any version, `remove`, and
+  `prune` (#663).
+
+Internal
+
+- The release finds the tag's workflow run by listing recent runs (#658).
+
+## 0.16.2 (2026-12-02)
+
+- `startup.yaml`: scripts, collectors, and filters the daemon loads by
+  itself, with `dream scripts save`, `dream collect save`, and
+  `dream filters` (#652, #655).
+- Extensions get a per-machine overlay, and `~` and `${env:VAR}` in
+  commands (#650).
+- tmux prefix keys that ask a question are asked in the pane (#644).
+- Launching a window app again keeps to one window (#645).
+- `dream` ends quietly when its output pipe closes (#646).
+- `tmux.conf` sets csi-u, so pi does not warn (#649).
+- An install restarts the server through launchd too, and says why when it
+  cannot (#656).
+- Documentation: what survives a daemon restart, and who may manage
+  filters (#651); long table rows reworked (#647).
+
+Internal
+
+- Build attestations for the x86-64 Linux files (#642).
+- A failed dependency download is tried again, whatever the failure
+  (#648).
+- The pressure test says how a failed run got there (#653).
+
+## 0.16.1 (2026-12-01)
+
+- Line charts: series, axes, and a legend, drawn natively and in a
+  terminal (#630).
+- Host usage: `system.usage`, one sampler, and `dream usage` (#631).
+- Harness notifications: the event, the list, and `dreamer.notifications`
+  (#632).
+- Examples and a template: `train-monitor`, `usage`, and
+  `--template window` (#633).
+- Documentation: an overview, a getting-started tour, an apps guide, a
+  shorter agents guide, and window apps and pinned panes in the apps skill
+  (#629, #635).
+
+Internal
+
+- Two timing races in tests, and a CI step that hid a failed download
+  (#638).
+
+## 0.16.0 (2026-11-30)
+
+- Pinned panes: `pinned:` adds programs and web pages to every new window,
+  and they keep their size (#614, #615, #616).
+- Apps have named views, each its own tree from the same state (#617).
+- App instances that the daemon runs and supervises with no pane, and view
+  panes that show one view of an instance and send it input (#618, #619,
+  #620).
+- Window apps: `window.yaml` opens one window of views and terminals by
+  role, and a layout changed by hand is kept in `windows/<app id>.yaml`
+  (#621, #624).
+- In a workspace, `app:` on a pane runs a pane app, and on a window a
+  window app (#625).
+- Pinned apps: one instance, and a view pane of it in every window (#626).
+- Pinned panes are drawn quietly, and pins are in the palette (#627).
+- Instances and view panes come back after a daemon restart (#628).
+
+## 0.15.2 (2026-11-29)
+
+- An older daemon left running after an upgrade is restarted, and an
+  update restarts the running server (#589, #592).
+- A frame follows the cursor when nothing else changed, and a frame after
+  a keystroke is not held to the frame interval (#590, #591).
+- Panes take turns on a mirror worker, so a flooding pane cannot hold back
+  another's echo (#594).
+
+## 0.15.1 (2026-11-29)
+
+- A local app registry; installed apps are rebuilt from their package
+  (#583).
+- Keys are never encoded with Kitty keyboard flags, since panes are behind
+  tmux (#585).
+- Dreamer's own tmux server reads `tmux.conf` in Dreamer's configuration
+  directory (#586).
+- Typed text queued behind a request goes in one request (#587).
+
+## 0.15.0 (2026-11-28)
+
+- Dreamer drives its own tmux server; the default server is opt-in (#580).
+- The environment: `env.toml`, the ignore list, `dream env init`,
+  `status`, `save`, `log`, `diff`, and `restore`, and an automatic save
+  when Dreamer changes it (#570, #573, #575, #577).
+- Apps get semantic versions, namespaced ids, and `[package]` metadata,
+  and `dream app pack` makes deterministic packages (#578, #579).
+- On macOS, held keys repeat instead of opening the accent picker (#572).
+- A pane that keeps outrunning its mirror stays paused and catches up
+  lazily; the worker lane is bounded in records (#550, #574).
+- tmux output lines are decoded in place (#549).
+
+## 0.14.0 (2026-11-27)
+
+- Busy panes switch to screen frames and back on interaction; frames are
+  on by default above 512 KiB/s (#540, #544).
+- Mirrors hand records to VT workers in batches (#546).
+
+Internal
+
+- A benchmark that compares Dreamer with other terminals (#541, #542).
+- Measurement results and design documents are kept out of the repository
+  (#547).
+
+## 0.13.0 (2026-11-26)
+
+- opencode is a built-in harness (#532).
+- Screen frames for a pane subscription, and a frame-backed pane view
+  (#538, #539).
+
+Internal
+
+- The memory benchmark checks the bound on the footprint on macOS (#531).
+
+## 0.12.1 (2026-11-26)
+
+- Kitty placeholder cells are painted blank (#527).
+- Every run is shaped by default; the ASCII fast path is opt-in (#528).
+
+Internal
+
+- The gate finds the theme-switch marker in color-managed captures (#526).
+- The release staples a copy when the bundle in the work tree refuses the
+  ticket (#530).
+
+## 0.12.0 (2026-11-26)
+
+- Web panes on Linux, with Dreamer Web as a component loaded at run time;
+  Linux packages on x86-64 include web panes (#505, #521).
+- A host's server is installed from the release when no archive is at
+  hand, and there is a macOS server archive (#523).
+- A script that feeds a filter its own match trips the breaker (#509).
+- Kept workspace panes no longer lose the output of a program that exits
+  at once (#510).
+- Text and meta taps keep their pane out of the Cold tier (#524).
+- Linux executables ship without debug info (#522).
+
+Internal
+
+- Tests for capture races, a restarted tmux server, detached runs, and
+  Kitty placeholders and keyboard (#525).
+- The web install smoke covers the offer's Add, Later then the pane
+  button, and a copy on the system (#520).
+- A preview window that is off screen is not run, not a failure (#512).
+- The memory benchmark records the daemon's physical footprint (#516).
+- Warnings from Rust 1.100 cleaned up, keeping the 1.99.1 pin (#519).
+
+## 0.11.0 (2026-11-25)
+
+- SQLite is the default memory, and Kosmonaut is out of the lock file
+  (#501).
+- ASCII runs are placed without shaping only when every five-symbol window
+  was seen drawn plain (#500).
+- `dreamerd` and the crates under it are on crates.io (#503).
+- The README has screenshots, and private references are gone (#498).
+
+## 0.10.0 (2026-11-24)
+
+- Documentation for the public repository, an installer for macOS and
+  Linux, `dream update`, and an agent plugin (#496).
+- `dream`, `dreamer-sdk`, and the crates under them are on crates.io
+  (#493, #495).
+- `ghostty-sys` links a pinned, hash-checked prebuilt `libghostty-vt`
+  from outside the repository (#494).
+
+## 0.9.0 (2026-11-23)
+
+- `.deb` and `.rpm` packages for Ubuntu, Debian, Fedora, and RHEL (#489).
+- ASCII runs are drawn without shaping where the shaper would draw the
+  same (#491).
+
+Internal
+
+- The release retries GitHub calls, survives a dropped connection, and
+  has `--resume` (#490).
+- The GUI benchmark has no unfocused-window frame limit and records focus
+  (#486).
+
+## 0.8.0 (2026-11-23)
+
+The first release with files on GitHub.
+
+- Every release is Developer ID signed and notarized (#484).
+- One tmux control client per session, so panes in every session stream,
+  and each client mutes the panes it does not carry (#466).
+- The daemon never attaches to a holding session, and a pane it gets no
+  output for is not reported Live (#465).
+- A host-wide memory ceiling for Warm mirrors, `tiers.warm_memory`; the
+  journal and held-output budgets count memory, not payload bytes (#472,
+  #474).
+- Replicas build frames as the view takes them, and the mirror router
+  drains held output on a steady timer (#467, #471).
+- Agents searching every pane leave out their own (#464).
+- `hosts.unforward` returns once the port is closed (#473).
+
+Internal
+
+- Benchmarks for pane tiers, memory under sustained output, slow
+  extensions, and remote key-to-echo latency (#468, #469, #470, #475,
+  #476, #477, #481, #482).
+- `cargo xtask screenshot` on Linux under Hyprland (#483).
+
+## 0.7.0 (2026-11-22)
+
+- `fetch` in TypeScript apps, to the hosts the manifest lists (#413).
+- Dreamer Web can be added from a pane, at first start, or on demand, and
+  web panes have downloads (#415, #416).
+- Web panes are color matched: `web.color` (#421, #430).
+- Kosmonaut as a memory provider, embedded or as a server, and memory
+  embeddings through OpenAI when configured (#419, #426, #447).
+- Codex sessions wait for Dreamer's tools, which are approved and reach
+  the right daemon (#429, #459).
+- ACP agents get a configured session mode (#451).
+- `dream app check` names calls outside the app's capabilities (#432).
+- `dream mcp` lists only the tools its grant allows, and adds `list_jobs`
+  (#455).
+- Operator steps on a connected host settle (#453).
+- `dreamerd` started from Finder takes `PATH` from the login shell (#428).
+- Unfinished pastes are dropped after a while and capped in total (#454).
+- Script budgets count CPU time (#420).
+
+Internal
+
+- Benchmark results carry the revision and the machine; workloads heavy
+  in escapes and images; daemon path timings (#456, #457, #458).
+
+## 0.6.0 (2026-11-19)
+
+- Web panes follow their pane, hide with their tab, and take keys, an
+  input method, the mouse, and edit commands (#398, #399).
+- Web apps: `ui.web`, the web view, and the bridge (#400, #401).
+- The browser: web panes with an address bar on demand (#403).
+- Agents can inspect web pages and preview web apps (#404).
+- Web pages of a remote host load through a forward on its SSH connection
+  (#406).
+- Dreamer Web: Chromium as a separate component, added with
+  `dream web install` (#409).
+
+Internal
+
+- Most Linux checks run before a push, with one CI job per pull request
+  (#397).
+
+## 0.5.0 (2026-11-18)
+
+- Windows without a title bar, when configured (#393).
+- Web panes on macOS through CEF (#394).
+
+## 0.4.0 (2026-11-18)
+
+- Several windows on their own sessions, and a short OS menu (#389).
+- Agent sessions for Claude Code, Codex, and any ACP agent (#390).
+- Memory for agents and in the chat (#391).
+
+## 0.3.0 (2026-11-18)
+
+- TypeScript apps: `app.ts` runs in QuickJS in the app host, with
+  `dreamer.d.ts` and type errors in `dream app check` (#378, #382).
+- `dream app new`, templates, text previews, `dream app test`, and live
+  and image previews through the running desktop (#384, #385).
+- Agents build apps: app tools in `dream mcp` and the pi extension (#386).
+- More components in both renderers: text, input, status, bound streams,
+  a transcript, a composer, and terminal and image embeds (#374, #381,
+  #387).
+- The app process protocol and the SDK's view builder (#377).
+
+## 0.2.0 (2026-11-17)
+
+- Extensions and scripting: grants, events, messages, a JSON-RPC endpoint,
+  supervised extensions with a Rust SDK, and sandboxed Luau scripts
+  (#196, #204, #208, #209, #212, #215, #219, #222).
+- Reading terminals: taps, `terminal.query` across panes and hosts,
+  filters and triggers, decorations, and collectors (#226, #230, #233,
+  #234, #353, #359).
+- Jobs backed by tmux, with exit status and artifacts (#235).
+- Pane apps: `dreamer-termapp`, native panels, app panes in the layout,
+  the app builder, and a keyed view tree with patches (#237, #238, #250,
+  #282, #362, #368).
+- Agents: providers on the user's own login, runs across hosts, agentic
+  panes, `dream mcp`, interaction leases, the harness drawer, managed pi,
+  and agent sessions in the daemon (#241, #244, #251, #259, #269, #349,
+  #356, #357).
+- Remote hosts: profiles, reconnect, streams that resume after SSH loss,
+  installing and upgrading a host's server, and services (#168, #170,
+  #181, #182, #183, #188).
+- Themes are files in three formats, configuration applies on save, and
+  the palette previews themes (#277, #278, #279).
+- Find in a pane, classic tmux copy mode, and the clipboard through tmux
+  buffers (#284, #352, #365).
+- Pane tiers: unfollowed panes go Cold on their own, with an attach limit
+  (#286, #288).
+- A memory API with a files provider (#366).
+- The macOS menu bar and standard shortcuts, the application icon, and
+  built-in color schemes and fonts (#167, #186, #189, #199).
+
+Internal
+
+- The release flow: one command, both lanes, and the build report; Linux
+  archives built in containers and checked on fresh machines (#291, #297).
+- The protocol matrix, the headless and GUI benchmarks, and pixel evidence
+  in the gate (#273, #285, #286, #293).
+
+## 0.1.0 (2026-11-13)
+
+- The foundations: tmux control mode, the Ghostty terminal engine through
+  `libghostty-vt`, the wire protocol, `dreamerd`, and the `dream` CLI
+  (#75, #78, #86, #96, #98, #99).
+- Daemon pane mirrors with an ordered journal, subscriptions with replay,
+  and client replicas (#102, #104, #108, #109).
+- Live panes in the desktop: damage-driven frames, keyboard, input method,
+  paste, mouse, scrollback, selection, hyperlinks, Kitty images, titles,
+  bells, and the clipboard (#112, #121, #122, #126, #127, #128, #132,
+  #135, #137).
+- The workspace window: tabs, panes laid out from tmux, split dragging,
+  zoom, the command palette, and workspace layouts from YAML (#93, #145,
+  #149, #150, #151).
+- Remote: `dream bridge --stdio` and a coordinator that connects to remote
+  daemons over SSH (#157, #158, #163).
+- Packages: the macOS app, an Arch Linux package, and a generic Linux
+  tarball with `install.sh` (#114, #117).
