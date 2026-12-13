@@ -186,13 +186,22 @@ lowercase letters, digits, and `-`; the app's id is `local.NAME`.
 | `browse` | A filter, the matches as a list, and the selected one's detail beside it; nothing matching is said in words | `tmux.topology`, `actions.submit`, `all_panes` |
 | `chat` | A transcript (`log`) and a composer (`input`); each message gets an answer from a function in `app.ts` to replace | `daemon.version` |
 | `window` | A [window app](#window-apps): two views and a shell it finds by role, with its `window.yaml` | `terminal.read` |
+| `web-rust` | A web app whose page's program is a Rust crate compiled to WebAssembly: a picture computed in Rust each frame, and the number of panes through the bridge ([pages in Rust](#pages-in-rust-webassembly)) | `tmux.topology` |
 
 Each template follows the [design guide](app-design.md); `monitor` and
 `browse` are its patterns, to start from and change.
 
-There is no `web` template: `--template web` is refused. For a page,
-start from another template and add a `web` node, or write a web app
+`web-rust` is not a script app: it writes `app.toml`, the crate in
+`wasm/` and the page in `web/`, and builds nothing. Build it with `dream
+app build DIR`, which needs Rust's wasm target and `wasm-bindgen` and
+names what is missing.
+
+There is no plain `web` template: `--template web` is refused. For a
+page, start from `web-rust`, or from another template and add a `web`
+node, or write a web app
 ([web pages and web apps](#web-pages-and-web-apps)).
+
+For the script templates:
 
 The package has `app.toml`, `app.ts`, `fixtures/load.json`,
 `fixtures/events.jsonl`, `fixtures/calls.json` when the app calls a
@@ -818,6 +827,88 @@ or `https://host:port`, no path), and a `web` node whose `src` leaves
 `web/`, names another site, or names a page that is not in the package.
 A script names its pages at run time; the host refuses a `src` that is
 none of the above, and the node shows why.
+
+### Pages in Rust: WebAssembly
+
+A page's program can be Rust compiled to WebAssembly: for a view that
+moves a lot of data every frame (a simulation, a large plot, a canvas of
+its own), with WebGL2 or the 2D canvas to draw. The page stays an
+ordinary page in `web/`; the module is a file it imports.
+`examples/apps/particles/` in the source tree is one: 200,000 particles
+moved in Rust and drawn as points with WebGL2.
+
+```toml
+[web]
+
+[build]
+builder = "rust-wasm"   # the one builder so far
+# crate = "wasm"        # the crate's folder in the package (the default)
+# out = "web/pkg"       # where the built files go, under web/ (the default)
+```
+
+```text
+local.particles/
+  app.toml
+  wasm/Cargo.toml      # a cdylib that depends on wasm-bindgen
+  wasm/Cargo.lock
+  wasm/src/lib.rs
+  web/index.html       # imports ./pkg/<crate>.js
+  web/pkg/             # built: <crate>.js, <crate>_bg.wasm, dreamer-build.json
+```
+
+**Building.** `dream app build DIR` runs `cargo build --release --target
+wasm32-unknown-unknown` in the crate (with `--locked` when it has a
+`Cargo.lock`), then `wasm-bindgen --target web` into `out`. `[build]`
+names a builder Dreamer knows; it is never a command of the package's.
+The page loads the result as a module:
+
+```html
+<script type="module">
+  import init, { Field } from "./pkg/particles.js";
+  await init();
+</script>
+```
+
+- **What it needs.** Rust with the `wasm32-unknown-unknown` target
+  (`rustup target add wasm32-unknown-unknown`), and the `wasm-bindgen`
+  program at exactly the version of the `wasm-bindgen` crate in the
+  crate's `Cargo.lock` (`cargo install wasm-bindgen-cli --version
+  VERSION --locked`). Dreamer installs neither: when one is missing, or
+  the versions differ, the build stops and prints the command that adds
+  it. `DREAMER_WASM_BINDGEN` names a `wasm-bindgen` that is not on
+  `PATH`.
+- **Built files and their sources.** The build records a digest of the
+  crate's sources (`Cargo.toml`, `Cargo.lock`, `build.rs`, `src/`) in
+  `dreamer-build.json` beside the built files. `dream app check`, `pack`
+  and `install` refuse a package whose page is not built, or was built
+  from other sources than the crate has now, and say to run `dream app
+  build`. A package that comes without its crate is taken as built.
+- **In the package.** The built files are part of the package, so
+  installing one builds nothing and needs no Rust. The crate's `target/`
+  folder is left out.
+- **The bridge from Rust.** `window.dreamer.call` is a JavaScript
+  function that returns a promise: call it from the page's script and
+  hand the result to the module, or bind it with `wasm-bindgen`
+  (`#[wasm_bindgen(js_namespace = ["window", "dreamer"])]`).
+
+**Threads and shared memory.** A page gets `SharedArrayBuffer`, which
+WebAssembly threads need, only when it is cross-origin isolated. Ask for
+that in the manifest:
+
+```toml
+[web]
+isolated = true
+```
+
+The app's pages are then served with `Cross-Origin-Opener-Policy:
+same-origin`, `Cross-Origin-Embedder-Policy: require-corp` and
+`Cross-Origin-Resource-Policy: same-origin`, and `crossOriginIsolated`
+is true in them. The cost: the page can load from another origin only
+what that origin allows to be embedded (CORS, or a
+`Cross-Origin-Resource-Policy` header of its own), so an image or a
+script from a site that sends neither stops loading. It is off unless
+asked for. With `web.url` the pages come from your own server, which
+sends these headers itself; the check refuses the two together.
 
 ### Agent sessions: `transcript` and `composer`
 
@@ -1663,6 +1754,7 @@ unpacks it and installs it as it installs a folder.
 - files and folders whose names start with `.` (`.git/`, `.env`, ...);
 - `node_modules/` folders, and `build/` at the root (a script app's
   JavaScript, which installing builds again);
+- a crate's `target/` folder (one beside a `Cargo.toml`);
 - what `.dreamerignore` at the root names: one pattern a line, `#` for
   comments. A pattern ending in `/` matches only folders. A pattern with
   another `/` matches the path from the root (a leading `/` is dropped);

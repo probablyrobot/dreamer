@@ -80,7 +80,8 @@ pub struct Entry {
 }
 
 /// Pack the app folder `dir`: every regular file except dot files and
-/// folders, `node_modules/`, the build output `build/` at the root, and
+/// folders, `node_modules/`, the build output `build/` at the root, a
+/// crate's `target/` (a folder of that name beside a `Cargo.toml`), and
 /// what `.dreamerignore` names. A link or other special file is refused,
 /// unless it is left out.
 pub fn pack(dir: &Path) -> Result<Packed, String> {
@@ -182,6 +183,8 @@ fn collect(
         if name.starts_with('.')
             || (is_dir && name == "node_modules")
             || (is_dir && path == "build")
+            // Cargo's output beside a crate in the package.
+            || (is_dir && name == "target" && dir.join("Cargo.toml").is_file())
             || ignore.matches(&path, is_dir)
         {
             continue;

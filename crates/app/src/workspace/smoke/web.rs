@@ -78,6 +78,15 @@
 //! SHARE of the rectangle, in points from the window's top left. Exit 5:
 //! the window or the page was not being drawn (screen locked, display
 //! asleep), so nothing can be judged.
+//!
+//! Last, a page whose program is Rust compiled to WebAssembly, when
+//! `DREAMER_SMOKE_WASM_APP` names the built example
+//! (`examples/apps/particles` after `dream app build`): it opens with
+//! `web.isolated`, its module loads and draws with WebGL2, its frames
+//! advance, its page is cross-origin isolated with shared memory while the
+//! plain web page is not, and its bridge answers. Each passed check is a
+//! `smoke: web wasm:` line; without a built example it is one
+//! `smoke: web wasm not run:` line.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -561,6 +570,7 @@ pub(crate) async fn run(
     app_page(any, &ws, cx, pane, &out, window).await;
     browser(any, &ws, cx, pane).await;
     inspect(any, &ws, cx, &out).await;
+    wasm_page(any, &ws, cx, pane, &out, window).await;
 
     if let Err(e) = std::fs::write(out.join("checks.txt"), &checks.0) {
         fail(&format!("checks.txt: {e}"));
@@ -848,6 +858,241 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
     .await;
 }
 
+/// Launch the app whose manifest `argv` names beside `split`, under a
+/// grant of `methods`: the pane it runs in.
+fn launch(
+    socket: PathBuf,
+    app_id: &str,
+    methods: Vec<String>,
+    argv: Vec<String>,
+    session: u32,
+    split: u32,
+) -> Result<u32, String> {
+    let app_id = app_id.to_owned();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        rt.block_on(async {
+            let c = client::Client::connect(&socket, "smoke")
+                .await
+                .map_err(|e| e.to_string())?;
+            match c
+                .call(api::Request::AppsLaunch(api::LaunchApp {
+                    app_id,
+                    grant: Some(api::Grant {
+                        methods,
+                        ..api::Grant::default()
+                    }),
+                    argv,
+                    session,
+                    split: Some(split),
+                    ..api::LaunchApp::default()
+                }))
+                .await
+            {
+                Ok(api::Response::AppsLaunch(l)) => Ok(l.pane),
+                Ok(_) => Err("unexpected answer".to_owned()),
+                Err(e) => Err(e.to_string()),
+            }
+        })
+    })
+    .join()
+    .unwrap_or_else(|_| Err("the launch thread panicked".into()))
+}
+
+/// Where a built WebAssembly example is, for the stage below: the folder
+/// of `examples/apps/particles` after `dream app build`.
+const WASM_APP_ENV: &str = "DREAMER_SMOKE_WASM_APP";
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// A page whose program is Rust compiled to WebAssembly, served
+/// cross-origin isolated: the built example (`examples/apps/particles`)
+/// with `isolated = true`. Its module loads and draws with WebGL2, its
+/// frames advance, shared memory is there to be had, and the bridge still
+/// answers. Not run without a built example.
+async fn wasm_page(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    web: u32,
+    out: &Path,
+    window: isize,
+) {
+    let Some(built) = std::env::var_os(WASM_APP_ENV).filter(|v| !v.is_empty()) else {
+        println!("smoke: web wasm not run: no built example ({WASM_APP_ENV})");
+        return;
+    };
+    let built = PathBuf::from(built);
+    let (socket, session, shell) = read(any, ws, cx, |w, _| {
+        let shell = w.pane_ids().into_iter().find(|p| *p != web)?;
+        Some((w.socket.clone(), w.session?, shell))
+    })
+    .flatten()
+    .unwrap_or_else(|| fail("no session and shell pane for the WebAssembly app"));
+    let dir = std::env::temp_dir().join(format!("dreamer-smoke-wasm-app-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let written = copy_dir(&built.join("web"), &dir.join("web")).and_then(|()| {
+        let toml = std::fs::read_to_string(built.join("app.toml"))?;
+        // Only the page: the crate stays where it is.
+        let toml = toml
+            .split("[build]")
+            .next()
+            .unwrap_or_default()
+            .replace("[web]", "[web]\nisolated = true");
+        std::fs::write(dir.join("app.toml"), toml)
+    });
+    if let Err(e) = written {
+        fail(&format!(
+            "could not write the WebAssembly app's package from {}: {e}",
+            built.display()
+        ));
+    }
+    let termapp = std::env::current_exe()
+        .ok()
+        .and_then(|e| Some(e.parent()?.join("dreamer-termapp")))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| fail("no dreamer-termapp beside dreamer"));
+    let argv = vec![
+        termapp.display().to_string(),
+        dir.join("app.toml").display().to_string(),
+    ];
+    let pane = launch(
+        socket,
+        "dreamer.particles",
+        vec![api::method::TMUX_TOPOLOGY.into()],
+        argv,
+        session,
+        shell,
+    )
+    .unwrap_or_else(|e| fail(&format!("could not launch the WebAssembly app: {e}")));
+
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the WebAssembly app's page loaded in its pane",
+        Duration::from_secs(30),
+        move |w, cx| {
+            let Some(PaneView::App { view, .. }) = w.panes.get(&pane) else {
+                return false;
+            };
+            view.read(cx).pages().first().is_some_and(|p| {
+                let p = p.read(cx);
+                p.url == "dreamer-app://dreamer.particles/index.html"
+                    && p.view.as_ref().is_some_and(|v| v.load_status().is_some())
+            })
+        },
+    )
+    .await;
+
+    // The page's title says how it runs: `particles COUNT RATEfps FRAMES`.
+    let title = |t: &str| -> Option<(u64, u64, u64)> {
+        let mut words = t.strip_prefix("particles ")?.split(' ');
+        let count = words.next()?.parse().ok()?;
+        let rate = words.next()?.strip_suffix("fps")?.parse().ok()?;
+        Some((count, rate, words.next()?.parse().ok()?))
+    };
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let mut first: Option<u64> = None;
+    let (count, rate) = loop {
+        let shown = eval(any, ws, cx, pane, "document.title").await;
+        let read = shown
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
+            .and_then(title);
+        if let Some((count, rate, frames)) = read {
+            match first {
+                // Frames went on being drawn after the first reading.
+                Some(f) if frames >= f + 30 => break (count, rate),
+                None => first = Some(frames),
+                Some(_) => {}
+            }
+        }
+        if Instant::now() > deadline {
+            let status = eval(
+                any,
+                ws,
+                cx,
+                pane,
+                "document.getElementById('status')?.textContent",
+            )
+            .await;
+            let at = eval(any, ws, cx, pane, "location.href").await;
+            fail(&format!(
+                "the WebAssembly page never drew its frames: title {shown:?}, status {status:?}, at {at:?}"
+            ));
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(250))
+            .await;
+    };
+    println!(
+        "smoke: web wasm: its Rust module loaded and draws {count} particles with WebGL2, {rate} frames a second, in app pane %{pane}"
+    );
+
+    // Served isolated: shared memory, which threads need, is there.
+    let isolated = eval(
+        any,
+        ws,
+        cx,
+        pane,
+        "String(crossOriginIsolated) + ' ' + typeof SharedArrayBuffer + ' ' + \
+         (() => { try { return new WebAssembly.Memory({ initial: 1, maximum: 2, shared: true }).buffer.constructor.name; } catch (e) { return 'no: ' + e.message; } })()",
+    )
+    .await;
+    if isolated.as_ref().and_then(serde_json::Value::as_str)
+        != Some("true function SharedArrayBuffer")
+    {
+        fail(&format!(
+            "the page of an app with web.isolated is not cross-origin isolated: {isolated:?}"
+        ));
+    }
+    println!(
+        "smoke: web wasm: with web.isolated its page is cross-origin isolated, with shared memory"
+    );
+    let plain = eval(any, ws, cx, web, "String(crossOriginIsolated)").await;
+    if plain.as_ref().and_then(serde_json::Value::as_str) != Some("false") {
+        fail(&format!(
+            "a plain web page is cross-origin isolated: {plain:?}"
+        ));
+    }
+
+    // The bridge answers on an isolated page as on any other.
+    let listed = eval(
+        any,
+        ws,
+        cx,
+        pane,
+        "window.dreamer.call('tmux.topology', {}).then((t) => t.panes.some((p) => p.id === ID), (e) => 'refused ' + e.message)"
+            .replace("ID", &pane.to_string())
+            .as_str(),
+    )
+    .await;
+    if listed != Some(serde_json::Value::Bool(true)) {
+        fail(&format!(
+            "the bridge on the isolated page did not list the app's own pane: {listed:?}"
+        ));
+    }
+    println!("smoke: web wasm: the bridge answers on the isolated page");
+    capture(cx, window, &out.join("wasm.png")).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The example web app, packaged: its manifest and its page.
 const APP_TOML: &str = include_str!("../../../../../examples/apps/panes-web/app.toml");
 const APP_HTML: &str = include_str!("../../../../../examples/apps/panes-web/web/index.html");
@@ -898,37 +1143,14 @@ async fn app_page(
         dir.join("app.toml").display().to_string(),
     ];
     let owner = Agent::start(socket.clone(), None);
-    let launched = std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
-        rt.block_on(async {
-            let c = client::Client::connect(&socket, "smoke")
-                .await
-                .map_err(|e| e.to_string())?;
-            match c
-                .call(api::Request::AppsLaunch(api::LaunchApp {
-                    app_id: "dreamer.panes-web".into(),
-                    grant: Some(api::Grant {
-                        methods: vec![api::method::TMUX_TOPOLOGY.into()],
-                        ..api::Grant::default()
-                    }),
-                    argv,
-                    session,
-                    split: Some(shell),
-                    ..api::LaunchApp::default()
-                }))
-                .await
-            {
-                Ok(api::Response::AppsLaunch(l)) => Ok(l.pane),
-                Ok(_) => Err("unexpected answer".to_owned()),
-                Err(e) => Err(e.to_string()),
-            }
-        })
-    })
-    .join()
-    .unwrap_or_else(|_| Err("the launch thread panicked".into()));
+    let launched = launch(
+        socket.clone(),
+        "dreamer.panes-web",
+        vec![api::method::TMUX_TOPOLOGY.into()],
+        argv,
+        session,
+        shell,
+    );
     let pane = launched.unwrap_or_else(|e| fail(&format!("could not launch the web app: {e}")));
     let origin = "dreamer-app://dreamer.panes-web";
     wait_long(

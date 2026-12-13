@@ -117,7 +117,8 @@ in [termapp.md](termapp.md#building-an-app).
 
 | Command | Does |
 | --- | --- |
-| `dream app new NAME [--template T] [--dir DIR]` | Write a working package to start from. `T` is `table` (the default), `form`, `monitor`, `browse`, `chat`, or `window` |
+| `dream app new NAME [--template T] [--dir DIR]` | Write a working package to start from. `T` is `table` (the default), `form`, `monitor`, `browse`, `chat`, `window`, or `web-rust` |
+| `dream app build PATH [--json]` | Build what its `[build]` names: its Rust crate to WebAssembly for its pages ([termapp.md](termapp.md#pages-in-rust-webassembly)) |
 | `dream app check PATH [--json]` | Validate a package and say what grant it needs |
 | `dream app types DIR` | Write the editor declarations into a package |
 | `dream app preview PATH [--text] [--size WxH] [--view NAME]` | Draw it once from `fixtures/`, as text, with no daemon |

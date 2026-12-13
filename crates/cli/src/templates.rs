@@ -5,8 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str =
-    "usage: dream app new NAME [--template table|form|monitor|browse|chat|window] [--dir DIR]";
+pub const USAGE: &str = "usage: dream app new NAME [--template table|form|monitor|browse|chat|window|web-rust] [--dir DIR]";
 
 /// A template: its capabilities and its files beside `app.toml`.
 struct Template {
@@ -546,9 +545,174 @@ const TEMPLATES: &[Template] = &[
     },
 ];
 
+/// The `web-rust` template: a web app whose page's program is a Rust
+/// crate compiled to WebAssembly (`dream app build`). `NAME` is the
+/// crate's name, `ID` the app's id and `TITLE` its title.
+const WEB_RUST: &str = "web-rust";
+
+const WEB_RUST_TOML: &str = r#"# A web app: its view is web/index.html, whose program is the Rust crate
+# in wasm/, compiled to WebAssembly. Build it with `dream app build`
+# after each change to the crate.
+schema_version = 2
+id = "ID"
+version = "0.1.0"
+title = "TITLE"
+capabilities = ["tmux.topology"]
+
+[web]
+# isolated = true       # shared memory, for threads; see "Pages in Rust" in docs/termapp.md
+
+[build]
+builder = "rust-wasm"   # the crate in wasm/, built into web/pkg/
+"#;
+
+const WEB_RUST_CARGO: &str = r#"[package]
+name = "NAME"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasm-bindgen = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# A crate of its own, not a member of a workspace above it.
+[workspace]
+"#;
+
+const WEB_RUST_LIB: &str = r#"//! The page's program. The page's script (web/index.html) makes a
+//! `Picture`, asks it for each frame's pixels, and puts them on a canvas.
+
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+pub struct Picture {
+    width: u32,
+    height: u32,
+    /// Red, green, blue, alpha for each pixel, row by row.
+    pixels: Vec<u8>,
+}
+
+#[wasm_bindgen]
+impl Picture {
+    #[wasm_bindgen(constructor)]
+    pub fn new(width: u32, height: u32) -> Picture {
+        Picture {
+            width,
+            height,
+            pixels: vec![255; (width * height * 4) as usize],
+        }
+    }
+
+    /// Draw the frame at `seconds`, and return its pixels.
+    pub fn frame(&mut self, seconds: f32) -> Vec<u8> {
+        let (w, h) = (self.width as f32, self.height as f32);
+        for (i, pixel) in self.pixels.chunks_exact_mut(4).enumerate() {
+            let x = (i as u32 % self.width) as f32 / w;
+            let y = (i as u32 / self.width) as f32 / h;
+            let wave = ((x * 9.0 + seconds).sin() + (y * 7.0 - seconds * 0.7).cos()) * 0.25 + 0.5;
+            pixel[0] = (wave * 90.0) as u8;
+            pixel[1] = (wave * 160.0) as u8;
+            pixel[2] = (80.0 + wave * 175.0) as u8;
+        }
+        self.pixels.clone()
+    }
+}
+"#;
+
+const WEB_RUST_HTML: &str = r#"<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>TITLE</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101018; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+  #status {
+    position: fixed; left: 12px; bottom: 10px; margin: 0;
+    font: 12px/1.4 ui-monospace, Menlo, monospace; color: #d8d8e0;
+  }
+</style>
+<canvas id="picture" width="320" height="200"></canvas>
+<p id="status">loading</p>
+<script type="module">
+  import init, { Picture } from "./pkg/NAME.js";
+
+  const canvas = document.getElementById("picture");
+  const status = document.getElementById("status");
+  const context = canvas.getContext("2d");
+
+  await init();
+  const picture = new Picture(canvas.width, canvas.height);
+
+  // The bridge: API methods under the app's grant (capabilities in app.toml).
+  if (window.dreamer) {
+    window.dreamer.call("tmux.topology", {})
+      .then((t) => { status.textContent = `${t.panes.length} panes`; })
+      .catch((e) => { status.textContent = e.message; });
+  } else {
+    status.textContent = "open in Dreamer for the bridge";
+  }
+
+  function frame(now) {
+    const pixels = new Uint8ClampedArray(picture.frame(now / 1000));
+    context.putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>
+</html>
+"#;
+
+const WEB_RUST_IGNORE: &str = "target/\n";
+
+/// Write the `web-rust` template into `dir`. Nothing is built: that
+/// needs Rust's wasm target and `wasm-bindgen`, which `dream app build`
+/// names when they are missing.
+fn new_web_rust(name: &str, dir: &Path) -> Result<(), String> {
+    let id = format!("local.{name}");
+    let fill = |text: &str| {
+        text.replace("NAME", &name.replace('-', "_"))
+            .replace("ID", &id)
+            .replace("TITLE", &title(name))
+    };
+    let files = [
+        ("app.toml", fill(WEB_RUST_TOML)),
+        // The crate keeps the app's name; its library is that with `_`.
+        ("wasm/Cargo.toml", WEB_RUST_CARGO.replace("NAME", name)),
+        ("wasm/src/lib.rs", WEB_RUST_LIB.to_owned()),
+        ("wasm/.gitignore", WEB_RUST_IGNORE.to_owned()),
+        ("web/index.html", fill(WEB_RUST_HTML)),
+    ];
+    let fail = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    for (path, text) in &files {
+        let file = dir.join(path);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| fail(parent, e))?;
+        }
+        std::fs::write(&file, text).map_err(|e| fail(&file, e))?;
+    }
+    let shown = dir.display();
+    println!(
+        "created {id} from the {WEB_RUST} template in {shown}\n\
+         next: edit wasm/src/lib.rs and web/index.html, then\n  \
+         dream app build {shown}\n  \
+         dream app check {shown}\n  \
+         dream app install {shown}"
+    );
+    Ok(())
+}
+
 /// The templates' names, for messages and tests.
 pub fn names() -> Vec<&'static str> {
-    TEMPLATES.iter().map(|t| t.name).collect()
+    TEMPLATES.iter().map(|t| t.name).chain([WEB_RUST]).collect()
 }
 
 fn manifest(id: &str, title: &str, t: &Template) -> String {
@@ -623,16 +787,12 @@ pub fn new(args: &[String]) -> Result<(), String> {
     valid(name)?;
     if template == "web" {
         return Err(
-            "there is no web template in this version; start from table, form, or chat and \
-             add a page with ui.web, or write a web app (\"Web pages and web apps\" in \
-             docs/termapp.md)"
+            "there is no plain web template in this version; start from web-rust (a page whose \
+             program is Rust), or from table, form, or chat and add a page with ui.web, or \
+             write a web app (\"Web pages and web apps\" in docs/termapp.md)"
                 .into(),
         );
     }
-    let t = TEMPLATES
-        .iter()
-        .find(|t| t.name == template)
-        .ok_or_else(|| format!("`{template}` is not a template ({})", names().join(", ")))?;
     let dir = dir.unwrap_or_else(|| PathBuf::from(name));
     let fail = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     if dir.exists()
@@ -643,6 +803,13 @@ pub fn new(args: &[String]) -> Result<(), String> {
     {
         return Err(format!("{} exists and is not empty", dir.display()));
     }
+    if template == WEB_RUST {
+        return new_web_rust(name, &dir);
+    }
+    let t = TEMPLATES
+        .iter()
+        .find(|t| t.name == template)
+        .ok_or_else(|| format!("`{template}` is not a template ({})", names().join(", ")))?;
     let id = format!("local.{name}");
     let mut files: Vec<(&str, String)> = vec![("app.toml", manifest(&id, &title(name), t))];
     files.extend(t.files.iter().map(|(p, text)| {
