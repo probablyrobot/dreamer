@@ -1435,6 +1435,23 @@ impl Manifest {
 
     fn validate(&self) -> Vec<String> {
         let mut errors = Vec::new();
+        // What a person reads before agreeing to an install: no control
+        // characters, which could move the cursor or recolor the text.
+        let named = [("id", Some(&self.id)), ("title", Some(&self.title))]
+            .into_iter()
+            .chain(self.package.iter().flat_map(|p| {
+                [
+                    ("package.description", p.description.as_ref()),
+                    ("package.repository", p.repository.as_ref()),
+                ]
+                .into_iter()
+                .chain(p.authors.iter().map(|a| ("package.authors", Some(a))))
+            }));
+        for (key, text) in named {
+            if text.is_some_and(|t| t.chars().any(char::is_control)) {
+                errors.push(format!("{key}: control characters are not allowed"));
+            }
+        }
         if self.schema_version != SCHEMA_VERSION && self.schema_version != TREE_SCHEMA_VERSION {
             errors.push(format!(
                 "schema_version: {} is not supported (this runtime reads {SCHEMA_VERSION} and {TREE_SCHEMA_VERSION})",

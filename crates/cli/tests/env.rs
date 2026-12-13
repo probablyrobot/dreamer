@@ -577,6 +577,10 @@ fn apps_install_from_a_git_repository_and_update_from_it() {
     let second = commit("Windows 0.2.0");
     let dry = e.ok(&["app", "update", "--dry-run"]);
     assert!(dry.contains("me.windows  0.1.0 to 0.2.0"), "{dry}");
+    assert!(
+        dry.contains("asks for the same as the version installed"),
+        "{dry}"
+    );
     assert!(e.fails(&["app", "update"]).contains("--yes"));
     assert!(
         e.ok(&["app", "info", "me.windows"])
@@ -784,6 +788,80 @@ fn themes_and_workspaces_are_taken_from_another_repository_one_by_one() {
     let why = e.fails(&["env", "take", &url, "workspaces/broken", "--yes"]);
     assert!(why.contains("does not validate"), "{why}");
     assert!(!e.config().join("workspaces/broken.yaml").exists());
+}
+
+/// An update says what the new version asks for that the installed one
+/// did not, and Dreamer's own names come only from its own repositories.
+#[test]
+fn an_update_says_what_changed_and_dreamer_names_are_its_own() {
+    let e = Env::new("gitasks");
+    e.ok(&["env", "init"]);
+    let repo = e.root.join("shared");
+    let put = |rel: &str, text: &str| {
+        let p = repo.join(rel);
+        std::fs::create_dir_all(p.parent().expect("parent")).expect("dir");
+        std::fs::write(p, text).expect("write");
+    };
+    put(
+        "windows/app.toml",
+        &APP.replace("local.windows", "me.windows"),
+    );
+    // One that takes a name of Dreamer's own.
+    put(
+        "posing/app.toml",
+        &APP.replace("local.windows", "dreamer.windows"),
+    );
+    e.git(&repo, &["init", "-q", "-b", "main"]);
+    let commit = |message: &str| {
+        e.git(&repo, &["add", "-A"]);
+        e.git(&repo, &["commit", "-q", "-m", message]);
+    };
+    commit("Two apps");
+    let url = format!("file://{}", repo.display());
+
+    let why = e.fails(&["app", "install", &url, "--app", "posing", "--yes"]);
+    assert!(
+        why.contains("ids starting with `dreamer.` are Dreamer's own")
+            && why.contains("nothing of it was installed"),
+        "{why}"
+    );
+    assert!(!e.ok(&["app", "list"]).contains("dreamer.windows"));
+
+    e.ok(&["app", "install", &url, "--app", "windows", "--yes"]);
+    // The next version asks for more: typing, on every pane.
+    put(
+        "windows/app.toml",
+        &APP.replace("local.windows", "me.windows")
+            .replace("0.1.0", "0.2.0")
+            .replace(
+                "capabilities = [\"tmux.topology\"]",
+                "capabilities = [\"tmux.topology\", \"terminal.input\"]\nall_panes = true",
+            ),
+    );
+    commit("Windows 0.2.0");
+    let dry = e.ok(&["app", "update", "--dry-run"]);
+    for line in [
+        "new       may call terminal.input",
+        "new       on every pane",
+        "new       types into panes",
+        "types     into any pane (terminal.input)",
+    ] {
+        assert!(dry.contains(line), "{line}: {dry}");
+    }
+    // And one that asks for less says so.
+    e.ok(&["app", "update", "--yes"]);
+    put(
+        "windows/app.toml",
+        &APP.replace("local.windows", "me.windows")
+            .replace("0.1.0", "0.3.0"),
+    );
+    commit("Windows 0.3.0");
+    let dry = e.ok(&["app", "update", "--dry-run"]);
+    assert!(
+        dry.contains("no longer may call terminal.input")
+            && dry.contains("no longer on every pane"),
+        "{dry}"
+    );
 }
 
 #[test]

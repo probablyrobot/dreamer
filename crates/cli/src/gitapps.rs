@@ -13,7 +13,7 @@
 //! repository's code runs only after the user has seen what it asks for
 //! and agreed (`--yes` where there is no terminal to ask on).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -203,7 +203,9 @@ impl Found {
         };
         format!(
             "  {folder:<20} {} {}  {}",
-            self.id, self.version, self.title
+            shown(&self.id),
+            shown(&self.version),
+            shown(&self.title)
         )
     }
 
@@ -319,51 +321,226 @@ fn choose(found: &[Found], names: &[String], all: bool) -> Result<Vec<Found>, St
 /// What an app would be allowed, and what it runs, as its manifest
 /// says: read from the text alone, so nothing of the app has run when the
 /// user is asked.
-fn asks(manifest: &str) -> String {
-    let table = manifest.parse::<toml::Table>().unwrap_or_default();
-    let strings = |v: Option<&toml::Value>| -> Vec<String> {
-        v.and_then(|v| v.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|x| x.as_str().map(str::to_owned))
-            .collect()
-    };
-    let needs = table.get("needs");
-    let process = table.get("process");
-    // `process` says how it runs, not what it may call.
-    let mut may: Vec<String> = strings(table.get("capabilities"))
-        .into_iter()
-        .chain(strings(needs.and_then(|n| n.get("methods"))))
-        .filter(|m| m != "process")
-        .collect();
-    may.dedup();
-    let every = |t: Option<&toml::Value>| t.and_then(toml::Value::as_bool) == Some(true);
-    if every(table.get("all_panes")) || every(needs.and_then(|n| n.get("all_panes"))) {
-        may.push("on every pane".into());
-    }
-    let mut lines = vec![format!(
-        "      may call  {}",
-        if may.is_empty() {
-            "nothing beyond its own pane".to_owned()
-        } else {
-            may.join(", ")
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Asks {
+    /// The methods it may call.
+    may: BTreeSet<String>,
+    /// On every pane, not only its own.
+    every_pane: bool,
+    /// Variables it reads from the user's shell.
+    reads: BTreeSet<String>,
+    /// The program a process app runs.
+    runs: Vec<String>,
+    /// Hosts its `fetch` may reach.
+    hosts: BTreeSet<String>,
+    /// Where its pages load from and may go: `web.url` and `web.allow`.
+    origins: BTreeSet<String>,
+}
+
+impl Asks {
+    fn of(manifest: &str) -> Asks {
+        let table = manifest.parse::<toml::Table>().unwrap_or_default();
+        let strings = |v: Option<&toml::Value>| -> Vec<String> {
+            v.and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_str().map(shown))
+                .collect()
+        };
+        let needs = table.get("needs");
+        let process = table.get("process");
+        let web = table.get("web");
+        let every = |t: Option<&toml::Value>| t.and_then(toml::Value::as_bool) == Some(true);
+        Asks {
+            // `process` says how it runs, not what it may call.
+            may: strings(table.get("capabilities"))
+                .into_iter()
+                .chain(strings(needs.and_then(|n| n.get("methods"))))
+                .filter(|m| m != "process")
+                .collect(),
+            every_pane: every(table.get("all_panes"))
+                || every(needs.and_then(|n| n.get("all_panes"))),
+            reads: strings(process.and_then(|p| p.get("env")))
+                .into_iter()
+                .collect(),
+            runs: strings(process.and_then(|p| p.get("command"))),
+            hosts: strings(table.get("net").and_then(|n| n.get("hosts")))
+                .into_iter()
+                .collect(),
+            origins: strings(web.and_then(|w| w.get("allow")))
+                .into_iter()
+                .chain(
+                    web.and_then(|w| w.get("url"))
+                        .and_then(toml::Value::as_str)
+                        .map(shown),
+                )
+                .collect(),
         }
-    )];
-    let reads = strings(process.and_then(|p| p.get("env")));
-    if !reads.is_empty() {
-        lines.push(format!(
-            "      reads     {} from your shell",
-            reads.join(", ")
-        ));
     }
-    let command = strings(process.and_then(|p| p.get("command")));
-    if !command.is_empty() {
-        lines.push(format!(
-            "      runs      {}  (a program of its own: not sandboxed, it can do what you can)",
-            command.join(" ")
-        ));
+
+    /// Whether it may type into panes: `terminal.input`, by name or
+    /// through its service.
+    fn types(&self) -> bool {
+        ["terminal.input", "terminal.*", "*"]
+            .iter()
+            .any(|m| self.may.contains(*m))
     }
-    lines.join("\n")
+
+    /// The lines of the question.
+    fn lines(&self) -> String {
+        let mut may: Vec<String> = self.may.iter().cloned().collect();
+        if self.every_pane {
+            may.push("on every pane".into());
+        }
+        let mut lines = vec![format!(
+            "      may call  {}",
+            if may.is_empty() {
+                "nothing beyond its own pane".to_owned()
+            } else {
+                may.join(", ")
+            }
+        )];
+        if self.types() {
+            lines.push(format!(
+                "      types     into {} (terminal.input): what it types runs as you typed it",
+                if self.every_pane {
+                    "any pane"
+                } else {
+                    "the panes it is given"
+                }
+            ));
+        }
+        let joined = |set: &BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>().join(", ");
+        if !self.hosts.is_empty() {
+            lines.push(format!("      reaches   {}", joined(&self.hosts)));
+        }
+        if !self.origins.is_empty() {
+            lines.push(format!(
+                "      pages     of its own, and of {}",
+                joined(&self.origins)
+            ));
+        }
+        if !self.reads.is_empty() {
+            lines.push(format!(
+                "      reads     {} from your shell",
+                joined(&self.reads)
+            ));
+        }
+        if !self.runs.is_empty() {
+            lines.push(format!(
+                "      runs      {}  (a program of its own: not sandboxed, it can do what you can)",
+                self.runs.join(" ")
+            ));
+        }
+        lines.join("\n")
+    }
+
+    /// What `self`, a newer version, asks for that `old` did not, and
+    /// what it no longer asks for: the lines of an update's question.
+    fn since(&self, old: &Asks) -> String {
+        let mut lines = Vec::new();
+        let mut set = |what: &str, new: &BTreeSet<String>, was: &BTreeSet<String>| {
+            let added: Vec<&str> = new.difference(was).map(String::as_str).collect();
+            let gone: Vec<&str> = was.difference(new).map(String::as_str).collect();
+            if !added.is_empty() {
+                lines.push(format!("      new       {what} {}", added.join(", ")));
+            }
+            if !gone.is_empty() {
+                lines.push(format!("      no longer {what} {}", gone.join(", ")));
+            }
+        };
+        set("may call", &self.may, &old.may);
+        set("reaches", &self.hosts, &old.hosts);
+        set("pages of", &self.origins, &old.origins);
+        set("reads from your shell", &self.reads, &old.reads);
+        for (now, was, what) in [
+            (self.every_pane, old.every_pane, "on every pane"),
+            (self.types(), old.types(), "types into panes"),
+        ] {
+            match (now, was) {
+                (true, false) => lines.push(format!("      new       {what}")),
+                (false, true) => lines.push(format!("      no longer {what}")),
+                _ => {}
+            }
+        }
+        if self.runs != old.runs {
+            lines.push(match (self.runs.is_empty(), old.runs.is_empty()) {
+                (false, true) => format!(
+                    "      new       runs {}  (a program of its own: not sandboxed)",
+                    self.runs.join(" ")
+                ),
+                (true, false) => format!("      no longer runs {}", old.runs.join(" ")),
+                _ => format!(
+                    "      new       runs {}  (it ran {})",
+                    self.runs.join(" "),
+                    old.runs.join(" ")
+                ),
+            });
+        }
+        if lines.is_empty() {
+            "      asks for the same as the version installed".to_owned()
+        } else {
+            lines.join("\n")
+        }
+    }
+}
+
+fn asks(manifest: &str) -> String {
+    Asks::of(manifest).lines()
+}
+
+/// A string from a manifest, as it is printed: control characters, which
+/// could move the cursor or recolor what the user reads before agreeing,
+/// become `?`.
+fn shown(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+/// The namespace of Dreamer's own apps, and the repositories they are
+/// installed from by address.
+const OWN_NAMESPACE: &str = "dreamer.";
+const OWN_REPOSITORIES: &[&str] = &["github.com/probablyrobot/dreamer"];
+
+/// `url` without its scheme, user, `.git` and trailing `/`, in lowercase,
+/// with scp's `host:path` as `host/path`: what two spellings of one
+/// repository share.
+fn repository_key(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
+    let rest = if url.contains("://") {
+        rest.to_owned()
+    } else {
+        rest.replacen(':', "/", 1)
+    };
+    rest.trim_end_matches('/')
+        .trim_end_matches(".git")
+        .to_lowercase()
+}
+
+/// Refuse an app that takes one of Dreamer's own names from somewhere
+/// else: `dreamer.` ids come only from Dreamer's repositories.
+fn own_name(id: &str, url: &str) -> Result<(), String> {
+    if !id.starts_with(OWN_NAMESPACE) || OWN_REPOSITORIES.contains(&repository_key(url).as_str()) {
+        return Ok(());
+    }
+    Err(format!(
+        "{}: ids starting with `{OWN_NAMESPACE}` are Dreamer's own, and {url} is not one of its repositories ({}); nothing of it was installed",
+        shown(id),
+        OWN_REPOSITORIES.join(", ")
+    ))
+}
+
+/// The manifest of the package installed as `name`, from the package
+/// kept for it.
+fn installed_manifest(config: &Path, name: &str) -> Option<String> {
+    let bytes = std::fs::read(config.join(crate::installed::package_rel(name))).ok()?;
+    app_package::entries(&bytes)
+        .ok()?
+        .into_iter()
+        .find(|e| e.path == app_package::MANIFEST)
+        .and_then(|e| String::from_utf8(e.data).ok())
 }
 
 /// The text of the manifest in package folder `dir`.
@@ -479,6 +656,10 @@ pub(crate) fn install(
     }
     let mut problems = Vec::new();
     for f in &picked {
+        if let Err(e) = own_name(&f.id, &url) {
+            problems.push(e);
+            continue;
+        }
         let origin = Origin {
             url: url.clone(),
             rev: checkout.rev.clone(),
@@ -660,7 +841,7 @@ pub fn update(args: &[String]) -> Result<(), String> {
                 problems.push(format!(
                     "{}: {url} now has {} there, not {}",
                     a.name,
-                    value("id"),
+                    shown(&value("id")),
                     a.id
                 ));
             } else if sha256 == a.sha256 {
@@ -678,13 +859,19 @@ pub fn update(args: &[String]) -> Result<(), String> {
     let each = !dry && one_at_a_time(newer.len(), yes);
     let mut wanted = Vec::new();
     for (a, dir, version, text, origin) in newer {
+        let now = Asks::of(&text);
+        // What changed since the version installed, then all it asks for.
+        let changed = installed_manifest(&config, &a.name)
+            .map(|old| format!("{}\n", now.since(&Asks::of(&old))))
+            .unwrap_or_default();
         println!(
-            "{}  {} to {version}  ({} at {})\n{}",
+            "{}  {} to {}  ({} at {})\n{changed}{}",
             a.name,
             a.version,
+            shown(&version),
             origin.url,
             short(&origin.rev),
-            asks(&text)
+            now.lines()
         );
         if !each || asked(&format!("Install {} {version}?", a.name)) {
             wanted.push((a, dir, origin));
@@ -714,6 +901,48 @@ pub fn update(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_manifest_asks_for_is_read_and_printed_without_control_characters() {
+        let asks = Asks::of(
+            "title = \"x\"\ncapabilities = [\"net.fetch\", \"terminal.*\", \"bad\\u001b[2Jname\"]\n\
+             [net]\nhosts = [\"api.example.com\"]\n\
+             [web]\nallow = [\"https://docs.example.com\"]\n",
+        );
+        assert!(asks.types() && !asks.every_pane);
+        let lines = asks.lines();
+        for want in [
+            "types     into the panes it is given (terminal.input)",
+            "reaches   api.example.com",
+            "pages     of its own, and of https://docs.example.com",
+            "bad?[2Jname",
+        ] {
+            assert!(lines.contains(want), "{want}: {lines}");
+        }
+        assert!(!lines.contains('\u{1b}'));
+        assert_eq!(shown("a\u{1b}[31mb\n"), "a?[31mb?");
+    }
+
+    #[test]
+    fn dreamer_names_come_only_from_dreamer_s_repositories() {
+        for own in [
+            "https://github.com/probablyrobot/dreamer",
+            "https://github.com/probablyrobot/dreamer.git",
+            "git@github.com:probablyrobot/dreamer.git",
+            "ssh://git@github.com/ProbablyRobot/dreamer/",
+        ] {
+            assert_eq!(own_name("dreamer.usage", own), Ok(()), "{own}");
+        }
+        for other in [
+            "https://github.com/someone/dreamer",
+            "https://github.com/probablyrobot/dreamer-fork",
+            "https://example.com/github.com/probablyrobot/dreamer",
+            "file:///srv/apps",
+        ] {
+            assert!(own_name("dreamer.usage", other).is_err(), "{other}");
+            assert_eq!(own_name("me.usage", other), Ok(()));
+        }
+    }
 
     #[test]
     fn an_address_is_told_from_a_folder_a_package_and_an_id() {
