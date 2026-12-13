@@ -138,9 +138,13 @@ request. It holds no packages. An entry names, for each version of an
 app, the repository it is in, the commit, the app's folder there, and
 the SHA-256 of the package made from that folder.
 
+Dreamer reads its own registry,
+<https://github.com/probablyrobot/dreamer-registry>, unless you say
+otherwise:
+
 ```text
-$ dream app repo registry https://github.com/example/dreamer-registry
-registry: https://github.com/example/dreamer-registry, 42 apps (nothing of it was installed)
+$ dream app repo registry
+https://github.com/probablyrobot/dreamer-registry (Dreamer's own)
 $ dream app search rates
 ada.fx                       0.2.1    listed    process  github.com/ada/dreamer-apps
     FX: Currency rates in a pane
@@ -149,12 +153,16 @@ listed: in the registry; its submission passed the registry's checks, and nobody
 
 | Command | What it does |
 | --- | --- |
-| `dream app repo registry URL` | Read the registry at `URL`: it is fetched, and kept in `app-repos.yaml` as `registry:` |
 | `dream app repo registry` | Say which registry is read |
-| `dream app repo registry none` | Read none. What was installed by it stays installed |
+| `dream app repo registry URL` | Read the registry at `URL` instead: it is fetched, and kept in `app-repos.yaml` as `registry:` |
+| `dream app repo registry none` | Read none (`registry: none`). What was installed by it stays installed |
+| `dream app repo registry default` | Read Dreamer's own again |
 | `dream app repo update [registry]` | Fetch it again, with the repositories or alone. The daemon's daily fetch includes it |
 
-No registry is read until you set one. One registry is read at a time.
+One registry is read at a time. Dreamer's own is first fetched by
+`dream app repo update` or by the daemon's daily fetch, so nothing is
+fetched when `catalog.refresh` is off and you never run the command;
+until then `dream app repo list` shows it as not fetched yet.
 
 - **Installing.** `dream app install ID` fetches the commit the entry
   names from the app's own repository, makes the package, and compares

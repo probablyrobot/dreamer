@@ -61,10 +61,27 @@ impl Env {
     }
 
     fn dream(&self, args: &[&str]) -> Output {
+        self.dream_in(&[], args)
+    }
+
+    fn dream_in(&self, env: &[(&str, &str)], args: &[&str]) -> Output {
         let mut c = Command::new(DREAM);
         c.args(args).current_dir(&self.root);
         self.isolate(&mut c);
+        c.envs(env.iter().copied());
         c.output().expect("dream")
+    }
+
+    /// `dream`'s output where Dreamer's own registry is `registry`.
+    fn with_default(&self, registry: &str, args: &[&str]) -> String {
+        let out = self.dream_in(&[("DREAMER_APP_REGISTRY", registry)], args);
+        assert!(
+            out.status.success(),
+            "dream {args:?}:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
     fn ok(&self, args: &[&str]) -> String {
@@ -286,6 +303,47 @@ fn an_app_goes_through_the_registry_from_submission_to_revocation() {
     // Released, it is not held again by the same revocation.
     let again = e.ok(&["app", "repo", "update"]);
     assert!(!again.contains("held ada.fx"), "{again}");
+}
+
+/// Dreamer's own registry is read with nothing set, until the user says
+/// to read none; a test's environment has none unless it names one.
+#[test]
+fn dreamers_own_registry_is_read_unless_the_user_says_otherwise() {
+    let e = Env::new("default");
+    e.publish("fx/app.toml", APP, "FX");
+    e.entry("fx");
+    e.serve("ada.fx 0.1.0");
+    let own = e.url(&e.registry());
+
+    let none = e.ok(&["app", "repo", "registry"]);
+    assert!(none.contains("no app registry is read"), "{none}");
+
+    let said = e.with_default(&own, &["app", "repo", "registry"]);
+    assert_eq!(said.trim(), format!("{own} (Dreamer's own)"));
+    let listed = e.with_default(&own, &["app", "repo", "list"]);
+    assert!(listed.contains("not fetched yet"), "{listed}");
+    let fetched = e.with_default(&own, &["app", "repo", "update"]);
+    assert!(fetched.contains("registry: 1 app"), "{fetched}");
+    let found = e.with_default(&own, &["app", "search", "rates"]);
+    assert!(found.contains("ada.fx"), "{found}");
+
+    // Read none: it is neither searched nor fetched, and that is kept.
+    e.with_default(&own, &["app", "repo", "registry", "none"]);
+    let kept = std::fs::read_to_string(e.root.join("config/app-repos.yaml")).expect("file");
+    assert!(kept.contains("registry: none"), "{kept}");
+    let found = e.with_default(&own, &["app", "search", "rates"]);
+    assert!(!found.contains("ada.fx"), "{found}");
+    let fetched = e.with_default(&own, &["app", "repo", "update"]);
+    assert!(!fetched.contains("registry"), "{fetched}");
+
+    // And Dreamer's own again, with nothing kept in the file.
+    let again = e.with_default(&own, &["app", "repo", "registry", "default"]);
+    assert!(
+        again.contains("registry: ") && again.contains("1 app"),
+        "{again}"
+    );
+    let kept = std::fs::read_to_string(e.root.join("config/app-repos.yaml")).expect("file");
+    assert!(!kept.contains("registry"), "{kept}");
 }
 
 /// The client keeps what it read when the registry's history is

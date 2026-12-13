@@ -34,6 +34,14 @@ pub const OFFICIAL: &str = "official";
 const OFFICIAL_URL: &str = "https://github.com/probablyrobot/dreamer";
 pub const OFFICIAL_ENV: &str = "DREAMER_OFFICIAL_APPS";
 
+/// The app registry read when `app-repos.yaml` names none, unless
+/// `DREAMER_APP_REGISTRY` says otherwise (an address, or empty for none).
+const REGISTRY_URL: &str = "https://github.com/probablyrobot/dreamer-registry";
+pub const REGISTRY_ENV: &str = "DREAMER_APP_REGISTRY";
+
+/// `registry:` in `app-repos.yaml` when no registry is read.
+const NO_REGISTRY: &str = "none";
+
 /// How old a repository's entries may be before the daily fetch takes
 /// them again.
 const DAY: u64 = 24 * 60 * 60;
@@ -47,7 +55,8 @@ struct ReposFile {
     official: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     repos: Vec<Repo>,
-    /// The app registry to read, when one was set.
+    /// The app registry to read: an address, `none` for none, or absent
+    /// for Dreamer's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     registry: Option<String>,
 }
@@ -407,29 +416,37 @@ fn registry(set: Option<&str>) -> Result<(), String> {
     let config = config()?;
     let mut file = read_file(&config)?;
     let Some(set) = set else {
-        match &file.registry {
-            Some(url) => println!("{url}"),
-            None => println!("no app registry is set; `dream app repo registry URL` sets one"),
+        match (registry_url(&config), &file.registry) {
+            (Some(url), Some(_)) => println!("{url}"),
+            (Some(url), None) => println!("{url} (Dreamer's own)"),
+            (None, _) => println!(
+                "no app registry is read; `dream app repo registry URL` reads one, and `dream app repo registry default` Dreamer's own"
+            ),
         }
         return Ok(());
     };
     // Set again, the registry is read as it is now: what was read of it
     // before, and its history, are no longer the measure.
     crate::registry::forget();
-    if set == "none" {
-        file.registry = None;
+    if set == NO_REGISTRY {
+        file.registry = Some(NO_REGISTRY.to_owned());
         write_file(&config, &file)?;
         println!("no app registry is read now; what was installed by it stays installed");
         return Ok(());
     }
-    let (url, reference) = crate::gitapps::address(set)?;
-    if reference.is_some() {
-        return Err(
-            "a registry is read at its default branch: give its address without #REF".into(),
-        );
-    }
+    let url = if set == "default" {
+        default_registry().ok_or("this Dreamer has no app registry of its own to read")?
+    } else {
+        let (url, reference) = crate::gitapps::address(set)?;
+        if reference.is_some() {
+            return Err(
+                "a registry is read at its default branch: give its address without #REF".into(),
+            );
+        }
+        url
+    };
     let apps = crate::registry::refresh(&url, now())?;
-    file.registry = Some(url.clone());
+    file.registry = (set != "default").then(|| url.clone());
     write_file(&config, &file)?;
     println!(
         "{}: {url}, {} (nothing of it was installed)",
@@ -774,9 +791,26 @@ fn all(config: &Path) -> Result<(Vec<Hit>, Vec<String>), String> {
     Ok((hits, unfetched))
 }
 
-/// The app registry this machine reads, when one was set.
+/// Dreamer's own app registry: what is read when the user named none.
+fn default_registry() -> Option<String> {
+    match std::env::var(REGISTRY_ENV) {
+        Ok(u) if u.trim().is_empty() => None,
+        Ok(u) => Some(u),
+        // A test's environment never fetches from the network: it reads
+        // no registry unless it names one.
+        Err(_) if std::env::var_os("DREAMER_FORBID_DEFAULT_TMUX").is_some() => None,
+        Err(_) => Some(REGISTRY_URL.to_owned()),
+    }
+}
+
+/// The app registry this machine reads: the one `app-repos.yaml` names,
+/// Dreamer's own when it names none, and none when it says `none`.
 pub(crate) fn registry_url(config: &Path) -> Option<String> {
-    read_file(config).ok()?.registry
+    match read_file(config).ok()?.registry {
+        Some(none) if none == NO_REGISTRY => None,
+        Some(url) => Some(url),
+        None => default_registry(),
+    }
 }
 
 /// Every id this machine knows: the catalog's and the installed apps'.

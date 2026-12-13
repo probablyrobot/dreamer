@@ -47,8 +47,10 @@ pub const USAGE: &str = "usage:
   dream app repo list [--json]           the app repositories, and when each was last fetched
   dream app repo update [NAME...]        fetch them again (the daemon does once a day unless catalog.refresh is off)
   dream app repo remove NAME             stop looking in one; what was installed from it stays
-  dream app repo registry [URL|none]     read the app registry at URL (an install by it fetches the commit it names
-                                          and checks the package's hash), say which is read, or read none
+  dream app repo registry [URL|none|default]
+                                          read the app registry at URL (an install by it fetches the commit it names
+                                          and checks the package's hash), say which is read, read none, or read
+                                          Dreamer's own again, which is the one read unless you say otherwise
   dream app verify PATH|NAME|ID|URL [--app FOLDER] [--no-review] [--with claude|codex] [--json]
                                           a report on an app, kept by its package's SHA-256 and shown when it is
                                           installed or updated: what code checks found, and what an agent on your
