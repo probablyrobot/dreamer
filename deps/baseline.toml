@@ -126,3 +126,10 @@ aarch64-apple-darwin-bin = "CMake.app/Contents/bin"
 version = "1.13.2"
 aarch64-apple-darwin = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip"
 aarch64-apple-darwin-sha256 = "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b"
+
+# Builds the WebAssembly example the web smoke loads. The same version as
+# the `wasm-bindgen` crate examples/apps/particles pins.
+[wasm-bindgen]
+version = "0.2.130"
+aarch64-apple-darwin = "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-aarch64-apple-darwin.tar.gz"
+aarch64-apple-darwin-sha256 = "b90ddb9357f584b1af897d58ad77e4cce2b48fc17e2a967bc249a87f72809444"
