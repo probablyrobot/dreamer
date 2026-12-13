@@ -34,10 +34,10 @@ pub use dirs::{config_dir, workspace_dir, workspace_path};
 pub use plan::{Arrange, PanePlan, PaneRef, Plan, SizeArg, SplitStep, Start, WindowPlan};
 pub use schema::{Direction, NodeSpec, Size, WindowSpec, WorkspaceFile};
 pub use settings::{
-    Appearance, ClipboardSettings, ClipboardTmux, ClipboardWrite, Decorations, DownloadSettings,
-    DrawerSettings, DrawerSide, EmbedderSettings, EnvSettings, FallbackSettings, FontSettings,
-    KosmonautServer, KosmonautSettings, LinkSettings, MemoryProvider, MemorySettings, MiddleClick,
-    PaneGap, RenderFrames, RenderSettings, STARTER_SETTINGS, Settings, SqliteSettings,
+    Appearance, CatalogSettings, ClipboardSettings, ClipboardTmux, ClipboardWrite, Decorations,
+    DownloadSettings, DrawerSettings, DrawerSide, EmbedderSettings, EnvSettings, FallbackSettings,
+    FontSettings, KosmonautServer, KosmonautSettings, LinkSettings, MemoryProvider, MemorySettings,
+    MiddleClick, PaneGap, RenderFrames, RenderSettings, STARTER_SETTINGS, Settings, SqliteSettings,
     TierSettings, TmuxConfig, TmuxServerChoice, TmuxSettings, WebColor, WebComponent, WebSettings,
     WindowSettings, ensure_settings_file, load_settings, settings_path,
 };

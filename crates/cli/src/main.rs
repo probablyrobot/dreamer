@@ -47,6 +47,7 @@ mod appversions;
 mod ask;
 mod bridge;
 mod build;
+mod catalog;
 mod collect;
 mod daemon;
 mod declare;
@@ -250,6 +251,8 @@ fn main() -> ExitCode {
         ["app", "pack", rest @ ..] => build::pack(&to_owned(rest)),
         ["app", "install", rest @ ..] => build::install(&to_owned(rest)),
         ["app", "update", rest @ ..] => gitapps::update(&to_owned(rest)),
+        ["app", "search", rest @ ..] => catalog::search(&to_owned(rest)),
+        ["app", "repo", rest @ ..] => catalog::repo(&to_owned(rest)),
         ["app", "rollback", rest @ ..] => appversions::rollback(&to_owned(rest)),
         ["app", "versions", rest @ ..] => appversions::versions(&to_owned(rest)),
         ["app", "info", rest @ ..] => appversions::info(&to_owned(rest)),

@@ -379,6 +379,24 @@ versioned (`dream env`). So:
   apps to a registry is not available yet. Do not tell the user their
   app was published.
 
+## Finding an app instead of building one
+
+Before building, see whether one exists: `dream app search WORDS`
+(`app_search` in `dream mcp`) lists the apps of the user's app
+repositories. Each row has the id, the version, the tier, the kind and
+the repository it is from.
+
+- `official` is from Dreamer's own repository. `unlisted` is from a
+  repository the user added, which nobody has looked at for them.
+- Tell the user an app's id, its tier and its origin before proposing to
+  install it, never the title alone: titles are free text.
+- `dream app install ID` fetches it and lists what it asks for; without
+  a terminal it stops there unless it has `--yes`. Show the user that
+  list and let them decide. Do not pass `--yes` for an `unlisted` app,
+  or one of kind `process`, unless the user said to install it.
+- Adding a repository (`dream app repo add URL`) is the user's choice:
+  propose it, do not do it unasked.
+
 ## Rules
 
 - **Least grant.** Ask for the fewest capabilities that do the job. Add

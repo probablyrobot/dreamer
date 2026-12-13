@@ -38,6 +38,14 @@ pub const USAGE: &str = "usage:
   dream app install URL[#REF] [--app NAME]... [--all] [--yes] [--name NAME]
                                           install from a git repository: its one app, the apps named, or all of them,
                                           at its default branch or at REF (a branch, a tag or a commit)
+  dream app install ID [--yes]           when this machine does not hold ID: from the app repository that has it,
+                                          asking first as an install from its address does
+  dream app search [WORDS...] [--json]   the apps of the app repositories: id, version, tier, kind and origin
+  dream app repo add URL[#REF] [--name NAME]
+                                          look in a git repository of apps too; nothing of it is installed
+  dream app repo list [--json]           the app repositories, and when each was last fetched
+  dream app repo update [NAME...]        fetch them again (the daemon does once a day unless catalog.refresh is off)
+  dream app repo remove NAME             stop looking in one; what was installed from it stays
   dream app update [NAME...] [--dry-run] [--yes]
                                           take the newer version of each app installed from a repository
   dream app versions ID [--json]          the versions the registry holds, and which is installed
@@ -595,7 +603,9 @@ pub fn install(args: &[String]) -> Result<(), String> {
         }
         return crate::gitapps::install(&what, &chosen, all, yes, name);
     }
-    if !chosen.is_empty() || all || yes {
+    // An id may come from an app repository, which asks first.
+    let by_id = !file.exists() && !what.contains('/') && !dev;
+    if !chosen.is_empty() || all || (yes && !by_id) {
         return Err(format!(
             "--app, --all and --yes are for a git repository's address, and `{what}` is not one\n{USAGE}"
         ));
@@ -609,7 +619,7 @@ pub fn install(args: &[String]) -> Result<(), String> {
     if what.contains('/') || dev {
         return Err(format!("{what}: no such folder or package file"));
     }
-    install_registered(&what, name)
+    install_registered(&what, name, yes)
 }
 
 /// Install a `.dreamerapp`: unpack it beside the installed apps, install
@@ -641,11 +651,66 @@ pub(crate) fn say(line: String) {
 }
 
 /// `ID[@VERSION]` from the registry.
-fn install_registered(spec: &str, name: Option<String>) -> Result<(), String> {
+fn install_registered(spec: &str, name: Option<String>, yes: bool) -> Result<(), String> {
     let (id, wanted) = match spec.split_once('@') {
         Some((id, v)) => (id, Some(v)),
         None => (spec, None),
     };
+    // Not held on this machine: an app repository may have it. It is
+    // fetched and asked about as an install from its address is.
+    let held = crate::installed::registry()
+        .versions(id)
+        .is_ok_and(|v| !v.is_empty());
+    if !held && wanted.is_none() {
+        let hits = crate::catalog::by_id(id)?;
+        match hits.as_slice() {
+            [] => {}
+            [hit] => {
+                let spec = match &hit.repo.reference {
+                    Some(r) => format!("{}#{r}", hit.repo.url),
+                    None => hit.repo.url.clone(),
+                };
+                let app = if hit.app.path.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![hit.app.path.clone()]
+                };
+                return crate::gitapps::install(&spec, &app, false, yes, name);
+            }
+            several => {
+                let from: Vec<String> = several
+                    .iter()
+                    .map(|h| {
+                        format!(
+                            "  {} ({}): dream app install {} --app {}",
+                            h.repo.name,
+                            crate::catalog::tier_of(&h.repo.name),
+                            h.repo.url,
+                            if h.app.path.is_empty() {
+                                id
+                            } else {
+                                &h.app.path
+                            }
+                        )
+                    })
+                    .collect();
+                return Err(format!(
+                    "{id} is in {} repositories; install it from the one you mean:\n{}",
+                    several.len(),
+                    from.join("\n")
+                ));
+            }
+        }
+        if yes {
+            return Err(format!(
+                "{id} is not held on this machine and no app repository has it (`dream app search`)"
+            ));
+        }
+    } else if yes {
+        return Err(format!(
+            "--yes is for an app fetched from a repository; {id} is held on this machine"
+        ));
+    }
     install_from_registry(id, wanted, name, false)
 }
 

@@ -32,6 +32,12 @@ impl Env {
             .env("DREAMER_DATA_DIR", self.root.join("data"))
             .env("DREAMER_RUNTIME_DIR", self.root.join("rt"))
             .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+            // Dreamer's own app repository, for the catalog: a folder of
+            // the test's, never the network.
+            .env(
+                "DREAMER_OFFICIAL_APPS",
+                format!("file://{}", self.root.join("official").display()),
+            )
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "Test")
@@ -788,6 +794,166 @@ fn themes_and_workspaces_are_taken_from_another_repository_one_by_one() {
     let why = e.fails(&["env", "take", &url, "workspaces/broken", "--yes"]);
     assert!(why.contains("does not validate"), "{why}");
     assert!(!e.config().join("workspaces/broken.yaml").exists());
+}
+
+/// App repositories are added, searched and installed from by id; every
+/// row says where an app is from, and nothing of a repository runs or is
+/// installed by adding or searching it.
+#[test]
+fn app_repositories_are_searched_and_installed_from_by_id() {
+    let e = Env::new("catalog");
+    e.ok(&["env", "init"]);
+    let make = |name: &str, apps: &[(&str, &str, &str, &str)]| {
+        let repo = e.root.join(name);
+        for (folder, id, title, about) in apps {
+            let dir = repo.join(folder);
+            std::fs::create_dir_all(&dir).expect("dir");
+            let text = APP
+                .replace("local.windows", id)
+                .replace("\"Windows\"", &format!("\"{title}\""));
+            std::fs::write(
+                dir.join("app.toml"),
+                format!("{text}\n[package]\ndescription = \"{about}\"\n"),
+            )
+            .expect("write");
+        }
+        e.git(&repo, &["init", "-q", "-b", "main"]);
+        e.git(&repo, &["add", "-A"]);
+        e.git(&repo, &["commit", "-q", "-m", "Apps"]);
+        format!("file://{}", repo.display())
+    };
+    let official = make(
+        "official",
+        &[(
+            "examples/apps/usage",
+            "dreamer.usage",
+            "Usage",
+            "Memory and CPU",
+        )],
+    );
+    let ada = make(
+        "ada",
+        &[
+            ("fx", "ada.fx", "FX", "Currency rates"),
+            ("tools/news", "ada.news", "News", "Headlines about rates"),
+            ("usage", "ada.usage", "Usage", "Memory and CPU"),
+        ],
+    );
+
+    // Dreamer's own repository is listed before anything was added, and
+    // a search says it has not been fetched; searching fetches nothing.
+    let list = e.ok(&["app", "repo", "list"]);
+    assert!(
+        list.contains("official") && list.contains("not fetched yet"),
+        "{list}"
+    );
+    let none = e.ok(&["app", "search", "usage"]);
+    assert!(
+        none.contains("no app matches `usage`") && none.contains("not fetched yet: official"),
+        "{none}"
+    );
+    assert!(e.ok(&["app", "repo", "update"]).contains("official: 1 app"));
+
+    let added = e.ok(&["app", "repo", "add", &ada, "--name", "ada"]);
+    assert!(
+        added.contains("added ada:") && added.contains("3 apps (unlisted)"),
+        "{added}"
+    );
+    assert!(added.contains("nothing of it was installed"), "{added}");
+    assert!(!e.ok(&["app", "list"]).contains("ada."));
+    let twice = e.fails(&["app", "repo", "add", &ada]);
+    assert!(twice.contains("is already added, as ada"), "{twice}");
+    let taken = e.fails(&["app", "repo", "add", &official, "--name", "official"]);
+    assert!(taken.contains("already named official"), "{taken}");
+
+    // Every word must match; each row has the id, version, tier, kind
+    // and origin, and the same title from two places is told apart.
+    let found = e.ok(&["app", "search", "usage"]);
+    let rows: Vec<&str> = found.lines().filter(|l| l.contains(".usage")).collect();
+    assert_eq!(rows.len(), 2, "{found}");
+    assert!(
+        rows[0].starts_with("dreamer.usage")
+            && rows[0].contains(" official ")
+            && rows[0].contains("/official"),
+        "{found}"
+    );
+    assert!(
+        rows[1].starts_with("ada.usage")
+            && rows[1].contains(" unlisted ")
+            && rows[1].ends_with("/ada"),
+        "{found}"
+    );
+    assert!(
+        found.contains("nobody has looked at these apps for you"),
+        "{found}"
+    );
+    let rates = e.ok(&["app", "search", "rates", "headlines"]);
+    assert!(
+        rates.contains("ada.news") && !rates.contains("ada.fx"),
+        "{rates}"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&e.ok(&["app", "search", "fx", "--json"])).expect("json");
+    assert_eq!(json["apps"][0]["id"], "ada.fx");
+    assert_eq!(json["apps"][0]["tier"], "unlisted");
+    assert_eq!(json["apps"][0]["url"], ada.as_str());
+
+    // By id: asked first, as from the address; then installed from it.
+    let why = e.fails(&["app", "install", "ada.news"]);
+    assert!(
+        why.contains("may call  tmux.topology") && why.contains("--yes"),
+        "{why}"
+    );
+    let out = e.ok(&["app", "install", "ada.news", "--yes"]);
+    assert!(
+        out.contains("installed ada.news 0.1.0 as ada.news"),
+        "{out}"
+    );
+    assert!(
+        e.ok(&["app", "versions", "ada.news"])
+            .contains(&format!("from git+{ada}#")),
+        "the source is the repository"
+    );
+    let unknown = e.fails(&["app", "install", "ada.nothing", "--yes"]);
+    assert!(unknown.contains("no app repository has it"), "{unknown}");
+
+    // Removing a repository keeps what was installed from it.
+    assert!(
+        e.ok(&["app", "repo", "remove", "ada"])
+            .contains("the apps installed from it stay installed")
+    );
+    assert!(e.ok(&["app", "list"]).contains("ada.news"));
+    assert!(!e.ok(&["app", "search"]).contains("ada.fx"));
+    // Dreamer's own can be removed too, and stays removed.
+    e.ok(&["app", "repo", "remove", "official"]);
+    assert!(
+        e.ok(&["app", "repo", "list"])
+            .contains("no app repositories"),
+        "official stays removed"
+    );
+
+    // The daily fetch: nothing when everything is fresh, nothing when
+    // the setting is off, and what was never fetched otherwise.
+    e.ok(&["app", "repo", "add", &ada, "--name", "ada"]);
+    assert_eq!(e.ok(&["app", "repo", "update", "--daily"]), "");
+    let catalog = e.root.join("state/app-catalog.json");
+    std::fs::remove_file(&catalog).expect("catalog");
+    std::fs::write(
+        e.config().join("dreamer.yaml"),
+        "catalog:\n  refresh: false\n",
+    )
+    .expect("settings");
+    e.ok(&["app", "repo", "update", "--daily"]);
+    assert!(!catalog.exists(), "off: nothing is fetched");
+    std::fs::write(
+        e.config().join("dreamer.yaml"),
+        "catalog:\n  refresh: true\n",
+    )
+    .expect("settings");
+    assert!(
+        e.ok(&["app", "repo", "update", "--daily"])
+            .contains("ada: 3 apps")
+    );
 }
 
 /// An update says what the new version asks for that the installed one

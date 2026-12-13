@@ -583,6 +583,14 @@ struct AppInstall {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+struct AppSearch {
+    /// Words to look for in ids, titles and descriptions; all must
+    /// match. Empty lists every app.
+    #[serde(default)]
+    words: Vec<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct AppVersions {
     /// The app's id (or its installed name).
     id: String,
@@ -932,9 +940,8 @@ enum Needs {
 fn needs(tool: &str) -> Option<Needs> {
     use api::method as m;
     Some(match tool {
-        "app_new" | "app_check" | "app_preview" | "app_test" | "app_versions" | "app_info" => {
-            Needs::Nothing
-        }
+        "app_new" | "app_check" | "app_preview" | "app_test" | "app_versions" | "app_info"
+        | "app_search" => Needs::Nothing,
         "app_install" | "app_rollback" | "app_remove" | "app_prune" => Needs::Install,
         "list_panes" => Needs::OnHost(m::TMUX_TOPOLOGY),
         "read_pane" => Needs::OnHost(m::TERMINAL_READ),
@@ -1932,6 +1939,25 @@ impl Dreamer {
             "name": name,
             "output": ran.stdout.trim(),
         })))
+    }
+
+    #[tool(
+        description = "Search the apps of the app repositories (Dreamer's own and the ones the user added): each with its id, version, tier (official, or unlisted: from a repository the user added, which nobody has looked at for them), kind, capabilities and the repository it is from. Nothing is fetched or installed; tell the user an app's id, tier and origin before proposing to install it."
+    )]
+    async fn app_search(
+        &self,
+        Parameters(p): Parameters<AppSearch>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let mut args = vec!["search"];
+        // A word is never an option.
+        args.extend(
+            p.words
+                .iter()
+                .map(String::as_str)
+                .filter(|w| !w.starts_with('-')),
+        );
+        args.push("--json");
+        Ok(self.app_json(&args).await)
     }
 
     #[tool(

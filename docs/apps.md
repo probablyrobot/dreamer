@@ -392,6 +392,11 @@ To share the source, keep your package folders in a git repository.
 `--app NAME`), and `dream app update` takes what changed later. See
 [Apps from a git repository](termapp.md#apps-from-a-git-repository).
 
+To find apps other people keep that way, add their repositories and
+search them: `dream app repo add URL`, then `dream app search WORDS` and
+`dream app install ID`. Every result says which repository it is from
+and whether it is Dreamer's own. See [The app catalog](app-catalog.md).
+
 ## Where next
 
 - [The apps reference](termapp.md): the manifest, every component, the

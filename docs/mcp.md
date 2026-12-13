@@ -179,6 +179,7 @@ components.
 | `app_test` | Replay `fixtures/events.jsonl` and compare each screen: `ok` and what differs; `update` records the screens drawn now | `dream app test` |
 | `app_install` | Check, preview, and install the package; every version installed stays in the registry. Returns the installed `name` | `dream app install` |
 | `app_versions` | The versions of an app (`id`) in the registry, with which is installed | `dream app versions --json` |
+| `app_search` | The apps of the app repositories that match `words`, each with its id, version, tier, kind and origin ([app-catalog.md](app-catalog.md)) | `dream app search --json` |
 | `app_info` | One version (`id`, `version`; default the installed one): manifest, grant, hash, source, size | `dream app info --json` |
 | `app_rollback` | Install the version installed before, or `version` (`name`) | `dream app rollback --json` |
 | `app_remove` | Uninstall `name`; its versions stay in the registry | `dream app remove --json` |
@@ -325,7 +326,7 @@ acting: at `observe` no acting tool is listed, and `browser_open` and
 `app_launch` need `own` or `elsewhere`. A tool that takes `host` is also
 listed when the grant allows `hosts.call`. The app tools that need no
 daemon (`app_new`, `app_check`, `app_preview`, `app_test`,
-`app_versions`, `app_info`) are always listed, and `app_install`,
+`app_versions`, `app_info`, `app_search`) are always listed, and `app_install`,
 `app_rollback`, `app_remove` and `app_prune` when the server may
 install. The server reads
 its grant once it has narrowed, so an agent session's grant counts too.

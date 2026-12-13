@@ -143,6 +143,10 @@ in [termapp.md](termapp.md#building-an-app).
 | `dream app install PATH [--name NAME] [--dev]` | Check it, record its version, and install it. `PATH` is a folder or a `.dreamerapp` file. Says which variables the app reads from your shell (`[process] env`), and starts its running instances (a pinned app's, a window app's) again with the new version |
 | `dream app install ID[@VERSION] [--name NAME]` | Install from the local registry: the newest version this Dreamer runs, or `VERSION` |
 | `dream app install URL[#REF] [--app NAME]... [--all] [--yes] [--name NAME]` | Install from a [git repository](termapp.md#apps-from-a-git-repository): its only app, the apps named (by folder or id), or `--all`; with several apps and neither, each is offered on the terminal and you answer for it. `REF` is a branch, a tag or a commit; without it, the default branch. Lists what each app asks for and what it runs, then asks; `--yes` answers where there is no terminal |
+| `dream app search [WORDS...] [--json]` | The apps of the app repositories, each with its id, version, tier, kind and origin ([app-catalog.md](app-catalog.md)) |
+| `dream app repo add URL[#REF] [--name NAME]` | Look in a git repository of apps too. Nothing of it is installed or run |
+| `dream app repo list [--json]`, `update [NAME...]`, `remove NAME` | The app repositories; fetch them again; stop looking in one |
+| `dream app install ID [--yes]` | When this machine does not hold `ID`: install it from the app repository that has it, asking first |
 | `dream app update [NAME...] [--dry-run] [--yes]` | Fetch the repository each app was installed from and install what changed: every such app, or the ones named. `--dry-run` only says what would change. Asks before installing, for each app when several changed |
 | `dream app list` | Installed packages, and which differ from their package |
 | `dream app versions ID [--json]` | The versions the registry holds, which one is installed, and which are yanked |
