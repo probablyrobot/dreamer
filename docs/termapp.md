@@ -1890,9 +1890,21 @@ environment saved: 5101759 Install app ada.fx 0.2.1
   `dreamer.yaml`, a workspace).
 - **Which commit.** The default branch, or `URL#REF` for a branch, a
   tag or a commit. Only that one commit is fetched.
-- **You are asked first.** Each app is listed with the API methods it
-  asks for, the variables it reads from your shell, and, for a process
-  app, the program it runs. A process app is not sandboxed. That list
+- **You are asked first.** Each app is listed with what it asks for,
+  one line each and only the lines that apply:
+
+  | Line | What it says |
+  | --- | --- |
+  | `may call` | The API methods it asks for, and `on every pane` when not only its own |
+  | `types` | It may type into panes (`terminal.input`): what it types runs as if you had typed it |
+  | `reaches` | The hosts its `fetch` may reach (`[net] hosts`) |
+  | `pages` | The origins its pages load from or may go to (`[web] url` and `allow`), beside its own |
+  | `reads` | The variables it reads from your shell |
+  | `runs` | For a process app, the program it runs. A process app is not sandboxed |
+
+  A control character in anything printed from a manifest is shown as
+  `?`, and the check refuses one in an id, a title, or the `[package]`
+  description, repository and authors. The list
   is read from each `app.toml` and nothing else: no file of the
   repository is built, checked or run before you agree, and
   `dream app update --dry-run` never does. Once you agree, each app is
@@ -1900,6 +1912,12 @@ environment saved: 5101759 Install app ada.fx 0.2.1
   fixtures, and one that does not pass is not installed. Where there
   is no terminal to ask on (a script, an agent), the command stops
   after the list unless it has `--yes`.
+- **Dreamer's own names.** An id starting with `dreamer.` is installed
+  from an address only when the address is Dreamer's own repository
+  (`github.com/probablyrobot/dreamer`). From anywhere else it is refused,
+  whatever was agreed to: an app from someone else cannot take the name
+  of one that ships with Dreamer. A folder or a package file of your own
+  installs under any id.
 - **Addresses.** `https://…`, `ssh://…`, `user@host:path` and
   `file:///path`. Your own `git` fetches, with your keys and
   credentials; Dreamer has none of its own. `http://` and `git://` are
@@ -1915,10 +1933,20 @@ from, at the branch it was installed at, and installs what changed:
 ```text
 $ dream app update --dry-run
 ada.fx  0.2.1 to 0.3.0  (https://github.com/ada/dreamer-apps at 81c0e4d2a9f6)
-      may call  nothing beyond its own pane
+      new       may call net.fetch
+      new       reaches api.example.com
+      may call  net.fetch
+      reaches   api.example.com
       runs      python3 fx.py  (a program of its own: not sandboxed, it can do what you can)
 ada.sidebar 0.14.2 is up to date
 ```
+
+- **What changed comes first.** Before the full list, an update says
+  what the new version asks for that the installed one did not (`new`),
+  and what it no longer asks for (`no longer`): methods, every pane,
+  typing into panes, hosts, page origins, shell variables, and the
+  program it runs. When nothing of that changed it says `asks for the
+  same as the version installed`.
 
 - It asks before installing, as `install` does: for each app when
   several changed, and `--yes` answers for all. `dream app update

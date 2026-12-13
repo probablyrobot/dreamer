@@ -315,7 +315,8 @@ any installed app:
 
 They live with Dreamer's own files, not in your configuration, so they
 update with Dreamer. An app you install under the same name takes its
-place.
+place; from a repository's address, only Dreamer's own repository can
+([termapp.md](termapp.md#apps-from-a-git-repository)).
 
 ## Charts
 
