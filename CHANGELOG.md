@@ -9,6 +9,29 @@ and have no release.
 Under each version, "Internal" lists changes to the tests, the gate, the
 benchmarks, and the release process that do not change what Dreamer does.
 
+## 0.25.0 (2026-12-13)
+
+- The app registry: one list of apps from many authors, kept as a git
+  repository of index files. `dream app search` shows its apps as
+  `reviewed` or `listed`, and `dream app install ID` fetches the commit
+  an entry names and checks the package's SHA-256 before it asks
+  anything. An id's namespace belongs to its owner's hosting account. A
+  registry whose history was rewritten, or whose list lost a version, is
+  refused. A version the registry took back as malicious is held until
+  you release it; other revocations warn. Dreamer reads its own registry,
+  <https://github.com/probablyrobot/dreamer-registry>, unless
+  `dream app repo registry none` or another address says otherwise, and
+  `dream registry entry|check|build` are the tools for keeping one (#813).
+- `dream app verify` reports on an app before you install it: checks of
+  what it asks for, the hosts it reaches, its files and its id, and a
+  review by Claude Code or Codex under your own login. The report is kept
+  by the package's SHA-256 and shown when that package is installed or
+  updated (#812).
+- The state directory is made private to you whichever command makes it
+  first. After `dream app repo add` had made it, holding an app for
+  approval was refused (#813).
+- `CHANGELOG.md` lists what changed in every version (#811).
+
 ## 0.24.0 (2026-12-13)
 
 - A web app's page can be written in Rust and built to WebAssembly:
