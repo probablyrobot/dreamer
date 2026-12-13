@@ -446,7 +446,7 @@ and you are not asked again:
 To build Dreamer with web panes yourself:
 
 ```sh
-cargo xtask deps web                  # the pinned CEF (and on macOS cmake and Ninja), checksum-verified
+cargo xtask deps web                  # the pinned CEF (and on macOS cmake, Ninja, and wasm-bindgen), checksum-verified
 cargo xtask web bundle [--install]    # in target/web-bundle (add --release for a release build)
 ```
 

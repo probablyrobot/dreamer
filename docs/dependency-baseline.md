@@ -353,6 +353,7 @@ web install` and the desktop, holds no Chromium and is headless.)
 | Distribution (Linux x86-64) | `cef_binary_156.0.30+g6028375+chromium-156.0.8078.96_linux64_minimal.tar.bz2` from `cef-builds.spotifycdn.com`, SHA-256 `356db99d653698aa9ba78b22965032b4fa5b23ba079ffdbaa5d28a8530f04011` (SHA-1 `0b4c2189e3b93033bbef13add1a86f66849c1e62`, as the CDN's index lists it) |
 | cmake (macOS) | 4.4.5, from Kitware's GitHub release: `cmake-4.4.5-macos-universal.tar.gz`, SHA-256 `679e77a96b9ef9484cc6c1445255fc4f84206b48a65420efbedf16bdab55fbff` |
 | Ninja (macOS) | 1.13.2, from the ninja-build GitHub release: `ninja-mac.zip`, SHA-256 `c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b` |
+| wasm-bindgen (macOS) | 0.2.130, from the wasm-bindgen GitHub release: `wasm-bindgen-0.2.130-aarch64-apple-darwin.tar.gz`, SHA-256 `b90ddb9357f584b1af897d58ad77e4cce2b48fc17e2a967bc249a87f72809444`. Only the web smoke uses it, to build `examples/apps/particles`, whose `wasm-bindgen` crate is pinned to the same version |
 | Linux surfaces | `x11rb` 0.13.2 (CEF's child window on X11); `wayland-client` 0.31.15, `wayland-backend` 0.3.17, and `wayland-protocols` 0.32.13 (the subsurface on Wayland, on the toolkit's own connection); `ash` 0.38.0 (the GPU copy of Chromium's offscreen frames). All were already in `Cargo.lock` through GPUI |
 | License | CEF: BSD-3-Clause; Chromium's own third-party notices are `CREDITS.html` in the distribution |
 
@@ -432,7 +433,7 @@ cargo xtask deps prepare --target <triple>   # cross targets
 cargo xtask deps path                        # print the install prefix
 cargo xtask deps tmux                        # build the tmux baseline, print its path
 cargo xtask deps fonts                       # fetch and check the bundled fonts
-cargo xtask deps web                         # CEF for web panes (macOS arm64, Linux x86-64), and cmake and Ninja on macOS
+cargo xtask deps web                         # CEF for web panes (macOS arm64, Linux x86-64), and cmake, Ninja, and wasm-bindgen on macOS
 cargo xtask deps prebuilt [--check]          # pack (or check the pins of) the crates.io archives
 cargo xtask bindings [--check]
 ```

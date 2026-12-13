@@ -77,6 +77,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 web.cef_dir.display()
             );
             println!("CEF_PATH={}", web.cef_path.display());
+            if let Some(tool) = wasm_bindgen(&manifest) {
+                println!("deps: wasm-bindgen at {}", tool.display());
+            }
             for dir in &web.tools {
                 println!("tools: {}", dir.display());
             }
@@ -252,6 +255,29 @@ pub fn web_deps(manifest: &Manifest) -> Result<Option<WebDeps>, String> {
     Ok(complete.then_some(web))
 }
 
+/// Where the pinned `wasm-bindgen` goes on `host`, if one is pinned for it.
+fn wasm_bindgen_path(manifest: &Manifest, host: &str) -> Result<Option<PathBuf>, String> {
+    if manifest.get("wasm-bindgen", host).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(
+        deps_dir()?
+            .join("wasm-bindgen")
+            .join(manifest.get("wasm-bindgen", "version")?)
+            .join(host)
+            .join("wasm-bindgen"),
+    ))
+}
+
+/// The pinned `wasm-bindgen`, if `cargo xtask deps web` has fetched it on
+/// this host: what the web smoke builds its WebAssembly example with.
+/// Never downloads anything.
+pub fn wasm_bindgen(manifest: &Manifest) -> Option<PathBuf> {
+    wasm_bindgen_path(manifest, host_triple().ok()?)
+        .ok()?
+        .filter(|p| p.is_file())
+}
+
 /// Whether cmake and Ninja are there, where the build needs them.
 fn tools_present(web: &WebDeps) -> bool {
     match web.tools.as_slice() {
@@ -293,6 +319,19 @@ pub fn ensure_web(manifest: &Manifest) -> Result<WebDeps, String> {
             manifest.get("ninja", &format!("{host}-sha256"))?,
         )?;
         extract(&archive, dir, false)?;
+    }
+    // wasm-bindgen: the release's tarball, its one top directory dropped.
+    if let Some(tool) = wasm_bindgen_path(manifest, host)?
+        && !tool.is_file()
+        && let Some(dir) = tool.parent()
+    {
+        let url = manifest.get("wasm-bindgen", host)?;
+        let archive = download(
+            url,
+            url.rsplit('/').next().unwrap_or("wasm-bindgen.tar.gz"),
+            manifest.get("wasm-bindgen", &format!("{host}-sha256"))?,
+        )?;
+        extract(&archive, dir, true)?;
     }
     // CEF: laid out as `<version>/<dir>` the way the cef crate's own
     // download does it (the `Release` directory, with the headers, wrapper
@@ -816,4 +855,24 @@ fn prebuilt(manifest: &Manifest) -> Result<(), String> {
         prebuilt_tag(manifest)?
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod wasm_bindgen_pin {
+    /// `dream app build` refuses a `wasm-bindgen` of another version than
+    /// the crate's, so the pinned tool and the example's crate move
+    /// together.
+    #[test]
+    fn the_pinned_wasm_bindgen_is_the_examples_version() {
+        let pinned = crate::manifest::Manifest::load()
+            .and_then(|m| m.get("wasm-bindgen", "version").map(str::to_owned))
+            .expect("deps/baseline.toml [wasm-bindgen] version");
+        let example = crate::util::repo_root().join("examples/apps/particles/wasm/Cargo.toml");
+        let text = std::fs::read_to_string(&example).expect("the example's Cargo.toml");
+        assert!(
+            text.contains(&format!("wasm-bindgen = \"={pinned}\"")),
+            "{} does not pin wasm-bindgen ={pinned}",
+            example.display()
+        );
+    }
 }

@@ -904,12 +904,21 @@ const WASM_CHECKS: usize = 3;
 /// (`examples/apps/particles`), built with the bundle's `dream app
 /// build`. An error says why it could not be built here (no wasm target,
 /// no `wasm-bindgen`, its crates not downloaded): the smoke's WebAssembly
-/// stage is then not run.
+/// stage is then not run. `wasm-bindgen` is the pinned one `cargo xtask
+/// deps web` fetched, unless `DREAMER_WASM_BINDGEN` names another; without
+/// either, the one on `PATH`.
 fn wasm_example(app: &Path) -> Result<PathBuf, String> {
     let dir = crate::util::repo_root().join("examples/apps/particles");
-    let out = Command::new(app.join("Contents/MacOS/dream"))
-        .args(["app", "build"])
-        .arg(&dir)
+    let mut build = Command::new(app.join("Contents/MacOS/dream"));
+    build.args(["app", "build"]).arg(&dir);
+    if std::env::var_os("DREAMER_WASM_BINDGEN").is_none()
+        && let Some(tool) = crate::manifest::Manifest::load()
+            .ok()
+            .and_then(|m| crate::deps::wasm_bindgen(&m))
+    {
+        build.env("DREAMER_WASM_BINDGEN", tool);
+    }
+    let out = build
         .output()
         .map_err(|e| format!("dream app build: {e}"))?;
     if out.status.success() {
