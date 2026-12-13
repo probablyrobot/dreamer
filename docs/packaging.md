@@ -492,6 +492,10 @@ artifacts and the build report:
 cargo xtask release vX.Y.Z
 ```
 
+The pull request that changes the version also adds the version's entry
+to [`CHANGELOG.md`](../CHANGELOG.md): what changed for a user first, then
+what changed only in the tests, the gate, or the release.
+
 It refuses to start unless:
 
 - you are on `main`, at `origin/main`, with no uncommitted changes;
