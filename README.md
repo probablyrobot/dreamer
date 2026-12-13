@@ -139,6 +139,10 @@ cargo build --workspace --locked
 [Building Dreamer](docs/building.md) explains the prerequisites, the
 checks, and the layout of the repository.
 
+## Changes
+
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each version.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE), and
