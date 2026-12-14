@@ -15,9 +15,35 @@ use crate::Rect;
 pub(super) type OsEvent<'a> = *mut u8;
 
 /// Chromium's switches for this platform: its cookie encryption key would
-/// otherwise go into the login keychain, with a prompt.
-pub(super) fn switches(cl: &mut CommandLine, _browser: bool) {
+/// otherwise go into the login keychain, with a prompt; and the browser
+/// process makes no copy of the app's bundle ([`NO_BUNDLE_COPY`]).
+pub(super) fn switches(cl: &mut CommandLine, browser: bool) {
     cl.append_switch(Some(&CefString::from("use-mock-keychain")));
+    if browser {
+        let name = CefString::from("disable-features");
+        let already = CefString::from(&cl.switch_value(Some(&name))).to_string();
+        let features = with_feature(&already, NO_BUNDLE_COPY);
+        cl.append_switch_with_value(Some(&name), Some(&CefString::from(features.as_str())));
+    }
+}
+
+/// The Chromium feature that copies the running app's bundle into the
+/// user's temporary folder at each start (`<bundle
+/// id>.code_sign_clone`), so that Chrome's signature can still be checked
+/// after an update replaced it on disk. Copies were left behind, each the
+/// size of the app. The app's bundle holds no Chromium, and nothing here
+/// asks for its signature while it runs, so none is made.
+const NO_BUNDLE_COPY: &str = "MacAppCodeSignClone";
+
+/// A `disable-features` list with `feature` in it.
+fn with_feature(list: &str, feature: &str) -> String {
+    if list.split(',').any(|f| f == feature) {
+        list.to_owned()
+    } else if list.is_empty() {
+        feature.to_owned()
+    } else {
+        format!("{list},{feature}")
+    }
 }
 
 /// Load the framework library at `path` (once per process; it stays

@@ -983,6 +983,7 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
     let tmux = std::env::var("DREAMER_TMUX").unwrap_or_else(|_| "tmux".into());
     let pid = std::process::id();
     let socket = format!("dreamer-gate-web-{pid}");
+    let copies = bundle_copies();
     let root = PathBuf::from(format!("/tmp/drm-gate-web-{pid}"));
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(out);
@@ -1229,7 +1230,21 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
         .lines()
         .map(str::to_owned)
         .collect();
+    // Chromium was started and has ended: it left no copy of the app's
+    // bundle in the user's temporary folder. Any it did leave is removed.
+    let left: Vec<PathBuf> = bundle_copies().difference(&copies).cloned().collect();
+    for copy in &left {
+        let _ = std::fs::remove_dir_all(copy);
+    }
     match result.status.code() {
+        Some(0) if !left.is_empty() => {
+            return Err(format!(
+                "the web smoke left {} cop{} of the app's bundle behind (removed): {}",
+                left.len(),
+                if left.len() == 1 { "y" } else { "ies" },
+                left[0].display()
+            ));
+        }
         Some(0) => {}
         Some(5) => return Ok(Smoke::NotRun(lines.join("\n"))),
         _ => {
@@ -1418,6 +1433,35 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
         lines.push(said);
     }
     Ok(Smoke::Passed(lines))
+}
+
+/// The copies of Dreamer's bundle that Chromium has made in the user's
+/// temporary folder (`<bundle id>.code_sign_clone/code_sign_clone.*`
+/// beside the user's cache folder), each one start's.
+fn bundle_copies() -> std::collections::BTreeSet<PathBuf> {
+    let cache = Command::new("getconf")
+        .arg("DARWIN_USER_CACHE_DIR")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+    let Some(temp) = Path::new(&cache).parent().map(|p| p.join("X")) else {
+        return Default::default();
+    };
+    let dirs = |dir: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .map(|entries| entries.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default()
+    };
+    dirs(&temp)
+        .iter()
+        .filter(|d| {
+            d.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy();
+                n.starts_with("dev.dreamer.") && n.ends_with(".code_sign_clone")
+            })
+        })
+        .flat_map(|d| dirs(d))
+        .collect()
 }
 
 /// A PNG file's width and height.
