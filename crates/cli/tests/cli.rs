@@ -76,12 +76,26 @@ impl Cli {
         let out = self.on_tmux(args);
         assert!(
             out.status.success(),
-            "dream {args:?} failed ({:?}):\n{}{}",
+            "dream {args:?} failed ({:?}):\n{}{}\nthe daemon's log:\n{}",
             out.status,
             String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            String::from_utf8_lossy(&out.stderr),
+            self.daemon_log()
         );
         String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// The end of this test's daemon log: a failure that says "see its log"
+    /// (a daemon that never started) is explained there and nowhere else.
+    fn daemon_log(&self) -> String {
+        let path = self.root.join("st/dreamerd.log");
+        match std::fs::read_to_string(&path) {
+            Ok(log) => {
+                let lines: Vec<&str> = log.lines().collect();
+                lines[lines.len().saturating_sub(40)..].join("\n")
+            }
+            Err(e) => format!("({}: {e})", path.display()),
+        }
     }
 
     fn topology(&self) -> serde_json::Value {
