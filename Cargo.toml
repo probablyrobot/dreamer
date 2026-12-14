@@ -20,6 +20,7 @@ app-protocol = { package = "dreamer-app-protocol", path = "crates/app-protocol",
 view-tree = { package = "dreamer-view-tree", path = "crates/view-tree", version = "=0.25.0" }
 client = { package = "dreamer-client", path = "crates/client", version = "=0.25.0" }
 environment = { package = "dreamer-environment", path = "crates/environment", version = "=0.25.0" }
+app-model = { package = "dreamer-app-model", path = "crates/app-model", version = "=0.25.0" }
 app-package = { package = "dreamer-app-package", path = "crates/app-package", version = "=0.25.0" }
 app-registry = { package = "dreamer-app-registry", path = "crates/app-registry", version = "=0.25.0" }
 domain = { package = "dreamer-domain", path = "crates/domain", version = "=0.25.0" }
