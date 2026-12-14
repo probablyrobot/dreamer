@@ -230,30 +230,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "app-model"
-version = "0.25.0"
-dependencies = [
- "dreamer-api",
- "dreamer-app-protocol",
- "dreamer-client",
- "dreamer-platform",
- "dreamer-providers",
- "dreamer-script-runtime",
- "dreamer-view-tree",
- "dreamer-workspace-config",
- "semver",
- "serde",
- "serde_json",
- "tokio",
- "toml 0.8.23",
-]
-
-[[package]]
 name = "app-script"
 version = "0.25.0"
 dependencies = [
- "app-model",
  "dreamer-api",
+ "dreamer-app-model",
  "dreamer-app-protocol",
  "dreamer-view-tree",
  "rquickjs",
@@ -1718,9 +1699,9 @@ dependencies = [
 name = "dreamer-app"
 version = "0.25.0"
 dependencies = [
- "app-model",
  "async-channel",
  "dreamer-api",
+ "dreamer-app-model",
  "dreamer-client",
  "dreamer-environment",
  "dreamer-platform",
@@ -1739,6 +1720,25 @@ dependencies = [
  "terminal-render",
  "tokio",
  "web-engine",
+]
+
+[[package]]
+name = "dreamer-app-model"
+version = "0.25.0"
+dependencies = [
+ "dreamer-api",
+ "dreamer-app-protocol",
+ "dreamer-client",
+ "dreamer-platform",
+ "dreamer-providers",
+ "dreamer-script-runtime",
+ "dreamer-view-tree",
+ "dreamer-workspace-config",
+ "semver",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -1771,8 +1771,8 @@ dependencies = [
 name = "dreamer-cli"
 version = "0.25.0"
 dependencies = [
- "app-model",
  "dreamer-api",
+ "dreamer-app-model",
  "dreamer-app-package",
  "dreamer-app-protocol",
  "dreamer-app-registry",
@@ -1933,8 +1933,8 @@ dependencies = [
 name = "dreamer-server"
 version = "0.25.0"
 dependencies = [
- "app-model",
  "dreamer-api",
+ "dreamer-app-model",
  "dreamer-app-protocol",
  "dreamer-client",
  "dreamer-domain",
@@ -1966,10 +1966,10 @@ dependencies = [
 name = "dreamer-termapp"
 version = "0.25.0"
 dependencies = [
- "app-model",
  "app-script",
  "crossterm",
  "dreamer-api",
+ "dreamer-app-model",
  "dreamer-app-protocol",
  "dreamer-client",
  "dreamer-platform",

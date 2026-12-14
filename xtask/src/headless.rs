@@ -15,7 +15,7 @@ use crate::util::repo_root;
 /// Linux. Add each new UI-free crate here.
 pub const PACKAGES: &[&str] = &[
     "dreamer-api",
-    "app-model",
+    "dreamer-app-model",
     "dreamer-app-protocol",
     "app-script",
     "bench",
@@ -161,6 +161,8 @@ fn check() -> Result<(), String> {
         }
     }
 
+    problems.extend(unpublished_dependencies()?);
+
     if problems.is_empty() {
         println!(
             "headless: ok ({} packages, no GUI, windowing, GPU, or font crates on any target)",
@@ -219,6 +221,57 @@ fn dependency_names(package: &str) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
+/// A crate published to crates.io can only depend on published crates, by
+/// version: `cargo publish` refuses anything else, and that is found out
+/// after the release is out. Dev-dependencies are dropped on publishing
+/// and may be anything.
+fn unpublished_dependencies() -> Result<Vec<String>, String> {
+    let out = cargo()
+        .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
+        .output()
+        .map_err(|e| format!("could not run cargo metadata: {e}"))?;
+    if !out.status.success() {
+        return Err("cargo metadata failed".into());
+    }
+    let meta: serde_json::Value =
+        serde_json::from_slice(&out.stdout).map_err(|e| format!("cargo metadata: {e}"))?;
+    Ok(unpublished(&meta))
+}
+
+fn unpublished(meta: &serde_json::Value) -> Vec<String> {
+    let packages = meta["packages"].as_array().cloned().unwrap_or_default();
+    // `publish` is null when the crate goes to any registry, `[]` for
+    // `publish = false`.
+    let published = |p: &serde_json::Value| p["publish"].is_null();
+    let name = |p: &serde_json::Value| p["name"].as_str().unwrap_or_default().to_owned();
+    let private: BTreeSet<String> = packages
+        .iter()
+        .filter(|p| !published(p))
+        .map(name)
+        .collect();
+    let mut problems = Vec::new();
+    for p in packages.iter().filter(|p| published(p)) {
+        for d in p["dependencies"].as_array().into_iter().flatten() {
+            if d["kind"].as_str() == Some("dev") || d["path"].is_null() {
+                continue;
+            }
+            let dep = d["name"].as_str().unwrap_or_default();
+            if private.contains(dep) {
+                problems.push(format!(
+                    "`{}` is published to crates.io and depends on `{dep}`, which is not (`publish = false`)",
+                    name(p)
+                ));
+            } else if d["req"].as_str() == Some("*") {
+                problems.push(format!(
+                    "`{}` is published to crates.io and depends on `{dep}` by path only; declare it in [workspace.dependencies] with its version",
+                    name(p)
+                ));
+            }
+        }
+    }
+    problems
+}
+
 fn workspace_packages() -> Result<Vec<String>, String> {
     let out = cargo()
         .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
@@ -246,7 +299,30 @@ fn workspace_packages() -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_forbidden;
+    use super::{is_forbidden, unpublished};
+
+    #[test]
+    fn a_published_crate_may_not_depend_on_an_unpublished_or_unversioned_one() {
+        let dep = |name: &str, kind: Option<&str>, req: &str| serde_json::json!({"name": name, "kind": kind, "req": req, "path": "/x"});
+        let meta = serde_json::json!({"packages": [
+            {"name": "private", "publish": [], "dependencies": []},
+            {"name": "lib", "publish": null, "dependencies": []},
+            {"name": "fine", "publish": null, "dependencies": [
+                dep("lib", None, "=1.0.0"),
+                dep("private", Some("dev"), "*"),
+                {"name": "serde", "kind": null, "req": "^1", "path": null},
+            ]},
+            {"name": "bad", "publish": null, "dependencies": [
+                dep("private", None, "*"),
+                dep("lib", Some("build"), "*"),
+            ]},
+            {"name": "tool", "publish": [], "dependencies": [dep("private", None, "*")]},
+        ]});
+        let found = unpublished(&meta);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].contains("`bad`") && found[0].contains("`private`"));
+        assert!(found[1].contains("`bad`") && found[1].contains("`lib` by path only"));
+    }
 
     #[test]
     fn forbidden_names_match_whole_families() {

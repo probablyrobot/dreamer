@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 api.workspace = true
-app-model = { path = "../app-model" }
+app-model.workspace = true
 app-protocol.workspace = true
 rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
 serde_json = "1.0.154"

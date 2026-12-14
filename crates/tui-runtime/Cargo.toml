@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 crossterm = "=0.29.0"
-app-model = { path = "../app-model" }
+app-model.workspace = true
 app-protocol.workspace = true
 app-script = { path = "../app-script" }
 view-tree.workspace = true

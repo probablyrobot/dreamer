@@ -50,7 +50,7 @@ workspace-host.workspace = true
 [dev-dependencies]
 terminal-ghostty = { package = "dreamer-terminal-ghostty", path = "../terminal-ghostty" }
 replica = { path = "../replica" }
-app-model = { path = "../app-model" }
+app-model = { package = "dreamer-app-model", path = "../app-model" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
 
 [lints]

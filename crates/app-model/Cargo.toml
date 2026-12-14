@@ -1,11 +1,15 @@
 [package]
-name = "app-model"
+name = "dreamer-app-model"
 description = "The model of a Dreamer app package: manifest, data, selection, forms, and commands, shared by its presentations"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+publish = true
+
+[lib]
+name = "app_model"
 
 [dependencies]
 api.workspace = true

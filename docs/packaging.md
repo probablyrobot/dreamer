@@ -619,7 +619,9 @@ key and library name (`tmux-backend`, `tmux_backend`), declared once in
 the root `Cargo.toml` under `[workspace.dependencies]` with an exact
 `=X.Y.Z` pin. Bump those pins with the workspace version; a mismatch
 fails to resolve. Dev-dependencies stay path-only, so publishing drops
-them.
+them. A published crate can depend only on published crates: the gate's
+`boundary` stage fails when one depends on a `publish = false` crate or on
+a crate by path alone.
 
 After the release is published, from `main` at the release commit, publish
 every crate marked `publish = true`; Cargo orders them by dependency:
