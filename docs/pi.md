@@ -223,7 +223,7 @@ API as `dream mcp` ([mcp.md](mcp.md#terminal-tools)):
 | `memory_recall`, `memory_remember` | `memory.recall`, `memory.remember`, in the session's project and pi's session ([below](#memory)) |
 | `memory_forget` | `memory.forget`; not at the `observe` level |
 | `claude_code`, `codex` | `terminal.run` of `dream agents delegate` ([below](#delegation-to-claude-code-and-codex)); each only when `agents.pi.delegates` lists it, and not at the `observe` level |
-| `app_new`, `app_check`, `app_preview`, `app_test`, `app_install`, `app_launch`, `app_versions`, `app_info`, `app_rollback`, `app_remove`, `app_prune` | As `dream mcp`'s app tools ([mcp.md](mcp.md#app-tools)), below |
+| `app_new`, `app_check`, `app_preview`, `app_test`, `app_install`, `app_launch`, `app_versions`, `app_info`, `app_search`, `app_rollback`, `app_remove`, `app_prune` | As `dream mcp`'s app tools ([mcp.md](mcp.md#app-tools)), below |
 | `browser_open` | `web.open`, `web.navigate`, as `dream mcp`'s ([mcp.md](mcp.md#browser-tool)); not at the `observe` level |
 | `web_read`, `web_click`, `web_type`, `web_screenshot` | `web.read`, `web.click`, `web.type`, `web.screenshot`, as `dream mcp`'s page tools ([mcp.md](mcp.md#page-tools)); only with `web.inspect` in the grant |
 | `dreamer_profile_commit` | `dream agents profile commit` (below) |
