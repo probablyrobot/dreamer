@@ -619,6 +619,29 @@ pub async fn apply(
         if !pinnable(inv, *w) || info.pins.trim() == NO_PINS {
             continue;
         }
+        // The last pane of the user's own closed: the window goes with
+        // it, rather than staying as a tab of pinned panes alone. Only
+        // pins this window was given count, so a pinned pane the user
+        // moved into a window of its own stays.
+        let given = added(&info.pins);
+        let here: Vec<Option<&str>> = inv
+            .panes
+            .values()
+            .filter_map(|p| (p.window == *w).then_some(p.pin.as_deref()))
+            .collect();
+        if !here.is_empty()
+            && here
+                .iter()
+                .all(|pin| pin.is_some_and(|n| given.contains(&n)))
+        {
+            log::info(format!(
+                "pins: window @{} closed: only pinned panes were left",
+                w.0
+            ));
+            ops::kill_window(conn, *w).await?;
+            changed = true;
+            continue;
+        }
         let listed = parse_entries(&info.pins);
         let mut entries: Vec<Entry> = listed
             .iter()

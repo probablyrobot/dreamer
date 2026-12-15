@@ -405,6 +405,9 @@ Each pin has exactly one of:
 - **Too small.** A window whose other panes would keep fewer than 20
   columns (sides) or 5 rows (top, bottom) gets no pin until it is big
   enough.
+- **Last pane.** When the last pane of your own in a window closes, the
+  window closes with it: no tab is left holding pinned panes alone. A
+  pinned pane you moved into a window of its own stays.
 - **Live.** A change to `pinned:` applies at once: a new pin goes to new
   windows (and open ones with `existing: true`); removing a pin closes its
   panes in every window.
