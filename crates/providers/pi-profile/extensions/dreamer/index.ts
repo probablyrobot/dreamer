@@ -443,6 +443,19 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	tool({
+		name: "app_search",
+		label: "Search apps",
+		description:
+			"Search the apps of the app repositories (Dreamer's own and the ones the user added): each with its id, version, tier (official, or unlisted: from a repository the user added, which nobody has looked at for them), kind, capabilities and the repository it is from. Nothing is fetched or installed; tell the user an app's id, tier and origin before proposing to install it.",
+		parameters: Type.Object({
+			words: Type.Optional(
+				Type.Array(Type.String(), { description: "Words every match has in its id, title or description; none lists every app." }),
+			),
+		}),
+		run: (p) => appTools().search(p),
+	});
+
+	tool({
 		name: "app_info",
 		label: "App version",
 		description:

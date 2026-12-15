@@ -1133,6 +1133,11 @@ export class Apps {
 		return this.appJson(["versions", p.id]);
 	}
 
+	/** `dream app search`: a word is never an option. */
+	search(p: { words?: string[] }): Promise<Record<string, unknown>> {
+		return this.appJson(["search", ...(p.words ?? []).filter((w) => !w.startsWith("-"))]);
+	}
+
 	/** `dream app info`. */
 	info(p: { id: string; version?: string }): Promise<Record<string, unknown>> {
 		return this.appJson(["info", p.version ? `${p.id}@${p.version}` : p.id]);
