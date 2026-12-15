@@ -380,7 +380,7 @@ Each pin has exactly one of:
 | Key | Meaning |
 | --- | --- |
 | `side` | `left`, `right` (default), `top`, or `bottom`. The pane spans the window's whole height (left, right) or width (top, bottom); with pins on several sides, a later pin spans what the earlier ones left. |
-| `size` | `30%`: a share of the window's width (sides) or height (top, bottom), 5% to 80%. `34`: columns or rows, 1 to 500. Default `25%`. With several pins on one side, a share is of what the pins before it left. |
+| `size` | `30%`: a share of the window's width (sides) or height (top, bottom), 5% to 80%. `34`: columns or rows, 1 to 500. Default `25%`. With several pins on one side, each has its own size, and a share is still of the whole window. |
 | `name` | Letters, digits, `-` and `_`, unique among the pins. At most 40 characters. Default: the program's name, the page's host, or the app's name, with `-` for any other character (`dreamer.notifications` is `dreamer-notifications`, `example.com` is `example-com`) and `-2`, `-3` for a repeat. `dream pin list` shows each pin's name. |
 | `windows.except` | Window names that get no pin. |
 | `existing` | `true` also adds it to windows that were open when the pin came into force. Default `false`: open windows are left as they are. |
@@ -394,8 +394,9 @@ Each pin has exactly one of:
   `kill-pane`, or the program ending) and it stays closed in that window;
   other windows keep theirs. `dream pin show NAME` adds it back to the
   current window, and `dream pin hide NAME` closes it there. Hiding a pin
-  and showing it again leaves the window's other panes the sizes they
-  had when it is the window's only pin.
+  and showing it again leaves the window's other pins at their sizes,
+  and its other panes the sizes they had when the same pins are shown
+  beside it as when it was hidden.
 - **Sizes.** A share (`30%`) scales with the window; a number of cells
   is put back when the window is resized (tmux alone would take a shrink
   from the last pane). Resize a pinned pane yourself, or move it away

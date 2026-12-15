@@ -385,41 +385,154 @@ fn rect(inv: &Inventory, pane: TmuxPaneId) -> Option<domain::CellRect> {
     }
 }
 
+/// How deep each pane of a layout is: 0 for the root's own pane, one more
+/// for each split around it. A pin added later is around the ones before
+/// it, so it is less deep.
+fn depths(node: &domain::LayoutNode, depth: u32, out: &mut BTreeMap<TmuxPaneId, u32>) {
+    match node {
+        domain::LayoutNode::Pane { pane, .. } => {
+            out.insert(*pane, depth);
+        }
+        domain::LayoutNode::Split { children, .. } => {
+            for c in children {
+                depths(c, depth + 1, out);
+            }
+        }
+    }
+}
+
+/// Whether the pane at `r` is still at `side` of window `w`: nothing but
+/// pins lies between it and that edge (another pin on the same side goes
+/// outside it).
+fn at_side(
+    inv: &Inventory,
+    w: TmuxWindowId,
+    pane: TmuxPaneId,
+    r: domain::CellRect,
+    side: PinSide,
+) -> bool {
+    let end = |a: u16, b: u16| u32::from(a) + u32::from(b);
+    let Some(domain::WindowLayout::Tiled(node)) = inv.windows.get(&w).map(|i| &i.layout) else {
+        return false;
+    };
+    node.panes().into_iter().all(|(other, o)| {
+        let beyond = match side {
+            PinSide::Left => end(o.x, o.cols) <= u32::from(r.x),
+            PinSide::Right => u32::from(o.x) >= end(r.x, r.cols),
+            PinSide::Top => end(o.y, o.rows) <= u32::from(r.y),
+            PinSide::Bottom => u32::from(o.y) >= end(r.y, r.rows),
+        };
+        other == pane || !beyond || inv.panes.get(&other).is_some_and(|p| p.pin.is_some())
+    })
+}
+
+/// Give the pins across one direction of window `w` (left and right, or
+/// top and bottom) their configured sizes again, after one of them was
+/// added, closed or sized: tmux takes the room for a pane that spans the
+/// window from every pane beside it, and gives a closed one's room back
+/// the same way, so the other pins of that direction change with it.
+///
+/// The ones around the others go first, since sizing a pin moves the ones
+/// inside it and never the ones around it: `added` (panes made since
+/// `inv` was read, the last one outermost), then the pins `inv` has, by
+/// their depth in the layout. A pin the user sized or moved, `gone` (a
+/// pin whose pane was just closed) and a pin the window has no room for
+/// are left alone. `entries` records each size given.
+async fn settle(
+    conn: &Connection,
+    inv: &Inventory,
+    w: TmuxWindowId,
+    pins: &[Pin],
+    entries: &mut [Entry],
+    (added, gone): (&[(String, TmuxPaneId)], Option<&str>),
+    vertical: bool,
+) -> Result<(), CommandError> {
+    let across = |name: &str| {
+        pins.iter()
+            .find(|p| p.name == name && p.side.vertical() == vertical)
+    };
+    if inv.windows.get(&w).is_none_or(|i| i.zoomed) {
+        // Sized when the window is no longer zoomed.
+        for e in entries.iter_mut() {
+            if e.size != Sizing::User && across(&e.name).is_some() {
+                e.size = Sizing::Added;
+            }
+        }
+        return Ok(());
+    }
+    let mut depth = BTreeMap::new();
+    if let Some(domain::WindowLayout::Tiled(node)) = inv.windows.get(&w).map(|i| &i.layout) {
+        depths(node, 0, &mut depth);
+    }
+    let mut order: Vec<(&Pin, TmuxPaneId)> = added
+        .iter()
+        .rev()
+        .filter_map(|(name, pane)| Some((across(name)?, *pane)))
+        .collect();
+    let mut there: Vec<(u32, &Pin, TmuxPaneId)> = inv
+        .panes
+        .iter()
+        .filter(|(_, p)| p.window == w)
+        .filter_map(|(id, p)| {
+            let name = p.pin.as_deref()?;
+            if Some(name) == gone || added.iter().any(|(n, _)| n == name) {
+                return None;
+            }
+            let pin = across(name)?;
+            let at = rect(inv, *id).is_some_and(|r| at_side(inv, w, *id, r, pin.side));
+            at.then(|| (depth.get(id).copied().unwrap_or(u32::MAX), pin, *id))
+        })
+        .collect();
+    there.sort_by_key(|(d, _, id)| (*d, id.0));
+    order.extend(there.into_iter().map(|(_, pin, id)| (pin, id)));
+    let (cols, rows) = window_size(inv, w);
+    let extent = if vertical { cols } else { rows };
+    for (pin, pane) in order {
+        let Some(entry) = entries.iter_mut().find(|e| e.name == pin.name) else {
+            continue;
+        };
+        if entry.size == Sizing::User || !fits(pin, cols, rows) {
+            continue;
+        }
+        let n = pin.size.cells(extent);
+        let (c, r) = if vertical {
+            (Some(n), None)
+        } else {
+            (None, Some(n))
+        };
+        ops::resize_pane(conn, pane, c, r).await?;
+        entry.size = Sizing::Set { set: n, extent };
+    }
+    Ok(())
+}
+
 /// Keep a pin's size in window `w`: the configured size again after the
 /// window's size changed, a new configured size, and nothing once the
-/// user sized or moved it. Returns the entry's new state when it changed.
+/// user sized or moved it. Returns the entry's new state when it changed,
+/// and whether the pane was given a size (the pins of its direction are
+/// then settled, [`settle`]).
 async fn keep_size(
     conn: &Connection,
     inv: &Inventory,
     w: TmuxWindowId,
     pin: &Pin,
     state: Sizing,
-) -> Result<Option<Sizing>, CommandError> {
+) -> Result<(Option<Sizing>, bool), CommandError> {
     if state == Sizing::User || inv.windows.get(&w).is_none_or(|i| i.zoomed) {
-        return Ok(None);
+        return Ok((None, false));
     }
     let Some((pane, _)) = inv
         .panes
         .iter()
         .find(|(_, p)| p.window == w && p.pin.as_deref() == Some(pin.name.as_str()))
     else {
-        return Ok(None);
+        return Ok((None, false));
     };
     let (Some(r), (cols, rows)) = (rect(inv, *pane), window_size(inv, w)) else {
-        return Ok(None);
+        return Ok((None, false));
     };
-    let (x, y, width, height) = (
-        u32::from(r.x),
-        u32::from(r.y),
-        u32::from(r.cols),
-        u32::from(r.rows),
-    );
-    let at_side = match pin.side {
-        PinSide::Left => x == 0,
-        PinSide::Right => x + width == cols,
-        PinSide::Top => y == 0,
-        PinSide::Bottom => y + height == rows,
-    };
+    let (width, height) = (u32::from(r.cols), u32::from(r.rows));
+    let at_side = at_side(inv, w, *pane, r, pin.side);
     let (actual, extent) = if pin.side.vertical() {
         (width, cols)
     } else {
@@ -432,9 +545,9 @@ async fn keep_size(
         actual
     };
     Ok(match decide(state, actual, extent, desired, at_side) {
-        Resize::Keep => None,
-        Resize::User => Some(Sizing::User),
-        Resize::Record(n) => Some(Sizing::Set { set: n, extent }),
+        Resize::Keep => (None, false),
+        Resize::User => (Some(Sizing::User), false),
+        Resize::Record(n) => (Some(Sizing::Set { set: n, extent }), false),
         Resize::To(n) => {
             let (c, r) = if pin.side.vertical() {
                 (Some(n), None)
@@ -442,7 +555,7 @@ async fn keep_size(
                 (None, Some(n))
             };
             ops::resize_pane(conn, *pane, c, r).await?;
-            Some(Sizing::Set { set: n, extent })
+            (Some(Sizing::Set { set: n, extent }), true)
         }
     })
 }
@@ -514,12 +627,18 @@ pub async fn apply(
             .collect();
         let mut dirty = entries.len() != listed.len();
         let (cols, rows) = window_size(inv, *w);
+        // The directions (across the width, across the height) in which
+        // a pin was added or given a size: their pins are settled below.
+        let mut unsettled = [false, false];
+        let mut made: Vec<(String, TmuxPaneId)> = Vec::new();
         for pin in pins {
             if let Some(i) = entries.iter().position(|e| e.name == pin.name) {
-                if let Some(next) = keep_size(conn, inv, *w, pin, entries[i].size).await? {
+                let (next, sized) = keep_size(conn, inv, *w, pin, entries[i].size).await?;
+                if let Some(next) = next {
                     entries[i].size = next;
                     dirty = true;
                 }
+                unsettled[usize::from(pin.side.vertical())] |= sized;
                 continue;
             }
             if pin.except.contains(&info.name) {
@@ -539,6 +658,13 @@ pub async fn apply(
                     size: Sizing::Added,
                 });
                 dirty = true;
+                unsettled[usize::from(pin.side.vertical())] = true;
+                made.push((pin.name.clone(), pane));
+            }
+        }
+        for vertical in [false, true] {
+            if unsettled[usize::from(vertical)] {
+                settle(conn, inv, *w, pins, &mut entries, (&made, None), vertical).await?;
             }
         }
         if dirty {
@@ -597,29 +723,48 @@ pub async fn show(
         return Ok(Some(*pane));
     }
     let pane = add(state, conn, inv, w, pin).await?;
-    if pane.is_some() {
+    if let Some(new) = pane {
         let listed = inv
             .windows
             .get(&w)
             .map(|i| i.pins.clone())
             .unwrap_or_default();
-        let entries = with_added(parse_entries(&listed), &pin.name, true);
+        let mut entries = with_added(parse_entries(&listed), &pin.name, true);
+        // The pins first, then the other panes within what is left.
+        let pins = state.pins.lock().map(|p| p.clone()).unwrap_or_default();
+        let added = [(pin.name.clone(), new)];
+        let vertical = pin.side.vertical();
+        settle(conn, inv, w, &pins, &mut entries, (&added, None), vertical).await?;
         list_on(conn, w, &entries).await?;
         restore_sizes(conn, inv, w, &pin.name).await;
     }
     Ok(pane)
 }
 
-/// A hidden pin, and the size each other pane of its window had then:
-/// `(pane, cols, rows)`.
-type KeptSizes = (String, Vec<(u32, u16, u16)>);
+/// A hidden pin, the size each other pane of its window had then (`(pane,
+/// cols, rows)`), and the other pins shown there then (`None` in a record
+/// written before these were kept).
+type KeptSizes = (String, Vec<(u32, u16, u16)>, Option<Vec<String>>);
 
 /// The sizes kept for each pin hidden in a window, from the window's
 /// option: `(pin, [(pane, cols, rows)])`.
 fn parse_sizes(text: &str) -> Vec<KeptSizes> {
     text.split(';')
         .filter_map(|entry| {
-            let (pin, panes) = entry.split_once('|')?;
+            let (pin, rest) = entry.split_once('|')?;
+            let (panes, beside) = match rest.split_once('|') {
+                Some((panes, names)) => (
+                    panes,
+                    Some(
+                        names
+                            .split(',')
+                            .filter(|n| !n.is_empty())
+                            .map(str::to_owned)
+                            .collect(),
+                    ),
+                ),
+                None => (rest, None),
+            };
             let panes = panes
                 .split(',')
                 .filter_map(|p| {
@@ -632,22 +777,39 @@ fn parse_sizes(text: &str) -> Vec<KeptSizes> {
                     ))
                 })
                 .collect();
-            Some((pin.to_owned(), panes))
+            Some((pin.to_owned(), panes, beside))
         })
         .collect()
 }
 
 fn format_sizes(all: &[KeptSizes]) -> String {
     all.iter()
-        .map(|(pin, panes)| {
+        .map(|(pin, panes, beside)| {
             let panes: Vec<String> = panes
                 .iter()
                 .map(|(id, c, r)| format!("%{id}:{c}x{r}"))
                 .collect();
-            format!("{pin}|{}", panes.join(","))
+            match beside {
+                Some(names) => format!("{pin}|{}|{}", panes.join(","), names.join(",")),
+                None => format!("{pin}|{}", panes.join(",")),
+            }
         })
         .collect::<Vec<_>>()
         .join(";")
+}
+
+/// The pins shown in window `w` other than `name`, in order.
+fn pins_shown(inv: &Inventory, w: TmuxWindowId, name: &str) -> Vec<String> {
+    let mut names: Vec<String> = inv
+        .panes
+        .values()
+        .filter(|p| p.window == w)
+        .filter_map(|p| p.pin.clone())
+        .filter(|n| n != name)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 /// Keep the sizes the window's other panes have now, for `restore_sizes`
@@ -667,25 +829,28 @@ async fn keep_sizes(conn: &Connection, inv: &Inventory, w: TmuxWindowId, name: &
         .await
         .unwrap_or_default();
     let mut all = parse_sizes(&kept);
-    all.retain(|(pin, _)| pin != name);
-    all.push((name.to_owned(), panes));
+    all.retain(|(pin, _, _)| pin != name);
+    all.push((name.to_owned(), panes, Some(pins_shown(inv, w, name))));
     let _ = ops::set_window_option(conn, w, ops::WINDOW_PIN_SIZES, &format_sizes(&all)).await;
 }
 
 /// Give the window's panes the sizes they had when pin `name` was hidden
-/// (those that are still there), and forget them.
+/// (those that are still there), and forget them. They are for the pins
+/// that were shown beside it then: with other pins shown now, the panes
+/// have other room to share, and are left as tmux made them.
 async fn restore_sizes(conn: &Connection, inv: &Inventory, w: TmuxWindowId, name: &str) {
     let Ok(kept) = ops::window_option(conn, w, ops::WINDOW_PIN_SIZES).await else {
         return;
     };
     let mut all = parse_sizes(&kept);
-    let Some(at) = all.iter().position(|(pin, _)| pin == name) else {
+    let Some(at) = all.iter().position(|(pin, _, _)| pin == name) else {
         return;
     };
-    let (_, panes) = all.remove(at);
+    let (_, panes, beside) = all.remove(at);
+    let same = beside.is_none_or(|then| then == pins_shown(inv, w, name));
     for (id, cols, rows) in panes {
         let pane = TmuxPaneId(id);
-        if inv.panes.get(&pane).is_some_and(|p| p.window == w) {
+        if same && inv.panes.get(&pane).is_some_and(|p| p.window == w) {
             // One a split no longer allows is left as tmux made it.
             let _ =
                 ops::resize_pane(conn, pane, Some(u32::from(cols)), Some(u32::from(rows))).await;
@@ -701,6 +866,7 @@ pub async fn hide(
     inv: &Inventory,
     w: TmuxWindowId,
     name: &str,
+    pins: &[Pin],
 ) -> Result<bool, CommandError> {
     let panes: Vec<TmuxPaneId> = inv
         .panes
@@ -714,15 +880,43 @@ pub async fn hide(
         .get(&w)
         .map(|i| i.pins.clone())
         .unwrap_or_default();
-    let entries = parse_entries(&listed);
+    let mut entries = parse_entries(&listed);
     if !entries.iter().any(|e| e.name == name) && inv.windows.contains_key(&w) {
-        list_on(conn, w, &with_added(entries, name, false)).await?;
+        entries = with_added(entries, name, false);
+        list_on(conn, w, &entries).await?;
     }
     if !panes.is_empty() {
         keep_sizes(conn, inv, w, name).await;
     }
     for p in &panes {
         ops::kill_pane(conn, *p).await?;
+    }
+    // The room it had went to every pane beside it: the other pins of its
+    // direction get their sizes again, when the window is still there.
+    let others = inv
+        .panes
+        .iter()
+        .any(|(id, p)| p.window == w && !panes.contains(id));
+    if let (false, true, Some(pin)) = (
+        panes.is_empty(),
+        others,
+        pins.iter().find(|p| p.name == name),
+    ) {
+        let before = entries.clone();
+        let vertical = pin.side.vertical();
+        settle(
+            conn,
+            inv,
+            w,
+            pins,
+            &mut entries,
+            (&[], Some(name)),
+            vertical,
+        )
+        .await?;
+        if entries != before {
+            list_on(conn, w, &entries).await?;
+        }
     }
     Ok(!panes.is_empty())
 }
@@ -741,6 +935,7 @@ pub async fn close_views(
         return Ok(false);
     };
     let inv = ep.tracker.inventory();
+    let pins = state.pins.lock().map(|p| p.clone()).unwrap_or_default();
     let shown: Vec<(TmuxPaneId, TmuxWindowId, Option<String>)> = inv
         .panes
         .iter()
@@ -761,7 +956,7 @@ pub async fn close_views(
             Some(name) if hidden.contains(&(*window, name)) => Ok(()),
             Some(name) => {
                 hidden.push((*window, name));
-                hide(&ep.conn, inv, *window, name).await.map(|_| ())
+                hide(&ep.conn, inv, *window, name, &pins).await.map(|_| ())
             }
             None => ops::kill_pane(&ep.conn, *pane).await,
         };
@@ -918,7 +1113,7 @@ pub async fn change(
             None
         }
     } else {
-        hide(&ep.conn, inv, window, &pin.name)
+        hide(&ep.conn, inv, window, &pin.name, &pins)
             .await
             .map_err(refused)?;
         None
