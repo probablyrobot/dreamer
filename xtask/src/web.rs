@@ -1230,14 +1230,16 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
         .lines()
         .map(str::to_owned)
         .collect();
-    // Chromium was started and has ended: it left no copy of the app's
-    // bundle in the user's temporary folder. Any it did leave is removed.
+    // Chromium has ended: it left no copy of the app's bundle in the
+    // user's temporary folder, whether or not the window was drawn (the
+    // first run starts Chromium before anything needs to be seen). Any it
+    // did leave is removed.
     let left: Vec<PathBuf> = bundle_copies().difference(&copies).cloned().collect();
     for copy in &left {
         let _ = std::fs::remove_dir_all(copy);
     }
     match result.status.code() {
-        Some(0) if !left.is_empty() => {
+        Some(0 | 5) if !left.is_empty() => {
             return Err(format!(
                 "the web smoke left {} cop{} of the app's bundle behind (removed): {}",
                 left.len(),
