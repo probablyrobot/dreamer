@@ -9,6 +9,28 @@ and have no release.
 Under each version, "Internal" lists changes to the tests, the gate, the
 benchmarks, and the release process that do not change what Dreamer does.
 
+## 0.25.1 (2026-12-15)
+
+- Dreamer Web no longer leaves a copy of the app's bundle in your
+  temporary folder each time it starts. Each copy was the size of the
+  app, and they were never removed. Copies left by earlier versions stay
+  until you delete them (macOS: the `dev.dreamer.Dreamer.code_sign_clone`
+  folder beside your user cache folder). An installed Dreamer Web is
+  replaced by this update (#818).
+- The install script adds Rust's `wasm32-unknown-unknown` target where
+  rustup is installed, so `dream app build` can build a web app written
+  in Rust. It never installs Rust, and `--no-rust-target` leaves the
+  target out (#820).
+
+Internal
+
+- `app-model` is published as `dreamer-app-model`, and the gate refuses a
+  published crate that depends on an unpublished one (#816).
+- A CLI test that fails on a `dream` command prints the daemon's log
+  (#817).
+- The gate's web smoke fails when a run leaves a copy of the app's bundle
+  behind (#818, #819).
+
 ## 0.25.0 (2026-12-13)
 
 - The app registry: one list of apps from many authors, kept as a git
