@@ -588,3 +588,41 @@ async fn several_pins_on_a_side_keep_their_sizes_through_hide_and_show() {
     assert_eq!(shell(&t), [142], "{t:?}");
     stays(&c, "the sizes stay after showing them", sized).await;
 }
+
+/// A window goes when the last pane of the user's own in it closes: no
+/// tab is left holding pinned panes alone. Other windows keep theirs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_left_with_pinned_panes_alone_closes() {
+    let s = Setup::new(&format!(
+        "{BASE}pinned:
+  - {{exec: [sleep, '600'], side: right, size: 20, name: meter}}
+  - {{exec: [sleep, '601'], side: bottom, size: 5, name: log}}
+"
+    ));
+    let c = s.client().await;
+    topology(&c).await;
+    let (a, b) = (s.window("a"), s.window("b"));
+    let t = until(&c, "both pins in both windows", |t| {
+        [a, b]
+            .iter()
+            .all(|w| pinned(t, *w, "meter").len() == 1 && pinned(t, *w, "log").len() == 1)
+    })
+    .await;
+    let own = |t: &api::Topology, w: u32| -> Vec<u32> {
+        t.panes
+            .iter()
+            .filter(|p| p.window == w && p.pin.is_none())
+            .map(|p| p.id)
+            .collect()
+    };
+    s.kill(own(&t, a)[0]);
+    let t = until(&c, "the window gone with its last own pane", |t| {
+        !t.windows.iter().any(|w| w.id == a)
+    })
+    .await;
+    assert!(!t.panes.iter().any(|p| p.window == a), "{t:?}");
+    stays(&c, "the other window keeps its panes", |t| {
+        own(t, b).len() == 1 && pinned(t, b, "meter").len() == 1 && pinned(t, b, "log").len() == 1
+    })
+    .await;
+}
