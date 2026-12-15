@@ -528,3 +528,63 @@ async fn hiding_and_showing_a_pin_keeps_the_other_panes_sizes() {
     .await;
     assert_eq!(widths(&t), before);
 }
+
+/// Several pins on one side each keep the size they were given, a number
+/// of cells exactly and a share as a share of the window; and hiding and
+/// showing them leaves every pane as wide as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn several_pins_on_a_side_keep_their_sizes_through_hide_and_show() {
+    let s = Setup::new(&format!(
+        "{BASE}pinned:
+  - {{exec: [sleep, '600'], side: left, size: 20, name: cells}}
+  - {{exec: [sleep, '601'], side: left, size: 10%, name: share}}
+  - {{exec: [sleep, '602'], side: right, size: 15, name: far}}
+"
+    ));
+    let c = s.client().await;
+    topology(&c).await;
+    let w = s.window("work");
+    s.resize_window(w, 200);
+    let sized = |t: &api::Topology| {
+        window(t, w).width == 200
+            && width_of(t, w, "cells") == Some(20)
+            && width_of(t, w, "share") == Some(20)
+            && width_of(t, w, "far") == Some(15)
+    };
+    let t = until(&c, "the three pins at their sizes", sized).await;
+    let shell = |t: &api::Topology| -> Vec<u32> {
+        t.panes
+            .iter()
+            .filter(|p| p.window == w && p.pin.is_none())
+            .map(|p| p.width)
+            .collect()
+    };
+    // 200 columns less the pins and the three lines between the panes.
+    assert_eq!(shell(&t), [142], "{t:?}");
+    stays(&c, "the sizes stay", sized).await;
+
+    let request = |name: &str| api::PinsRequest {
+        name: Some(name.into()),
+        window: Some(w),
+        ..api::PinsRequest::default()
+    };
+    // One hidden: the others keep theirs, and its room goes to the shell.
+    pins(&c, request("share"), false).await;
+    let t = until(&c, "one pin hidden, the others as they were", |t| {
+        pinned(t, w, "share").is_empty()
+            && width_of(t, w, "cells") == Some(20)
+            && width_of(t, w, "far") == Some(15)
+    })
+    .await;
+    assert_eq!(shell(&t), [163], "{t:?}");
+    pins(&c, request("cells"), false).await;
+    until(&c, "two pins hidden", |t| {
+        pinned(t, w, "cells").is_empty() && width_of(t, w, "far") == Some(15)
+    })
+    .await;
+    pins(&c, request("share"), true).await;
+    pins(&c, request("cells"), true).await;
+    let t = until(&c, "the pins back at their sizes", sized).await;
+    assert_eq!(shell(&t), [142], "{t:?}");
+    stays(&c, "the sizes stay after showing them", sized).await;
+}
