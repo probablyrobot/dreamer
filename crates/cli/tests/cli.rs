@@ -2112,6 +2112,44 @@ fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() 
     install(true);
     assert_eq!(std::fs::read_to_string(&skill).expect("skill"), shipped);
 
+    // Rust's WebAssembly target is added where rustup is and the target
+    // is not there yet, and never with --no-rust-target; no rustup was on
+    // the path until now, and nothing was said of it. (A stand-in rustup:
+    // it records what it was asked and lists what it "added".)
+    assert!(!said.contains("wasm32"), "{said}");
+    let rustup = tools.join("rustup");
+    let asked = cli.root.join("rustup-asked");
+    std::fs::write(
+        &rustup,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{asked}'\n\
+             if [ \"$*\" = 'target list --installed' ]; then echo aarch64-apple-darwin; \
+             grep -qx 'target add wasm32-unknown-unknown' '{asked}' && echo wasm32-unknown-unknown; fi\n\
+             exit 0\n",
+            asked = asked.display()
+        ),
+    )
+    .expect("rustup");
+    std::fs::set_permissions(&rustup, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let (ok, said) = run(true, &["--no-rust-target"]);
+    assert!(ok && !said.contains("wasm32") && !asked.exists(), "{said}");
+    let said = install(true);
+    assert!(
+        said.contains("added Rust's wasm32-unknown-unknown target"),
+        "{said}"
+    );
+    let said = install(true);
+    assert!(!said.contains("wasm32"), "added twice: {said}");
+    let asked_text = std::fs::read_to_string(&asked).expect("asked");
+    assert_eq!(
+        asked_text
+            .matches("target add wasm32-unknown-unknown")
+            .count(),
+        1,
+        "{asked_text}"
+    );
+    std::fs::remove_file(&rustup).expect("remove");
+
     // A tmux older than the one Dreamer requires is said, at the
     // end, with its version; the install goes through.
     let old_tmux = tools.join("tmux");

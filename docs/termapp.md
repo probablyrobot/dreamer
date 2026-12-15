@@ -873,10 +873,12 @@ The page loads the result as a module:
   (`rustup target add wasm32-unknown-unknown`), and the `wasm-bindgen`
   program at exactly the version of the `wasm-bindgen` crate in the
   crate's `Cargo.lock` (`cargo install wasm-bindgen-cli --version
-  VERSION --locked`). Dreamer installs neither: when one is missing, or
-  the versions differ, the build stops and prints the command that adds
-  it. `DREAMER_WASM_BINDGEN` names a `wasm-bindgen` that is not on
-  `PATH`.
+  VERSION --locked`). The build installs neither: when one is missing, or
+  the versions differ, it stops and prints the command that adds it. The
+  install script adds the target where rustup is installed (see
+  [install.md](install.md#web-apps-in-rust)); `wasm-bindgen` is yours to
+  install, since its version is the crate's. `DREAMER_WASM_BINDGEN` names
+  a `wasm-bindgen` that is not on `PATH`.
 - **Built files and their sources.** The build records a digest of the
   crate's sources (`Cargo.toml`, `Cargo.lock`, `build.rs`, `src/`) in
   `dreamer-build.json` beside the built files. `dream app check`, `pack`

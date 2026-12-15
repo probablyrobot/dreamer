@@ -324,6 +324,20 @@ claude plugin install dreamer@dreamer
 [MCP](mcp.md#connect-claude-code-codex-or-opencode) covers Codex,
 opencode, other clients, and how much the agent may do.
 
+## Web apps in Rust
+
+Building a web app written in Rust (`dream app build`, see
+[termapp.md](termapp.md)) compiles it to WebAssembly, which needs Rust's
+`wasm32-unknown-unknown` target. Where [rustup](https://rustup.rs) is
+installed, the install script adds that target to your default toolchain
+(`rustup target add wasm32-unknown-unknown`, one download), on macOS
+and on Linux, for the per-user install and the Arch package alike. It
+never installs Rust: without rustup it does nothing, and you can add the
+target yourself later. `--no-rust-target` (or `DREAMER_RUST_TARGET=0`)
+leaves it out. The `.deb` and `.rpm` packages run no script, so with
+them you add the target yourself. Installing or running an app that is
+already built needs none of this.
+
 ## Build from source
 
 See [Building Dreamer](building.md).

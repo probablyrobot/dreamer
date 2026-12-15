@@ -48,11 +48,18 @@
 #                      that has its directory here (~/.claude, ~/.codex,
 #                      ~/.config/opencode), and an update brings them up
 #                      to date
+#   --no-rust-target   do not add Rust's wasm32-unknown-unknown target.
+#                      Without this the script adds it where rustup is
+#                      installed (`rustup target add`, one download of Rust's
+#                      library for it): `dream app build` needs it to build a
+#                      web app written in Rust. Without rustup nothing is
+#                      done
 #   --uninstall        remove what this script installed
 #
 # Environment: DREAMER_VERSION, DREAMER_PREFIX and DREAMER_APP_DIR mirror
 # the options; DREAMER_WEB=1 is --web and DREAMER_WEB=0 is --no-web;
-# DREAMER_SKILLS=0 is --no-skills. Run
+# DREAMER_SKILLS=0 is --no-skills; DREAMER_RUST_TARGET=0 is
+# --no-rust-target. Run
 # it again, or `dream update`, to update. A running Dreamer server is
 # restarted on the new version (tmux sessions keep running);
 # DREAMER_NO_RESTART=1 leaves it as it is. Dreamer Web is made for one
@@ -95,6 +102,8 @@ WEB_FROM=""
 WEB_FAILED=0
 # Agent skills: written unless 0.
 SKILLS="${DREAMER_SKILLS:-1}"
+# Rust's WebAssembly target: added where rustup is, unless 0.
+RUST_TARGET="${DREAMER_RUST_TARGET:-1}"
 
 say() { printf 'dreamer: %s\n' "$*"; }
 die() { printf 'dreamer: error: %s\n' "$*" >&2; exit 1; }
@@ -112,6 +121,7 @@ while [ $# -gt 0 ]; do
     --web-from) WEB_FROM="${2:?--web-from needs an archive, a directory or an address}"; WEB=1; shift 2 ;;
     --no-web) WEB=0; shift ;;
     --no-skills) SKILLS=0; shift ;;
+    --no-rust-target) RUST_TARGET=0; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     -h|--help) sed -n '2,/^# Arch layout:/p' "$0" 2>/dev/null | sed -e '$d' -e 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
@@ -336,6 +346,24 @@ server_running() {
   fi
 }
 
+# Rust's WebAssembly target, which `dream app build` compiles a web app
+# written in Rust for: added to the user's default toolchain where rustup
+# is installed and the target is not there yet. Rust itself is never
+# installed. A failure is only said: Dreamer is installed without it.
+add_rust_target() {
+  [ "$RUST_TARGET" = 0 ] && return 0
+  command -v rustup >/dev/null 2>&1 || return 0
+  WASM=wasm32-unknown-unknown
+  rustup target list --installed 2>/dev/null | grep -qx "$WASM" && return 0
+  if WHY="$(rustup target add "$WASM" 2>&1)"; then
+    say "added Rust's $WASM target, for web apps written in Rust (--no-rust-target leaves it out)"
+  else
+    say "could not add Rust's $WASM target: $(printf '%s\n' "$WHY" | tail -n 1)"
+    say "  add it later with: rustup target add $WASM"
+  fi
+  return 0
+}
+
 # Dreamer's skills for the coding agents this user has, from the version
 # just installed, so an update brings them up to date. An agent is here
 # when its own directory is; none is made for an agent that is not. Only
@@ -479,6 +507,7 @@ if [ "$OS" = Darwin ]; then
   restart_server
   add_web
   add_skills
+  add_rust_target
   path_note
   if [ "$RUNNING" = 1 ]; then
     say "Dreamer is open: quit and reopen it to use $VER (your tmux sessions keep running)"
@@ -534,6 +563,7 @@ if [ "$MODE" = pacman ]; then
   restart_server
   add_web
   add_skills
+  add_rust_target
   say "run \`dreamer\` (or find Dreamer in your app launcher)"
   exit "$WEB_FAILED"
 fi
@@ -587,6 +617,7 @@ say "installed $VER into $HOME_DIR"
 restart_server
 add_web
 add_skills
+add_rust_target
 path_note
 say "run \`dreamer\` (or find Dreamer in your app launcher)"
 tmux_note
