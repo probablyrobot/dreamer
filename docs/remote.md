@@ -292,6 +292,16 @@ installed `dream shutdown` stops it on the host; a daemon from another
 build is stopped by the process ID in its startup lock. Then the
 coordinator connects to the new one.
 
+**A host with the install script's per-user install** (`install.sh`
+without root, on Linux other than Arch) keeps Dreamer, desktop included,
+under `~/.local/share/dreamer`: the same place the server goes. There
+the server alone takes the desktop's place, and `dreamer` on the host no
+longer starts. The plan has a step that says so before you agree, and
+the result says it again, each with the command that installs the
+desktop again at the new version, run on the host:
+`dream update --version VERSION`. The earlier version's files stay in
+`~/.local/share/dreamer/versions`.
+
 ## Upgrading a server
 
 `hosts.upgrade` installs the reviewed plan, then restarts the host's

@@ -39,7 +39,7 @@ const BASE: &str = ".local/share/dreamer";
 /// `system-version <what it prints>`, `system-desktop <path>` if `dreamer`
 /// is beside it, and `system-owner <manager> <its answer>` if pacman,
 /// dpkg, or rpm owns it. Read by [`system_install`].
-const PROBE: &str = r#"uname -s; uname -m; printf '%s\n' "$HOME"; v="$HOME/.local/share/dreamer/current/VERSION"; if [ -f "$v" ]; then head -n 1 "$v"; else echo none; fi; d=$(command -v dream 2>/dev/null || true); case "$d" in /*) r=$(readlink -f "$d" 2>/dev/null || echo "$d");; *) r=;; esac; h=$(readlink -f "$HOME" 2>/dev/null || echo "$HOME"); case "$r" in ""|"$HOME"/.local/share/dreamer/*|"$h"/.local/share/dreamer/*) ;; *) echo "system $r"; echo "system-version $("$r" --version 2>/dev/null | head -n 1)"; b="${r%/*}/dreamer"; if [ -x "$b" ]; then echo "system-desktop $b"; fi; if command -v pacman >/dev/null 2>&1 && o=$(pacman -Qqo "$r" 2>/dev/null); then echo "system-owner pacman $o"; elif command -v dpkg-query >/dev/null 2>&1 && o=$(dpkg-query -S "$r" 2>/dev/null); then echo "system-owner dpkg $o"; elif command -v rpm >/dev/null 2>&1 && o=$(rpm -qf --qf "%{NAME}\n" "$r" 2>/dev/null); then echo "system-owner rpm $o"; fi;; esac"#;
+const PROBE: &str = r#"uname -s; uname -m; printf '%s\n' "$HOME"; v="$HOME/.local/share/dreamer/current/VERSION"; if [ -f "$v" ]; then head -n 1 "$v"; else echo none; fi; d=$(command -v dream 2>/dev/null || true); case "$d" in /*) r=$(readlink -f "$d" 2>/dev/null || echo "$d");; *) r=;; esac; h=$(readlink -f "$HOME" 2>/dev/null || echo "$HOME"); case "$r" in ""|"$HOME"/.local/share/dreamer/*|"$h"/.local/share/dreamer/*) ;; *) echo "system $r"; echo "system-version $("$r" --version 2>/dev/null | head -n 1)"; b="${r%/*}/dreamer"; if [ -x "$b" ]; then echo "system-desktop $b"; fi; if command -v pacman >/dev/null 2>&1 && o=$(pacman -Qqo "$r" 2>/dev/null); then echo "system-owner pacman $o"; elif command -v dpkg-query >/dev/null 2>&1 && o=$(dpkg-query -S "$r" 2>/dev/null); then echo "system-owner dpkg $o"; elif command -v rpm >/dev/null 2>&1 && o=$(rpm -qf --qf "%{NAME}\n" "$r" 2>/dev/null); then echo "system-owner rpm $o"; fi;; esac; if [ -x "$HOME/.local/share/dreamer/current/bin/dreamer" ]; then echo "user-desktop"; fi"#;
 
 /// `$1` version, `$2` SHA-256; the archive on standard input.
 const INSTALL: &str = r#"set -eu; v="$1"; sum="$2"; base="$HOME/.local/share/dreamer"; mkdir -p "$base/versions"; tmp="$base/.upload.$$"; stage="$base/versions/.stage.$$"; trap 'rm -rf "$tmp" "$stage" "$base/.current.$$"' EXIT; cat > "$tmp"; if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp" | cut -d " " -f 1); else got=$(shasum -a 256 "$tmp" | cut -d " " -f 1); fi; if [ "$got" != "$sum" ]; then echo "checksum mismatch: expected $sum, got $got; nothing was changed" >&2; exit 3; fi; mkdir -p "$stage"; tar -xzf "$tmp" -C "$stage"; set -- "$stage"/*; if [ ! -x "$1/bin/dream" ]; then echo "the archive has no bin/dream; nothing was changed" >&2; exit 4; fi; "$1/bin/dream" --version >/dev/null; rm -rf "$base/versions/$v"; mv "$1" "$base/versions/$v"; prev=$(readlink "$base/current" 2>/dev/null || true); ln -s "versions/$v" "$base/.current.$$"; mv -T "$base/.current.$$" "$base/current" 2>/dev/null || mv -fh "$base/.current.$$" "$base/current"; echo "previous ${prev:-none}"; "$base/current/bin/dream" --version"#;
@@ -554,19 +554,47 @@ fn system_notes(sys: &api::SystemInstall, version: &str, target: &str) -> Vec<St
     notes
 }
 
-/// What to say once the plan is installed, when the host's own Dreamer is
-/// another version than the server.
+/// How a plan's step about the host's per-user desktop begins.
+const DESKTOP_STEP: &str = "This host has Dreamer's desktop";
+
+/// The step of a plan for a host where the install script put the desktop
+/// for this user (`~/.local/share/dreamer`, the tree the server goes
+/// into): what becomes of it, and how to have it again.
+fn desktop_step(version: &str) -> String {
+    format!(
+        "{DESKTOP_STEP} in ~/{BASE}, put there for this user by the install script. The server alone takes its place: `dreamer` on the host no longer starts, until this is run there, which installs the desktop again at this version: dream update --version {version}"
+    )
+}
+
+/// What to say once the plan is installed: that the host's own Dreamer
+/// is another version than the server, and that the desktop the install
+/// script had put there for this user is gone.
 pub fn system_note(plan: &api::InstallPlan) -> Option<String> {
-    let sys = plan.system.as_ref().filter(|s| !s.matches)?;
-    let how = match &sys.update {
-        Some(update) => format!("; to update it, run on the host: {update}"),
-        None => String::new(),
-    };
-    Some(format!(
-        "The host's own {} was not changed and does not match the {} server{how}",
-        described(sys),
-        plan.version
-    ))
+    let system = plan.system.as_ref().filter(|s| !s.matches).map(|sys| {
+        let how = match &sys.update {
+            Some(update) => format!("; to update it, run on the host: {update}"),
+            None => String::new(),
+        };
+        format!(
+            "The host's own {} was not changed and does not match the {} server{how}",
+            described(sys),
+            plan.version
+        )
+    });
+    let desktop = plan
+        .steps
+        .iter()
+        .any(|s| s.starts_with(DESKTOP_STEP))
+        .then(|| {
+            format!(
+                "The desktop the install script had put on the host for this user was replaced by the server alone; to have it again, run on the host: dream update --version {}",
+                plan.version
+            )
+        });
+    match (system, desktop) {
+        (Some(a), Some(b)) => Some(format!("{a}. {b}")),
+        (a, b) => a.or(b),
+    }
 }
 
 fn plan_id(p: &api::InstallPlan) -> String {
@@ -645,6 +673,11 @@ async fn plan_from(
             "Run ~/{BASE}/current/bin/dream --version there. Nothing outside ~/{BASE} changes: no root, no package manager, no shell profiles"
         ),
     ]);
+    // The install script's per-user install keeps the desktop in the
+    // same tree: the server alone takes its place.
+    if rest.contains(&"user-desktop") {
+        steps.push(desktop_step(&version));
+    }
     let system = system_install(&rest, &version, target);
     let notes = system
         .as_ref()

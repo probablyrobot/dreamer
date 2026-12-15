@@ -801,6 +801,81 @@ async fn a_packaged_host_keeps_its_package_and_the_plan_and_the_result_say_so() 
     assert!(r.note.contains("does not match"), "{}", r.note);
 }
 
+/// A host where the install script put the desktop for this user keeps
+/// it in the tree the server goes into: the plan says the server alone
+/// takes its place and how to have the desktop again, and so does the
+/// result.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hosts_per_user_desktop_is_named_in_the_plan_and_the_result() {
+    let two = Two::new();
+    let artifacts = fake_host_with(&two, "0.0.9");
+    let base = two.root.join("far/home/.local/share/dreamer");
+    let desktop = base.join("versions/0.0.9/bin/dreamer");
+    std::fs::write(&desktop, "#!/bin/sh\n").expect("desktop");
+    std::fs::set_permissions(
+        &desktop,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    let c = two.client().await;
+    connect_devbox(&two, &c).await;
+    let version = env!("CARGO_PKG_VERSION");
+    let again = format!("dream update --version {version}");
+
+    let Response::HostsInstallPlan(plan) = c
+        .call(Request::HostsInstallPlan(api::InstallPlanParams {
+            name: "devbox".into(),
+            artifacts: Some(artifacts.display().to_string()),
+        }))
+        .await
+        .expect("plan")
+    else {
+        panic!("plan");
+    };
+    let said: Vec<&String> = plan
+        .steps
+        .iter()
+        .filter(|s| s.contains("desktop"))
+        .collect();
+    assert_eq!(said.len(), 1, "{:?}", plan.steps);
+    assert!(
+        said[0].contains("no longer starts") && said[0].ends_with(&again),
+        "{}",
+        said[0]
+    );
+
+    let r = upgrade(&c, &artifacts, false).await.expect("upgrade");
+    assert!(
+        r.note.contains("replaced by the server alone") && r.note.ends_with(&again),
+        "{}",
+        r.note
+    );
+    // As said: the new version has no desktop, and the old one is kept.
+    assert!(!base.join("current/bin/dreamer").exists());
+    assert!(desktop.exists());
+
+    // A host without one is told nothing of it.
+    let two = Two::new();
+    let artifacts = fake_host_with(&two, "0.0.9");
+    let c = two.client().await;
+    connect_devbox(&two, &c).await;
+    let Response::HostsInstallPlan(plan) = c
+        .call(Request::HostsInstallPlan(api::InstallPlanParams {
+            name: "devbox".into(),
+            artifacts: Some(artifacts.display().to_string()),
+        }))
+        .await
+        .expect("plan")
+    else {
+        panic!("plan");
+    };
+    assert!(
+        !plan.steps.iter().any(|s| s.contains("desktop")),
+        "{:?}",
+        plan.steps
+    );
+}
+
 async fn install_plan(c: &Client) -> Result<api::InstallPlan, client::ClientError> {
     match c
         .call(Request::HostsInstallPlan(api::InstallPlanParams {
