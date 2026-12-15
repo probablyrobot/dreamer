@@ -5060,3 +5060,29 @@ fn a_workspace_opens_a_page_in_its_pane_and_saving_keeps_the_address() {
         "{refused:?}"
     );
 }
+
+/// `dream config check` tells a pin whose app cannot run apart from a
+/// file with a problem: the file was applied, and it says so.
+#[test]
+fn config_check_says_a_pinned_app_that_cannot_run_is_not_a_problem_of_the_file() {
+    let cli = Cli::new();
+    std::fs::create_dir_all(cli.root.join("config")).expect("config");
+    std::fs::write(
+        cli.root.join("config/dreamer.yaml"),
+        "pinned:\n  - {app: local.absent, side: right, name: gone}\n",
+    )
+    .expect("settings");
+    let out = cli.run(&["config", "check"]);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains("✗ pinned `gone` (app local.absent)")
+            && text.contains("1 pinned app(s) cannot run; the settings are in force"),
+        "{text}"
+    );
+    assert!(!text.contains("file(s) with problems"), "{text}");
+}

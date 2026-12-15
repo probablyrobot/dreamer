@@ -514,6 +514,7 @@ fn config_check() -> Result<(), String> {
             println!("  note: {n}");
         }
     }
+    let mut pins = 0;
     if let Ok(s) = workspace_config::load_settings() {
         // Pinned apps: installed pane apps that pass their check.
         for pin in &s.pinned {
@@ -522,7 +523,7 @@ fn config_check() -> Result<(), String> {
             };
             match pinned_app_problem(app) {
                 Some(why) => {
-                    bad += 1;
+                    pins += 1;
                     println!("✗ pinned `{}` (app {app})\n  {why}", pin.name);
                 }
                 None => println!("✓ pinned `{}` (app {app})", pin.name),
@@ -530,12 +531,23 @@ fn config_check() -> Result<(), String> {
         }
         harness::print_check(&s.agents);
     }
-    if bad > 0 {
-        return Err(format!(
+    // A pin whose app cannot run is a problem of the app, not of the
+    // file: the settings were applied, and the pin shows nothing.
+    let files = (bad > 0).then(|| {
+        format!(
             "{bad} file(s) with problems; Dreamer keeps the settings in force until they are fixed"
-        ));
+        )
+    });
+    let apps = (pins > 0).then(|| {
+        format!(
+            "{pins} pinned app(s) cannot run; the settings are in force, and each of those pins shows nothing until its app can"
+        )
+    });
+    match (files, apps) {
+        (None, None) => Ok(()),
+        (Some(a), Some(b)) => Err(format!("{a}\n{b}")),
+        (a, b) => Err(a.or(b).unwrap_or_default()),
     }
-    Ok(())
 }
 
 /// Why installed app `app` cannot be pinned, if it cannot.
