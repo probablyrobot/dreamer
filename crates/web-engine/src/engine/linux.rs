@@ -266,6 +266,9 @@ impl Surface {
         }
     }
 
+    /// A closing page's window is destroyed when CEF asks ([`close`]).
+    pub(super) fn detach(&self, _browser: &Browser) {}
+
     pub(super) fn set_visible(&self, browser: &Browser, visible: bool) {
         match self {
             // CEF maps its window; the holder shows or hides it.
