@@ -420,10 +420,17 @@ async fn a_subscriber_that_stops_reading_is_ended_as_lagged() {
     // Now read: the stream ends with an explicit reason, never a gap.
     let mut last = 0u64;
     let reason = loop {
-        let p = tokio::time::timeout(Duration::from_secs(30), pushed.recv())
-            .await
-            .expect("an end arrives")
-            .expect("open");
+        let p = match tokio::time::timeout(Duration::from_secs(30), pushed.recv()).await {
+            Ok(p) => p.expect("open"),
+            // Seen once under load (#636): say what the daemon knew.
+            Err(_) => panic!(
+                "no end arrived after record {last}; mirrors: {:?}; the daemon's log:\n{}",
+                other
+                    .call(Request::TerminalMirrors(api::TopologyParams::default()))
+                    .await,
+                std::fs::read_to_string(d.root.join("st/dreamerd.log")).unwrap_or_default()
+            ),
+        };
         match p {
             Pushed::Event { topic, payload, .. } if topic == "terminal.records" => {
                 for r in api::RecordBatch::decode(payload.as_slice())
