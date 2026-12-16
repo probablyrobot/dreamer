@@ -1396,7 +1396,7 @@ fn arm64_container(dir: &Path) -> Result<Done, String> {
         echo 'gate:   arm64: clippy'; \
         cargo clippy --workspace --all-targets --locked -- -D warnings; \
         echo 'gate:   arm64: headless tests'; \
-        cargo test --locked $(cargo xtask headless --cargo-args); \
+        DREAMER_TEST_REQUIRE_UNREADABLE_CWD=1 cargo test --locked $(cargo xtask headless --cargo-args); \
         echo 'gate:   arm64: remote acceptance'; \
         cargo xtask remote-acceptance";
     // One target directory per checkout: every checkout is mounted at the
