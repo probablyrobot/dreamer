@@ -416,7 +416,9 @@ cargo xtask package --platform server --target aarch64-apple-darwin \
 `--sign` signs `dreamerd`, `dream`, and `dreamer-termapp` with Developer
 ID under the hardened runtime, as the app's executables are, and
 `--notarize` sends them to Apple's notary service. A tarball cannot hold
-a notarization ticket, so Gatekeeper looks it up online. Either way every
+a notarization ticket, so Gatekeeper looks it up online. A signed
+archive has a `<archive>.json` record beside it (who signed it, and
+whether the notary accepted it), which the build report reads. Either way every
 executable must pass `codesign --verify --strict`, before packing and
 again after unpacking.
 
@@ -565,7 +567,7 @@ A finished draft holds these files:
 | `dreamer-<version>-<target>.deb`, `.sha256` | x86-64 from the workflow, ARM64 from the Mac |
 | `dreamer-<version>-<target>.rpm`, `.sha256` | x86-64 from the workflow, ARM64 from the Mac |
 | `dreamer-server-<version>-<target>.tar.gz`, `.sha256` | x86-64 from the workflow, ARM64 from the Mac |
-| `dreamer-server-<version>-aarch64-apple-darwin.tar.gz`, `.sha256` | The Mac |
+| `dreamer-server-<version>-aarch64-apple-darwin.tar.gz`, `.sha256`, `.json` | The Mac |
 | `install.sh` | The workflow |
 | `fresh-amd64.json`, `fresh-arm64.json`, `fresh-macos.json` | The fresh-check records |
 | `build-report.md`, `build-report.json` | The Mac |
