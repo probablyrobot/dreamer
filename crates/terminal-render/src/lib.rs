@@ -519,12 +519,12 @@ struct PlacedGlyphs {
     glyphs: Vec<(Pixels, gpui::GlyphId)>,
 }
 
-/// `DREAMER_RENDER_ASCII`: unset or `off` shapes every run; `learned`
-/// lets runs skip shaping where that was learned to be exact
-/// ([`AsciiFont`]); `all` places every run of the font's own glyphs, to
-/// compare the two paths pixel for pixel. Off by default: on Linux
-/// (Wayland, 16 panes with 15 busy) placing glyphs made paint p95 about
-/// 7 times slower than shaping.
+/// `DREAMER_RENDER_ASCII`: `off` shapes every run; `learned` lets runs
+/// skip shaping where that was learned to be exact ([`AsciiFont`]);
+/// `all` places every run of the font's own glyphs, to compare the two
+/// paths pixel for pixel. Unset is `learned` on macOS and `off` on Linux,
+/// where it has not been measured since the glyphs are painted in a layer
+/// (before that, placing them was slower than shaping on both).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AsciiMode {
     Learned,
@@ -537,6 +537,8 @@ fn ascii_mode() -> AsciiMode {
     *MODE.get_or_init(|| match std::env::var("DREAMER_RENDER_ASCII").as_deref() {
         Ok("learned") => AsciiMode::Learned,
         Ok("all") => AsciiMode::All,
+        Ok("off") => AsciiMode::Off,
+        _ if cfg!(target_os = "macos") => AsciiMode::Learned,
         _ => AsciiMode::Off,
     })
 }
@@ -1113,15 +1115,21 @@ fn paint_frame(
                 Body::Glyphs(g) => {
                     // The baseline a shaped line of this font would use.
                     let baseline = top + (m.height - g.ascent - g.descent) / 2.0 + g.ascent;
-                    for (x, glyph) in &g.glyphs {
-                        let _ = window.paint_glyph(
-                            point(at.x + *x, baseline),
-                            g.font_id,
-                            *glyph,
-                            g.font_size,
-                            g.color,
-                        );
-                    }
+                    // One layer for the run, as the text system paints a
+                    // shaped line: outside a layer every glyph is placed
+                    // in the scene's ordering tree on its own, which costs
+                    // more than shaping the run would have.
+                    window.paint_layer(|window| {
+                        for (x, glyph) in &g.glyphs {
+                            let _ = window.paint_glyph(
+                                point(at.x + *x, baseline),
+                                g.font_id,
+                                *glyph,
+                                g.font_size,
+                                g.color,
+                            );
+                        }
+                    });
                 }
             }
             if s.wide {
