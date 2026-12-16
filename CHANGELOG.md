@@ -9,6 +9,35 @@ and have no release.
 Under each version, "Internal" lists changes to the tests, the gate, the
 benchmarks, and the release process that do not change what Dreamer does.
 
+## 0.26.0 (2026-12-16)
+
+- pi's Dreamer extension has `app_search`, so an agent on pi can search
+  the app catalog as one on `dream mcp` can (#822).
+- Several pinned panes in one window keep their configured sizes when
+  one of them is added, hidden, shown or sized. A share such as `30%` is
+  of the whole window for every pin (#823).
+- A window closes when the last pane of your own in it closes, instead
+  of staying as a tab that holds only pinned panes. That includes the
+  tab `dream app preview` opens (#824).
+- `dream config check` says apart a pinned app that cannot run and a
+  file with a problem (#826).
+- Installing the server on a host that has a per-user desktop install
+  says, before you agree and in the result, that the server takes its
+  place and how to install the desktop again (#825).
+- Dreamer Web removes the copies of the app's bundle that versions up to
+  0.25.0 left in your temporary folder, once they are a day old (#828).
+- A pane that outran its mirror and could not be attached again is
+  tried again, after 2 s and then later each time up to 32 s. Before,
+  its subscribers received neither records nor an end (#831).
+- On macOS a web pane's view leaves the window before its page closes.
+  An installed Dreamer Web is replaced by this update (#827).
+
+Internal
+
+- The build report says how the macOS server archive is signed (#829).
+- The lagged-subscriber test prints what the daemon knew when no end
+  arrives (#832).
+
 ## 0.25.1 (2026-12-15)
 
 - Dreamer Web no longer leaves a copy of the app's bundle in your
