@@ -228,6 +228,11 @@ pub(crate) struct Router {
     live_since: PaneMap<tokio::time::Instant>,
     /// Panes being attached again because they outran their mirror.
     reattaching: std::collections::HashSet<TmuxPaneId>,
+    /// Attaches of a pane that had a mirror and failed in a row: each waits
+    /// longer before the next try.
+    refused: PaneMap<u32>,
+    /// Tests: a pane and how many of its attaches after the first fail.
+    fail_reattach: Option<(TmuxPaneId, u32)>,
     /// Panes attaching now, and those waiting for a turn, in order.
     attaching: std::collections::HashSet<TmuxPaneId>,
     queued: std::collections::VecDeque<(TmuxPaneId, PaneGeneration)>,
@@ -312,6 +317,13 @@ impl Router {
             stale: crate::ColdSet::default(),
             live_since: PaneMap::default(),
             reattaching: std::collections::HashSet::new(),
+            refused: PaneMap::default(),
+            fail_reattach: std::env::var("DREAMER_TEST_FAIL_REATTACH")
+                .ok()
+                .and_then(|v| {
+                    let (pane, n) = v.split_once(':')?;
+                    Some((TmuxPaneId(pane.parse().ok()?), n.parse().ok()?))
+                }),
             attaching: std::collections::HashSet::new(),
             queued: std::collections::VecDeque::new(),
             release_at: None,
@@ -423,6 +435,27 @@ impl Router {
             .live_since
             .get(&pane)
             .map_or(now, |t| *t + CATCH_UP_INTERVAL);
+        self.flows.insert(pane, Flow::Stale { generation, due });
+        self.set_stale(pane, true);
+        self.changed();
+    }
+
+    /// An attach failed. A pane that had a mirror keeps it and is tried
+    /// again as a stale pane is, later each time: its subscribers are ended
+    /// as reattached when an attach succeeds, where a failed flow would
+    /// leave them with neither records nor an end. A pane with no mirror
+    /// yet is failed, with the reason.
+    fn attach_failed(&mut self, pane: TmuxPaneId, generation: PaneGeneration, reason: String) {
+        if !self.reattaching.remove(&pane) {
+            self.flows.insert(pane, Flow::Failed { generation, reason });
+            return;
+        }
+        let tries = self.refused.entry(pane).or_default();
+        *tries += 1;
+        let wait = CATCH_UP_INTERVAL * (1 << (*tries).min(5));
+        self.backlog.remove(&pane);
+        self.staged.remove(&pane);
+        let due = tokio::time::Instant::now() + wait;
         self.flows.insert(pane, Flow::Stale { generation, due });
         self.set_stale(pane, true);
         self.changed();
@@ -724,7 +757,7 @@ impl Router {
                             self.attached(pane);
                         }
                         Err(reason) => {
-                            self.flows.insert(pane, Flow::Failed { generation, reason });
+                            self.attach_failed(pane, generation, reason);
                             self.attached(pane);
                         }
                     }
@@ -745,8 +778,8 @@ impl Router {
                     .filter(|f| fresh && f.generation() == generation);
                 match (current, result) {
                     (Some(Flow::Buffering { captured, .. }), Ok(c)) => *captured = Some(c),
-                    (Some(flow), Err(reason)) => {
-                        *flow = Flow::Failed { generation, reason };
+                    (Some(_), Err(reason)) => {
+                        self.attach_failed(pane, generation, reason);
                         self.attached(pane);
                     }
                     _ => {}
@@ -911,12 +944,22 @@ impl Router {
         self.waiting.remove(&pane);
         // Submitted in order on the source: output on, then the pause.
         self.unmute(source, pane);
-        let phase1 = conn.submit(phase1_batch(pid(pane)));
+        let refuse = match &mut self.fail_reattach {
+            Some((p, left)) if *p == pane && attach > 1 && *left > 0 => {
+                *left -= 1;
+                true
+            }
+            _ => false,
+        };
+        let phase1 = (!refuse).then(|| conn.submit(phase1_batch(pid(pane))));
         let back = self.to_self.clone();
         tokio::spawn(async move {
-            let result = match phase1.await {
-                Ok(r) => Ok(phase1_found(pid(pane), &r)),
-                Err(e) => Err(format!("pausing for capture: {e}")),
+            let result = match phase1 {
+                Some(phase1) => match phase1.await {
+                    Ok(r) => Ok(phase1_found(pid(pane), &r)),
+                    Err(e) => Err(format!("pausing for capture: {e}")),
+                },
+                None => Err("pausing for capture: refused for a test".into()),
             };
             let _ = back
                 .send(Control::Phase1 {
@@ -1156,6 +1199,7 @@ impl Router {
     }
 
     async fn stop(&mut self, pane: TmuxPaneId) {
+        self.refused.remove(&pane);
         match self.flows.remove(&pane) {
             Some(Flow::Live { .. }) | Some(Flow::Failed { .. }) => {
                 let _ = self.worker(pane).urgent(WorkerMsg::Drop { pane });
@@ -1285,6 +1329,7 @@ impl Router {
         if self.reattaching.remove(&pane) {
             self.live_since.insert(pane, tokio::time::Instant::now());
         }
+        self.refused.remove(&pane);
         self.attached(pane);
     }
 
