@@ -1875,9 +1875,11 @@ impl Drop for WebView {
         if let Ok(mut r) = self.shared.replies.lock() {
             r.clear();
         }
-        // Gone from the screen at once; CEF removes its surface as it
-        // closes.
+        // Gone from the screen at once, and out of the window before the
+        // close, which CEF completes later: a window that closes meanwhile
+        // holds no view of Chromium's.
         self.surface.set_visible(&self.browser, false);
+        self.surface.detach(&self.browser);
         if let Some(h) = self.host() {
             h.close_browser(1);
         }
