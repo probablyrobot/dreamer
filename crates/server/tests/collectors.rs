@@ -496,6 +496,39 @@ async fn a_flooding_pane_is_rate_capped_and_the_drops_are_counted() {
 }
 
 #[tokio::test]
+async fn a_look_while_output_scrolls_reports_no_gap() {
+    // Seen once under load (#797): the first look after the pane began to
+    // scroll found the cursor on a blank last row, took the newest history
+    // line for the top of the screen, and reported a line as not matched
+    // that it had matched.
+    let s = Setup::new();
+    let c = s.client().await;
+    let ps = panes(&c).await;
+    create(&c, line_rule("scroll", r"^x\d+$")).await;
+    // Sixty lines scroll the pane, then a pause of several looks with the
+    // cursor on the blank row below them, then the rest.
+    s.type_line(
+        ps[0],
+        "i=0; while [ $i -lt 90 ]; do echo x$i; [ $i = 60 ] && sleep 1; i=$((i+1)); done",
+    );
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let st = loop {
+        let st = status(&c, "scroll").await;
+        if st.collected + st.dropped >= 90 {
+            break st;
+        }
+        assert!(Instant::now() < deadline, "not every line was seen: {st:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(
+        st.collected + st.dropped,
+        90,
+        "every match once, as a row or a drop: {st:?}"
+    );
+    assert_eq!(st.last_error, None, "no line went unseen: {st:?}");
+}
+
+#[tokio::test]
 async fn rows_survive_a_restart_and_expire_by_count_and_age() {
     let mut s = Setup::new();
     let c = s.client().await;
