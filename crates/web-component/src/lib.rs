@@ -460,9 +460,74 @@ impl State {
     }
 }
 
+/// How long a copy of the app's bundle is left alone: a Dreamer of an
+/// earlier version that is still running may be using its own.
+const BUNDLE_COPY_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// The copies of the app's bundle that Chromium made in `temp`, the
+/// user's temporary folder for such things, older than `age`:
+/// `<bundle id>.code_sign_clone/*`.
+fn old_bundle_copies(temp: &Path, bundle_id: &str, age: std::time::Duration) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(temp.join(format!("{bundle_id}.code_sign_clone"))) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            e.metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|old| old >= age)
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// macOS: remove the copies of the app's bundle that Dreamer Web left in
+/// the user's temporary folder up to 0.25.0, one at each start and each
+/// the size of the app (none is made any more). The ones of the last day
+/// are left. Returns how many were removed. Not for the main thread.
+pub fn remove_old_bundle_copies(bundle_id: &str) -> usize {
+    // The folder is `X` beside the user's temporary folder (`T`), which
+    // is where `TMPDIR` points for a user's programs.
+    let Some(temp) = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .filter(|t| t.is_absolute() && t.file_name().is_some_and(|n| n == "T"))
+        .and_then(|t| Some(t.parent()?.join("X")))
+    else {
+        return 0;
+    };
+    old_bundle_copies(&temp, bundle_id, BUNDLE_COPY_AGE)
+        .into_iter()
+        .filter(|copy| std::fs::remove_dir_all(copy).is_ok())
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only copies of this app's bundle, and only the ones old enough.
+    #[test]
+    fn old_copies_of_the_bundle_are_found_and_new_ones_left() {
+        let temp = temp("copies");
+        let ours = temp.join("dev.example.App.code_sign_clone");
+        for d in [
+            ours.join("code_sign_clone.a/App.app.bundle"),
+            ours.join("code_sign_clone.b/App.app.bundle"),
+            temp.join("com.other.App.code_sign_clone/code_sign_clone.c"),
+        ] {
+            std::fs::create_dir_all(d).expect("dir");
+        }
+        let all = old_bundle_copies(&temp, "dev.example.App", std::time::Duration::ZERO);
+        let mut names: Vec<_> = all.iter().filter_map(|p| p.file_name()?.to_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["code_sign_clone.a", "code_sign_clone.b"]);
+        assert!(old_bundle_copies(&temp, "dev.example.App", BUNDLE_COPY_AGE).is_empty());
+        assert!(old_bundle_copies(&temp, "dev.absent.App", std::time::Duration::ZERO).is_empty());
+        let _ = std::fs::remove_dir_all(&temp);
+    }
 
     /// The digest [`REVISION`] must be: FNV-1a over each file's path and
     /// contents, in path order.
