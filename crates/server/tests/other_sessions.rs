@@ -199,7 +199,7 @@ async fn mirror_has(c: &Client, pane: u32, line: &str) -> bool {
     )
 }
 
-async fn wait_mirror(c: &Client, pane: u32, line: &str) {
+async fn wait_mirror(s: &Setup, c: &Client, pane: u32, line: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !mirror_has(c, pane, line).await {
         if Instant::now() >= deadline {
@@ -212,9 +212,31 @@ async fn wait_mirror(c: &Client, pane: u32, line: &str) {
                     endpoint: None,
                 }))
                 .await;
+            // What tmux holds now, which also says which of the waits for
+            // this line it was (#507): the pane's text, where its window
+            // is linked, and the clients there are to carry its output.
+            let tmux = |args: &[&str]| {
+                s.tmux
+                    .run_checked(args)
+                    .unwrap_or_else(|e| format!("({args:?} failed: {e})"))
+            };
+            let target = format!("%{pane}");
             panic!(
-                "the mirror of %{pane} never showed {line:?}; tmux did; status {:?}; read {read:?}",
-                mirror(c, pane).await
+                "the mirror of %{pane} never showed {line:?}; status {:?}; read {read:?}\ntmux holds:\n{}\nits panes:\n{}\nits clients:\n{}\nthe daemon's log:\n{}",
+                mirror(c, pane).await,
+                tmux(&["capture-pane", "-p", "-S", "-200", "-t", &target]),
+                tmux(&[
+                    "list-panes",
+                    "-a",
+                    "-F",
+                    "#{session_name}:#{window_index} #{pane_id} #{window_linked_sessions_list} #{pane_width}x#{pane_height}"
+                ]),
+                tmux(&[
+                    "list-clients",
+                    "-F",
+                    "#{client_name} #{session_name} #{client_flags}"
+                ]),
+                std::fs::read_to_string(s.root.join("st/dreamerd.log")).unwrap_or_default()
             );
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -251,10 +273,10 @@ async fn streams(s: &Setup, c: &Client, pane: u32, tag: &str) {
     let (a, b) = tag.split_at(2);
     s.type_line(pane, &format!("echo {a}''{b}-OUT"));
     s.wait_tmux(pane, &format!("{tag}-OUT"));
-    wait_mirror(c, pane, &format!("{tag}-OUT")).await;
+    wait_mirror(s, c, pane, &format!("{tag}-OUT")).await;
     type_through_daemon(c, pane, &format!("echo {a}''{b}-IN")).await;
     s.wait_tmux(pane, &format!("{tag}-IN"));
-    wait_mirror(c, pane, &format!("{tag}-IN")).await;
+    wait_mirror(s, c, pane, &format!("{tag}-IN")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -392,8 +414,8 @@ async fn a_killed_session_hands_its_linked_panes_to_another_client() {
     // Straight away, before the daemon can have noticed.
     s.type_line(pane, "echo DUR''ING");
     s.wait_tmux(pane, "DURING");
-    wait_mirror(&c, pane, "DURING").await;
-    wait_mirror(&c, pane, "BEFORE-OUT").await;
+    wait_mirror(&s, &c, pane, "DURING").await;
+    wait_mirror(&s, &c, pane, "BEFORE-OUT").await;
     streams(&s, &c, pane, "AFTER").await;
 }
 

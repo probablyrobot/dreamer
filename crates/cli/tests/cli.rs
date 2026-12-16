@@ -1099,7 +1099,8 @@ impl Cli {
             }
             assert!(
                 Instant::now() < deadline,
-                "pane {pane} never showed {text:?}:\n{shown}"
+                "pane {pane} never showed {text:?}:\n{shown}\nthe daemon's log:\n{}",
+                self.daemon_log()
             );
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -3772,13 +3773,14 @@ fn an_mcp_agent_collects_test_failures_from_another_pane() {
     }
 
     // Two runs in pane 1: `a` fails twice, `b` once; a passing test is no
-    // row.
-    for out in [
-        r"test a ... FAILED\ntest ok ... ok\n",
-        r"test a ... FAILED\ntest b ... FAILED\n",
-    ] {
-        type_in(out);
-    }
+    // row. Typed as one line: a second line typed before the shell is back
+    // from the first has its output after the prompt, on the prompt's line
+    // (`$ test a ... FAILED`), in a shell that does not redraw its line
+    // (dash), and that is no failed test to the preset.
+    type_in(concat!(
+        r"test a ... FAILED\ntest ok ... ok\n'; ",
+        r"printf 'test a ... FAILED\ntest b ... FAILED\n"
+    ));
     let deadline = Instant::now() + Duration::from_secs(20);
     let grouped = loop {
         let (n, q) = matched(&mut m);

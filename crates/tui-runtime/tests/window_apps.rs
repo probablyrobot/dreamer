@@ -684,8 +684,21 @@ fn launching_a_window_app_again_keeps_to_one_window() {
         said_by(&out)
     );
     assert_eq!(windows(&s).len(), before + 1);
-    let [one] = &window_instances(&s)[..] else {
-        panic!("one instance");
+    // The instance is listed before its program is started, with no
+    // process yet (#797): the one to compare later launches with is the
+    // listing that has it.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let one = loop {
+        let mut now = window_instances(&s);
+        assert_eq!(now.len(), 1, "one instance: {now:?}");
+        if now[0].pid.is_some() {
+            break now.remove(0);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the instance's program was never started: {now:?}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
     };
     let instance = one.instance.clone();
     assert_eq!(log_view(&s, &instance), "the log view");
