@@ -115,11 +115,14 @@ when every five-symbol window of the run (its start and end count as
 symbols) has been seen shaped as exactly those glyphs before, so text the
 font joins or changes, such as ligatures and contextual alternates, is
 always shaped. Characters from a fallback font and decorated runs are
-always shaped. This fast path is off by default: on Linux (Wayland, 16
-panes with 15 busy) placing glyphs one by one made paint p95 about 7 times
-slower than shaping. `DREAMER_RENDER_ASCII=learned` turns it on as
-described; `all` places every run of the font's own glyphs, for comparing
-the two paths.
+always shaped. The placed glyphs of a run are painted in one layer, as the
+text system paints a shaped line.
+
+The fast path is on by default on macOS and off on Linux, where it has not
+been measured since the glyphs are painted in a layer. `DREAMER_RENDER_ASCII`
+sets it: `learned` is the behaviour described, `off` shapes every run, and
+`all` places every run of the font's own glyphs, for comparing the two
+paths.
 
 ## Checks
 
