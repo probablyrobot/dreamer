@@ -2303,6 +2303,18 @@ mod engine {
         web_engine::start(&profile, color, window, move |delay| {
             let _ = tx.try_send(delay);
         })?;
+        // What earlier versions left behind at each start goes now, off
+        // this thread.
+        #[cfg(target_os = "macos")]
+        gpui::AppContext::background_spawn(cx, async {
+            let removed = web_component::remove_old_bundle_copies(crate::APP_ID);
+            if removed > 0 {
+                eprintln!(
+                    "dreamer: removed {removed} copies of the app that earlier versions left in the temporary folder"
+                );
+            }
+        })
+        .detach();
         // CEF asks for its work (with a delay) from any thread; it runs
         // here, on the main thread, between GPUI's own events.
         cx.spawn(async move |cx| {
