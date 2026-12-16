@@ -21,6 +21,12 @@ struct Setup {
 
 impl Setup {
     fn new() -> Setup {
+        Setup::start(None)
+    }
+
+    /// As `new`. `first_on_path` names a directory under the root that the
+    /// daemon finds programs in before any other; the test fills it.
+    fn start(first_on_path: Option<&str>) -> Setup {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let root = PathBuf::from(format!(
             "/tmp/drm-proc-{}-{}",
@@ -32,7 +38,15 @@ impl Setup {
         let tmux = TmuxServer::start(100, 30, "/bin/sh").expect("tmux");
         tmux.run_checked(&["set-option", "-g", "default-shell", "/bin/sh"])
             .expect("shell");
-        let daemon = Command::new(EXE)
+        let mut daemon = Command::new(EXE);
+        if let Some(dir) = first_on_path {
+            let mut dirs = vec![root.join(dir)];
+            dirs.extend(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            ));
+            daemon.env("PATH", std::env::join_paths(dirs).expect("PATH"));
+        }
+        let daemon = daemon
             .args(["--background", "--tmux-socket", tmux.socket(), "--tmux"])
             .arg(tmux_program())
             .env("DREAMER_RUNTIME_DIR", root.join("rt"))
@@ -311,16 +325,90 @@ async fn a_run_whose_metadata_cannot_be_read_is_listed_without_it() {
     ]);
     let run = wait_for_run(&c, "time.sleep(120)").await;
     let _strays = Strays(vec![run.pid]);
-    // Root (as in the ARM64 container stage) may read any process's
-    // working directory, so there the case cannot be made: say so.
-    let denied = match std::fs::read_link(format!("/proc/{}/cwd", run.pid)) {
+    // The run shows as soon as it is started, which is before it has made
+    // itself not dumpable: wait for that, then list it again.
+    let link = format!("/proc/{}/cwd", run.pid);
+    let settled = Instant::now() + Duration::from_secs(5);
+    while std::fs::read_link(&link).is_ok() && Instant::now() < settled {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let run = wait_for_run(&c, "time.sleep(120)").await;
+    // A user that may trace any process (root with `CAP_SYS_PTRACE`) reads
+    // every working directory, so there the case cannot be made: say so.
+    // A lane sets `DREAMER_TEST_REQUIRE_UNREADABLE_CWD` so that its pass
+    // means the case was made, not skipped.
+    let denied = match std::fs::read_link(&link) {
         Ok(cwd) => {
+            assert!(
+                std::env::var_os("DREAMER_TEST_REQUIRE_UNREADABLE_CWD").is_none(),
+                "this user can read a non-dumpable process's cwd ({cwd:?})"
+            );
             println!("not run: this user can read a non-dumpable process's cwd ({cwd:?})");
             return;
         }
         Err(e) => e,
     };
     assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
+    // Still a run, in its pane, with the evidence there is; the working
+    // directory the system would not give is absent, not guessed.
+    assert_eq!(run.pane, Some(pane), "{run:?}");
+    assert_eq!(run.pane_evidence.as_deref(), Some("ancestry"));
+    assert_eq!(run.confidence.as_deref(), Some("high"));
+    assert_eq!(run.cwd, None, "{run:?}");
+}
+
+/// macOS gives a process's working directory through `lsof`, which answers
+/// for every process of the same user. The refusal is made with a stand-in
+/// `lsof`, first on the daemon's `PATH`, that does what `lsof` does for a
+/// process it may not look into: it prints nothing and fails.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_run_whose_working_directory_is_refused_is_listed_without_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let s = Setup::start(Some("refusing"));
+    let c = s.client().await;
+    let refusing = s.root.join("refusing");
+    std::fs::create_dir_all(&refusing).expect("refusing");
+    let asked = s.root.join("lsof-asked");
+    std::fs::write(
+        refusing.join("lsof"),
+        format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 1\n", asked.display()),
+    )
+    .expect("lsof");
+    std::fs::set_permissions(
+        refusing.join("lsof"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .expect("mode");
+    let bin = s.root.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    let claude = bin.join("claude");
+    std::os::unix::fs::symlink("/bin/sleep", &claude).expect("link");
+    let Ok(Response::TmuxTopology(t)) = c
+        .call(Request::TmuxTopology(api::TopologyParams::default()))
+        .await
+    else {
+        panic!("topology")
+    };
+    let pane = t.panes[0].id;
+    s.tmux(&[
+        "send-keys",
+        "-t",
+        &format!("%{pane}"),
+        &format!("cd {} && {} 123", s.root.display(), claude.display()),
+        "Enter",
+    ]);
+    let run = wait_for_run(&c, "claude 123").await;
+    let _strays = Strays(vec![run.pid]);
+    // The daemon did ask about this run, and was refused.
+    let asked = std::fs::read_to_string(&asked).expect("lsof was never asked");
+    assert!(
+        asked
+            .split_whitespace()
+            .any(|word| word == run.pid.to_string()),
+        "{asked}"
+    );
     // Still a run, in its pane, with the evidence there is; the working
     // directory the system would not give is absent, not guessed.
     assert_eq!(run.pane, Some(pane), "{run:?}");
