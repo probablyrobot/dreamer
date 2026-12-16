@@ -887,6 +887,28 @@ pub fn server_archive(
     )
     .map_err(|e| e.to_string())?;
     check_server_archive(&tarball, &name, &triple, host)?;
+    // A Developer ID signed macOS archive records it, for the release's
+    // build report: `notarized` is that Apple's notary accepted the
+    // executables (a tarball holds no ticket; Gatekeeper asks online).
+    let record = out.join(format!("{file}.json"));
+    let _ = std::fs::remove_file(&record);
+    if triple.ends_with("apple-darwin") && signing.identity.is_some() {
+        let (kind, team, _) = signing_state(&stage.join("bin").join(SERVER_EXECUTABLES[0]));
+        let json = serde_json::json!({
+            "artifact": file,
+            "sha256": sum,
+            "target": triple,
+            "version": version,
+            "commit": commit.trim(),
+            "signing": {
+                "kind": kind,
+                "team": team,
+                "notarized": signing.notary.is_some(),
+            },
+        });
+        let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+        std::fs::write(&record, format!("{text}\n")).map_err(|e| e.to_string())?;
+    }
     println!("package: {}", tarball.display());
     println!("package: sha256 {sum}");
     Ok(tarball)
