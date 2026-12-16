@@ -358,6 +358,13 @@ Declared dependencies:
 | `.rpm` | `tmux`, `libwayland-client`, `vulkan-loader`, `fontconfig`, `libxkbcommon-x11`, and the libraries the executables link, which rpm finds by its own scan | `mesa-vulkan-drivers` |
 | `.pkg.tar.zst` | `tmux`, `glibc`, `gcc-libs`, `fontconfig`, `freetype2`, `libxkbcommon`, `libxkbcommon-x11`, `libx11`, `libxcb`, `wayland`, `vulkan-icd-loader`, `ttf-dejavu` (for the interface: GPUI's fallback list names DejaVu Sans, and the desktop cannot start with none of its families; the terminal font is in the package) | none (`vulkan-icd-loader` suggests a Vulkan driver) |
 
+None of the three packages runs a script when it is installed, so none
+adds Rust's `wasm32-unknown-unknown` target, which `dream app build` needs
+to build a web app written in Rust. `install.sh` adds it where rustup is
+installed; after installing a package any other way, run
+`rustup target add wasm32-unknown-unknown` once
+([Installing Dreamer](install.md#web-apps-in-rust)).
+
 **Checked on fresh machines.** `cargo xtask package --fresh` installs the
 `.deb` with apt on `ubuntu:24.04`, and the `.rpm` with dnf on `fedora:44`
 and `almalinux:10`. On each it runs the command-line tools as a new user.
@@ -475,6 +482,10 @@ repositories), `fontconfig`, `freetype2`, `libxkbcommon`,
 (plus a Vulkan driver for your GPU), `gcc-libs`, and `glibc`. The other
 four font families are optional dependencies: `ttf-firacode-nerd`,
 `ttf-hack-nerd`, `ttf-cascadia-code-nerd`, and `ttf-sourcecodepro-nerd`.
+
+Installing it with `pacman -U` runs no script. To build web apps written
+in Rust, run `rustup target add wasm32-unknown-unknown` once
+([Installing Dreamer](install.md#web-apps-in-rust)).
 
 The weekly Linux workflow (`.github/workflows/full.yml`) builds the
 package in an `archlinux:base-devel` container. It then installs the
