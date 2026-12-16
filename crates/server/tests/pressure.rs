@@ -322,6 +322,57 @@ async fn a_pane_that_outruns_its_mirror_is_reattached_without_stalling_others() 
     );
 }
 
+#[tokio::test]
+async fn a_reattach_that_fails_is_tried_again_and_the_follower_goes_on() {
+    // Pane %0 outruns its mirror, and its next two attaches fail. A failed
+    // flow would keep the old mirror, with its subscribers given neither
+    // records nor an end.
+    let s = Setup::new(&[
+        ("DREAMER_MIRROR_WORKERS", "2"),
+        ("DREAMER_TEST_SLOW_PANE", "0:2000"),
+        ("DREAMER_TEST_FAIL_REATTACH", "0:2"),
+    ]);
+    let c = s.client().await;
+    s.type_into(0, "echo A''READY");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !s.mirror_shows(&c, 0, "AREADY").await {
+        assert!(Instant::now() < deadline, "the pane never came up");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let mut follower = replica::Follower::start(s.socket(), 0, replica::RetryPolicy::default())
+        .await
+        .expect("follow %0");
+    s.type_into(
+        0,
+        "yes 0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz",
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while reattaches(&c, 0).await == 0 {
+        assert!(Instant::now() < deadline, "pane %0 never outran its mirror");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    s.type_into(0, "\u{3}");
+    s.type_into(0, "clear; echo A''FTER");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !s.mirror_shows(&c, 0, "AFTER").await {
+        assert!(
+            Instant::now() < deadline,
+            "the mirror of %0 never caught up after its attaches failed"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !follower
+        .replica()
+        .text()
+        .lines()
+        .any(|l| l.trim_end() == "AFTER")
+    {
+        assert!(Instant::now() < deadline, "the follower never caught up");
+        let _ = tokio::time::timeout(Duration::from_millis(500), follower.step()).await;
+    }
+}
+
 async fn stale(c: &Client, pane: u32) -> bool {
     let Ok(Response::TerminalMirrors(m)) = c
         .call(Request::TerminalMirrors(api::TopologyParams::default()))
