@@ -325,11 +325,19 @@ async fn a_run_whose_metadata_cannot_be_read_is_listed_without_it() {
     ]);
     let run = wait_for_run(&c, "time.sleep(120)").await;
     let _strays = Strays(vec![run.pid]);
+    // The run shows as soon as it is started, which is before it has made
+    // itself not dumpable: wait for that, then list it again.
+    let link = format!("/proc/{}/cwd", run.pid);
+    let settled = Instant::now() + Duration::from_secs(5);
+    while std::fs::read_link(&link).is_ok() && Instant::now() < settled {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let run = wait_for_run(&c, "time.sleep(120)").await;
     // A user that may trace any process (root with `CAP_SYS_PTRACE`) reads
     // every working directory, so there the case cannot be made: say so.
     // A lane sets `DREAMER_TEST_REQUIRE_UNREADABLE_CWD` so that its pass
     // means the case was made, not skipped.
-    let denied = match std::fs::read_link(format!("/proc/{}/cwd", run.pid)) {
+    let denied = match std::fs::read_link(&link) {
         Ok(cwd) => {
             assert!(
                 std::env::var_os("DREAMER_TEST_REQUIRE_UNREADABLE_CWD").is_none(),
