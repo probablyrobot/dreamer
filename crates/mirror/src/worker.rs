@@ -945,6 +945,12 @@ impl Mirror {
             .map(|s| (*s).to_owned())
             .collect();
         let cursor = self.engine.cursor_position().map_err(|e| e.to_string())?;
+        // The text ends at the last row with anything on it: blank rows at
+        // the bottom of the screen (the cursor's own, while output scrolls)
+        // are not in it. So the history is counted from the scrollback, not
+        // from what is left above a full screen of lines, which would take
+        // the newest history lines for the top of the screen.
+        let scrollback = self.engine.scrollback_rows().map_err(|e| e.to_string())?;
         Ok(ReadResult {
             pane: self.pane.clone(),
             generation: self.generation,
@@ -953,7 +959,7 @@ impl Mirror {
             cols: size.cols,
             rows: size.rows,
             cursor,
-            history: take.saturating_sub(rows),
+            history: scrollback.min(history).min(take),
             lines,
         })
     }

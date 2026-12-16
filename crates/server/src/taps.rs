@@ -109,18 +109,20 @@ impl TextState {
         for j in before..now {
             let row = j - scrolled;
             let line = if row >= 0 {
-                t.screen.get(row as usize)
+                // The screen's text ends at its last row with anything on
+                // it: a row above the cursor that is not there is blank.
+                Some(t.screen.get(row as usize).cloned().unwrap_or_default())
             } else {
                 let i = window + row;
                 if i >= 0 {
-                    t.history.get(i as usize)
+                    t.history.get(i as usize).cloned()
                 } else {
                     None
                 }
             };
             match line {
                 Some(l) => {
-                    out.lines.push(l.clone());
+                    out.lines.push(l);
                     out.rows.push((t.scrollback as i64 + row).max(0) as u64);
                 }
                 None => missed += 1,
@@ -502,6 +504,21 @@ mod tests {
         let step = s.step(&tail(10, &["7", "8", "9"], &["10", ""], 1));
         assert_eq!(step.lines, ["7", "8", "9", "10"]);
         assert_eq!(step.gap, Some(("window", Some(7))));
+    }
+
+    #[test]
+    fn blank_rows_the_screen_text_leaves_out_are_lines_not_a_gap() {
+        // A look while output scrolls: the cursor is on a blank last row,
+        // which the screen's text does not have.
+        let mut s = TextState::new(&tail(0, &[], &["$ "], 0));
+        let step = s.step(&tail(2, &["$ run", "x0"], &["x1", "x2"], 2));
+        assert_eq!(step.lines, ["$ run", "x0", "x1", "x2"]);
+        assert_eq!(step.gap, None);
+        // Two empty lines printed: the cursor moved past rows the text
+        // does not have either.
+        let step = s.step(&tail(2, &["$ run", "x0"], &["x1", "x2"], 4));
+        assert_eq!(step.lines, ["", ""]);
+        assert_eq!(step.gap, None);
     }
 
     #[test]
