@@ -122,6 +122,44 @@ jobs:
           path: target/package/server/dreamer-server-*.tar.gz*
           if-no-files-found: error
 
+  headless-no-display:
+    name: headless build on a host with no display libraries (linux x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      # A bare image. Only the build tools and what the tmux baseline and
+      # libghostty-vt need to build are added: no Wayland, X11, xkbcommon,
+      # Vulkan, fontconfig or freetype package, unlike every other job.
+      image: ubuntu:24.04
+    steps:
+      - name: Install build tools only
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            build-essential pkg-config curl ca-certificates xz-utils git libclang-dev \
+            libevent-dev libncurses-dev bison python3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install rustup (the pinned toolchain comes on first use)
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: No display library is installed
+        run: |
+          dpkg-query -W -f '${Package}\n' > /tmp/installed.txt
+          if grep -E '^(libwayland|libxkbcommon|libx11|libxcb|libvulkan|libfontconfig|libfreetype|libegl|libgl)' /tmp/installed.txt; then
+            echo "the packages above are part of a display stack: this host is not without one"
+            exit 1
+          fi
+      - run: cargo xtask deps prepare --locked
+      - name: Build the headless packages and run what was built
+        run: |
+          cargo build --locked --release $(cargo xtask headless --cargo-args)
+          target/release/dreamerd --self-check
+          target/release/dream --version
+          target/release/dreamer-termapp --version
+
   arch-package:
     name: arch package (makepkg, install, run)
     runs-on: ubuntu-24.04
@@ -232,6 +270,32 @@ jobs:
           HOME="$home" XDG_DATA_HOME= XDG_CONFIG_HOME= sh packaging/install.sh --uninstall
           test ! -e "$bin/dream" && test ! -e "$bin/dreamer-termapp" && test ! -e "$home/.local/share/dreamer"
           test ! -e "$home/.local/share/icons/hicolor/256x256/apps/dev.dreamer.Dreamer.png"
+      - name: install.sh adds Rust's WebAssembly target through a real rustup
+        # The toolchain rust-toolchain.toml pins and the target's library are
+        # downloaded from Rust's servers into a throwaway RUSTUP_HOME; the
+        # runner's own toolchain is not changed.
+        run: |
+          tarball="$PWD/target/package/linux/dreamer-x86_64-unknown-linux-gnu.tar.gz"
+          home="$(mktemp -d)"
+          export RUSTUP_HOME="$home/rustup" CARGO_HOME="$home/cargo"
+          rustup toolchain install
+          wasm=wasm32-unknown-unknown
+          has_target() { rustup target list --installed > "$home/targets.txt"; grep -qx "$wasm" "$home/targets.txt"; }
+          run_install() {
+            HOME="$home" XDG_DATA_HOME= XDG_CONFIG_HOME= sh packaging/install.sh --from "$tarball" "$@" > "$home/said.txt" 2>&1 \
+              || { cat "$home/said.txt"; exit 1; }
+            cat "$home/said.txt"
+          }
+          if has_target; then echo "the fresh toolchain already has $wasm"; exit 1; fi
+          run_install --no-rust-target
+          if grep -q "$wasm" "$home/said.txt" || has_target; then echo "added with --no-rust-target"; exit 1; fi
+          run_install
+          grep -q "added Rust's $wasm target" "$home/said.txt"
+          has_target
+          ls -d "$RUSTUP_HOME"/toolchains/*/lib/rustlib/"$wasm"
+          run_install
+          if grep -q "$wasm" "$home/said.txt"; then echo "said or added twice"; exit 1; fi
+          rm -rf "$home"
       - name: Keep the tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -334,9 +334,17 @@ installed, the install script adds that target to your default toolchain
 and on Linux, for the per-user install and the Arch package alike. It
 never installs Rust: without rustup it does nothing, and you can add the
 target yourself later. `--no-rust-target` (or `DREAMER_RUST_TARGET=0`)
-leaves it out. The `.deb` and `.rpm` packages run no script, so with
-them you add the target yourself. Installing or running an app that is
-already built needs none of this.
+leaves it out. Installing or running an app that is already built needs
+none of this.
+
+A package you install yourself runs no script and leaves your Rust
+toolchain as it is: the `.deb` with apt, the `.rpm` with dnf, and the
+pacman package with `pacman -U` (downloaded, or built from source). With
+one of those, add the target once, as the user who builds the apps:
+
+```sh
+rustup target add wasm32-unknown-unknown
+```
 
 ## Build from source
 
