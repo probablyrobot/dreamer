@@ -9,6 +9,35 @@ and have no release.
 Under each version, "Internal" lists changes to the tests, the gate, the
 benchmarks, and the release process that do not change what Dreamer does.
 
+## 0.27.0 (2026-12-17)
+
+- On macOS the renderer places runs of plain text without shaping them,
+  once it has seen the font shape the same neighbours into the same
+  glyphs. The placed glyphs of a run are painted in one layer, which is
+  what made this path slower than shaping before. With 15 busy panes of
+  plain text, paint went from 7.5 to 4.7 ms and typing from 17.6 to
+  7.0 ms at the 95th percentile on the development Mac. Linux keeps it
+  off until it is measured there; `DREAMER_RENDER_ASCII` sets it (#834).
+- Box-drawing and block characters take the same path, so full-screen
+  programs gain as well: with 15 busy panes of such output, paint went
+  from 24 to 15 ms and typing from 52 to 29 ms (#839).
+- A collector that looks at a pane while its output scrolls no longer
+  reports a line as missed or twice (#835).
+- The install and packaging pages say how to add Rust's WebAssembly
+  target when Dreamer came from a `.deb`, `.rpm` or Arch package (#838).
+
+Internal:
+
+- Three tests wait for what they compare, and two print what tmux and
+  the daemon knew when they time out (#836).
+- A run whose working directory cannot be read is tested on macOS with a
+  stand-in `lsof`. The Linux test looked before the process had made
+  itself unreadable and so never checked anything; it now waits, and the
+  pull request job fails if the case cannot be made (#837).
+- The full workflow builds the headless programs on a host with no
+  display libraries, and runs `install.sh` against a real rustup to see
+  it add the WebAssembly target (#838).
+
 ## 0.26.0 (2026-12-16)
 
 - pi's Dreamer extension has `app_search`, so an agent on pi can search
