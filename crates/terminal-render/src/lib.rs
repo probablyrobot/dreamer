@@ -548,6 +548,16 @@ const ASCII_FIRST: u8 = 0x20;
 const ASCII_COUNT: usize = 95;
 /// A run's start or end, as one more symbol after the characters.
 const EDGE: u64 = ASCII_COUNT as u64;
+/// Box-drawing and block characters (U+2500 to U+259F): the fast path
+/// places them too, as one more symbol in the windows below ([`BOX`]).
+const BOX_FIRST: u32 = 0x2500;
+const BOX_COUNT: usize = 0xA0;
+/// Any box-drawing or block character, as one symbol: what a font does
+/// to ASCII beside one can differ from what it does at a run's edge (Fira
+/// Code joins `\/` alone and not after a block), so it is not an edge.
+const BOX: u64 = EDGE + 1;
+/// How many symbols there are.
+const SYMBOLS: u64 = BOX + 1;
 /// Symbols in a window ([`AsciiFont`]).
 const WINDOW: usize = 5;
 /// Windows remembered per font; past this nothing new is learned, so
@@ -581,6 +591,9 @@ struct AsciiFont {
     ascent: Pixels,
     descent: Pixels,
     glyphs: [Option<gpui::GlyphId>; ASCII_COUNT],
+    /// The font's own glyphs for box-drawing and block characters as wide
+    /// as a cell.
+    boxes: [Option<gpui::GlyphId>; BOX_COUNT],
     /// Where the shaper puts the k-th glyph of a run of same-advance
     /// glyphs forced to the cell width. Not always `k` cells: the text
     /// system keeps the font's own position while it is within a pixel of
@@ -691,11 +704,37 @@ impl AsciiFont {
                 _ => None,
             }
         });
+        let boxes = std::array::from_fn(|i| {
+            let ch = char::from_u32(BOX_FIRST + i as u32)?;
+            let run = TextRun {
+                len: ch.len_utf8(),
+                font: font.clone(),
+                color: Hsla::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line =
+                text_system.shape_line(ch.to_string().into(), font_size, &[run], Some(width));
+            let [run] = line.runs.as_slice() else {
+                return None;
+            };
+            let [glyph] = run.glyphs.as_slice() else {
+                return None;
+            };
+            (run.font_id == font_id
+                && glyph.position == point(positions[0], px(0.0))
+                && text_system
+                    .advance(font_id, font_size, ch)
+                    .is_ok_and(|a| a.width == m_advance))
+            .then_some(glyph.id)
+        });
         let mut f = AsciiFont {
             font_id,
             ascent,
             descent,
             glyphs,
+            boxes,
             positions,
             seen: Default::default(),
         };
@@ -723,33 +762,65 @@ impl AsciiFont {
     /// its two edges (a shorter run is one window, padded with edges)
     /// until `f` returns false. False when it did, or a byte is not
     /// printable ASCII.
-    fn windows(bytes: &[u8], mut f: impl FnMut(u64) -> bool) -> bool {
-        let symbol = |k: usize| match k.checked_sub(1).and_then(|k| bytes.get(k)) {
-            Some(&b) => Self::index(b).map(|i| i as u64),
-            None => Some(EDGE),
+    fn windows(bytes: &[u8], f: impl FnMut(u64) -> bool) -> bool {
+        let symbols: Option<Vec<u64>> = bytes
+            .iter()
+            .map(|&b| Self::index(b).map(|i| i as u64))
+            .collect();
+        symbols.is_some_and(|s| Self::keys(&s, f))
+    }
+
+    /// [`AsciiFont::windows`] over symbols.
+    fn keys(symbols: &[u64], mut f: impl FnMut(u64) -> bool) -> bool {
+        let symbol = |k: usize| {
+            k.checked_sub(1)
+                .and_then(|k| symbols.get(k))
+                .copied()
+                .unwrap_or(EDGE)
         };
-        let symbols = (bytes.len() + 2).max(WINDOW);
-        (0..=symbols - WINDOW).all(|start| {
-            (start..start + WINDOW)
-                .try_fold(0u64, |key, k| Some(key * (EDGE + 1) + symbol(k)?))
-                .is_some_and(&mut f)
-        })
+        let count = (symbols.len() + 2).max(WINDOW);
+        (0..=count - WINDOW)
+            .all(|start| f((start..start + WINDOW).fold(0u64, |key, k| key * SYMBOLS + symbol(k))))
+    }
+
+    /// The font's own glyph for a box-drawing or block character.
+    fn boxed(&self, ch: char) -> Option<gpui::GlyphId> {
+        let i = (ch as u32).checked_sub(BOX_FIRST)? as usize;
+        *self.boxes.get(i)?
+    }
+
+    /// [`AsciiFont::windows`] over `text`, in which a box-drawing or block
+    /// character the font draws itself is one more symbol ([`BOX`]),
+    /// whichever it is. False as well when `text` holds anything else.
+    fn stretches(&self, text: &str, f: impl FnMut(u64) -> bool) -> bool {
+        let symbols: Option<Vec<u64>> = text
+            .chars()
+            .map(|ch| match u8::try_from(ch) {
+                Ok(b) if b.is_ascii() => Self::index(b).map(|i| i as u64),
+                _ => self.boxed(ch).map(|_| BOX),
+            })
+            .collect();
+        symbols.is_some_and(|s| Self::keys(&s, f))
     }
 
     /// Glyphs for `text` at successive cells, if it may skip shaping.
     fn place(&self, text: &str, mode: AsciiMode) -> Option<Vec<(Pixels, gpui::GlyphId)>> {
-        let bytes = text.as_bytes();
         if mode == AsciiMode::Off
-            || bytes.len() > ASCII_RUN_MAX
-            || (mode == AsciiMode::Learned && !Self::windows(bytes, |w| self.seen.contains(&w)))
+            || text.len() > ASCII_RUN_MAX
+            || !self.stretches(text, |w| {
+                mode != AsciiMode::Learned || self.seen.contains(&w)
+            })
         {
             return None;
         }
-        let mut out = Vec::with_capacity(bytes.len());
-        for (col, &b) in bytes.iter().enumerate() {
-            let glyph = self.glyphs[Self::index(b)?]?;
+        let mut out = Vec::with_capacity(text.len());
+        for (col, ch) in text.chars().enumerate() {
+            let glyph = match u8::try_from(ch) {
+                Ok(b) if b.is_ascii() => self.glyphs[Self::index(b)?]?,
+                _ => self.boxed(ch)?,
+            };
             // A space takes its cell and draws nothing.
-            if b != b' ' {
+            if ch != ' ' {
                 out.push((self.positions[col], glyph));
             }
         }
@@ -760,8 +831,7 @@ impl AsciiFont {
     /// characters' own glyphs, one per cell, every window in it is safe
     /// from now on.
     fn observe(&mut self, text: &str, line: &gpui::ShapedLine) {
-        let bytes = text.as_bytes();
-        if bytes.len() > ASCII_RUN_MAX || self.seen.len() >= WINDOWS_MAX {
+        if text.len() > ASCII_RUN_MAX || self.seen.len() >= WINDOWS_MAX {
             return;
         }
         let mut glyphs = line.runs.iter().flat_map(|r| {
@@ -769,15 +839,18 @@ impl AsciiFont {
                 .iter()
                 .map(move |g| (r.font_id, g.id, g.index, g.position.x, g.position.y))
         });
-        for (at, &b) in bytes.iter().enumerate() {
-            let Some(i) = Self::index(b) else { return };
-            let Some(own) = self.glyphs[i] else { return };
+        for (col, (at, ch)) in text.char_indices().enumerate() {
+            let own = match u8::try_from(ch) {
+                Ok(b) if b.is_ascii() => Self::index(b).and_then(|i| self.glyphs[i]),
+                _ => self.boxed(ch),
+            };
+            let Some(own) = own else { return };
             match glyphs.next() {
                 Some((f, id, index, x, y))
                     if f == self.font_id
                         && id == own
                         && index == at
-                        && self.positions.get(at) == Some(&x)
+                        && self.positions.get(col) == Some(&x)
                         && y == px(0.0) => {}
                 _ => return,
             }
@@ -785,10 +858,12 @@ impl AsciiFont {
         if glyphs.next().is_some() {
             return;
         }
-        Self::windows(bytes, |w| {
-            self.seen.insert(w);
+        let mut learned = Vec::new();
+        self.stretches(text, |w| {
+            learned.push(w);
             true
         });
+        self.seen.extend(learned);
     }
 }
 
@@ -951,7 +1026,7 @@ fn shape_row(
                     &[run],
                     Some(m.width),
                 );
-                if fast && text.is_ascii() {
+                if fast {
                     ASCII.with(|a| {
                         if let Some(Some(f)) = a.borrow_mut().get_mut(&key) {
                             f.observe(&text, &line);
@@ -1232,16 +1307,19 @@ mod tests {
             ascent: px(10.0),
             descent: px(3.0),
             glyphs: std::array::from_fn(|i| Some(gpui::GlyphId(u32::from(ASCII_FIRST) + i as u32))),
+            boxes: std::array::from_fn(|i| Some(gpui::GlyphId(BOX_FIRST + i as u32))),
             positions: (0..ASCII_RUN_MAX).map(|k| px(8.0 * k as f32)).collect(),
             seen: Default::default(),
         }
     }
 
     fn seen_apart(f: &mut AsciiFont, text: &str) {
-        AsciiFont::windows(text.as_bytes(), |w| {
-            f.seen.insert(w);
+        let mut keys = Vec::new();
+        assert!(f.stretches(text, |w| {
+            keys.push(w);
             true
-        });
+        }));
+        f.seen.extend(keys);
     }
 
     #[test]
@@ -1274,6 +1352,32 @@ mod tests {
         assert!(f.place("a\u{e9}", All).is_none());
         f.glyphs[AsciiFont::index(b'z').expect("ascii")] = None;
         assert!(f.place("z", All).is_none());
+        // A box-drawing character is a symbol of its own in a window:
+        // which one it is does not matter, what stands next to it does.
+        assert!(f.place("\u{2502}ab\u{2502}", Learned).is_none());
+        assert_eq!(
+            f.place("\u{2502}", All),
+            Some(vec![(px(0.0), gpui::GlyphId(0x2502))])
+        );
+        seen_apart(&mut f, "\u{2500}ab\u{2500}");
+        let placed = f
+            .place("\u{2502}ab\u{2502}", Learned)
+            .expect("seen between two box characters");
+        assert_eq!(
+            placed,
+            vec![
+                (px(0.0), gpui::GlyphId(0x2502)),
+                (px(8.0), gpui::GlyphId(u32::from(b'a'))),
+                (px(16.0), gpui::GlyphId(u32::from(b'b'))),
+                (px(24.0), gpui::GlyphId(0x2502)),
+            ]
+        );
+        // Other neighbours are other windows.
+        assert!(f.place("ab\u{2502}", Learned).is_none());
+        // A box character the font lacks, or one outside the range: shaped.
+        assert!(f.place("\u{2022}", All).is_none());
+        f.boxes[2] = None;
+        assert!(f.place("\u{2502}", All).is_none());
     }
 
     /// Fonts Dreamer ships, with ligatures and contextual alternates:
@@ -1355,8 +1459,9 @@ mod tests {
     fn placed_ascii_runs_are_what_the_shaper_draws() {
         let text_system = platform_text_system();
         let size = px(14.0);
-        // Symbols the shipped fonts join or change in some context.
-        let alphabet = b"0123x:/\\|-=<>!_.* w";
+        // Symbols the shipped fonts join or change in some context, and
+        // box-drawing and block characters between them.
+        let alphabet: Vec<char> = "0123x:/\\|-=<>!_.* w─│█▌░▒".chars().collect();
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
         let mut random = |n: usize| {
             seed ^= seed << 13;
@@ -1364,16 +1469,28 @@ mod tests {
             seed ^= seed << 17;
             (seed % n as u64) as usize
         };
-        let mut line = |len: usize| -> String {
-            (0..len)
-                .map(|_| alphabet[random(alphabet.len())] as char)
-                .collect()
-        };
+        let mut line =
+            |len: usize| -> String { (0..len).map(|_| alphabet[random(alphabet.len())]).collect() };
         let train: Vec<String> = (0..12000).map(|k| line(1 + k % 8)).collect();
         let mut test: Vec<String> = (0..4000).map(|k| line(2 + k % 9)).collect();
         test.extend(
             [
-                "12:30", " /\\ ", "www", "0x1F", "a->b", "x != y", "===", "<!--", "1:2", "||",
+                "12:30",
+                " /\\ ",
+                "www",
+                "0x1F",
+                "a->b",
+                "x != y",
+                "===",
+                "<!--",
+                "1:2",
+                "||",
+                "│ ok │",
+                "──┤",
+                "█▌░ 42",
+                "-│-",
+                "=─=",
+                "│->│",
             ]
             .map(String::from),
         );
