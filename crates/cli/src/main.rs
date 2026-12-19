@@ -95,7 +95,7 @@ const USAGE: &str = "usage:
   dream config check | dream config schema [--json]
   dream env init|status|save|log|diff|restore|publish|push|pull|clone|take|approve ...
                                         (the configuration directory, versioned with git; see `dream env help`)
-  dream skills [list | show NAME | install [--claude] [--codex] [--opencode]]   (agent skills for configuring Dreamer and building apps)
+  dream skills [list | show NAME | install [--claude] [--codex] [--opencode] | status [--claude] [--codex] [--opencode]]   (agent skills for configuring Dreamer and building apps; status says whether the installed ones are this version's)
   dream workspace list
   dream workspace check <name|path>
   dream workspace up <name|path> [-L socket] [--tmux PATH]
@@ -189,7 +189,8 @@ fn main() -> ExitCode {
         ["env", rest @ ..] => env::run(&to_owned(rest)),
         ["skills"] | ["skills", "list"] => skills_list(),
         ["skills", "show", name] => skills_show(name),
-        ["skills", "install", rest @ ..] => skills_install(rest),
+        ["skills", "install", rest @ ..] => skills_install(rest, true),
+        ["skills", "status", rest @ ..] => skills_install(rest, false),
         ["config", "schema"] => config_schema(false),
         ["config", "schema", "--json"] => config_schema(true),
         ["workspace", "check", target] => check(target),
@@ -446,8 +447,14 @@ fn skills_show(name: &str) -> Result<(), String> {
 /// `~/.codex/skills/NAME/SKILL.md`, and opencode's
 /// `$XDG_CONFIG_HOME/opencode/skills/NAME/SKILL.md`, by default under
 /// `~/.config`). All three by default. Only what Dreamer ships is written,
-/// each skill in its own directory.
-fn skills_install(args: &[&str]) -> Result<(), String> {
+/// each skill in its own directory, and each line says whether the skill
+/// was new (`installed`), differed (`updated`), or was this version's
+/// already (`up to date`, left alone).
+///
+/// `dream skills status` (`write` false) takes the same options and
+/// writes nothing: it says the same of each skill, and fails when one
+/// that is installed is not this version's.
+fn skills_install(args: &[&str], write: bool) -> Result<(), String> {
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .ok_or("HOME is not set")?;
@@ -477,14 +484,44 @@ fn skills_install(args: &[&str]) -> Result<(), String> {
             opencode,
         ];
     }
+    let mut stale = 0;
     for dir in targets {
         for (name, text) in skills() {
             let d = dir.join(name);
-            std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
             let f = d.join("SKILL.md");
+            let had = std::fs::read(&f).ok();
+            let same = had.as_deref() == Some(text.as_bytes());
+            if !write {
+                let state = match (&had, same) {
+                    (None, _) => "not installed",
+                    (Some(_), true) => "up to date",
+                    (Some(_), false) => {
+                        stale += 1;
+                        "out of date"
+                    }
+                };
+                println!("{state} {}", f.display());
+                continue;
+            }
+            if same {
+                println!("up to date {}", f.display());
+                continue;
+            }
+            std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
             std::fs::write(&f, text).map_err(|e| format!("{}: {e}", f.display()))?;
-            println!("installed {}", f.display());
+            let did = if had.is_some() {
+                "updated"
+            } else {
+                "installed"
+            };
+            println!("{did} {}", f.display());
         }
+    }
+    if stale > 0 {
+        return Err(format!(
+            "{stale} installed skill(s) are not the ones Dreamer {} ships; `dream skills install` brings them up to date",
+            env!("CARGO_PKG_VERSION")
+        ));
     }
     Ok(())
 }

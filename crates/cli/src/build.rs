@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::daemon::DaemonArgs;
 
 pub const USAGE: &str = "usage:
-  dream app new NAME [--template table|form|monitor|browse|chat|window] [--dir DIR]
+  dream app new NAME [--template table|form|monitor|browse|chat|window|web-rust] [--dir DIR]
                                           a working package to start from
   dream app build PATH [--json]           build what the package's [build] names: its Rust crate to WebAssembly for its pages
   dream app check PATH [--json]           validate a package (a directory or its app.toml); build and check its app.ts

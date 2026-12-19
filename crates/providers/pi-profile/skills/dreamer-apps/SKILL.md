@@ -1,6 +1,6 @@
 ---
 name: dreamer-apps
-description: "Build small apps for the Dreamer terminal: monitors, dashboards, lists, forms, and tools that run in a real tmux pane and are drawn natively by the desktop. Use when the user asks for a pane that shows or watches something (jobs, panes, agent runs, collector rows) or a small tool inside Dreamer. Starts from a TypeScript template, checks it, previews it as text and as an image, tests it from sample data, installs it, and opens it beside the chat."
+description: "Build small apps for the Dreamer terminal: monitors, dashboards, lists, forms, and tools that run in a real tmux pane and are drawn natively by the desktop, and web pages in panes, including pages written in Rust and built to WebAssembly. Use when the user asks for a pane that shows or watches something (jobs, panes, agent runs, collector rows), a small tool inside Dreamer, or an existing app from an app repository. Starts from a template, checks it, previews it as text and as an image, tests it from sample data, installs it, and opens it beside the chat; finds, verifies, installs and updates apps others made."
 ---
 
 # Building Dreamer apps
@@ -25,13 +25,16 @@ directory: the agent's working directory, or `DREAMER_APPS_ROOT`.
 
 | Step | Tool | Command |
 | --- | --- | --- |
-| New | `app_new` (`name`, `template`) | `dream app new NAME --template table\|form\|monitor\|browse\|chat\|window [--dir DIR]` |
+| New | `app_new` (`name`, `template`) | `dream app new NAME --template table\|form\|monitor\|browse\|chat\|window\|web-rust [--dir DIR]` |
 | Edit | your editor tools | `app.ts`, `fixtures/`, `capabilities` in `app.toml` |
+| Build (Rust pages only) | none: run the command | `dream app build DIR [--json]` |
 | Check | `app_check` | `dream app check DIR [--json]` |
 | Preview as text | `app_preview` (`mode: "text"`) | `dream app preview DIR --text [--size 100x30]` |
 | Preview as an image | `app_preview` (`mode: "image"`) | `dream app preview DIR --png FILE` |
 | Test | `app_test` (`update`) | `dream app test DIR [--update]` |
+| Watch it while editing | none: run the command | `dream app preview DIR --open` (a tab that reloads on save) |
 | Install | `app_install` | `dream app install DIR` |
+| Pack into one file | none: run the command | `dream app pack DIR [-o FILE]` writes `<id>-<version>.dreamerapp`, which `dream app install` takes too |
 | Open | `app_launch` (`name`, `beside`) | `dream app launch NAME [--beside %N]` |
 | Versions | `app_versions` (`id`), `app_info` (`id`, `version`) | `dream app versions ID`, `dream app info ID[@VERSION]` |
 | Go back | `app_rollback` (`name`, `version`) | `dream app rollback NAME [VERSION]` |
@@ -203,9 +206,16 @@ input) or Ctrl-c ends the app.
   the crate in `wasm/`, and the page in `web/`. After each change to the
   crate run `dream app build DIR`; check, pack and install refuse a page
   that is not built or was built from older sources. The build needs
-  Rust's `wasm32-unknown-unknown` target and `wasm-bindgen`; it installs
-  neither, and prints the command for whichever is missing: tell the user
-  that command rather than running it unasked. For threads, add
+  Rust's `wasm32-unknown-unknown` target and the `wasm-bindgen` program
+  at exactly the version of the `wasm-bindgen` crate in the crate's
+  `Cargo.lock`. It installs neither, and prints the command for
+  whichever is missing or differs (`rustup target add
+  wasm32-unknown-unknown`, `cargo install wasm-bindgen-cli --version
+  VERSION --locked`): tell the user that command rather than running it
+  unasked. Dreamer's install script adds the target where rustup is
+  installed, so usually only `wasm-bindgen` is missing;
+  `DREAMER_WASM_BINDGEN` names one that is not on `PATH`.
+  `examples/apps/particles` is a complete one. For threads, add
   `isolated = true` under `[web]`. There are no fixtures and no text
   preview for such an app: preview it as an image. See "Pages in Rust:
   WebAssembly" in `docs/termapp.md`.
@@ -411,7 +421,15 @@ the repository it is from.
   list and let them decide. Do not pass `--yes` for an `unlisted` app,
   or one of kind `process`, unless the user said to install it.
 - Adding a repository (`dream app repo add URL`) is the user's choice:
-  propose it, do not do it unasked.
+  propose it, do not do it unasked. `dream app repo list` shows the
+  repositories, `dream app repo update` fetches them again, and `dream
+  app repo remove NAME` stops looking in one.
+- An app also installs straight from a git repository: `dream app
+  install URL[#REF] [--app NAME]`. The same care applies as for an
+  `unlisted` app.
+- `dream app update [NAME...] [--dry-run]` brings apps installed from
+  repositories to their newest versions; show the user the `--dry-run`
+  list first. `dream app list` shows what is installed.
 - `dream app verify ID` makes a report on an app before it is installed:
   what code checks found, and what an agent on the user's own Claude
   Code or Codex login found reading its files. The install question
@@ -426,6 +444,7 @@ the repository it is from.
 - **Real methods only.** The check names any that are not.
 - **Never** put secrets, tokens, or shell snippets in a package, and
   never edit the user's tmux or SSH configuration.
-- **Uninstall** by removing its directory under `dream config-dir`
-  `apps/`. A running installed app reloads when its files change; a
-  version that does not check leaves the running one in place.
+- **Uninstall** with `dream app remove NAME`, never by deleting its
+  directory under `apps/`. A running installed app reloads when its
+  files change; a version that does not check leaves the running one in
+  place.

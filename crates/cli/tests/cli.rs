@@ -2110,8 +2110,15 @@ fn the_install_script_restarts_the_server_with_its_bin_directory_off_the_path() 
     let (ok, said) = run(true, &["--no-skills"]);
     assert!(ok && !said.contains("skills"), "{said}");
     assert_eq!(std::fs::read_to_string(&skill).expect("skill"), "old\n");
-    install(true);
+    let said = install(true);
+    assert!(said.contains("up to date: 0 new, 1 changed"), "{said}");
     assert_eq!(std::fs::read_to_string(&skill).expect("skill"), shipped);
+    // Nothing to do the next time, and it says so.
+    let said = install(true);
+    assert!(
+        said.contains("skills for your agents (claude) are this version's already"),
+        "{said}"
+    );
 
     // Rust's WebAssembly target is added where rustup is and the target
     // is not there yet, and never with --no-rust-target; no rustup was on
@@ -4800,6 +4807,43 @@ fn skills_install_writes_where_each_agent_looks_opencode_under_its_config_dir() 
     for dir in [".claude/skills", ".codex/skills", ".config/opencode/skills"] {
         assert_eq!(names(&home.join(dir)), opencode, "{dir}");
     }
+
+    // `status` writes nothing and says which installed skills are not this
+    // version's; installing again changes only those.
+    let said = |args: &[&str]| {
+        let out = Command::new(DREAM)
+            .args(args)
+            .env("HOME", &home)
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .expect("dream");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (ok, out, _) = said(&["skills", "status"]);
+    assert!(
+        ok && out.lines().all(|l| l.starts_with("up to date ")),
+        "{out}"
+    );
+    let old = home.join(".codex/skills/dreamer-config/SKILL.md");
+    std::fs::write(&old, "old\n").expect("write");
+    std::fs::remove_dir_all(home.join(".claude/skills/dreamer-apps")).expect("remove");
+    let (ok, out, err) = said(&["skills", "status"]);
+    assert!(!ok && err.contains("1 installed skill(s) are not"), "{err}");
+    assert!(
+        out.contains(&format!("out of date {}", old.display())),
+        "{out}"
+    );
+    assert_eq!(out.matches("not installed ").count(), 1, "{out}");
+    assert_eq!(std::fs::read_to_string(&old).expect("skill"), "old\n");
+    let (ok, out, _) = said(&["skills", "install"]);
+    assert!(ok, "{out}");
+    let count = |what: &str| out.lines().filter(|l| l.starts_with(what)).count();
+    assert_eq!((count("updated "), count("installed ")), (1, 1), "{out}");
+    assert!(said(&["skills", "status"]).0);
     let _ = std::fs::remove_dir_all(&root);
 }
 

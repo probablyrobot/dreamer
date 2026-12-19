@@ -365,7 +365,9 @@ add_rust_target() {
 }
 
 # Dreamer's skills for the coding agents this user has, from the version
-# just installed, so an update brings them up to date. An agent is here
+# just installed, so an update brings them up to date: each installed
+# skill is compared with the one that version ships, and the ones that
+# differ or are missing are written. An agent is here
 # when its own directory is; none is made for an agent that is not. Only
 # the skills Dreamer ships are written, each in its own directory. A
 # failure is only said: Dreamer is installed without them.
@@ -380,7 +382,18 @@ add_skills() {
   [ -n "$SKILL_AGENTS" ] || return 0
   # shellcheck disable=SC2086
   if WHY="$("$DREAM" skills install $SKILL_AGENTS 2>&1)"; then
-    say "wrote Dreamer's skills for your agents ($(echo $SKILL_AGENTS | sed -e 's/--//g' -e 's/ /, /g'); --no-skills leaves them out)"
+    FOR="$(echo $SKILL_AGENTS | sed -e 's/--//g' -e 's/ /, /g')"
+    NEW="$(printf '%s\n' "$WHY" | grep -c '^installed ' || true)"
+    CHANGED="$(printf '%s\n' "$WHY" | grep -c '^updated ' || true)"
+    if [ "$NEW" = 0 ] && [ "$CHANGED" = 0 ] && printf '%s\n' "$WHY" | grep -q '^up to date '; then
+      say "Dreamer's skills for your agents ($FOR) are this version's already"
+    elif printf '%s\n' "$WHY" | grep -q -e '^updated ' -e '^up to date '; then
+      say "brought Dreamer's skills for your agents ($FOR) up to date: $NEW new, $CHANGED changed (--no-skills leaves them out)"
+    else
+      # All of them new (or a version of Dreamer from before it said
+      # which skills changed).
+      say "wrote Dreamer's skills for your agents ($FOR; --no-skills leaves them out)"
+    fi
   else
     say "could not write Dreamer's agent skills: $WHY"
     say "  write them later with: $DREAM skills install"
