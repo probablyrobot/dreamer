@@ -499,6 +499,12 @@ pub fn restore_engine(
     // Replicas restore with the same limit.
     config.continuation_max_bytes = Some(CONTINUATION_MAX_BYTES);
     let mut engine = Engine::new(config)?;
+    // The cell size in pixels, which a new engine does not have: without
+    // it an image has no size in cells and is never placed.
+    engine.resize(
+        state.size(),
+        terminal_ghostty::core::family::CANONICAL_CELL_PX,
+    )?;
     let _ = engine.feed(&restore_bytes(state, captures))?;
     let _ = engine.feed(continuation)?;
     Ok(engine)

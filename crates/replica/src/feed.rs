@@ -949,6 +949,7 @@ impl Owner {
             Autoscroll(CellPos),
             Pace,
             RestoreLimit,
+            Animate,
         }
         loop {
             // The view dropped its feed (a pane no longer shown): stop, and
@@ -994,6 +995,15 @@ impl Owner {
                         None => std::future::pending().await,
                     }
                 };
+                // A playing image animation's next frame, unless a frame
+                // is on its way anyway.
+                let due = f.animation_due().filter(|_| !pacer.dirty);
+                let animate = async {
+                    match due {
+                        Some(t) => tokio::time::sleep_until(t.into()).await,
+                        None => std::future::pending().await,
+                    }
+                };
                 // `recv` is cancel-safe: losing the race drops nothing.
                 let wake = tokio::select! {
                     r = f.recv() => Wake::Pushed(r),
@@ -1006,6 +1016,7 @@ impl Owner {
                     at = tick => Wake::Autoscroll(at),
                     () = pace => Wake::Pace,
                     () = restore => Wake::RestoreLimit,
+                    () = animate => Wake::Animate,
                 };
                 match wake {
                     Wake::Pushed(Ok(first)) => f.apply(first).await,
@@ -1034,6 +1045,12 @@ impl Owner {
                     Wake::Pace => continue,
                     Wake::RestoreLimit => {
                         self.catch_up(&mut f, &mut autoscroll, &mut interact).await;
+                        continue;
+                    }
+                    // Built when the view can show it (top of the loop), so
+                    // an animation nobody takes frames of stands still.
+                    Wake::Animate => {
+                        pacer.changed(false);
                         continue;
                     }
                 }

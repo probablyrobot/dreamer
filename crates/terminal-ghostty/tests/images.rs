@@ -354,3 +354,75 @@ mod png_images {
         assert_eq!(placements(&mut e).len(), 1);
     }
 }
+
+/// A red 2x2 image with id 1 and a blue second frame, each shown for
+/// `gap_ms`, playing in a loop.
+fn animation(e: &mut Engine, gap_ms: u32) {
+    e.feed(&kitty(
+        "a=T,f=32,s=2,v=2,i=1,q=2",
+        &solid(2, 2, [255, 0, 0, 255]),
+    ))
+    .expect("first frame");
+    e.feed(&kitty(
+        &format!("a=f,f=32,s=2,v=2,i=1,z={gap_ms},q=2"),
+        &solid(2, 2, [0, 0, 255, 255]),
+    ))
+    .expect("second frame");
+    e.feed(format!("\x1b_Ga=a,i=1,r=1,z={gap_ms},q=2\x1b\\").as_bytes())
+        .expect("first frame's time");
+    e.feed(b"\x1b_Ga=a,i=1,s=3,v=1,q=2\x1b\\").expect("play");
+}
+
+/// The first pixel of the only placement, and its image's generation.
+fn shown(e: &mut Engine) -> ([u8; 4], u64) {
+    let p = placements(e);
+    assert_eq!(p.len(), 1, "one placement");
+    let px = &p[0].image.rgba;
+    ([px[0], px[1], px[2], px[3]], p[0].image.generation)
+}
+
+fn sleep_until(at: std::time::Instant) {
+    std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
+}
+
+#[test]
+fn a_playing_animation_moves_to_the_frame_that_is_due_when_a_frame_is_taken() {
+    let mut e = engine();
+    assert_eq!(e.animation_due(), None, "nothing to play");
+    animation(&mut e, 30);
+    let (first, first_gen) = shown(&mut e);
+    assert_eq!(first, [255, 0, 0, 255], "the first frame");
+    let due = e.animation_due().expect("playing: a next frame is due");
+    sleep_until(due);
+    let (second, second_gen) = shown(&mut e);
+    assert_eq!(second, [0, 0, 255, 255], "the second frame, with no output");
+    assert_ne!(second_gen, first_gen, "caches keyed by generation miss");
+    // The loop comes back to the first frame.
+    sleep_until(e.animation_due().expect("still playing"));
+    assert_eq!(shown(&mut e).0, [255, 0, 0, 255]);
+    // Stopped: the frame shown stays, and nothing is due.
+    e.feed(b"\x1b_Ga=a,i=1,s=1,q=2\x1b\\").expect("stop");
+    let stopped = e.frame().expect("frame");
+    assert_eq!(e.animation_due(), None);
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    assert!(std::sync::Arc::ptr_eq(&stopped, &e.frame().expect("frame")));
+}
+
+#[test]
+fn an_animation_frame_that_is_not_due_changes_nothing() {
+    let mut e = engine();
+    animation(&mut e, 60_000);
+    let before = e.frame().expect("frame");
+    let due = e.animation_due().expect("playing");
+    let wait = due.saturating_duration_since(std::time::Instant::now());
+    assert!(
+        wait > std::time::Duration::from_secs(50),
+        "due after the frame's own time, not sooner: {wait:?}"
+    );
+    let after = e.frame().expect("frame");
+    assert!(
+        std::sync::Arc::ptr_eq(&before, &after),
+        "the same frame until the next is due"
+    );
+    assert_eq!(e.animation_due(), Some(due));
+}

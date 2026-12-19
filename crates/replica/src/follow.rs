@@ -598,6 +598,15 @@ impl Follower {
         }
     }
 
+    /// When the next frame of a playing image animation is due: take a
+    /// frame then to show it. `None` on frames, where the daemon sends it.
+    pub fn animation_due(&self) -> Option<std::time::Instant> {
+        match &self.screen {
+            Some(s) if s.number > 0 => None,
+            _ => self.replica.engine().and_then(|e| e.animation_due()),
+        }
+    }
+
     /// Apply a screen frame; on frames that cannot go on, back to records
     /// from a checkpoint.
     async fn screen_frame(&mut self, data: &[u8]) -> Result<(), FollowError> {

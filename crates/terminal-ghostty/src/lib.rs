@@ -156,6 +156,11 @@ pub struct Engine {
     /// frame was built at.
     selection_rev: u64,
     framed_selection_rev: u64,
+    /// The clock image animations play on: milliseconds since this.
+    born: std::time::Instant,
+    /// When the next animation frame is due, on that clock; `None` when
+    /// nothing was playing at the last frame.
+    animation_next: Option<u64>,
     _not_send: PhantomData<*mut ()>,
 }
 
@@ -392,6 +397,8 @@ impl Engine {
             },
             selection_rev: 0,
             framed_selection_rev: 0,
+            born: std::time::Instant::now(),
+            animation_next: None,
             _not_send: PhantomData,
         };
         // From here `Drop` frees whatever has been created.
@@ -563,10 +570,23 @@ impl Engine {
 
     /// Produce the current frame. Unchanged rows are shared with the previous
     /// frame; if nothing changed, the previous frame itself is returned.
+    ///
+    /// Playing image animations move to the frame that is due now, at most
+    /// one frame per call, so an animation plays only while frames are
+    /// taken. [`Engine::animation_due`] says when to take the next.
     pub fn frame(&mut self) -> Result<Arc<FrameSnapshot>, EngineError> {
         let frame = frame::build(self)?;
         self.last = Some(Arc::clone(&frame));
         Ok(frame)
+    }
+
+    /// When the next frame of a playing image animation is due: take a
+    /// frame then to show it. `None` when nothing was playing at the last
+    /// frame; output can start an animation, and the frame taken after it
+    /// sets this.
+    pub fn animation_due(&self) -> Option<std::time::Instant> {
+        self.animation_next
+            .map(|ms| self.born + std::time::Duration::from_millis(ms))
     }
 
     /// Current value of a terminal mode: `ansi` modes are set with `CSI n h`,

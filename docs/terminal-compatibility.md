@@ -43,10 +43,14 @@ by the `matrix` gate stage's fixtures (`crates/terminal-render/fixtures`).
 
 **Not supported end to end:**
 - **Kitty graphics** work in the engine and the renderer: placements,
-  crops, z-order, and deletes, with file and shared-memory transmissions
-  refused (`crates/terminal-ghostty/tests/images.rs`, the `image-*.vt`
-  fixtures). They are not claimed through tmux, which needs
-  `allow-passthrough` and has no test here.
+  crops, z-order, deletes, and animation, with file and shared-memory
+  transmissions refused (`crates/terminal-ghostty/tests/images.rs`, the
+  `image-*.vt` fixtures). An image a program in a pane sends reaches a
+  view that was following the pane when it arrived
+  (`a_playing_animation_moves_in_a_view_on_records_and_in_a_view_on_frames`).
+  tmux keeps no images, so a pane first followed afterwards, or followed
+  again after the daemon restarted, starts from tmux's text and shows
+  none. Nothing else is claimed through tmux.
 - **The Kitty keyboard protocol** is not used. tmux keeps no Kitty
   keyboard flags, so keys are encoded as tmux would send them even after
   a program pushes flags, and nothing answers the flags query. See the
