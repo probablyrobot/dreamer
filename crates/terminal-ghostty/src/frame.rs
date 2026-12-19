@@ -32,6 +32,7 @@ pub(crate) fn build(e: &mut Engine) -> Result<Arc<FrameSnapshot>, EngineError> {
     // out-pointer refers to a correctly typed, initialized local; borrowed
     // data (codepoints) is copied before the next library call.
     unsafe {
+        animate(e);
         check(
             "ghostty_render_state_update",
             ghostty_render_state_update(e.render, e.term),
@@ -347,6 +348,34 @@ fn convert_cursor(c: &GhosttyRenderStateCursor) -> Cursor {
         },
         blinking: c.blinking,
         on_wide_tail: c.wide_tail,
+    }
+}
+
+/// Move playing image animations to the frame due now and note when the
+/// next is due. An image that moved has a new generation, and the render
+/// state's placements generation changes with it.
+unsafe fn animate(e: &mut Engine) {
+    // SAFETY: `term` is live and owned by `e`. The tick invalidates image
+    // handles and pixel pointers; none are held across it (pixels are
+    // copied out in `copy_pixels`).
+    unsafe {
+        let mut graphics: GhosttyKittyGraphics = std::ptr::null_mut();
+        let code = ghostty_terminal_get(
+            e.term,
+            GhosttyTerminalData::GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS,
+            (&raw mut graphics).cast(),
+        );
+        e.animation_next = None;
+        if code != GhosttyResult::GHOSTTY_SUCCESS || graphics.is_null() {
+            return;
+        }
+        let now = u64::try_from(e.born.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let mut next: u64 = 0;
+        if ghostty_kitty_graphics_animation_tick(graphics, now, &mut next)
+            == GhosttyResult::GHOSTTY_SUCCESS
+        {
+            e.animation_next = Some(next);
+        }
     }
 }
 

@@ -2591,7 +2591,14 @@ async fn stream(
                     last_frame = tokio::time::Instant::now();
                 }
             }
-            () = link.changed.notified(), if feed.frames && pending.is_none() => {
+            // The screen changed, or a playing image animation's next
+            // frame is due.
+            () = async {
+                tokio::select! {
+                    () = link.changed.notified() => {}
+                    () = until(link.animation_due().map(Into::into)) => {}
+                }
+            }, if feed.frames && pending.is_none() => {
                 // A frame that may show a keystroke's echo goes at once;
                 // others at most one per interval.
                 if !host.typed_since(pane, last_frame.into_std()) {

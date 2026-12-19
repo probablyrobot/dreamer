@@ -18,7 +18,7 @@ release.
 | Delete and replace | Supported |
 | Virtual (Unicode placeholder) placements | In frames: each row of placeholder cells is a placement of that row of the image, below text, and moves with the text (`a_virtual_placement_is_drawn_where_its_placeholder_cells_are`). The placeholder characters stay in the cells' text, and the renderer paints no glyph for them (renderer fixture `image-virtual.vt`) |
 | Relative placements | Read and drawn like other placements; not covered by fixtures yet |
-| Animation | Frames show the current animation frame; playback is not driven yet |
+| Animation (`a=f`, `a=a`) | Plays while the pane is shown: each frame is drawn when it is due, with no output from the program. A pane nobody views stands still and goes on from where it was |
 
 File and shared-memory transmissions name something on the daemon's host.
 A client can't read that, so every engine refuses them: daemon mirrors and

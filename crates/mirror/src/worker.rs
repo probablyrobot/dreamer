@@ -189,6 +189,10 @@ pub struct FrameLink {
     /// subscription's task sends them. Bounded by [`FRAME_EFFECTS`]: a
     /// subscription that lets more pile up is ended as lagged.
     pub effects: std::sync::Mutex<Vec<(u64, Effect)>>,
+    /// When the next frame of a playing image animation is due, as of the
+    /// last frame built for the subscription: ask for a frame then, though
+    /// nothing was written.
+    pub animation: std::sync::Mutex<Option<Instant>>,
 }
 
 /// The most effects a subscription on frames may leave unsent.
@@ -201,6 +205,11 @@ impl FrameLink {
             .lock()
             .map(|mut e| std::mem::take(&mut *e))
             .unwrap_or_default()
+    }
+
+    /// When to ask for a frame though nothing was written.
+    pub fn animation_due(&self) -> Option<Instant> {
+        self.animation.lock().ok().and_then(|a| *a)
     }
 }
 
@@ -518,7 +527,9 @@ impl std::ops::Deref for Sub {
 }
 
 /// Build the next frame for `sub` from `engine` at `sequence`: `None` when
-/// it is not on frames, or nothing happened since its last frame.
+/// it is not on frames, or nothing happened since its last frame. A playing
+/// image animation moves on when its next frame is due, with no output, so
+/// that counts as something happening.
 fn next_frame(
     engine: &mut Engine,
     sequence: u64,
@@ -529,10 +540,19 @@ fn next_frame(
     let Some(screen) = sub.screen.as_mut() else {
         return Ok(None);
     };
-    if !full && screen.sequence == sequence {
+    let same = !full && screen.sequence == sequence;
+    // The subscription's own time, not the engine's: another subscription's
+    // frame may already have moved the animation on.
+    let due = sub.sink.frames.as_ref().and_then(|l| l.animation_due());
+    if same && due.is_none_or(|at| at > Instant::now()) {
         return Ok(None);
     }
     let f = engine.frame().map_err(|e| format!("frame: {e}"))?;
+    if let Some(link) = &sub.sink.frames
+        && let Ok(mut due) = link.animation.lock()
+    {
+        *due = engine.animation_due();
+    }
     let modes = engine.input_modes().map_err(|e| format!("modes: {e}"))?;
     // A new size redraws everything, so it is sent as a full frame.
     let full = full
@@ -541,7 +561,7 @@ fn next_frame(
     if full {
         *screen = Screen::default();
     }
-    let rows = f
+    let rows: Vec<(u16, Arc<Row>)> = f
         .rows
         .iter()
         .enumerate()
@@ -581,6 +601,10 @@ fn next_frame(
     let new_title = (full || screen.title != *title)
         .then(|| title.clone())
         .flatten();
+    // Asked because an animation frame was due, and none was shown.
+    if same && rows.is_empty() && colors.is_none() && images.is_none() && new_title.is_none() {
+        return Ok(None);
+    }
     screen.sequence = sequence;
     screen.rows.clone_from(&f.rows);
     if colors.is_some() {

@@ -187,6 +187,50 @@ async fn a_pane_on_frames_is_drawn_as_its_replica_is() {
     assert_eq!(stream.stats.screen_frames.load(Relaxed), 0);
 }
 
+/// A one-pixel image (Kitty graphics, id 1) with a red and a blue frame,
+/// 100 ms each, playing in a loop.
+const ANIMATION: &str = r"printf '\033_Ga=T,f=32,s=1,v=1,i=1,q=2;/wAA/w==\033\\\033_Ga=f,f=32,s=1,v=1,i=1,z=100,q=2;AAD//w==\033\\\033_Ga=a,i=1,r=1,z=100,q=2\033\\\033_Ga=a,i=1,s=3,v=1,q=2\033\\'";
+
+/// The image's color in the frames a view takes, each time it changes.
+/// Output never changes it: only the animation's clock does.
+async fn colors(feed: &Feed, what: &str, changes: usize) -> Vec<[u8; 4]> {
+    let mut seen: Vec<[u8; 4]> = Vec::new();
+    while seen.len() <= changes {
+        let f = frame_until(feed, what, |f| {
+            f.images
+                .first()
+                .is_some_and(|p| seen.last().is_none_or(|c| p.image.rgba[..4] != c[..]))
+        })
+        .await;
+        let px = &f.images[0].image.rgba;
+        seen.push([px[0], px[1], px[2], px[3]]);
+    }
+    seen
+}
+
+#[tokio::test]
+async fn a_playing_animation_moves_in_a_view_on_records_and_in_a_view_on_frames() {
+    let s = Setup::new();
+    s.ready().await;
+    let stream = s.feed(Frames::Off);
+    let frames = s.feed(Frames::Always);
+    // Both follow the pane before the image arrives: tmux keeps no images,
+    // so a mirror made afterwards from tmux's capture has none.
+    frame_until(&stream, "a first frame on records", |_| true).await;
+    frame_until(&frames, "a first frame on frames", |_| true).await;
+    s.type_line(ANIMATION);
+    for (feed, what) in [(&stream, "on records"), (&frames, "on frames")] {
+        let seen = colors(feed, what, 3).await;
+        assert!(
+            seen.iter()
+                .all(|c| [[255, 0, 0, 255], [0, 0, 255, 255]].contains(c)),
+            "{what}: {seen:?}"
+        );
+    }
+    assert!(frames.stats.screen_frames.load(Relaxed) > 0);
+    assert_eq!(stream.stats.screen_frames.load(Relaxed), 0);
+}
+
 #[tokio::test]
 async fn input_from_a_view_on_frames_is_encoded_by_the_pane_s_modes() {
     let s = Setup::new();

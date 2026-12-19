@@ -317,6 +317,69 @@ async fn frames_equal_the_mirrors_screen_at_their_sequence_under_heavy_output() 
     drop(r);
 }
 
+/// A one-pixel image (Kitty graphics, id 1) with a red and a blue frame,
+/// 100 ms each, playing in a loop.
+const ANIMATION: &str = r"printf '\033_Ga=T,f=32,s=1,v=1,i=1,q=2;/wAA/w==\033\\\033_Ga=f,f=32,s=1,v=1,i=1,z=100,q=2;AAD//w==\033\\\033_Ga=a,i=1,r=1,z=100,q=2\033\\\033_Ga=a,i=1,s=3,v=1,q=2\033\\'";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_playing_animation_reaches_a_client_on_frames_with_no_new_output() {
+    let d = Daemon::start();
+    let mut c = d.client(&[FRAMES]).await;
+    let mut pushed = c.pushed().expect("pushed");
+    let s = subscribe(
+        &c,
+        api::TerminalSubscribe {
+            pane: 0,
+            feed: api::TerminalFeed::Frames as i32,
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(s.mode, api::SubscribeMode::Frames as i32, "{s:?}");
+    let mut check = Checker::new(&s);
+    d.type_line(ANIMATION);
+
+    // The image's color in each frame; a change with the mirror at the same
+    // sequence came from the animation's clock, not from output.
+    let mut last: Option<(u64, [u8; 4])> = None;
+    let mut colors = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while colors.len() < 4 {
+        let p = tokio::select! {
+            p = pushed.recv() => p.expect("open"),
+            () = tokio::time::sleep_until(deadline) => panic!(
+                "the animation moved {} times with no output; last {last:?}; screen:\n{}",
+                colors.len(),
+                check.view.text()
+            ),
+        };
+        check.push(p);
+        let v = &check.view;
+        let Some(image) = v.images.first() else {
+            continue;
+        };
+        let px = &image.image.rgba;
+        let color = [px[0], px[1], px[2], px[3]];
+        if let Some((at, was)) = last
+            && at == v.sequence
+            && was != color
+        {
+            colors.push(color);
+        }
+        last = Some((v.sequence, color));
+    }
+    for pair in colors.windows(2) {
+        assert_ne!(pair[0], pair[1], "{colors:?}");
+    }
+    assert!(
+        colors
+            .iter()
+            .all(|c| [[255, 0, 0, 255], [0, 0, 255, 255]].contains(c)),
+        "{colors:?}"
+    );
+    drop(c);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn switching_feeds_back_and_forth_loses_and_repeats_nothing() {
     let d = Daemon::start();
