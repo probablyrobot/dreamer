@@ -426,3 +426,25 @@ fn an_animation_frame_that_is_not_due_changes_nothing() {
     );
     assert_eq!(e.animation_due(), Some(due));
 }
+
+#[test]
+fn an_engine_told_not_to_keep_pixels_copies_them_only_when_asked() {
+    let mut e = engine();
+    e.keep_image_pixels(false);
+    e.feed(&kitty("a=T,f=24,s=2,v=1,i=5,q=2", &[1, 2, 3, 4, 5, 6]))
+        .expect("image");
+    let p = placements(&mut e);
+    assert_eq!(p.len(), 1);
+    let image = &p[0].image;
+    assert_eq!((image.id, image.width, image.height), (5, 2, 1));
+    assert!(image.rgba.is_empty(), "the frame holds no copy");
+    let px = e.image_pixels(5, image.generation).expect("pixels");
+    assert_eq!(&*px.rgba, &[1, 2, 3, 255, 4, 5, 6, 255]);
+    assert_eq!((px.engine, px.generation), (image.engine, image.generation));
+    // Another generation's pixels, or another image's, are not these.
+    assert!(e.image_pixels(5, image.generation + 1).is_none());
+    assert!(e.image_pixels(6, image.generation).is_none());
+    // Kept again: frames carry them as before.
+    e.keep_image_pixels(true);
+    assert_eq!(&*placements(&mut e)[0].image.rgba, &*px.rgba);
+}

@@ -451,7 +451,7 @@ unsafe fn read_images(
                 .or_else(|| e.images.pixels.get(&(id, image_gen)))
             {
                 Some(p) => Arc::clone(p),
-                None => match copy_pixels(graphics, e.instance, id, image_gen) {
+                None => match copy_pixels(graphics, e.instance, id, image_gen, e.keep_pixels) {
                     Some(p) => Arc::new(p),
                     None => {
                         e.images.skipped += 1;
@@ -512,13 +512,50 @@ unsafe fn read_images(
     }
 }
 
+/// Copy the current pixels of image `id` now, for an engine that does not
+/// keep them in its frames. `None` when the image is gone or is no longer
+/// at `generation`.
+pub(crate) fn pixels_now(e: &mut Engine, id: u32, generation: u64) -> Option<ImagePixels> {
+    use GhosttyKittyGraphicsImageData::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION;
+    // SAFETY: `term` is live and owned by `e`; the image handle is used
+    // before any terminal mutation, and its pixels are copied out.
+    unsafe {
+        let mut graphics: GhosttyKittyGraphics = std::ptr::null_mut();
+        let code = ghostty_terminal_get(
+            e.term,
+            GhosttyTerminalData::GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS,
+            (&raw mut graphics).cast(),
+        );
+        if code != GhosttyResult::GHOSTTY_SUCCESS || graphics.is_null() {
+            return None;
+        }
+        let image = ghostty_kitty_graphics_image(graphics, id);
+        if image.is_null() {
+            return None;
+        }
+        let mut current: u64 = 0;
+        if ghostty_kitty_graphics_image_get(
+            image,
+            GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION,
+            (&raw mut current).cast(),
+        ) != GhosttyResult::GHOSTTY_SUCCESS
+            || current != generation
+        {
+            return None;
+        }
+        copy_pixels(graphics, e.instance, id, generation, true)
+    }
+}
+
 /// Copy an image's current pixels as RGBA, or `None` if they are missing,
-/// too large, or inconsistent with the reported size and format.
+/// too large, or inconsistent with the reported size and format. Without
+/// `data` the same checks are made and `rgba` is left empty.
 unsafe fn copy_pixels(
     graphics: GhosttyKittyGraphics,
     engine: u64,
     id: u32,
     generation: u64,
+    data: bool,
 ) -> Option<ImagePixels> {
     use GhosttyKittyGraphicsImageData::*;
     use GhosttyKittyImageFormat::*;
@@ -532,6 +569,7 @@ unsafe fn copy_pixels(
         let read = |key, out: *mut std::ffi::c_void| {
             ghostty_kitty_graphics_image_get(image, key, out) == GhosttyResult::GHOSTTY_SUCCESS
         };
+        let with_data = data;
         let (mut width, mut height) = (0u32, 0u32);
         let mut format: GhosttyKittyImageFormat::Type = 0;
         let mut data = GhosttyString::default();
@@ -564,6 +602,16 @@ unsafe fn copy_pixels(
         let pixels = pixels as usize;
         if data.ptr.is_null() || data.len != pixels * bpp {
             return None;
+        }
+        if !with_data {
+            return Some(ImagePixels {
+                engine,
+                id,
+                generation,
+                width,
+                height,
+                rgba: Box::default(),
+            });
         }
         let src = std::slice::from_raw_parts(data.ptr, data.len);
         let mut rgba = Vec::with_capacity(pixels * 4);
