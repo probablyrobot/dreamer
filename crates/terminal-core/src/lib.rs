@@ -217,7 +217,8 @@ pub struct ImagePixels {
     pub generation: u64,
     pub width: u32,
     pub height: u32,
-    /// Straight (not premultiplied) RGBA, `width * height * 4` bytes.
+    /// Straight (not premultiplied) RGBA, `width * height * 4` bytes. Empty
+    /// from an engine told not to keep pixels in its frames.
     pub rgba: Box<[u8]>,
 }
 

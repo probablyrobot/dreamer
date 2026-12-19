@@ -156,6 +156,9 @@ pub struct Engine {
     /// frame was built at.
     selection_rev: u64,
     framed_selection_rev: u64,
+    /// Frames carry each placed image's pixels (see
+    /// [`Engine::keep_image_pixels`]).
+    keep_pixels: bool,
     /// The clock image animations play on: milliseconds since this.
     born: std::time::Instant,
     /// When the next animation frame is due, on that clock; `None` when
@@ -397,6 +400,7 @@ impl Engine {
             },
             selection_rev: 0,
             framed_selection_rev: 0,
+            keep_pixels: true,
             born: std::time::Instant::now(),
             animation_next: None,
             _not_send: PhantomData,
@@ -578,6 +582,25 @@ impl Engine {
         let frame = frame::build(self)?;
         self.last = Some(Arc::clone(&frame));
         Ok(frame)
+    }
+
+    /// Whether frames carry the pixels of placed images (the default).
+    /// When off, a placement's image has its identity and size and an empty
+    /// `rgba`, and [`Engine::image_pixels`] copies the pixels when asked:
+    /// for an owner that passes them on once and would otherwise hold a
+    /// second copy of every placed image for as long as it is placed.
+    pub fn keep_image_pixels(&mut self, keep: bool) {
+        if self.keep_pixels != keep {
+            self.keep_pixels = keep;
+            self.images = frame::Images::default();
+        }
+    }
+
+    /// The pixels of image `id` as they are now, copied. `None` when the
+    /// image is gone or is no longer at `generation`: take them right after
+    /// the frame that placed it.
+    pub fn image_pixels(&mut self, id: u32, generation: u64) -> Option<terminal_core::ImagePixels> {
+        frame::pixels_now(self, id, generation)
     }
 
     /// When the next frame of a playing image animation is due: take a

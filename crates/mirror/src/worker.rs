@@ -593,7 +593,12 @@ fn next_frame(
         for p in placed.iter() {
             let key = (p.image.id, p.image.generation);
             if now.insert(key) && !screen.pixels.contains(&key) {
-                pixels.push(Arc::clone(&p.image));
+                // Copied for this frame only: the mirror's frames carry no
+                // pixels, so the daemon holds no second copy of an image.
+                match engine.image_pixels(key.0, key.1) {
+                    Some(px) => pixels.push(Arc::new(px)),
+                    None => return Err(format!("image {} has no pixels", key.0)),
+                }
             }
         }
         screen.pixels = now;
@@ -1168,6 +1173,7 @@ pub fn spawn(
                             |mut e| {
                                 e.set_scheme(terminal.scheme)?;
                                 e.set_default_cursor(terminal.cursor, terminal.blink)?;
+                                e.keep_image_pixels(false);
                                 Ok(e)
                             },
                         ) {
