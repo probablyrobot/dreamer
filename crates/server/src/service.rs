@@ -2415,6 +2415,19 @@ impl api::Service for DaemonService {
         }
     }
 
+    async fn web_usage(&self, p: api::WebUsage) -> Result<api::WebPageUsage, RpcError> {
+        let (pane, wait) = (p.pane, p.wait_ms);
+        match self
+            .0
+            .captures
+            .web(pane, &api::Request::WebUsage(p), wait)
+            .await?
+        {
+            api::Response::WebUsage(r) => Ok(r),
+            _ => Err(unexpected()),
+        }
+    }
+
     async fn web_screenshot(&self, p: api::WebScreenshot) -> Result<api::AppCaptured, RpcError> {
         let (pane, wait) = (p.pane, p.wait_ms);
         match self

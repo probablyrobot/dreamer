@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 90 }
+version: { major: 1, minor: 91 }
 package: dreamer.v1
 
 types:
@@ -2515,6 +2515,26 @@ types:
       - { n: 5, name: submit, type: bool, doc: "Then press Enter, which submits a form from one of its fields." }
       - { n: 6, name: wait_ms, type: u32, optional: true }
 
+  - message: WebUsage
+    doc: >-
+      What the page of a web pane (or a web app's pane) uses (its main
+      thread's time and its JavaScript memory), and whether it
+      runs, from the desktop showing it. Reads nothing of the page's
+      content. Needs web.inspect. Since API 1.91.
+    fields:
+      - { n: 1, name: pane, type: u32 }
+      - { n: 2, name: wait_ms, type: u32, optional: true, doc: "How long to wait for the desktop's answer; default 10000, at most 60000." }
+
+  - message: WebPageUsage
+    doc: "Since API 1.91."
+    fields:
+      - { n: 1, name: url, type: string }
+      - { n: 2, name: title, type: string }
+      - { n: 3, name: state, type: string, doc: "`shown` (on screen), `hidden` (running, not on screen), `frozen` (hidden and kept from running: it used a lot of processor time), `unloaded` (closed while hidden: it loads again when shown), `ended` (its process crashed or was stopped, and it waits for Reload), `not responding`, or `not loaded` (it has not opened yet, or cannot)." }
+      - { n: 4, name: cpu, type: f64, optional: true, doc: "The time the page's main thread spends on tasks, in percent of one core, as last looked at; absent when the page is not running or was not looked at yet." }
+      - { n: 5, name: memory, type: u64, optional: true, doc: "The page's JavaScript memory, in bytes; absent likewise." }
+      - { n: 6, name: why, type: string, optional: true, doc: "For a page that is not running: what its pane says." }
+
   # ---- agent sessions -----------------------------------------------------
 
   - enum: AgentSessionState
@@ -2936,6 +2956,7 @@ methods:
   - { method: web.read, params: WebRead, result: WebPage, doc: "A page's address, title, text, and (tree) accessibility tree, from the desktop showing it (needs web.inspect in the grant)." }
   - { method: web.screenshot, params: WebScreenshot, result: AppCaptured, mutation: true, doc: "A page as Chromium draws it, written as a PNG file by the desktop showing it (needs web.inspect)." }
   - { method: web.click, params: WebClick, result: Empty, mutation: true, doc: "Click an element of a page, by node or CSS selector (needs web.inspect; an agent acts on the pane, under its act level)." }
+  - { method: web.usage, params: WebUsage, result: WebPageUsage, doc: "What a page's process uses (processor time, memory) and whether the page runs, from the desktop showing it (needs web.inspect). Since API 1.91." }
   - { method: web.type, params: WebType, result: Empty, mutation: true, doc: "Type text into a page, into an element focused first if named, then optionally press Enter (needs web.inspect; an agent acts on the pane, under its act level)." }
 
 # What the daemon pushes on a connection, by topic. JSON-RPC clients receive

@@ -282,6 +282,17 @@ the drawer's session. `--json` prints the daemon's answer as data.
 
 ## Web panes
 
+`dream web ps [--json]` lists every web pane's page with what its process
+uses and whether it runs
+([web-panes.md](web-panes.md#pages-that-use-a-lot)):
+
+```text
+PANE   STATE              CPU    MEMORY  PAGE
+%4     shown               3%   212 MiB  Grafana  http://localhost:3000/
+%9     frozen            131%   640 MiB  Demo  https://example.com/demo
+%12    unloaded             -         -  https://example.com/big
+```
+
 `dream web open URL [--session $N|NAME | --pane %N] [--json]` opens a web
 page in a new tmux pane: a placeholder pane that Dreamer's desktop fills
 with the page ([desktop.md](web-panes.md)). With `--pane` the

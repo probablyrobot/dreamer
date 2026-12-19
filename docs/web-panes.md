@@ -221,6 +221,87 @@ something to show.
   existing one ([cli.md](cli.md#web-panes)); agents have the same as
   `browser_open` ([mcp.md](mcp.md#browser-tool)).
 
+## When a page crashes or stops responding
+
+Chromium runs each page in a process of its own, so a page that crashes
+takes no other page and no terminal with it.
+
+- **A page whose process ended** (it crashed, ran out of memory, or was
+  ended by the system) is reloaded without being asked, after a second
+  the first time and five seconds the second. A page that ends a third
+  time within five minutes is left as it is: the pane says what happened
+  and has a **Reload** button. So is a page that ran out of memory and
+  then ends again, and a page whose process could not start at all. A
+  page never reloads in a loop.
+- **A page on a tab you are not looking at** is not reloaded when it
+  ends. It is when its pane is next on screen, so a page that keeps
+  ending costs nothing in the background.
+- **A page that stops responding.** Every five seconds the pane asks
+  each page a question a running page answers at once. A page that
+  leaves it unanswered for fifteen seconds is not responding, whether or
+  not anybody is typing at it (Chromium itself notices only unanswered
+  input). The pane then says "The page is not responding" with **Wait**
+  and **Stop page**. Wait gives it thirty seconds more, and the pane asks
+  again if it still does not answer. Stop page ends its process; the
+  pane says so and offers Reload. A stopped page is not reloaded
+  unasked.
+- **A page that stops responding where nobody sees it** is given one more
+  wait and then stopped, since a page spinning in the background uses a
+  processor core for nothing. Reload brings it back.
+
+- **Chromium itself failing.** Chromium's main part runs inside Dreamer's
+  window process, so when that part fails the window closes. Your tmux
+  sessions and the daemon are not touched: open Dreamer again and every
+  pane is back, web pages at the addresses they had. If Dreamer ended
+  that way twice within ten minutes with web pages open, the next start
+  loads no page on its own: each web pane says so and has a **Load web
+  pages** button, which loads them all. So a page that takes the window
+  down whenever it loads cannot keep doing it. A forced quit or a power
+  loss with pages open counts the same.
+- **Dreamer opens again by itself** after such an end. Once Chromium has
+  started, a small process (`dreamer --reopen-if-ended`) waits for the
+  window process; when that ends without having been asked to quit, it
+  opens Dreamer again, at most once in ten minutes. A Dreamer that ends
+  again sooner stays closed. A forced quit is reopened the same way;
+  `DREAMER_NO_REOPEN=1` in Dreamer's environment turns this off. A
+  Dreamer that never showed a web page has no such process.
+
+Reload in the pane (Cmd+R, Ctrl+Shift+R on Linux) does the same as the
+button. An agent that asks to read or drive such a page is refused with
+the reason the pane shows ("The page crashed.", "The page is not
+responding.").
+
+## Pages that use a lot
+
+Every five seconds the pane asks each page what it has used: the time
+its main thread spent on tasks, and its JavaScript memory. `dream web ps`
+shows the same. These are the page's own figures, not its whole process's:
+worker threads, images and the like are not counted.
+
+- **A page you are looking at is never touched.** When it has used 80%
+  of a processor core or more, or held 1 GiB of JavaScript memory or
+  more, for thirty
+  seconds, its pane says so once in its status line, and again only
+  after it has calmed down and become heavy again.
+- **A hidden page that keeps a processor busy is frozen:** after a minute
+  out of sight and thirty seconds at 80% of a core or more. Its timers
+  and animations stop; nothing of it is lost, and it runs again the
+  moment its pane is shown.
+- **A hidden page is unloaded** when it has held 1 GiB or more for
+  thirty seconds and has been out of sight for five minutes, or when it
+  stays busy for thirty seconds though frozen (a script that never
+  returns). Its pane loads it again, at its address and scroll position,
+  when it is next shown, and says that it did. What was typed into the
+  page and not sent is lost, as with any reload.
+- **Left alone:** an app's page (a dashboard is meant to run unseen), a
+  page with a download in progress, and a page an agent read or drove in
+  the last thirty minutes. Their panes only say that they are heavy. An
+  agent that asks for a frozen page thaws it; one that asks for an
+  unloaded page is told it was unloaded, and that showing its pane loads
+  it.
+
+The limits are fixed, not settings.
+
 ## App pages
 
 A `web` node of an app pane, or a web app's whole view
@@ -269,6 +350,7 @@ the page, through Chromium's DevTools protocol, and answers:
 | `web.click` | Scrolls the element into view and clicks the middle of its first box with the left button, as a mouse would |
 | `web.type` | Focuses the element, if one is named, inserts the text at the caret as typed, and with `submit` presses Enter, which submits a form from its field |
 | `web.screenshot` | Writes the page as Chromium draws it, alone and at the display's scale, as a PNG file |
+| `web.usage` | What the page uses (its main thread's time, its JavaScript memory) and whether the page runs: `shown`, `hidden`, `frozen`, `unloaded`, `ended`, `not responding`, or `not loaded`. Reads nothing of the page, and does not count as using it |
 
 - **Naming an element.** `node` is a node id from `web.read`'s tree (the
   element's DevTools backend node id, which stays the element's while

@@ -199,9 +199,10 @@ mod handlers {
             fn life_span_handler(&self) -> Option<LifeSpanHandler> {
                 Some(DreamerLifeSpan::new(self.shared.clone()))
             }
+            // Every page: it also hears of the page's process ending or
+            // not responding.
             fn request_handler(&self) -> Option<RequestHandler> {
-                (self.shared.app.is_some() || self.shared.via.is_some())
-                    .then(|| DreamerRequests::new(self.shared.clone()))
+                Some(DreamerRequests::new(self.shared.clone()))
             }
             fn download_handler(&self) -> Option<DownloadHandler> {
                 Some(DreamerDownloads::new(self.shared.clone()))
@@ -413,6 +414,61 @@ mod handlers {
                     b.push(url);
                 }
                 1
+            }
+            fn on_render_process_terminated(
+                &self,
+                _browser: Option<&mut Browser>,
+                status: TerminationStatus,
+                error_code: i32,
+                error_string: Option<&CefString>,
+            ) {
+                use crate::recovery::Ended;
+                // Whatever it waited on went with the process.
+                let stopped = self
+                    .shared
+                    .hung
+                    .lock()
+                    .map(|mut h| std::mem::take(&mut *h).stopped)
+                    .unwrap_or(false);
+                let status = *status.as_ref();
+                let why = if stopped {
+                    Ended::Stopped
+                } else if status == sys::cef_termination_status_t::TS_PROCESS_OOM {
+                    Ended::OutOfMemory
+                } else if status == sys::cef_termination_status_t::TS_PROCESS_WAS_KILLED {
+                    Ended::Killed
+                } else if status == sys::cef_termination_status_t::TS_LAUNCH_FAILED
+                    || status == sys::cef_termination_status_t::TS_INTEGRITY_FAILURE
+                {
+                    Ended::NotStarted
+                } else {
+                    Ended::Crashed
+                };
+                let said = error_string.map(ToString::to_string).unwrap_or_default();
+                self.shared.event(crate::Event::Ended {
+                    why,
+                    detail: format!("status {}, code {error_code} {said}", status as i32),
+                });
+            }
+            // Handled here: the pane asks, or decides, and answers through
+            // the callback kept for it.
+            fn on_render_process_unresponsive(
+                &self,
+                _browser: Option<&mut Browser>,
+                callback: Option<&mut UnresponsiveProcessCallback>,
+            ) -> i32 {
+                let Some(callback) = callback else { return 0 };
+                if let Ok(mut h) = self.shared.hung.lock() {
+                    h.callback = Some(callback.clone());
+                }
+                self.shared.event(crate::Event::Hung);
+                1
+            }
+            fn on_render_process_responsive(&self, _browser: Option<&mut Browser>) {
+                if let Ok(mut h) = self.shared.hung.lock() {
+                    *h = Hang::default();
+                }
+                self.shared.event(crate::Event::Responsive);
             }
             fn auth_credentials(
                 &self,
@@ -869,6 +925,16 @@ struct Shared {
     render: Option<RenderHandler>,
     /// Downloads the page started and Chromium still has, by id.
     downloads: Mutex<HashMap<u32, Download>>,
+    /// The page, while it does not respond.
+    hung: Mutex<Hang>,
+}
+
+/// A page that does not respond: Chromium's callback to wait longer or end
+/// its process, and whether the pane chose to end it.
+#[derive(Default)]
+struct Hang {
+    callback: Option<UnresponsiveProcessCallback>,
+    stopped: bool,
 }
 
 /// A download Chromium has: its callbacks, and whether it is being saved.
@@ -1547,6 +1613,99 @@ impl WebView {
 
     pub fn stop(&self) {
         self.browser.stop_load();
+    }
+
+    /// A page that does not respond ([`crate::Event::Hung`]) is given more
+    /// time; Chromium reports it again if it still does not respond then.
+    pub fn keep_waiting(&self) {
+        let callback = self
+            .shared
+            .hung
+            .lock()
+            .ok()
+            .and_then(|mut h| h.callback.take());
+        if let Some(c) = callback {
+            c.wait();
+        }
+    }
+
+    /// Ask the page what it has used: `done` gets, on the main thread, the
+    /// seconds its main thread has spent on tasks since it loaded and the
+    /// bytes of its JavaScript memory (DevTools `Performance.getMetrics`),
+    /// or `None` if it gave none. Chromium answers this for a page whose
+    /// script never returns too. (CEF's task manager has a figure for each
+    /// process, but reports zero for both here.)
+    pub fn metrics(&self, done: impl FnOnce(Option<(f64, u64)>) + Send + 'static) {
+        self.devtools("Performance.enable", "{}", Box::new(|_| {}));
+        self.devtools(
+            "Performance.getMetrics",
+            "{}",
+            Box::new(move |r| {
+                done(r.ok().and_then(|json| {
+                    let v: serde_json::Value = serde_json::from_slice(&json).ok()?;
+                    let of = |name: &str| {
+                        v.get("metrics")?
+                            .as_array()?
+                            .iter()
+                            .find(|m| m.get("name").and_then(|n| n.as_str()) == Some(name))?
+                            .get("value")?
+                            .as_f64()
+                    };
+                    Some((of("TaskDuration")?, of("JSHeapTotalSize")? as u64))
+                }));
+            }),
+        );
+    }
+
+    /// Freeze the page (its timers and animations stop), or let it run
+    /// again.
+    pub fn set_frozen(&self, frozen: bool) {
+        let state = if frozen { "frozen" } else { "active" };
+        self.devtools(
+            "Page.setWebLifecycleState",
+            &format!(r#"{{"state":"{state}"}}"#),
+            Box::new(|_| {}),
+        );
+        // A page let run again keeps its timers slowed as a hidden page's
+        // are, until its view is hidden and shown.
+        if !frozen && self.visible.get() {
+            self.set_visible(false);
+            self.set_visible(true);
+        }
+    }
+
+    /// End the process of a page that does not respond. It is reported as
+    /// ended ([`crate::recovery::Ended::Stopped`]). False when it could
+    /// not be ended.
+    pub fn stop_page(&self) -> bool {
+        let callback = self.shared.hung.lock().ok().and_then(|mut h| {
+            let c = h.callback.take();
+            h.stopped = c.is_some();
+            c
+        });
+        if let Some(c) = callback {
+            c.terminate();
+            return true;
+        }
+        // Chromium did not report it (it does only for unanswered input):
+        // end the page's process through the task manager.
+        let Some(tasks) = task_manager_get() else {
+            return false;
+        };
+        let task = tasks.task_id_for_browser_id(self.browser.identifier());
+        if task < 0 {
+            return false;
+        }
+        if let Ok(mut h) = self.shared.hung.lock() {
+            h.stopped = true;
+        }
+        if tasks.kill_task(task) == 1 {
+            return true;
+        }
+        if let Ok(mut h) = self.shared.hung.lock() {
+            h.stopped = false;
+        }
+        false
     }
 
     pub fn is_loading(&self) -> bool {

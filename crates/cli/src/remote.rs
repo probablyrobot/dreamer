@@ -1003,7 +1003,13 @@ fn print_job(j: &api::JobRecord) {
 /// desktop draws the page in. Without `--session` or `--pane`, the pane this
 /// runs in (`TMUX_PANE`) is split.
 pub fn web(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
-    const USAGE: &str = "usage: dream web open URL [--session $N|NAME | --pane %N] [--json]";
+    const USAGE: &str = "usage: dream web open URL [--session $N|NAME | --pane %N] [--json]\n       dream web ps [--json]";
+    match args {
+        [verb] if verb == "ps" => return web_ps(d, false),
+        [verb, json] if verb == "ps" && json == "--json" => return web_ps(d, true),
+        [verb, ..] if verb == "ps" => return Err(USAGE.into()),
+        _ => {}
+    }
     let [verb, url, rest @ ..] = args else {
         return Err(USAGE.into());
     };
@@ -1017,6 +1023,97 @@ pub fn web(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
         Page::Open(req, name, json) => open_page(d, req, name, json),
         Page::Navigate(..) => Err(USAGE.into()),
     }
+}
+
+/// `bytes` as `dream web ps` shows it.
+fn mib(bytes: u64) -> String {
+    if bytes >= 1 << 30 {
+        format!("{:.1} GiB", bytes as f64 / f64::from(1u32 << 30))
+    } else {
+        format!("{} MiB", bytes >> 20)
+    }
+}
+
+/// One line of `dream web ps` for `pane`: what the desktop said of its
+/// page, or why it said nothing.
+fn ps_line(pane: u32, url: &str, usage: &Result<api::WebPageUsage, String>) -> String {
+    match usage {
+        Ok(u) => format!(
+            "%{pane:<5} {:<15} {:>6} {:>9}  {}",
+            u.state,
+            u.cpu
+                .map(|c| format!("{c:.0}%"))
+                .unwrap_or_else(|| "-".into()),
+            u.memory.map(mib).unwrap_or_else(|| "-".into()),
+            if u.title.is_empty() {
+                u.url.clone()
+            } else {
+                format!("{}  {}", u.title, u.url)
+            }
+        ),
+        Err(e) => format!("%{pane:<5} {:<15} {:>6} {:>9}  {url}  ({e})", "?", "-", "-"),
+    }
+}
+
+/// `dream web ps`: every web pane's page, with what its process uses and
+/// whether it runs, as the desktop showing it says.
+fn web_ps(d: &DaemonArgs, json: bool) -> Result<(), String> {
+    rt()?.block_on(async {
+        let mut c = session(d).await?;
+        let Response::TmuxTopology(t) = call(
+            &mut c,
+            Request::TmuxTopology(api::TopologyParams::default()),
+        )
+        .await?
+        else {
+            return Err("unexpected reply".into());
+        };
+        let pages: Vec<(u32, String)> = t
+            .panes
+            .iter()
+            .filter_map(|p| Some((p.id, p.web.clone()?)))
+            .collect();
+        let mut rows = Vec::new();
+        for (pane, url) in pages {
+            let asked = api::WebUsage {
+                pane,
+                wait_ms: Some(3_000),
+            };
+            let usage = match call(&mut c, Request::WebUsage(asked)).await {
+                Ok(Response::WebUsage(u)) => Ok(u),
+                Ok(_) => Err("unexpected reply".to_owned()),
+                Err(e) => Err(e),
+            };
+            rows.push((pane, url, usage));
+        }
+        if json {
+            let list: Vec<serde_json::Value> = rows
+                .iter()
+                .map(|(pane, url, usage)| match usage {
+                    Ok(u) => {
+                        let mut v = serde_json::to_value(u).unwrap_or_default();
+                        v["pane"] = (*pane).into();
+                        v
+                    }
+                    Err(e) => serde_json::json!({ "pane": pane, "url": url, "error": e }),
+                })
+                .collect();
+            println!("{}", serde_json::Value::from(list));
+            return Ok(());
+        }
+        if rows.is_empty() {
+            println!("no web panes");
+            return Ok(());
+        }
+        println!(
+            "{:<6} {:<15} {:>6} {:>9}  PAGE",
+            "PANE", "STATE", "CPU", "MEMORY"
+        );
+        for (pane, url, usage) in &rows {
+            println!("{}", ps_line(*pane, url, usage));
+        }
+        Ok(())
+    })
 }
 
 /// What `dream web open` or `dream browser` asks for.
@@ -1379,6 +1476,41 @@ pub fn drawer(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_ps_shows_what_a_page_uses_or_why_nothing_is_known() {
+        let page = api::WebPageUsage {
+            url: "https://example.com/".into(),
+            title: "Example".into(),
+            state: "frozen".into(),
+            cpu: Some(131.6),
+            memory: Some(3 << 29),
+            why: None,
+        };
+        assert_eq!(
+            super::ps_line(7, "https://example.com/", &Ok(page.clone())),
+            "%7     frozen            132%   1.5 GiB  Example  https://example.com/"
+        );
+        let unloaded = api::WebPageUsage {
+            title: String::new(),
+            state: "unloaded".into(),
+            cpu: None,
+            memory: Some(200 << 20),
+            ..page
+        };
+        assert_eq!(
+            super::ps_line(12, "https://example.com/", &Ok(unloaded)),
+            "%12    unloaded             -   200 MiB  https://example.com/"
+        );
+        assert_eq!(
+            super::ps_line(
+                3,
+                "http://localhost/",
+                &Err("no desktop shows pane %3".into())
+            ),
+            "%3     ?                    -         -  http://localhost/  (no desktop shows pane %3)"
+        );
+    }
 
     fn parse(s: &[&str]) -> Kind {
         parse_act(&s.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>())

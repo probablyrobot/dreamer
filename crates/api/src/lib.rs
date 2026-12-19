@@ -62,11 +62,12 @@ pub fn allows_downloads(methods: &[String]) -> bool {
 
 /// The methods [`INSPECT_WEB`] allows; a grant listing one of them by name
 /// does not.
-pub const INSPECT_METHODS: [&str; 4] = [
+pub const INSPECT_METHODS: [&str; 5] = [
     method::WEB_READ,
     method::WEB_SCREENSHOT,
     method::WEB_CLICK,
     method::WEB_TYPE,
+    method::WEB_USAGE,
 ];
 
 /// The methods an agent's grant holds at `level` (an [`ActLevel`] number):

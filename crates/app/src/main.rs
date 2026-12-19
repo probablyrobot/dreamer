@@ -36,6 +36,7 @@ mod palette;
 mod panel;
 mod prefix;
 mod rename;
+mod reopen;
 mod theme;
 mod theme_pick;
 mod tmux_keys;
@@ -2040,12 +2041,19 @@ fn unix_time() -> String {
 }
 
 fn main() -> ExitCode {
+    // The process that waits for a desktop and reopens it (see `reopen`):
+    // it writes where that desktop does, and is no desktop itself.
+    let first: Vec<String> = std::env::args().skip(1).collect();
+    if first.first().is_some_and(|a| a == reopen::ARG) {
+        return reopen::run(&first[1..]);
+    }
     STARTED.get_or_init(std::time::Instant::now);
     keep_a_trace();
     // Before any window takes key input.
     #[cfg(target_os = "macos")]
     macos_input::repeat_held_keys();
     let raw: Vec<String> = std::env::args().skip(1).collect();
+    reopen::allow(&raw);
     let args = match parse(&raw) {
         Ok(a) => a,
         Err(e) => {
