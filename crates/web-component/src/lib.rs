@@ -44,7 +44,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// A test here fails when those sources change, and says the value to
 /// write. It is written out, not computed when building, because this
 /// crate is also built away from the workspace.
-pub const REVISION: &str = "3e493d9a58b27b94";
+pub const REVISION: &str = "533a08f8659856ce";
 
 /// The CEF release the desktop is built against (`deps/baseline.toml`,
 /// and the `cef` crate's own version string, which the engine checks this

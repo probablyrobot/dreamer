@@ -338,6 +338,76 @@ pub fn clear_if_asked(web: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+/// How far back unexpected ends count for [`hold_pages`].
+pub const HOLD_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+/// How many unexpected ends within [`HOLD_WINDOW`] hold the pages.
+pub const HOLD_AFTER: usize = 2;
+/// When Dreamer ended with Chromium running, in seconds since the epoch,
+/// one a line, in the profile directory.
+const ENDS: &str = "dreamer-unexpected-ends";
+/// The process id of the Dreamer that has Chromium running, in the
+/// profile directory from [`running`] until [`quit`].
+const RUNNING: &str = "dreamer-running";
+
+/// Before Chromium starts on `web`: whether pages should wait to be asked
+/// for instead of loading on their own.
+///
+/// Chromium's browser process is the desktop itself, so when Chromium
+/// fails there, the window goes with it, and the mark [`running`] left is
+/// still there at the next start, naming a process that is gone. That is
+/// counted here, once (the mark is removed), as an unexpected end at
+/// `now`. A kill or a power loss with pages open counts the same. After
+/// [`HOLD_AFTER`] of them within [`HOLD_WINDOW`] this says true, so a
+/// page that takes the window down each time it loads cannot do so in a
+/// loop: the panes show why and load nothing until the user asks
+/// ([`release_pages`]).
+pub fn hold_pages(web: &Path, alive: impl Fn(u32) -> bool, now: std::time::SystemTime) -> bool {
+    let secs = |t: std::time::SystemTime| {
+        t.duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    };
+    let now = secs(now);
+    let mut ends: Vec<u64> = std::fs::read_to_string(web.join(ENDS))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().parse().ok())
+        .filter(|t| now.saturating_sub(*t) <= HOLD_WINDOW.as_secs())
+        .collect();
+    let mark = web.join(RUNNING);
+    if let Ok(left) = std::fs::read_to_string(&mark)
+        && !left.trim().parse().is_ok_and(&alive)
+    {
+        let _ = std::fs::remove_file(&mark);
+        ends.push(now);
+    }
+    if ends.is_empty() {
+        let _ = std::fs::remove_file(web.join(ENDS));
+    } else {
+        let text: String = ends.iter().map(|t| format!("{t}\n")).collect();
+        let _ = std::fs::write(web.join(ENDS), text);
+    }
+    ends.len() >= HOLD_AFTER
+}
+
+/// Chromium runs on `web` in process `pid` from now on.
+pub fn running(web: &Path, pid: u32) {
+    let _ = std::fs::create_dir_all(web);
+    let _ = std::fs::write(web.join(RUNNING), format!("{pid}\n"));
+}
+
+/// The Dreamer that had Chromium running on `web` quits because it was
+/// asked to.
+pub fn quit(web: &Path) {
+    let _ = std::fs::remove_file(web.join(RUNNING));
+}
+
+/// The user asked for the held pages: the ends counted so far are
+/// forgotten, and pages load again.
+pub fn release_pages(web: &Path) {
+    let _ = std::fs::remove_file(web.join(ENDS));
+}
+
 fn remove(dir: &Path) -> Result<(), String> {
     match std::fs::remove_dir_all(dir) {
         Ok(()) => Ok(()),
@@ -352,6 +422,42 @@ mod tests {
         CLEAR_ASKED, Cleared, LOCK, PROFILE, clear, clear_if_asked, loads_here_for_a_host,
         loopback_port, on_port, web_address,
     };
+
+    #[test]
+    fn pages_are_held_after_two_unexpected_ends_in_ten_minutes_until_asked_for() {
+        use super::{HOLD_WINDOW, hold_pages, quit, release_pages, running};
+        use std::time::{Duration, SystemTime};
+        let web = std::env::temp_dir().join(format!("drm-hold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&web);
+        let gone = |_| false;
+        let start = SystemTime::now();
+        // A first start, a start after a quit that was asked for, and a
+        // start beside a Dreamer that still runs count nothing.
+        assert!(!hold_pages(&web, gone, start));
+        running(&web, 7);
+        quit(&web);
+        assert!(!hold_pages(&web, gone, start));
+        running(&web, 7);
+        assert!(!hold_pages(&web, |pid| pid == 7, start));
+        // One unexpected end: pages load, and it is counted once.
+        assert!(!hold_pages(&web, gone, start));
+        assert!(!hold_pages(&web, gone, start + Duration::from_secs(5)));
+        // The second within the window holds them, at every later ask.
+        running(&web, 8);
+        let second = start + Duration::from_secs(60);
+        assert!(hold_pages(&web, gone, second));
+        assert!(hold_pages(&web, gone, second + Duration::from_secs(30)));
+        // Asked for: they load, and the count starts again.
+        release_pages(&web);
+        assert!(!hold_pages(&web, gone, second + Duration::from_secs(31)));
+        // Ends further apart than the window never add up.
+        for i in 1..6u32 {
+            running(&web, 9);
+            let at = second + (HOLD_WINDOW + Duration::from_secs(1)) * i;
+            assert!(!hold_pages(&web, gone, at), "end {i}");
+        }
+        let _ = std::fs::remove_dir_all(&web);
+    }
 
     #[test]
     fn loopback_urls_move_to_another_port_and_nothing_else_does() {

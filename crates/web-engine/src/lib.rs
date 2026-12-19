@@ -157,6 +157,19 @@ pub enum Event {
         error: Option<String>,
         partial: Option<std::path::PathBuf>,
     },
+    /// The page's process ended, and why; `detail` is what Chromium said
+    /// of it, for the log. The page shows nothing until it is reloaded
+    /// ([`recovery`] says when to).
+    Ended {
+        why: recovery::Ended,
+        detail: String,
+    },
+    /// The page stopped responding, or still does not after
+    /// `WebView::keep_waiting`. It waits for the caller: that, or
+    /// `WebView::stop_page`.
+    Hung,
+    /// The page responds again.
+    Responsive,
     /// Find in page: how many matches, which is current (from 1, or 0),
     /// and whether this is the last report for the search.
     Found {
@@ -258,6 +271,8 @@ pub fn srgb_to(
 }
 
 pub mod browser;
+pub mod load;
+pub mod recovery;
 pub mod site;
 pub use browser::Via;
 pub use site::{AppPage, BridgeCall};

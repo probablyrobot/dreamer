@@ -54,6 +54,7 @@ fn targets(r: &Request) -> Targets {
         },
         Request::WebNavigate(p) => Targets::Panes(vec![p.pane]),
         Request::WebRead(p) => Targets::Panes(vec![p.pane]),
+        Request::WebUsage(p) => Targets::Panes(vec![p.pane]),
         Request::WebScreenshot(p) => Targets::Panes(vec![p.pane]),
         Request::WebClick(p) => Targets::Panes(vec![p.pane]),
         Request::WebType(p) => Targets::Panes(vec![p.pane]),

@@ -180,6 +180,16 @@ mod engine {
         let page = page.ok_or_else(|| format!("pane %{} shows no web page", r.pane))?;
         let params: Value = serde_json::from_str(&r.params).map_err(|e| e.to_string())?;
         let request = api::Request::from_json(&r.method, params).map_err(|e| e.to_string())?;
+        // What the page uses is the pane's to say, whatever state the
+        // page is in, and asking is not using the page.
+        if matches!(request, api::Request::WebUsage(_)) {
+            let usage = cx.update(|cx| page.read(cx).usage_now());
+            return Ok(Done {
+                result: api::Response::WebUsage(usage).to_json().to_string(),
+                ..Done::default()
+            });
+        }
+        cx.update(|cx| page.update(cx, |w, _| w.agent_uses()));
         loaded(&page, cx).await?;
         let result = match request {
             api::Request::WebRead(p) => api::Response::WebRead(read(&page, p.tree, cx).await?),
@@ -259,6 +269,10 @@ mod engine {
             let state = cx.update(|cx| {
                 let p = page.read(cx);
                 match (&p.view, p.not_drawn()) {
+                    // A page that ended or does not respond has nothing
+                    // to read: say why instead of waiting for it.
+                    (Some(_), Some(why)) if p.halt.is_some() => Err(why),
+                    (None, Some(why)) if p.unloaded.is_some() => Err(why),
                     (Some(v), _) => Ok(v.load_status().is_some()),
                     (None, Some(why)) => Err(why),
                     (None, None) => Ok(false),

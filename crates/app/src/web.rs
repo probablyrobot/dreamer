@@ -386,8 +386,97 @@ pub(crate) struct WebPane {
     /// page opens.
     #[cfg(feature = "web")]
     profile_wait: bool,
+    /// The page opened and is not shown: its process ended and stays so,
+    /// or it does not respond and the user is asked.
+    pub(crate) halt: Option<Halt>,
+    /// When the page's process ended lately, for whether to reload it.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    recovery: web_engine::recovery::Recovery,
+    /// The page's process ended while the pane was not on screen: it is
+    /// reloaded when the pane next is.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    reload_when_shown: bool,
+    /// The page's process ended and it was not reloaded yet.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    ended: bool,
+    /// The small question asked of the page now and then, to notice one
+    /// that does not respond.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pulse: web_engine::recovery::Pulse,
+    /// What the page uses, over time (`web_engine::load`).
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub(crate) load: web_engine::load::Load,
+    /// What the page said it had used, when it last answered.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    meter: web_engine::load::Meter,
+    /// What it used when last looked at.
+    pub(crate) usage: Option<web_engine::load::Usage>,
+    /// The page was closed while hidden, and why: it loads again when its
+    /// pane is next shown.
+    pub(crate) unloaded: Option<web_engine::load::Why>,
+    /// When an agent last read or drove the page.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    touched: Option<Instant>,
+    /// Counts the page's views, so what watches one ends with it.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    views: u64,
     /// The page has the keys exactly while the pane has Dreamer's focus.
     _focus: [Subscription; 2],
+}
+
+/// The pane's problem while web pages are held back (see
+/// `workspace_config::browser::hold_pages`): shown with a button that
+/// loads them.
+pub(crate) const HELD: &str = "Dreamer closed unexpectedly twice in the last ten minutes with web \
+                               pages open, so web pages are not loaded on their own.";
+
+/// Why a page that opened is not shown, and what the pane offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Halt {
+    /// Its process ended, and it is not reloaded unasked (any more).
+    Ended(web_engine::recovery::Ended),
+    /// It does not respond: wait, or stop it.
+    Hung,
+}
+
+impl Halt {
+    fn says(self) -> String {
+        match self {
+            Halt::Ended(why) => why.says().to_owned(),
+            Halt::Hung => "The page is not responding.".to_owned(),
+        }
+    }
+}
+
+/// How often a page is asked whether it runs, and what it uses.
+#[cfg(feature = "web")]
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long after an agent read or drove a page it is left running and
+/// loaded, whatever it uses.
+#[cfg(feature = "web")]
+const AGENT_USES_FOR: std::time::Duration = std::time::Duration::from_secs(1800);
+
+/// What a pane, or an agent asking for its page, is told of a page that
+/// was unloaded.
+fn unloaded_says(why: web_engine::load::Why) -> String {
+    let why = match why {
+        web_engine::load::Why::Memory => "it held a lot of memory",
+        web_engine::load::Why::Busy => "it kept a processor busy",
+    };
+    format!(
+        "The page was unloaded while its pane was not shown ({why}). It loads again when its pane is shown."
+    )
+}
+
+/// `bytes` as a person reads it.
+#[cfg_attr(not(feature = "web"), allow(dead_code))]
+pub(crate) fn mib(bytes: u64) -> String {
+    if bytes >= 1 << 30 {
+        format!("{:.1} GiB", bytes as f64 / f64::from(1u32 << 30))
+    } else {
+        format!("{} MiB", bytes >> 20)
+    }
 }
 
 /// What [`WebPane::not_drawn`] says while Dreamer Web is installed but the
@@ -452,6 +541,17 @@ impl WebPane {
             view: None,
             #[cfg(feature = "web")]
             profile_wait: false,
+            halt: None,
+            recovery: web_engine::recovery::Recovery::default(),
+            reload_when_shown: false,
+            ended: false,
+            pulse: web_engine::recovery::Pulse::default(),
+            load: web_engine::load::Load::default(),
+            meter: web_engine::load::Meter::default(),
+            usage: None,
+            unloaded: None,
+            touched: None,
+            views: 0,
             _focus,
         }
     }
@@ -573,14 +673,22 @@ impl WebPane {
     /// click the pane's button).
     #[cfg_attr(not(feature = "web"), allow(dead_code))]
     pub(crate) fn not_drawn(&self) -> Option<String> {
-        self.problem.clone().or_else(|| {
-            self.wants_component.then(|| {
-                let dir = web_component::installed_dir();
-                web_component::check(&dir)
-                    .problem(&dir)
-                    .unwrap_or_else(|| BEING_ADDED.into())
+        let unloaded = self
+            .unloaded
+            .filter(|_| self.place != Place::Shown)
+            .map(unloaded_says);
+        self.problem
+            .clone()
+            .or(self.halt.map(Halt::says))
+            .or(unloaded)
+            .or_else(|| {
+                self.wants_component.then(|| {
+                    let dir = web_component::installed_dir();
+                    web_component::check(&dir)
+                        .problem(&dir)
+                        .unwrap_or_else(|| BEING_ADDED.into())
+                })
             })
-        })
     }
 
     /// Whether this is the browser: a plain web pane, not an app's page.
@@ -816,7 +924,7 @@ impl WebPane {
         cx.notify();
     }
 
-    /// Back, forward, reload, or zoom, in the browser.
+    /// Back, forward, or zoom, in the browser.
     fn go(&self, how: Go) {
         if !self.browser() {
             return;
@@ -826,7 +934,6 @@ impl WebPane {
             match how {
                 Go::Back => v.back(),
                 Go::Forward => v.forward(),
-                Go::Reload => v.reload(),
                 Go::Zoom(step) => v.zoom(step),
             }
         }
@@ -860,6 +967,16 @@ impl WebPane {
                 }
             }
             web_engine::Event::LoadFailed { .. } => {}
+            web_engine::Event::Ended { why, detail } => self.page_ended(why, &detail, cx),
+            web_engine::Event::Hung => self.page_hung(cx),
+            web_engine::Event::Responsive => {
+                self.pulse.answered();
+                self.recovery.responsive();
+                if self.halt == Some(Halt::Hung) {
+                    self.halt = None;
+                    cx.notify();
+                }
+            }
             web_engine::Event::Status(line) => self.status(line, cx),
             web_engine::Event::DownloadAsked { id, name, size } => {
                 self.bar.downloads.push(Download {
@@ -893,6 +1010,300 @@ impl WebPane {
                 }
             }
         }
+        cx.notify();
+    }
+
+    /// The page's process ended: reload it, now or when the pane is next
+    /// on screen, or leave it ended and say so (`web_engine::recovery`).
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    fn page_ended(
+        &mut self,
+        why: web_engine::recovery::Ended,
+        detail: &str,
+        cx: &mut Context<Self>,
+    ) {
+        use web_engine::recovery::Next;
+        let shown = self.place == Place::Shown;
+        let next = self.recovery.ended(why, Instant::now(), shown);
+        eprintln!(
+            "dreamer: web pane %{}: {} ({detail}); {next:?}",
+            self.pane,
+            why.says()
+        );
+        self.halt = None;
+        self.ended = true;
+        self.pulse.answered();
+        self.usage = None;
+        match next {
+            Next::Reload(after) => {
+                self.status(format!("{} Reloading it.", why.says()), cx);
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(after).await;
+                    let _ = this.update(cx, |w, cx| {
+                        // Not on screen any more: when it next is.
+                        if w.place == Place::Shown {
+                            w.reload_page(cx);
+                        } else {
+                            w.reload_when_shown = true;
+                        }
+                    });
+                })
+                .detach();
+            }
+            Next::WhenShown => self.reload_when_shown = true,
+            Next::Stay => self.halted(Halt::Ended(why), cx),
+        }
+        cx.notify();
+    }
+
+    /// The page does not respond: ask, when someone can see it; else wait
+    /// once more, then stop it.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    fn page_hung(&mut self, cx: &mut Context<Self>) {
+        use web_engine::recovery::Hung;
+        match self.recovery.hung(self.place == Place::Shown) {
+            Hung::Ask => self.halted(Halt::Hung, cx),
+            Hung::Wait => self.keep_waiting(cx),
+            Hung::Stop => self.stop_page(cx),
+        }
+    }
+
+    /// The pane shows `halt` in place of the page.
+    fn halted(&mut self, halt: Halt, cx: &mut Context<Self>) {
+        self.halt = Some(halt);
+        #[cfg(feature = "web")]
+        if let Some(v) = &self.view {
+            v.set_visible(false);
+        }
+        cx.notify();
+    }
+
+    /// Reload the page, whatever state it is in: this is also what brings
+    /// back one whose process ended.
+    pub(crate) fn reload_page(&mut self, cx: &mut Context<Self>) {
+        self.halt = None;
+        self.reload_when_shown = false;
+        self.ended = false;
+        self.pulse.answered();
+        #[cfg(feature = "web")]
+        if let Some(v) = &self.view {
+            v.reload();
+        }
+        cx.notify();
+    }
+
+    /// Give a page that does not respond more time. Chromium says so again
+    /// if it still does not respond then.
+    pub(crate) fn keep_waiting(&mut self, cx: &mut Context<Self>) {
+        if self.halt == Some(Halt::Hung) {
+            self.halt = None;
+        }
+        self.pulse.wait_more(Instant::now());
+        #[cfg(feature = "web")]
+        if let Some(v) = &self.view {
+            v.keep_waiting();
+        }
+        cx.notify();
+    }
+
+    /// End the process of a page that does not respond. The pane then says
+    /// it was stopped, and offers to reload it.
+    pub(crate) fn stop_page(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "web")]
+        if let Some(v) = &self.view
+            && !v.stop_page()
+            && self.halt == Some(Halt::Hung)
+        {
+            // It answered in between: nothing to stop.
+            self.halt = None;
+        }
+        cx.notify();
+    }
+
+    /// Every few seconds while the page is open: ask it whether it runs,
+    /// and look at what it uses (`web_engine::recovery::Pulse`,
+    /// `web_engine::load`).
+    #[cfg(feature = "web")]
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        use web_engine::recovery::Beat;
+        if self.ended || self.view.as_ref().is_none_or(|v| v.load_status().is_none()) {
+            return;
+        }
+        let now = Instant::now();
+        // A small question a page that runs answers at once; one that
+        // leaves it unanswered does not respond. A frozen page answers
+        // nothing, and is not asked.
+        if !self.load.frozen() {
+            match self.pulse.beat(now) {
+                Beat::Ask => {
+                    let Some(v) = &self.view else { return };
+                    let (tx, rx) = async_channel::bounded(1);
+                    v.evaluate("1", move |_| {
+                        let _ = tx.try_send(());
+                    });
+                    let views = self.views;
+                    cx.spawn(async move |this, cx| {
+                        if rx.recv().await.is_err() {
+                            return;
+                        }
+                        let _ = this.update(cx, |w, cx| {
+                            if w.views != views {
+                                return;
+                            }
+                            w.pulse.answered();
+                            w.recovery.responsive();
+                            if w.halt == Some(Halt::Hung) {
+                                w.halt = None;
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                Beat::Waiting => {}
+                // Asked about already, while its pane shows the question.
+                Beat::Silent if self.halt == Some(Halt::Hung) => {}
+                Beat::Silent => self.page_hung(cx),
+            }
+        }
+        // And what it has used. Chromium answers this for a page whose
+        // script never returns too, so it says nothing of whether the
+        // page responds.
+        let Some(v) = &self.view else { return };
+        let (tx, rx) = async_channel::bounded(1);
+        v.metrics(move |m| {
+            let _ = tx.try_send(m);
+        });
+        let views = self.views;
+        cx.spawn(async move |this, cx| {
+            let Ok(said) = rx.recv().await else { return };
+            let _ = this.update(cx, |w, cx| {
+                if w.views == views
+                    && let Some((seconds, memory)) = said
+                    && let Some(usage) = w.meter.read(Instant::now(), seconds, memory)
+                {
+                    w.used(usage, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The page uses `usage` now: say so, freeze it, or unload it, as
+    /// `web_engine::load` has it.
+    #[cfg(feature = "web")]
+    fn used(&mut self, usage: web_engine::load::Usage, cx: &mut Context<Self>) {
+        use web_engine::load::Act;
+        let now = Instant::now();
+        let shown = self.place == Place::Shown;
+        self.usage = Some(usage);
+        let exempt = self.app.is_some()
+            || !self.bar.downloads.is_empty()
+            || self
+                .touched
+                .is_some_and(|t| now.duration_since(t) < AGENT_USES_FOR);
+        match self.load.sample(usage, now, shown, exempt) {
+            Act::Nothing => {}
+            Act::Note { busy: true } => self.status(
+                format!(
+                    "This page is using a lot of processor time ({:.0}% of a core).",
+                    usage.cpu
+                ),
+                cx,
+            ),
+            Act::Note { busy: false } => self.status(
+                format!(
+                    "This page is using a lot of JavaScript memory ({}).",
+                    mib(usage.memory.unwrap_or(0))
+                ),
+                cx,
+            ),
+            Act::Freeze => {
+                eprintln!(
+                    "dreamer: web pane %{}: frozen while hidden ({:.0}% of a core)",
+                    self.pane, usage.cpu
+                );
+                if let Some(v) = &self.view {
+                    v.set_frozen(true);
+                }
+            }
+            Act::Unload(why) => {
+                eprintln!(
+                    "dreamer: web pane %{}: unloaded while hidden ({why:?}; {:.0}% of a core, {})",
+                    self.pane,
+                    usage.cpu,
+                    usage.memory.map(mib).unwrap_or_default()
+                );
+                self.view = None;
+                self.views += 1;
+                self.usage = None;
+                self.load = web_engine::load::Load::default();
+                self.meter = web_engine::load::Meter::default();
+                self.pulse = web_engine::recovery::Pulse::default();
+                self.unloaded = Some(why);
+                cx.notify();
+            }
+        }
+    }
+
+    /// What the page uses and whether it runs (`web.usage`).
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub(crate) fn usage_now(&self) -> api::WebPageUsage {
+        #[cfg(feature = "web")]
+        let (title, open) = (
+            self.view.as_ref().map(web_engine::WebView::title),
+            self.view.is_some(),
+        );
+        #[cfg(not(feature = "web"))]
+        let (title, open) = (None::<String>, false);
+        let state = if self.unloaded.is_some() {
+            "unloaded"
+        } else if self.halt == Some(Halt::Hung) {
+            "not responding"
+        } else if self.ended {
+            "ended"
+        } else if !open {
+            "not loaded"
+        } else if self.load.frozen() {
+            "frozen"
+        } else if self.place == Place::Shown {
+            "shown"
+        } else {
+            "hidden"
+        };
+        api::WebPageUsage {
+            url: self.url.clone(),
+            title: title.unwrap_or_else(|| self.kept.0.clone()),
+            state: state.into(),
+            cpu: self.usage.map(|u| u.cpu),
+            memory: self.usage.and_then(|u| u.memory),
+            why: self.not_drawn(),
+        }
+    }
+
+    /// An agent reads or drives the page: it runs for that, and is left
+    /// running and loaded for a while.
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub(crate) fn agent_uses(&mut self) {
+        self.touched = Some(Instant::now());
+        #[cfg(feature = "web")]
+        if self.place != Place::Shown
+            && self.load.shown()
+            && let Some(v) = &self.view
+        {
+            v.set_frozen(false);
+        }
+    }
+
+    /// The button of a pane whose pages are held: load them after all,
+    /// in every pane (the others take it up as they paint).
+    fn load_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "web")]
+        {
+            self.problem = engine::release(window, cx).err();
+        }
+        #[cfg(not(feature = "web"))]
+        let _ = window;
         cx.notify();
     }
 
@@ -1377,9 +1788,26 @@ impl WebPane {
         if self.view.is_none() && !self.open_view(rect, window, cx) {
             return;
         }
+        if self.reload_when_shown && self.place == Place::Shown {
+            self.reload_page(cx);
+        }
+        if self.place == Place::Shown {
+            // Frozen while it was hidden: it runs again.
+            if self.load.shown()
+                && let Some(v) = &self.view
+            {
+                v.set_frozen(false);
+            }
+            if self.unloaded.take().is_some() {
+                self.status(
+                    "This page was unloaded while it was hidden, and has been loaded again.".into(),
+                    cx,
+                );
+            }
+        }
         if let Some(v) = &self.view {
             v.place(rect);
-            v.set_visible(self.live);
+            v.set_visible(self.live && self.halt.is_none());
         }
     }
 
@@ -1430,17 +1858,37 @@ impl WebPane {
                         v.restore_scroll(x, y);
                     }
                     self.view = Some(v);
+                    self.views += 1;
+                    self.ended = false;
+                    let views = self.views;
                     // While the page is on screen, its state is kept every
                     // few seconds.
                     cx.spawn(async move |this, cx| {
                         loop {
                             cx.background_executor().timer(KEEP_EVERY).await;
                             let alive = this.update(cx, |w, cx| {
-                                if w.place == Place::Shown {
+                                if w.place == Place::Shown && w.views == views {
                                     w.keep_state(cx);
                                 }
+                                w.views == views
                             });
-                            if alive.is_err() {
+                            if !alive.unwrap_or(false) {
+                                return;
+                            }
+                        }
+                    })
+                    .detach();
+                    // And it is watched, shown or not.
+                    cx.spawn(async move |this, cx| {
+                        loop {
+                            cx.background_executor().timer(WATCH_EVERY).await;
+                            let alive = this.update(cx, |w, cx| {
+                                if w.views == views {
+                                    w.watch(cx);
+                                }
+                                w.views == views
+                            });
+                            if !alive.unwrap_or(false) {
                                 return;
                             }
                         }
@@ -1604,13 +2052,12 @@ impl WebPane {
 /// The strip's height.
 const STRIP: f32 = 30.0;
 
-/// Back, forward, reload, or zoom (in, out, or back to 100%).
+/// Back, forward, or zoom (in, out, or back to 100%).
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(not(feature = "web"), allow(dead_code))]
 enum Go {
     Back,
     Forward,
-    Reload,
     Zoom(Option<bool>),
 }
 
@@ -1729,6 +2176,13 @@ impl Render for WebPane {
                 cx.notify();
             });
         }
+        // Another pane's button loaded the held pages: this one's opens
+        // as it paints.
+        #[cfg(feature = "web")]
+        if self.problem.as_deref() == Some(HELD) && web_engine::started() {
+            self.problem = None;
+        }
+        let held = self.problem.as_deref() == Some(HELD);
         // What shows where the page is not drawn: under the page for a
         // moment as it starts, or instead of it.
         let notice = div()
@@ -1752,6 +2206,25 @@ impl Render for WebPane {
             )
             .when(self.wants_component, |d| {
                 d.child(crate::webcomp::in_pane(&t))
+            })
+            .children(self.halt.map(|h| self.halt_notice(h, &t, cx)))
+            .when(held, |d| {
+                d.child(
+                    div()
+                        .id("web-load-held")
+                        .flex_none()
+                        .px_3()
+                        .py_1()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(c(t.divider))
+                        .bg(c(t.raised))
+                        .text_color(c(t.text))
+                        .hover(|s| s.border_color(c(t.focus)))
+                        .cursor_pointer()
+                        .child("Load web pages")
+                        .on_click(cx.listener(|w, _, window, cx| w.load_held(window, cx))),
+                )
             });
         // Under an overlay, the page as it was when the overlay opened.
         let snapshot = match &self.snapshot {
@@ -1814,7 +2287,7 @@ impl Render for WebPane {
                 .on_action(cx.listener(|w, _: &k::Find, _, cx| w.open_find(cx)))
                 .on_action(cx.listener(|w, _: &k::Back, _, _| w.go(Go::Back)))
                 .on_action(cx.listener(|w, _: &k::Forward, _, _| w.go(Go::Forward)))
-                .on_action(cx.listener(|w, _: &k::Reload, _, _| w.go(Go::Reload)))
+                .on_action(cx.listener(|w, _: &k::Reload, _, cx| w.reload_page(cx)))
                 .on_action(cx.listener(|w, _: &k::FontBigger, _, _| w.go(Go::Zoom(Some(true)))))
                 .on_action(cx.listener(|w, _: &k::FontSmaller, _, _| w.go(Go::Zoom(Some(false)))))
                 .on_action(cx.listener(|w, _: &k::FontReset, _, _| w.go(Go::Zoom(None))))
@@ -1824,6 +2297,57 @@ impl Render for WebPane {
         base.children(self.strip(window))
             .children(self.download_row(window, cx))
             .child(page)
+    }
+}
+
+impl WebPane {
+    /// What shows in place of a page that ended or does not respond: why,
+    /// and what can be done.
+    fn halt_notice(
+        &self,
+        halt: Halt,
+        t: &crate::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let button = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .flex_none()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .border_color(c(t.divider))
+                .bg(c(t.raised))
+                .text_color(c(t.text))
+                .hover(|s| s.border_color(c(t.focus)))
+                .cursor_pointer()
+                .child(label)
+        };
+        let row = div().flex().flex_row().gap_2();
+        let row = match halt {
+            Halt::Ended(_) => row.child(
+                button("web-reload", "Reload")
+                    .on_click(cx.listener(|w, _, _, cx| w.reload_page(cx))),
+            ),
+            Halt::Hung => row
+                .child(
+                    button("web-wait", "Wait")
+                        .on_click(cx.listener(|w, _, _, cx| w.keep_waiting(cx))),
+                )
+                .child(
+                    button("web-stop", "Stop page")
+                        .on_click(cx.listener(|w, _, _, cx| w.stop_page(cx))),
+                ),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_2()
+            .pt_1()
+            .child(div().text_color(c(t.text)).child(halt.says()))
+            .child(row)
     }
 }
 
@@ -2277,6 +2801,14 @@ mod engine {
     /// external pump uses the same bound).
     const MAX_PUMP_DELAY: Duration = Duration::from_millis(33);
 
+    /// The user asked for the held pages: start Chromium after all.
+    pub(super) fn release(window: &gpui::Window, cx: &mut gpui::App) -> Result<(), String> {
+        if let Some(profile) = workspace_config::browser::web_dir() {
+            workspace_config::browser::release_pages(&profile);
+        }
+        ensure(window, cx)
+    }
+
     pub(super) fn opened(pane: WeakEntity<WebPane>) {
         PANES.with(|p| p.borrow_mut().push(pane));
     }
@@ -2290,6 +2822,20 @@ mod engine {
         }
         let profile =
             workspace_config::browser::web_dir().ok_or("no state directory for the web profile")?;
+        // Dreamer ended twice lately with pages open: they wait to be
+        // asked for (the pane's button), so a page that takes the window
+        // down cannot do it in a loop.
+        // (A smoke or benchmark run ends as it likes, and counts nothing.)
+        let counted = crate::reopen::allowed();
+        if counted
+            && workspace_config::browser::hold_pages(
+                &profile,
+                platform::process_alive,
+                std::time::SystemTime::now(),
+            )
+        {
+            return Err(super::HELD.into());
+        }
         // `dream browser clear` asked while Chromium had the profile open.
         if let Err(e) = workspace_config::browser::clear_if_asked(&profile) {
             eprintln!("dreamer: the browser's profile was not emptied: {e}");
@@ -2337,7 +2883,16 @@ mod engine {
             }
         })
         .detach();
-        cx.on_app_quit(|cx| {
+        // From here on a failure of Chromium's ends this process.
+        if counted {
+            workspace_config::browser::running(&profile, std::process::id());
+        }
+        crate::reopen::watch();
+        cx.on_app_quit(move |cx| {
+            crate::reopen::quitting();
+            if counted {
+                workspace_config::browser::quit(&profile);
+            }
             for pane in PANES.with(|p| std::mem::take(&mut *p.borrow_mut())) {
                 let _ = pane.update(cx, |w, _| w.view = None);
             }

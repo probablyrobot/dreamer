@@ -571,12 +571,224 @@ pub(crate) async fn run(
     browser(any, &ws, cx, pane).await;
     inspect(any, &ws, cx, &out).await;
     wasm_page(any, &ws, cx, pane, &out, window).await;
+    recovery(any, &ws, cx, pane).await;
 
     if let Err(e) = std::fs::write(out.join("checks.txt"), &checks.0) {
         fail(&format!("checks.txt: {e}"));
     }
     println!("smoke: web captures in {}", out.display());
     cx.update(|cx| cx.quit());
+}
+
+/// What pane `pane` shows in place of its page, if it does.
+fn halt(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+) -> Option<crate::web::Halt> {
+    read(any, ws, cx, |w, cx| {
+        w.panes
+            .get(&pane)
+            .and_then(PaneView::web_pane)
+            .and_then(|p| p.read(cx).halt)
+    })
+    .flatten()
+}
+
+/// Do `f` to pane `pane`'s web pane, as its buttons do.
+fn in_pane(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+    f: impl FnOnce(&mut crate::web::WebPane, &mut gpui::Context<crate::web::WebPane>),
+) {
+    let _ = cx.update_window(any, |_, _, cx| {
+        let _ = ws.update(cx, |w, cx| {
+            if let Some(p) = w.panes.get(&pane).and_then(PaneView::web_pane) {
+                p.update(cx, f);
+            }
+        });
+    });
+}
+
+/// A page whose process ends is reloaded, and one that keeps ending is
+/// left ended with a Reload; a page that stops responding is asked about,
+/// and stopping it ends it (`web_engine::recovery`).
+async fn recovery(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncApp, pane: u32) {
+    use crate::web::Halt;
+    use web_engine::recovery::{Ended, RELOADS};
+    let url = format!("http://{}/login", site());
+    with_view(any, ws, cx, pane, |v| v.load(&url));
+    wait_title(any, ws, cx, pane, "logged in", "the page before it crashes").await;
+
+    // Chromium's own address for crashing the page's process. Each time,
+    // the title is changed first, so "logged in" again is a new load.
+    for n in 1..=RELOADS + 1 {
+        with_view(any, ws, cx, pane, |v| {
+            v.run_script("document.title = 'marked'")
+        });
+        wait_title(any, ws, cx, pane, "marked", "the page's mark").await;
+        with_view(any, ws, cx, pane, |v| v.load("chrome://crash"));
+        if n <= RELOADS {
+            wait_title(any, ws, cx, pane, "logged in", "the reload after a crash").await;
+            if let Some(h) = halt(any, ws, cx, pane) {
+                fail(&format!("after crash {n} the pane shows {h:?}"));
+            }
+            println!("smoke: web recovery: crash {n}: the page was reloaded, unasked");
+        }
+    }
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the pane saying the page crashed",
+        TEN,
+        move |w, cx| {
+            w.panes
+                .get(&pane)
+                .and_then(PaneView::web_pane)
+                .is_some_and(|p| p.read(cx).halt == Some(Halt::Ended(Ended::Crashed)))
+        },
+    )
+    .await;
+    // And it stays so: nothing reloads it.
+    cx.background_executor().timer(Duration::from_secs(7)).await;
+    let (title, _) = where_is(any, ws, cx, pane);
+    if halt(any, ws, cx, pane) != Some(Halt::Ended(Ended::Crashed))
+        || title.starts_with("logged in")
+    {
+        fail(&format!(
+            "a page that kept crashing was reloaded again (now {title:?})"
+        ));
+    }
+    if with_view(any, ws, cx, pane, web_engine::WebView::visible) {
+        fail("the ended page's view is still shown over the pane's notice");
+    }
+    println!(
+        "smoke: web recovery: crash {}: the page stays ended, and the pane says so with a Reload",
+        RELOADS + 1
+    );
+    in_pane(any, ws, cx, pane, |p, cx| p.reload_page(cx));
+    wait_title(any, ws, cx, pane, "logged in", "Reload after the crashes").await;
+    if halt(any, ws, cx, pane).is_some() {
+        fail("the pane's notice stayed after Reload");
+    }
+    println!("smoke: web recovery: Reload brought the page back");
+
+    // What the page uses, as its pane has it from the page's own answers:
+    // a page spinning a timer shows as busy.
+    with_view(any, ws, cx, pane, |v| {
+        v.run_script(
+            "setInterval(() => { const t = Date.now(); while (Date.now() - t < 45) {} }, 50)",
+        )
+    });
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let usage = loop {
+        let got = read(any, ws, cx, |w, cx| {
+            w.panes
+                .get(&pane)
+                .and_then(PaneView::web_pane)
+                .and_then(|p| p.read(cx).usage)
+        })
+        .flatten();
+        match got {
+            Some(u) if u.cpu > 50.0 && u.memory.is_some_and(|m| m > 1 << 16) => break u,
+            got if Instant::now() > deadline => fail(&format!(
+                "a busy page's use of processor and memory: {got:?}"
+            )),
+            _ => {}
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(500))
+            .await;
+    };
+    println!(
+        "smoke: web load: a page kept busy shows as using {:.0}% of a core and {} of JavaScript memory",
+        usage.cpu,
+        crate::web::mib(usage.memory.unwrap_or(0))
+    );
+    in_pane(any, ws, cx, pane, |p, cx| p.reload_page(cx));
+    wait_title(
+        any,
+        ws,
+        cx,
+        pane,
+        "logged in",
+        "the reload after the busy page",
+    )
+    .await;
+    cx.background_executor().timer(Duration::from_secs(1)).await;
+    // Frozen, its timers stop; let run, they go on.
+    with_view(any, ws, cx, pane, |v| {
+        v.run_script("window.ticks = 0; setInterval(() => { window.ticks += 1 }, 20)")
+    });
+    let ticks = |cx: &mut AsyncApp| {
+        let (ws, cx2) = (ws.clone(), cx.clone());
+        async move {
+            let mut cx = cx2;
+            eval(any, &ws, &mut cx, pane, "window.ticks")
+                .await
+                .and_then(|v| v.as_i64())
+        }
+    };
+    cx.background_executor()
+        .timer(Duration::from_millis(300))
+        .await;
+    with_view(any, ws, cx, pane, |v| v.set_frozen(true));
+    cx.background_executor()
+        .timer(Duration::from_millis(500))
+        .await;
+    with_view(any, ws, cx, pane, |v| v.set_frozen(false));
+    let after_freeze = ticks(cx).await;
+    cx.background_executor()
+        .timer(Duration::from_millis(500))
+        .await;
+    let running = ticks(cx).await;
+    match (after_freeze, running) {
+        // 800 ms of a 20 ms timer is 40 ticks; frozen for 500 of them.
+        (Some(a), Some(b)) if a < 28 && b > a + 10 => println!(
+            "smoke: web load: frozen, the page's timer stopped ({a} ticks in 800 ms), and went on when it ran again ({b})"
+        ),
+        other => fail(&format!("a frozen page's timer: {other:?}")),
+    }
+
+    // A page that never returns from a script: it stops answering the
+    // pane's question, and the pane asks about it.
+    with_view(any, ws, cx, pane, |v| v.run_script("for (;;) {}"));
+    cx.background_executor()
+        .timer(Duration::from_millis(500))
+        .await;
+    let _ = with_view(any, ws, cx, pane, |v| v.click(40.0, 40.0));
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the pane asking about a page that does not respond",
+        Duration::from_secs(60),
+        move |w, cx| {
+            w.panes
+                .get(&pane)
+                .and_then(PaneView::web_pane)
+                .is_some_and(|p| p.read(cx).halt == Some(Halt::Hung))
+        },
+    )
+    .await;
+    println!("smoke: web recovery: a page that does not respond: the pane asks, Wait or Stop page");
+    in_pane(any, ws, cx, pane, |p, cx| p.stop_page(cx));
+    wait_long(any, ws, cx, "the stopped page", TEN, move |w, cx| {
+        w.panes
+            .get(&pane)
+            .and_then(PaneView::web_pane)
+            .is_some_and(|p| p.read(cx).halt == Some(Halt::Ended(Ended::Stopped)))
+    })
+    .await;
+    in_pane(any, ws, cx, pane, |p, cx| p.reload_page(cx));
+    wait_title(any, ws, cx, pane, "logged in", "Reload after Stop page").await;
+    println!(
+        "smoke: web recovery: Stop page ended it, it was not reloaded unasked, and Reload brought it back"
+    );
 }
 
 /// What the input checks type into the page: keys, then an input method

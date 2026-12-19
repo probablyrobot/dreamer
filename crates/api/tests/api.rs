@@ -452,6 +452,9 @@ impl Service for Fixed {
     async fn web_read(&self, _: api::WebRead) -> Result<api::WebPage, RpcError> {
         Ok(api::WebPage::default())
     }
+    async fn web_usage(&self, _: api::WebUsage) -> Result<api::WebPageUsage, RpcError> {
+        Ok(api::WebPageUsage::default())
+    }
     async fn web_screenshot(&self, _: api::WebScreenshot) -> Result<api::AppCaptured, RpcError> {
         Ok(api::AppCaptured::default())
     }

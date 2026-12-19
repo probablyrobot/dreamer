@@ -6468,6 +6468,34 @@
         }
       }
     },
+    "WebPageUsage": {
+      "fields": {
+        "cpu": {
+          "repeated": false,
+          "type": "f64"
+        },
+        "memory": {
+          "repeated": false,
+          "type": "u64"
+        },
+        "state": {
+          "repeated": false,
+          "type": "string"
+        },
+        "title": {
+          "repeated": false,
+          "type": "string"
+        },
+        "url": {
+          "repeated": false,
+          "type": "string"
+        },
+        "why": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
     "WebRead": {
       "fields": {
         "pane": {
@@ -6549,6 +6577,18 @@
         "text": {
           "repeated": false,
           "type": "string"
+        },
+        "wait_ms": {
+          "repeated": false,
+          "type": "u32"
+        }
+      }
+    },
+    "WebUsage": {
+      "fields": {
+        "pane": {
+          "repeated": false,
+          "type": "u32"
         },
         "wait_ms": {
           "repeated": false,
@@ -6753,7 +6793,8 @@
     "web.read": "WebRead",
     "web.screenshot": "WebScreenshot",
     "web.state": "WebState",
-    "web.type": "WebType"
+    "web.type": "WebType",
+    "web.usage": "WebUsage"
   },
   "ui": {
     "common": {
@@ -7033,5 +7074,5 @@
       }
     }
   },
-  "version": "1.90"
+  "version": "1.91"
 }

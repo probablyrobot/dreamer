@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 90;
+pub const PROTOCOL_MINOR: u32 = 91;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -6377,6 +6377,43 @@ pub struct WebType {
     pub wait_ms: Option<u32>,
 }
 
+/// What the page of a web pane (or a web app's pane) uses (its main thread's time and its JavaScript memory), and whether it runs, from the desktop showing it. Reads nothing of the page's content. Needs web.inspect. Since API 1.91.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebUsage {
+    #[prost(uint32, tag = "1")]
+    pub pane: u32,
+    /// How long to wait for the desktop's answer; default 10000, at most 60000.
+    #[prost(uint32, optional, tag = "2")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u32>,
+}
+
+/// Since API 1.91.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebPageUsage {
+    #[prost(string, tag = "1")]
+    pub url: String,
+    #[prost(string, tag = "2")]
+    pub title: String,
+    /// `shown` (on screen), `hidden` (running, not on screen), `frozen` (hidden and kept from running: it used a lot of processor time), `unloaded` (closed while hidden: it loads again when shown), `ended` (its process crashed or was stopped, and it waits for Reload), `not responding`, or `not loaded` (it has not opened yet, or cannot).
+    #[prost(string, tag = "3")]
+    pub state: String,
+    /// The time the page's main thread spends on tasks, in percent of one core, as last looked at; absent when the page is not running or was not looked at yet.
+    #[prost(double, optional, tag = "4")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<f64>,
+    /// The page's JavaScript memory, in bytes; absent likewise.
+    #[prost(uint64, optional, tag = "5")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory: Option<u64>,
+    /// For a page that is not running: what its pane says.
+    #[prost(string, optional, tag = "6")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentSessionCreate {
@@ -7054,6 +7091,7 @@ pub mod method {
     pub const WEB_READ: &str = "web.read";
     pub const WEB_SCREENSHOT: &str = "web.screenshot";
     pub const WEB_CLICK: &str = "web.click";
+    pub const WEB_USAGE: &str = "web.usage";
     pub const WEB_TYPE: &str = "web.type";
 }
 
@@ -8069,6 +8107,13 @@ pub const METHODS: &[MethodInfo] = &[
         doc: "Click an element of a page, by node or CSS selector (needs web.inspect; an agent acts on the pane, under its act level).",
     },
     MethodInfo {
+        name: "web.usage",
+        params: "WebUsage",
+        result: "WebPageUsage",
+        mutation: false,
+        doc: "What a page's process uses (processor time, memory) and whether the page runs, from the desktop showing it (needs web.inspect). Since API 1.91.",
+    },
+    MethodInfo {
         name: "web.type",
         params: "WebType",
         result: "Empty",
@@ -8223,6 +8268,7 @@ pub enum Request {
     WebRead(WebRead),
     WebScreenshot(WebScreenshot),
     WebClick(WebClick),
+    WebUsage(WebUsage),
     WebType(WebType),
 }
 
@@ -8372,6 +8418,7 @@ impl Request {
             Self::WebRead(_) => "web.read",
             Self::WebScreenshot(_) => "web.screenshot",
             Self::WebClick(_) => "web.click",
+            Self::WebUsage(_) => "web.usage",
             Self::WebType(_) => "web.type",
         }
     }
@@ -8522,6 +8569,7 @@ impl Request {
             Self::WebRead(v) => ::prost::Message::encode_to_vec(v),
             Self::WebScreenshot(v) => ::prost::Message::encode_to_vec(v),
             Self::WebClick(v) => ::prost::Message::encode_to_vec(v),
+            Self::WebUsage(v) => ::prost::Message::encode_to_vec(v),
             Self::WebType(v) => ::prost::Message::encode_to_vec(v),
         }
     }
@@ -8699,6 +8747,7 @@ impl Request {
             "web.read" => Ok(Self::WebRead(::prost::Message::decode(bytes)?)),
             "web.screenshot" => Ok(Self::WebScreenshot(::prost::Message::decode(bytes)?)),
             "web.click" => Ok(Self::WebClick(::prost::Message::decode(bytes)?)),
+            "web.usage" => Ok(Self::WebUsage(::prost::Message::decode(bytes)?)),
             "web.type" => Ok(Self::WebType(::prost::Message::decode(bytes)?)),
             other => Err(crate::CallError::UnknownMethod(other.to_owned())),
         }
@@ -8849,6 +8898,7 @@ impl Request {
             Self::WebRead(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::WebScreenshot(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::WebClick(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::WebUsage(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::WebType(v) => serde_json::to_value(v).unwrap_or_default(),
         }
     }
@@ -9018,6 +9068,7 @@ impl Request {
             "web.read" => Ok(Self::WebRead(serde_json::from_value(value)?)),
             "web.screenshot" => Ok(Self::WebScreenshot(serde_json::from_value(value)?)),
             "web.click" => Ok(Self::WebClick(serde_json::from_value(value)?)),
+            "web.usage" => Ok(Self::WebUsage(serde_json::from_value(value)?)),
             "web.type" => Ok(Self::WebType(serde_json::from_value(value)?)),
             other => Err(crate::CallError::UnknownMethod(other.to_owned())),
         }
@@ -9170,6 +9221,7 @@ pub enum Response {
     WebRead(WebPage),
     WebScreenshot(AppCaptured),
     WebClick(Empty),
+    WebUsage(WebPageUsage),
     WebType(Empty),
 }
 
@@ -9319,6 +9371,7 @@ impl Response {
             Self::WebRead(_) => "web.read",
             Self::WebScreenshot(_) => "web.screenshot",
             Self::WebClick(_) => "web.click",
+            Self::WebUsage(_) => "web.usage",
             Self::WebType(_) => "web.type",
         }
     }
@@ -9469,6 +9522,7 @@ impl Response {
             Self::WebRead(v) => ::prost::Message::encode_to_vec(v),
             Self::WebScreenshot(v) => ::prost::Message::encode_to_vec(v),
             Self::WebClick(v) => ::prost::Message::encode_to_vec(v),
+            Self::WebUsage(v) => ::prost::Message::encode_to_vec(v),
             Self::WebType(v) => ::prost::Message::encode_to_vec(v),
         }
     }
@@ -9646,6 +9700,7 @@ impl Response {
             "web.read" => Ok(Self::WebRead(::prost::Message::decode(bytes)?)),
             "web.screenshot" => Ok(Self::WebScreenshot(::prost::Message::decode(bytes)?)),
             "web.click" => Ok(Self::WebClick(::prost::Message::decode(bytes)?)),
+            "web.usage" => Ok(Self::WebUsage(::prost::Message::decode(bytes)?)),
             "web.type" => Ok(Self::WebType(::prost::Message::decode(bytes)?)),
             other => Err(crate::CallError::UnknownMethod(other.to_owned())),
         }
@@ -9796,6 +9851,7 @@ impl Response {
             Self::WebRead(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::WebScreenshot(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::WebClick(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::WebUsage(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::WebType(v) => serde_json::to_value(v).unwrap_or_default(),
         }
     }
@@ -9965,6 +10021,7 @@ impl Response {
             "web.read" => Ok(Self::WebRead(serde_json::from_value(value)?)),
             "web.screenshot" => Ok(Self::WebScreenshot(serde_json::from_value(value)?)),
             "web.click" => Ok(Self::WebClick(serde_json::from_value(value)?)),
+            "web.usage" => Ok(Self::WebUsage(serde_json::from_value(value)?)),
             "web.type" => Ok(Self::WebType(serde_json::from_value(value)?)),
             other => Err(crate::CallError::UnknownMethod(other.to_owned())),
         }
@@ -10675,6 +10732,11 @@ pub trait Service: Sync {
         &self,
         params: WebClick,
     ) -> impl ::core::future::Future<Output = Result<Empty, RpcError>> + Send;
+    /// What a page's process uses (processor time, memory) and whether the page runs, from the desktop showing it (needs web.inspect). Since API 1.91.
+    fn web_usage(
+        &self,
+        params: WebUsage,
+    ) -> impl ::core::future::Future<Output = Result<WebPageUsage, RpcError>> + Send;
     /// Type text into a page, into an element focused first if named, then optionally press Enter (needs web.inspect; an agent acts on the pane, under its act level).
     fn web_type(
         &self,
@@ -10975,6 +11037,7 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
         Request::WebRead(p) => service.web_read(p).await.map(Response::WebRead),
         Request::WebScreenshot(p) => service.web_screenshot(p).await.map(Response::WebScreenshot),
         Request::WebClick(p) => service.web_click(p).await.map(Response::WebClick),
+        Request::WebUsage(p) => service.web_usage(p).await.map(Response::WebUsage),
         Request::WebType(p) => service.web_type(p).await.map(Response::WebType),
     }
 }
