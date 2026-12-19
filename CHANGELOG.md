@@ -9,7 +9,7 @@ and have no release.
 Under each version, "Internal" lists changes to the tests, the gate, the
 benchmarks, and the release process that do not change what Dreamer does.
 
-## Unreleased
+## 0.28.0 (2026-12-19)
 
 - Symbols take the renderer's fast path on macOS too: dashes, quotes,
   bullets and the ellipsis, arrows, geometric shapes, and Braille
@@ -32,6 +32,31 @@ benchmarks, and the release process that do not change what Dreamer does.
   apply live, the install script's options, Dreamer Web on Linux,
   opencode, and the plugin. They no longer say to uninstall an app by
   deleting its folder.
+- A web page whose process crashes is reloaded, at most twice in five
+  minutes; after that its pane says what happened and has a Reload
+  button. A page that ran out of memory gets one reload, and a page on a
+  tab you are not looking at is reloaded when its pane is next shown.
+- A web page that stops responding is noticed within about twenty
+  seconds, whether or not anybody types at it: its pane offers Wait or
+  Stop page. One nobody sees is given one more wait and then stopped.
+- Hidden web pages that keep a processor busy are frozen, and unloaded
+  when they hold 1 GiB of JavaScript memory or stay busy though frozen.
+  They run, or load, again when their pane is shown. A page you are
+  looking at is never touched: its pane only says that it is heavy. App
+  pages, pages with a download running, and pages an agent is using are
+  left alone.
+- `dream web ps` lists every web pane's page with its state, its main
+  thread's processor time and its JavaScript memory (`web.usage`, API
+  1.91).
+- When Chromium fails in a way that closes the window, Dreamer opens
+  again by itself, at most once in ten minutes; tmux sessions are not
+  affected either way. After two such ends in ten minutes, web pages
+  wait for a "Load web pages" button instead of loading on their own.
+  `DREAMER_NO_REOPEN=1` turns the reopening off.
+- With screen frames on, the daemon keeps one copy of each image's
+  pixels instead of two. Under a stream of images in 16 panes its peak
+  memory was 303 to 337 MiB on the development Mac, where 0.26.0 peaked
+  at 428 to 594 MiB (265 MiB with frames off).
 
 ## 0.27.0 (2026-12-17)
 
