@@ -517,6 +517,12 @@ struct PlacedGlyphs {
     descent: Pixels,
     color: Hsla,
     glyphs: Vec<(Pixels, gpui::GlyphId)>,
+    /// Where the run's first cell starts and how wide the run is, for the
+    /// lines under and through it.
+    start: Pixels,
+    width: Pixels,
+    underline: Option<gpui::UnderlineStyle>,
+    strikethrough: Option<gpui::StrikethroughStyle>,
 }
 
 /// `DREAMER_RENDER_ASCII`: `off` shapes every run; `learned` lets runs
@@ -556,8 +562,33 @@ const BOX_COUNT: usize = 0xA0;
 /// to ASCII beside one can differ from what it does at a run's edge (Fira
 /// Code joins `\/` alone and not after a block), so it is not an edge.
 const BOX: u64 = EDGE + 1;
+/// Other symbols programs draw with: dashes, quotes, bullets and the
+/// ellipsis; arrows; geometric shapes; Braille patterns. Each is a symbol
+/// of its own in the windows, as an ASCII character is.
+const EXTRA: [(u32, u32); 4] = [
+    (0x2010, 0x2027),
+    (0x2190, 0x21FF),
+    (0x25A0, 0x25FF),
+    (0x2800, 0x28FF),
+];
+const EXTRA_COUNT: u64 = 24 + 112 + 96 + 256;
+/// The first of those symbols.
+const EXTRA_FIRST: u64 = BOX + 1;
 /// How many symbols there are.
-const SYMBOLS: u64 = BOX + 1;
+const SYMBOLS: u64 = EXTRA_FIRST + EXTRA_COUNT;
+
+/// Where `ch` is among the [`EXTRA`] characters.
+fn extra_index(ch: char) -> Option<u64> {
+    let c = ch as u32;
+    let mut before = 0;
+    for (first, last) in EXTRA {
+        if (first..=last).contains(&c) {
+            return Some(u64::from(before + c - first));
+        }
+        before += last - first + 1;
+    }
+    None
+}
 /// Symbols in a window ([`AsciiFont`]).
 const WINDOW: usize = 5;
 /// Windows remembered per font; past this nothing new is learned, so
@@ -594,6 +625,17 @@ struct AsciiFont {
     /// The font's own glyphs for box-drawing and block characters as wide
     /// as a cell.
     boxes: [Option<gpui::GlyphId>; BOX_COUNT],
+    /// The font's own glyphs for the [`EXTRA`] characters met so far
+    /// (`None`: not as wide as a cell, or from another font). Each is
+    /// shaped alone the first time a run holds it.
+    extras: std::collections::HashMap<char, Option<gpui::GlyphId>>,
+    /// What shaping one character alone needs.
+    font: Font,
+    font_size: Pixels,
+    width: Pixels,
+    /// The advance every placed character has; a run's lines under and
+    /// through it are this wide per character.
+    advance: Pixels,
     /// Where the shaper puts the k-th glyph of a run of same-advance
     /// glyphs forced to the cell width. Not always `k` cells: the text
     /// system keeps the font's own position while it is within a pixel of
@@ -704,30 +746,19 @@ impl AsciiFont {
                 _ => None,
             }
         });
+        let at = point(positions[0], px(0.0));
         let boxes = std::array::from_fn(|i| {
             let ch = char::from_u32(BOX_FIRST + i as u32)?;
-            let run = TextRun {
-                len: ch.len_utf8(),
-                font: font.clone(),
-                color: Hsla::default(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line =
-                text_system.shape_line(ch.to_string().into(), font_size, &[run], Some(width));
-            let [run] = line.runs.as_slice() else {
-                return None;
-            };
-            let [glyph] = run.glyphs.as_slice() else {
-                return None;
-            };
-            (run.font_id == font_id
-                && glyph.position == point(positions[0], px(0.0))
-                && text_system
-                    .advance(font_id, font_size, ch)
-                    .is_ok_and(|a| a.width == m_advance))
-            .then_some(glyph.id)
+            Self::alone(
+                font,
+                font_size,
+                width,
+                text_system,
+                font_id,
+                at,
+                m_advance,
+                ch,
+            )
         });
         let mut f = AsciiFont {
             font_id,
@@ -735,6 +766,11 @@ impl AsciiFont {
             descent,
             glyphs,
             boxes,
+            extras: Default::default(),
+            font: font.clone(),
+            font_size,
+            width,
+            advance: m_advance,
             positions,
             seen: Default::default(),
         };
@@ -751,6 +787,78 @@ impl AsciiFont {
             }
         }
         Some(f)
+    }
+
+    /// The font's own glyph for `ch` shaped alone: one glyph of the font
+    /// itself, at a run's first position, as wide as `M`.
+    #[allow(clippy::too_many_arguments)]
+    fn alone(
+        font: &Font,
+        font_size: Pixels,
+        width: Pixels,
+        text_system: &gpui::WindowTextSystem,
+        font_id: gpui::FontId,
+        at: gpui::Point<Pixels>,
+        m_advance: Pixels,
+        ch: char,
+    ) -> Option<gpui::GlyphId> {
+        let run = TextRun {
+            len: ch.len_utf8(),
+            font: font.clone(),
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = text_system.shape_line(ch.to_string().into(), font_size, &[run], Some(width));
+        let [run] = line.runs.as_slice() else {
+            return None;
+        };
+        let [glyph] = run.glyphs.as_slice() else {
+            return None;
+        };
+        (run.font_id == font_id
+            && glyph.position == at
+            && text_system
+                .advance(font_id, font_size, ch)
+                .is_ok_and(|a| a.width == m_advance))
+        .then_some(glyph.id)
+    }
+
+    /// Shapes alone each [`EXTRA`] character of `text` not met before.
+    fn know(&mut self, text: &str, text_system: &gpui::WindowTextSystem) {
+        if text.is_ascii() {
+            return;
+        }
+        for ch in text.chars() {
+            if extra_index(ch).is_some() && !self.extras.contains_key(&ch) {
+                let glyph = Self::alone(
+                    &self.font,
+                    self.font_size,
+                    self.width,
+                    text_system,
+                    self.font_id,
+                    point(self.positions[0], px(0.0)),
+                    self.advance,
+                    ch,
+                );
+                self.extras.insert(ch, glyph);
+            }
+        }
+    }
+
+    /// `ch` as a symbol in a window, and the font's own glyph for it.
+    fn own(&self, ch: char) -> Option<(u64, gpui::GlyphId)> {
+        if let Ok(b) = u8::try_from(ch)
+            && b.is_ascii()
+        {
+            let i = Self::index(b)?;
+            return Some((i as u64, self.glyphs[i]?));
+        }
+        if let Some(glyph) = self.boxed(ch) {
+            return Some((BOX, glyph));
+        }
+        Some((EXTRA_FIRST + extra_index(ch)?, (*self.extras.get(&ch)?)?))
     }
 
     fn index(ch: u8) -> Option<usize> {
@@ -795,10 +903,7 @@ impl AsciiFont {
     fn stretches(&self, text: &str, f: impl FnMut(u64) -> bool) -> bool {
         let symbols: Option<Vec<u64>> = text
             .chars()
-            .map(|ch| match u8::try_from(ch) {
-                Ok(b) if b.is_ascii() => Self::index(b).map(|i| i as u64),
-                _ => self.boxed(ch).map(|_| BOX),
-            })
+            .map(|ch| self.own(ch).map(|(symbol, _)| symbol))
             .collect();
         symbols.is_some_and(|s| Self::keys(&s, f))
     }
@@ -815,10 +920,7 @@ impl AsciiFont {
         }
         let mut out = Vec::with_capacity(text.len());
         for (col, ch) in text.chars().enumerate() {
-            let glyph = match u8::try_from(ch) {
-                Ok(b) if b.is_ascii() => self.glyphs[Self::index(b)?]?,
-                _ => self.boxed(ch)?,
-            };
+            let (_, glyph) = self.own(ch)?;
             // A space takes its cell and draws nothing.
             if ch != ' ' {
                 out.push((self.positions[col], glyph));
@@ -840,11 +942,7 @@ impl AsciiFont {
                 .map(move |g| (r.font_id, g.id, g.index, g.position.x, g.position.y))
         });
         for (col, (at, ch)) in text.char_indices().enumerate() {
-            let own = match u8::try_from(ch) {
-                Ok(b) if b.is_ascii() => Self::index(b).and_then(|i| self.glyphs[i]),
-                _ => self.boxed(ch),
-            };
-            let Some(own) = own else { return };
+            let Some((_, own)) = self.own(ch) else { return };
             match glyphs.next() {
                 Some((f, id, index, x, y))
                     if f == self.font_id
@@ -993,14 +1091,15 @@ fn shape_row(
                 let decorated = run.underline.is_some() || run.strikethrough.is_some();
                 let key = (run.font.clone(), el.font_size, m.width);
                 let font = run.font.clone();
-                let fast = !decorated && ascii_mode() != AsciiMode::Off;
+                let fast = ascii_mode() != AsciiMode::Off;
                 if fast
                     && let Some(placed) = ASCII.with(|a| {
                         let mut a = a.borrow_mut();
                         let entry = a.entry(key.clone()).or_insert_with(|| {
                             AsciiFont::learn(&font, el.font_size, m.width, window.text_system())
                         });
-                        let f = entry.as_ref()?;
+                        let f = entry.as_mut()?;
+                        f.know(&text, window.text_system());
                         Some(PlacedGlyphs {
                             font_id: f.font_id,
                             font_size: el.font_size,
@@ -1008,6 +1107,18 @@ fn shape_row(
                             descent: f.descent,
                             color: fg,
                             glyphs: f.place(&text, ascii_mode())?,
+                            start: f.positions[0],
+                            width: f.advance * text.chars().count() as f32,
+                            // As a shaped line resolves them: a line with
+                            // no color of its own takes the text's.
+                            underline: run.underline.map(|u| gpui::UnderlineStyle {
+                                color: Some(u.color.unwrap_or(run.color)),
+                                ..u
+                            }),
+                            strikethrough: run.strikethrough.map(|s| gpui::StrikethroughStyle {
+                                color: Some(s.color.unwrap_or(run.color)),
+                                ..s
+                            }),
                         })
                     })
                 {
@@ -1029,6 +1140,7 @@ fn shape_row(
                 if fast {
                     ASCII.with(|a| {
                         if let Some(Some(f)) = a.borrow_mut().get_mut(&key) {
+                            f.know(&text, window.text_system());
                             f.observe(&text, &line);
                         }
                     });
@@ -1189,7 +1301,8 @@ fn paint_frame(
                 }
                 Body::Glyphs(g) => {
                     // The baseline a shaped line of this font would use.
-                    let baseline = top + (m.height - g.ascent - g.descent) / 2.0 + g.ascent;
+                    let padding_top = (m.height - g.ascent - g.descent) / 2.0;
+                    let baseline = top + padding_top + g.ascent;
                     // One layer for the run, as the text system paints a
                     // shaped line: outside a layer every glyph is placed
                     // in the scene's ordering tree on its own, which costs
@@ -1203,6 +1316,16 @@ fn paint_frame(
                                 g.font_size,
                                 g.color,
                             );
+                        }
+                        // The lines under and through the run, where and
+                        // in the order a shaped line paints them.
+                        if let Some(u) = &g.underline {
+                            let y = top + gpui::underline_y_offset(m.height, g.ascent, g.descent);
+                            window.paint_underline(point(at.x + g.start, y), g.width, u);
+                        }
+                        if let Some(s) = &g.strikethrough {
+                            let y = top + (g.ascent * 0.5 + padding_top + g.ascent) * 0.5;
+                            window.paint_strikethrough(point(at.x + g.start, y), g.width, s);
                         }
                     });
                 }
@@ -1308,6 +1431,15 @@ mod tests {
             descent: px(3.0),
             glyphs: std::array::from_fn(|i| Some(gpui::GlyphId(u32::from(ASCII_FIRST) + i as u32))),
             boxes: std::array::from_fn(|i| Some(gpui::GlyphId(BOX_FIRST + i as u32))),
+            extras: [
+                ('\u{2022}', Some(gpui::GlyphId(0x2022))),
+                ('\u{2192}', None),
+            ]
+            .into(),
+            font: gpui::font("test"),
+            font_size: px(13.0),
+            width: px(8.0),
+            advance: px(8.0),
             positions: (0..ASCII_RUN_MAX).map(|k| px(8.0 * k as f32)).collect(),
             seen: Default::default(),
         }
@@ -1374,10 +1506,26 @@ mod tests {
         );
         // Other neighbours are other windows.
         assert!(f.place("ab\u{2502}", Learned).is_none());
-        // A box character the font lacks, or one outside the range: shaped.
-        assert!(f.place("\u{2022}", All).is_none());
+        // A box character the font lacks: shaped.
         f.boxes[2] = None;
         assert!(f.place("\u{2502}", All).is_none());
+        // A bullet is a symbol of its own: seen beside `a`, it is not
+        // thereby safe beside `b`, and an arrow in its place is another
+        // window too. One the font does not draw itself, or one not met
+        // yet, is shaped.
+        assert_eq!(
+            f.place("\u{2022}", All),
+            Some(vec![(px(0.0), gpui::GlyphId(0x2022))])
+        );
+        assert!(f.place("\u{2022}a", Learned).is_none());
+        seen_apart(&mut f, "\u{2022}a");
+        assert!(f.place("\u{2022}a", Learned).is_some());
+        assert!(f.place("\u{2022}b", Learned).is_none());
+        assert!(f.place("\u{2192}", All).is_none());
+        assert!(f.place("\u{25b6}", All).is_none());
+        assert_eq!(extra_index('\u{2010}'), Some(0));
+        assert_eq!(extra_index('\u{28ff}'), Some(EXTRA_COUNT - 1));
+        assert_eq!(extra_index('\u{2028}'), None);
     }
 
     /// Fonts Dreamer ships, with ligatures and contextual alternates:
@@ -1461,7 +1609,7 @@ mod tests {
         let size = px(14.0);
         // Symbols the shipped fonts join or change in some context, and
         // box-drawing and block characters between them.
-        let alphabet: Vec<char> = "0123x:/\\|-=<>!_.* w─│█▌░▒".chars().collect();
+        let alphabet: Vec<char> = "0123x:/\\|-=<>!_.* w─│█▌░▒•…→▶⣿".chars().collect();
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
         let mut random = |n: usize| {
             seed ^= seed << 13;
@@ -1491,6 +1639,9 @@ mod tests {
                 "-│-",
                 "=─=",
                 "│->│",
+                "• item",
+                "a → b",
+                "⣿⣿ 3…",
             ]
             .map(String::from),
         );
@@ -1516,14 +1667,18 @@ mod tests {
                 let mut f = AsciiFont::learn(&font, size, width, &text_system)
                     .expect("the font draws ASCII itself");
                 for t in &train {
+                    f.know(t, &text_system);
                     f.observe(t, &shape(t));
                 }
                 let mut placed = 0;
+                let mut with_symbols = 0;
                 for t in &test {
+                    f.know(t, &text_system);
                     let Some(glyphs) = f.place(t, AsciiMode::Learned) else {
                         continue;
                     };
                     placed += 1;
+                    with_symbols += usize::from(t.chars().any(|c| extra_index(c).is_some()));
                     let line = shape(t);
                     let drawn: Vec<_> = line
                         .runs
@@ -1541,6 +1696,14 @@ mod tests {
                         "{family} +{spacing} px: `{t}` placed unlike the shaper"
                     );
                     assert_eq!((f.ascent, f.descent), (line.ascent, line.descent));
+                    // The lines under and through a run are as long as
+                    // the shaped line is wide.
+                    let width = f.advance * t.chars().count() as f32;
+                    assert!(
+                        (width - line.width).abs() < px(0.01),
+                        "{family}: `{t}` is {width:?} wide placed, {:?} shaped",
+                        line.width
+                    );
                 }
                 eprintln!(
                     "{family} +{spacing} px: {placed} of {} runs placed",
@@ -1550,6 +1713,10 @@ mod tests {
                 assert!(
                     placed > test.len() / 20,
                     "{family}: only {placed} runs placed"
+                );
+                assert!(
+                    with_symbols > 20,
+                    "{family}: only {with_symbols} placed runs hold a symbol"
                 );
             }
         }
