@@ -541,7 +541,8 @@ struct AppNew {
     /// The app's name: lowercase letters, digits, and -, starting with a
     /// letter. Its id is local.NAME.
     name: String,
-    /// "table" (default), "form", "monitor", "browse", or "chat".
+    /// "table" (default), "form", "monitor", "browse", "chat", "window",
+    /// or "web-rust".
     template: Option<String>,
     /// The package directory, inside the apps directory; default NAME.
     dir: Option<String>,

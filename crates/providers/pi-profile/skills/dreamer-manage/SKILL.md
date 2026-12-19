@@ -1,6 +1,6 @@
 ---
 name: dreamer-manage
-description: "Install, update, check, and operate the Dreamer terminal for the user: install or update Dreamer, see whether its daemon is healthy and fix it when it is not, inspect sessions and panes, start long-running jobs, connect remote hosts over SSH and install the server on them, set up the web-pane component, and connect Claude Code or Codex to Dreamer's MCP server. Use when the user asks to install, update, or uninstall Dreamer, says Dreamer or dreamerd is not working, or wants a host, a job, or an agent connection set up. For settings and themes use dreamer-config; for building pane apps use dreamer-apps."
+description: "Install, update, check, and operate the Dreamer terminal for the user: install or update Dreamer, see whether its daemon is healthy and fix it when it is not, inspect sessions and panes, start long-running jobs, connect remote hosts over SSH and install the server on them, set up the web-pane component, install Dreamer's agent skills, and connect Claude Code, Codex, or opencode to Dreamer's MCP server or plugin. Use when the user asks to install, update, or uninstall Dreamer, says Dreamer or dreamerd is not working, or wants a host, a job, or an agent connection set up. For settings and themes use dreamer-config; for building pane apps use dreamer-apps."
 ---
 
 # Managing Dreamer
@@ -17,16 +17,40 @@ tmux or SSH configuration.
 ## Install, update, uninstall
 
 Install the latest release (macOS 15+ on Apple Silicon, or Linux x86-64 /
-ARM64 with glibc 2.39+). It needs no root and checks the download's
-SHA-256:
+ARM64 with glibc 2.39+). It checks the download's SHA-256 and installs
+for the user alone, with no root:
 
 ```sh
 curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh
 ```
 
-Dreamer needs tmux, which the script does not install. If `tmux` is
-missing, tell the user and offer the command for their system
-(`brew install tmux`, `sudo apt install tmux`, `sudo dnf install tmux`).
+On Arch Linux and distributions built on it (x86-64), the same command
+installs Dreamer's pacman package with `sudo pacman -U`, so sudo asks for
+the password; `--user` or `--prefix DIR` installs for the user alone
+instead. Options go after `sh -s --`:
+
+| Option | Meaning |
+| --- | --- |
+| `--version V` | Release `V` instead of the latest |
+| `--from FILE` | An archive the user already has |
+| `--prefix DIR`, `--user`, `--app-dir DIR` | Where it goes (`--app-dir` on macOS) |
+| `--enable-service` | Linux: also start `dreamerd` as a systemd user service |
+| `--no-web` | Do not add Dreamer Web (below) |
+| `--no-skills` | Do not write the agent skills (below) |
+| `--no-rust-target` | Do not add Rust's WebAssembly target |
+| `--uninstall` | Remove what the script installed |
+
+Besides Dreamer, the script adds Dreamer Web, writes Dreamer's skills
+for each agent whose directory exists, and, where `rustup` is installed,
+adds Rust's `wasm32-unknown-unknown` target, which apps with pages
+written in Rust need. It never installs Rust. A `.deb`, `.rpm`, or
+`pacman -U` install does none of that last step: there the user runs
+`rustup target add wasm32-unknown-unknown` once.
+
+Dreamer needs tmux 3.8 or later. Only the Arch package brings it; the
+script says at its end when tmux is missing or too old. Tell the user
+and offer the command for their system (`brew install tmux`,
+`sudo apt install tmux`, `sudo dnf install tmux`); check with `tmux -V`.
 
 If the script says `~/.local/bin` is not on `PATH`, show the user the line
 it printed. Do not edit their shell profile without asking.
@@ -36,12 +60,21 @@ Update:
 ```sh
 dream update --check     # is there a newer release?
 dream update             # install it over this one
+dream update --version V # a chosen release, an older one too
 ```
 
-`dream update` refuses when a package manager installed Dreamer and says
-which package to get. After an update the user quits and reopens Dreamer.
+`dream update` runs the release's install script into the place Dreamer
+is installed, so it does everything an install does: it restarts the
+server on the new version (tmux and its sessions keep running), keeps or
+replaces Dreamer Web, and brings the agent skills up to date. A pacman
+package the script installed is updated with `sudo pacman -U`. An
+install from a `.deb` or `.rpm` is left alone: the user installs the
+newer package the way they installed the first. After an update the
+user quits and reopens Dreamer's windows to use the new app. It updates
+the machine it runs on; for another host, run it there.
 
-Uninstall (settings and tmux sessions are kept):
+Uninstall (settings and tmux sessions are kept), with the same
+`--prefix`, `--user`, or `--app-dir` the install had:
 
 ```sh
 curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh -s -- --uninstall
@@ -63,9 +96,9 @@ Common fixes:
 
 - **The daemon is not running.** `dream ensure-running` starts it. Most
   commands start it themselves.
-- **Client and daemon versions differ** (after an update). `dream shutdown`
-  stops the old daemon; the next command starts the new one. tmux keeps
-  running.
+- **Client and daemon versions differ** (after an update the installer
+  could not finish). `dream restart` stops the old daemon and starts this
+  version's. tmux keeps running.
 - **Something is stuck.** The log file is named in `dream status`. Read its
   last lines before restarting anything.
 - **A settings file is rejected.** `dream config check` names the file, the
@@ -133,6 +166,9 @@ dream hosts disconnect NAME
 Connect first; `install` and `verify` work on a host the daemon knows.
 Host profiles live in `hosts.yaml` in the configuration directory.
 
+`dream hosts verify NAME` checks an installed server, and `dream hosts
+reconnect NAME` connects again after a break.
+
 `install` and `upgrade` put the server alone under the user's home on the
 host. They never replace a Dreamer the host has from a system package
 (pacman, `.deb`, `.rpm`): the plan lists it under "not changed by this:"
@@ -141,12 +177,15 @@ user to run it at a terminal on the host; do not run it for them.
 
 ## Web pages in panes
 
-Web panes need Dreamer Web, a Chromium component installed apart from the
-app (macOS only for now):
+Web panes need Dreamer Web, a Chromium component kept apart from the
+app, for macOS on Apple Silicon and Linux on x86-64 (Linux on ARM64 has
+none yet). The install script adds it unless told `--no-web`, and an
+update keeps it current:
 
 ```sh
 dream web status
 dream web install
+dream web remove
 dream web open https://example.com
 ```
 
@@ -158,7 +197,14 @@ watch for output, and arrange the layout. Register it once:
 ```sh
 claude mcp add dreamer -- dream mcp --level elsewhere
 codex mcp add dreamer -- dream mcp --level elsewhere
+opencode mcp add --global dreamer -- dream mcp --level elsewhere
 ```
+
+Or install the `dreamer` plugin, which bundles the MCP server at the
+`elsewhere` level with Dreamer's skills: `claude plugin marketplace add
+probablyrobot/dreamer` then `claude plugin install dreamer@dreamer`; for
+Codex, `codex plugin marketplace add probablyrobot/dreamer`, then install
+`dreamer` from `/plugins`.
 
 The level is the agent's limit:
 
@@ -180,7 +226,25 @@ waiting before you call, since it is refused after 60 seconds. If it
 times out, ask them to answer and try again; do not work around it with
 tmux commands. Do not approve your own requests.
 
-`dream skills install` writes Dreamer's skills for Claude Code and Codex.
+## Agent skills
+
+Dreamer ships skills (this is one) for Claude Code, Codex, and opencode.
+They are part of each release, so they change only when Dreamer does:
+
+```sh
+dream skills                 # the skills this version ships
+dream skills status          # are the installed ones this version's?
+dream skills install         # write them: all three agents, or --claude, --codex, --opencode
+```
+
+`status` writes nothing. It says `up to date`, `out of date`, or `not
+installed` for each skill and fails when an installed one differs.
+`install` writes only the ones that are missing or differ and says which.
+The install script and `dream update` do this for each agent whose
+directory exists (`~/.claude`, `~/.codex`, `~/.config/opencode`), unless
+given `--no-skills`. After the user adds an agent, run `dream skills
+install` once. The plugin carries its own copy, which the agent's plugin
+manager updates.
 
 ## Agents inside Dreamer
 

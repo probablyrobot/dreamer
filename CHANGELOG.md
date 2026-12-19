@@ -9,6 +9,30 @@ and have no release.
 Under each version, "Internal" lists changes to the tests, the gate, the
 benchmarks, and the release process that do not change what Dreamer does.
 
+## Unreleased
+
+- Symbols take the renderer's fast path on macOS too: dashes, quotes,
+  bullets and the ellipsis, arrows, geometric shapes, and Braille
+  patterns. So do underlined and struck-through runs. With 15 busy panes
+  of a full-screen program's output, paint went from 15 to 7.5 ms and
+  typing from 29 to 17 ms at the 95th percentile on the development Mac.
+- Image animations play (Kitty graphics, `a=f` and `a=a`): each frame is
+  drawn when it is due, with no output from the program, in panes
+  somebody views.
+- An image shows in a pane that was not resized since the daemon began
+  following it. Before, such a pane showed no images at all.
+- `dream skills status` says whether the agent skills installed for
+  Claude Code, Codex and opencode are the ones this version ships, and
+  `dream skills install` writes only those that are missing or differ and
+  says which. The install script and `dream update` report the same.
+- The agent skills cover what Dreamer gained since they were last
+  written: pages in Rust built to WebAssembly and what the build needs,
+  packing an app, installing from a git repository, updating apps from
+  repositories, pinned panes, Dreamer's own `tmux.conf`, what does not
+  apply live, the install script's options, Dreamer Web on Linux,
+  opencode, and the plugin. They no longer say to uninstall an app by
+  deleting its folder.
+
 ## 0.27.0 (2026-12-17)
 
 - On macOS the renderer places runs of plain text without shaping them,

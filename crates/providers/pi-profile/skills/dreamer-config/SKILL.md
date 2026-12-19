@@ -1,6 +1,6 @@
 ---
 name: dreamer-config
-description: "Configure the Dreamer terminal for the user: themes and color schemes, fonts, appearance, links, clipboard, agent providers and harnesses, pane tier budgets (how many panes keep a live mirror), remote host profiles, and workspace layouts. Use when the user asks to change how Dreamer looks or behaves, to add a theme, or to set up a host or workspace. Edits the configuration files, checks them, and the running Dreamer applies them live."
+description: "Configure the Dreamer terminal for the user: themes and color schemes, fonts, appearance, links, clipboard, agent providers and harnesses, pinned panes, the harness drawer, window decorations and the gap between panes, the tmux server and Dreamer's own tmux.conf, web-pane settings, the memory provider, pane tier budgets (how many panes keep a live mirror), remote host profiles, and workspace layouts. Use when the user asks to change how Dreamer looks or behaves, to add a theme, or to set up a host or workspace. Edits the configuration files, checks them, and the running Dreamer applies them live."
 ---
 
 # Configuring Dreamer
@@ -11,8 +11,10 @@ the directory (usually `~/.config/dreamer`).
 
 | File | What it holds |
 | --- | --- |
-| `dreamer.yaml` | Appearance, terminal theme and cursor, font, links, clipboard, fallback terminal, agent providers, agent harnesses (`agents:`), pane tiers |
+| `dreamer.yaml` | Appearance, terminal theme and cursor, font, links, clipboard, fallback terminal, agent providers, agent harnesses (`agents:`), pane tiers, pinned panes (`pinned:`), the harness drawer, window decorations and pane gap, screen frames, the tmux server, Dreamer Web, memory, the app catalog |
+| `tmux.conf` | What Dreamer's own tmux server reads. Dreamer writes it when missing and never overwrites it; saving it applies it to the running server |
 | `themes/` | The user's own color schemes, one file each |
+| `windows/<app id>.yaml` | The user's layout of a window app (`dream app window edit NAME`) |
 | `hosts.yaml` | Remote host profiles (reached over SSH only) |
 | `workspaces/*.yaml` | Workspace layouts: sessions, windows, splits, and what runs in each pane |
 
@@ -30,14 +32,20 @@ Every change follows the same four steps.
 3. **Check.** Run `dream config check`. It validates every file with the
    same parsers Dreamer uses. Exit status 0 means all are valid. Otherwise
    it names the file, the key or line, and what is wrong: fix that and
-   check again.
+   check again. It also fails, with the files valid and in force, when a
+   pinned app cannot run ("pinned app(s) cannot run"): that is the app's
+   problem (`dream app list`), not a file to restore.
 4. **It applies live.** The daemon and every open window watch these
    files. A valid change takes effect within about a second, with no
    restart: theme, terminal colors, cursor, font, appearance, links,
    clipboard, and fallback. A file that does not check changes nothing,
    and Dreamer keeps the settings already in force. The window's tab
    strip says "dreamer.yaml not applied: …" until the file is fixed.
-   Provider settings apply to the next agent run.
+   Not live: provider settings apply to the next agent run, agent
+   harness settings to the next session, `render.frames` to panes
+   followed after the change, `web.color` once Dreamer restarts, and
+   `tmux.server` after `dream shutdown` and a new start. The schema says
+   which for each key.
 
 ## Themes
 
@@ -137,6 +145,23 @@ environment (`dream env`; docs/environment.md). When it is
 - If the directory is not an environment, do not run `dream env init`
   unless the user asks.
 
+## Pinned panes
+
+`pinned:` in `dreamer.yaml` lists panes the daemon adds at a side of
+every tmux window created from then on. Each entry has one of `run:`
+(typed into the user's shell), `exec:` (a program, no shell), `shell:`,
+`web:` (a page), or `app:` (an installed pane app), and may have `side`
+(`left`, `right`, `top`, `bottom`), `size` (rows or columns, or a share
+such as `30%`), and `name`. `dream pin list` shows them; `dream pin show
+[NAME]` and `dream pin hide [NAME]` show and hide them. Look the keys up in the schema before writing an entry.
+
+## Other people's themes and workspaces
+
+`dream env take URL [PATH...]` copies themes or workspaces out of another
+repository into the user's configuration. `dream workspace save` writes
+the current session as a workspace file, and `dream workspace restore`
+brings saved ones back.
+
 ## Rules
 
 - **Secrets never go in these files.** For an API provider, `key` is
@@ -145,5 +170,7 @@ environment (`dream env`; docs/environment.md). When it is
   `dream config check`. If you cannot make it valid, restore what was
   there.
 - **The user's other tools are off limits.** Do not touch the user's own
-  tmux server, its configuration, or SSH configuration.
+  tmux server, their `~/.tmux.conf`, or SSH configuration. `tmux.conf`
+  in Dreamer's configuration directory is Dreamer's own and is meant to
+  be edited.
 - **Report the result.** Say what changed, and confirm the check passed.

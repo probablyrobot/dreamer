@@ -173,7 +173,7 @@ components.
 
 | Tool | Does | Through |
 | --- | --- | --- |
-| `app_new` | A working package from a template (`name`; `template`: `table`, `form`, or `chat`; `dir`, default the name) | `dream app new` |
+| `app_new` | A working package from a template (`name`; `template`: `table`, `form`, `monitor`, `browse`, `chat`, `window`, or `web-rust`; `dir`, default the name) | `dream app new` |
 | `app_check` | Build `app.ts` and check the package: `ok`, the grant it needs, and `problems`, each with `file`, `line`, `column`, and `message` | `dream app check --json` |
 | `app_preview` | The app drawn from its fixtures: `mode` `text` (default; `size` WxH) returns the screen as text; `mode` `image` returns a PNG as the desktop draws it | `dream app preview --text`; for an image `apps.launch`, `apps.tree`, `apps.capture`, `actions.submit` |
 | `app_test` | Replay `fixtures/events.jsonl` and compare each screen: `ok` and what differs; `update` records the screens drawn now | `dream app test` |

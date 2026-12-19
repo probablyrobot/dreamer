@@ -107,6 +107,8 @@ sh install.sh
 | `--no-web` | Do not add Dreamer Web, which web panes need ([below](#web-pages-in-panes)); on an update, leave an installed one as it is |
 | `--web` | Add Dreamer Web with `--from` too, and fail if it cannot be added |
 | `--web-from SRC` | Add Dreamer Web from its archive, an unpacked copy, or an address |
+| `--no-skills` | Do not write Dreamer's agent skills ([below](#set-up-your-agents)) |
+| `--no-rust-target` | Do not add Rust's WebAssembly target with `rustup` |
 | `--uninstall` | Remove what the script installed |
 
 Pass options after `sh -s --`:
@@ -309,7 +311,11 @@ skills up to date: for each of the three agents whose directory is here
 skills into that agent's `skills/` directory, replacing the ones an
 earlier version wrote. It makes no directory for an agent you do not
 have, so run `dream skills install` yourself after you add one.
-`--no-skills` (or `DREAMER_SKILLS=0`) leaves them alone. Uninstalling
+`--no-skills` (or `DREAMER_SKILLS=0`) leaves them alone. The script
+compares each installed skill with the one the new version ships, writes
+only the ones that are missing or differ, and says how many it wrote or
+that they were that version's already. `dream skills status` makes the
+same comparison and writes nothing. Uninstalling
 Dreamer leaves the skills where they are; delete the `dreamer-*`
 directories there to remove them.
 
