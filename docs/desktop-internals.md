@@ -109,15 +109,19 @@ between frames and the colors, font, size, and cell width stay the same.
 Paint statistics report lines shaped versus reused, decorated runs, and the
 cursor shape painted.
 
-A run of printable ASCII and box-drawing or block characters (U+2500 to
-U+259F) in the font's own glyphs can skip the shaper: its glyphs are placed
-at the cells the shaper itself uses. This happens only when every
-five-symbol window of the run (its start and end count as symbols, and
-every box or block character counts as the same one) has been seen shaped
-as exactly those glyphs before, so text the font joins or changes, such as
-ligatures and contextual alternates, is always shaped. Characters from a fallback font and decorated runs are
-always shaped. The placed glyphs of a run are painted in one layer, as the
-text system paints a shaped line.
+A run of printable ASCII in the font's own glyphs can skip the shaper: its
+glyphs are placed at the cells the shaper itself uses. So can box-drawing
+and block characters (U+2500 to U+259F) and the symbols programs draw
+with: dashes, quotes, bullets and the ellipsis (U+2010 to U+2027), arrows
+(U+2190 to U+21FF), geometric shapes (U+25A0 to U+25FF), and Braille
+patterns (U+2800 to U+28FF). This happens only when every five-symbol
+window of the run (its start and end count as symbols, and every box or
+block character counts as the same one) has been seen shaped as exactly
+those glyphs before, so text the font joins or changes, such as ligatures
+and contextual alternates, is always shaped. Characters from a fallback
+font are always shaped. The placed glyphs of a run are painted in one
+layer, as the text system paints a shaped line, and an underlined or
+struck-through run gets its line where a shaped line would draw it.
 
 The fast path is on by default on macOS and off on Linux, where it has not
 been measured since the glyphs are painted in a layer. `DREAMER_RENDER_ASCII`
