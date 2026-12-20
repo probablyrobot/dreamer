@@ -9,6 +9,15 @@ and have no release.
 Under each version, "Internal" lists changes to the tests, the gate, the
 benchmarks, and the release process that do not change what Dreamer does.
 
+## 0.28.1 (2026-12-20)
+
+- tmux's prefix works in a window that shows a host reached over SSH. The
+  prefix is the host's own, the key after it runs on the host, and a
+  binding that asks is asked in the pane: prefix `,` renames the host's
+  window. Copy mode uses the host's `mode-keys`, and prefix `]`, prefix
+  `=` and the middle button paste the host's buffers. Before, the prefix
+  and the key after it were typed into the program (#848).
+
 ## 0.28.0 (2026-12-19)
 
 - Symbols take the renderer's fast path on macOS too: dashes, quotes,
