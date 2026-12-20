@@ -715,8 +715,9 @@ impl AppPanel {
         let Some(b) = crate::TMUX_BUFFERS.get() else {
             return;
         };
+        let via = self.via.clone();
         cx.spawn(async move |this, cx| {
-            if let Some(text) = b.newest().await {
+            if let Some(text) = b.newest(&via).await {
                 let _ = this.update(cx, |p, _| p.paste_text(&text));
             }
         })
@@ -768,8 +769,10 @@ impl AppPanel {
         let Some(key) = crate::tmux_keys::from_keystroke(&ev.keystroke) else {
             return false;
         };
+        let via = self.via.clone();
         if !self.prefixed {
-            if crate::prefix::is_prefix(&key) {
+            crate::prefix::ensure(cx, &via);
+            if crate::prefix::is_prefix(&via, &key) {
                 self.prefixed = true;
                 cx.notify();
                 return true;
@@ -777,7 +780,7 @@ impl AppPanel {
             return false;
         }
         self.prefixed = false;
-        crate::prefix::refresh(cx);
+        crate::prefix::refresh(cx, &via);
         cx.notify();
         if key.text() == Some(']') {
             self.paste_tmux_buffer(cx);
@@ -787,7 +790,7 @@ impl AppPanel {
         cx.spawn(async move |_, _| {
             // A mode tmux opens (copy mode, a chooser) is closed by the
             // daemon: an app pane has no terminal to show it in.
-            let _ = b.prefix_key(pane, name, None).await;
+            let _ = b.prefix_key(&via, pane, name, None).await;
         })
         .detach();
         true

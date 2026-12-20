@@ -7,42 +7,77 @@
 //!
 //! The options are read from tmux (never changed): when the window's tmux
 //! buffers connection starts, when a window becomes active, and after each
-//! prefix key.
+//! prefix key. Each tmux server has its own: the local daemon's, and each
+//! host's, so a host's window follows the host's prefix and bindings.
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use replica::Via;
 
 use replica::copy_mode::Table;
 use replica::keys::Key;
 use terminal_ghostty::core::{Colors, Rgb};
 
-/// tmux's key options as last read; `None` until read, and the layer is
-/// off until then.
-static OPTIONS: Mutex<Option<api::KeyOptions>> = Mutex::new(None);
+/// How often a tmux server whose key options could not be read is asked
+/// again while keys are typed at it.
+const RETRY: Duration = Duration::from_secs(2);
 
-/// Read tmux's key options again, off the UI thread.
-pub(crate) fn refresh(cx: &gpui::App) {
+/// One tmux server's key options as last read, and when they were last
+/// asked for.
+#[derive(Default)]
+struct Read {
+    options: Option<api::KeyOptions>,
+    asked: Option<Instant>,
+}
+
+/// Each tmux server's key options; none until read, and the layer is off
+/// for that server until then.
+static OPTIONS: LazyLock<Mutex<HashMap<Via, Read>>> = LazyLock::new(Mutex::default);
+
+/// Read the key options of the tmux reached `via` again, off the UI
+/// thread. A host that cannot be asked (not connected, or a daemon with
+/// no such method) keeps what was read of it before.
+pub(crate) fn refresh(cx: &gpui::App, via: &Via) {
     if crate::TMUX_BUFFERS.get().is_none() {
         return;
     }
+    if let Ok(mut all) = OPTIONS.lock() {
+        all.entry(via.clone()).or_default().asked = Some(Instant::now());
+    }
+    let via = via.clone();
     cx.background_executor()
         .spawn(async move {
             if let Some(b) = crate::TMUX_BUFFERS.get()
-                && let Some(o) = b.key_options().await
-                && let Ok(mut opts) = OPTIONS.lock()
+                && let Some(o) = b.key_options(&via).await
+                && let Ok(mut all) = OPTIONS.lock()
             {
-                *opts = Some(o);
+                all.entry(via).or_default().options = Some(o);
             }
         })
         .detach();
 }
 
-fn with<T>(f: impl FnOnce(&api::KeyOptions) -> T) -> Option<T> {
-    OPTIONS.lock().ok()?.as_ref().map(f)
+/// Read them if they were never read: a host's window opens before the
+/// host is connected, and its prefix is known only after.
+pub(crate) fn ensure(cx: &gpui::App, via: &Via) {
+    let due = OPTIONS.lock().is_ok_and(|all| {
+        all.get(via)
+            .is_none_or(|r| r.options.is_none() && r.asked.is_none_or(|at| at.elapsed() >= RETRY))
+    });
+    if due {
+        refresh(cx, via);
+    }
 }
 
-/// Whether `key` is tmux's `prefix` or `prefix2`.
-pub(crate) fn is_prefix(key: &Key) -> bool {
-    with(|o| {
+fn with<T>(via: &Via, f: impl FnOnce(&api::KeyOptions) -> T) -> Option<T> {
+    OPTIONS.lock().ok()?.get(via)?.options.as_ref().map(f)
+}
+
+/// Whether `key` is the `prefix` or `prefix2` of the tmux reached `via`.
+pub(crate) fn is_prefix(via: &Via, key: &Key) -> bool {
+    with(via, |o| {
         [&o.prefix, &o.prefix2]
             .into_iter()
             .filter_map(|name| replica::keys::parse(name))
@@ -53,8 +88,8 @@ pub(crate) fn is_prefix(key: &Key) -> bool {
 
 /// Whether the binding of `key` after the prefix asks a question first,
 /// as last read from tmux.
-pub(crate) fn asks(key: &Key) -> bool {
-    with(|o| {
+pub(crate) fn asks(via: &Via, key: &Key) -> bool {
+    with(via, |o| {
         o.asking
             .iter()
             .filter_map(|name| replica::keys::parse(name))
@@ -64,15 +99,15 @@ pub(crate) fn asks(key: &Key) -> bool {
 }
 
 /// The copy-mode key table tmux's `mode-keys` names.
-pub(crate) fn table() -> Table {
-    with(|o| Table::for_mode_keys(&o.mode_keys)).unwrap_or(Table::Emacs)
+pub(crate) fn table(via: &Via) -> Table {
+    with(via, |o| Table::for_mode_keys(&o.mode_keys)).unwrap_or(Table::Emacs)
 }
 
 /// tmux's `mode-style` foreground and background, resolved against the
 /// pane's colors; `None` where the style leaves the color to the
 /// terminal.
-pub(crate) fn mode_colors(colors: &Colors) -> (Option<Rgb>, Option<Rgb>) {
-    with(|o| style_colors(&o.mode_style, colors)).unwrap_or((None, None))
+pub(crate) fn mode_colors(via: &Via, colors: &Colors) -> (Option<Rgb>, Option<Rgb>) {
+    with(via, |o| style_colors(&o.mode_style, colors)).unwrap_or((None, None))
 }
 
 /// The `fg=` and `bg=` of a tmux style.

@@ -1734,3 +1734,118 @@ async fn screen_frames_pass_through_the_coordinator_across_switches_and_a_cut_li
     }
     assert!(check.on_frames(), "{check:?}");
 }
+
+/// The names of a tmux server's windows.
+fn windows(tmux: &TmuxServer) -> Vec<String> {
+    tmux.run_checked(&["list-windows", "-a", "-F", "#{window_name}"])
+        .expect("windows")
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A desktop's prefix layer in a host's window: the prefix is the host's
+/// tmux server's own, and the key after it runs on the host, with the
+/// question a binding asks answered there. The local tmux is untouched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_prefix_in_a_hosts_window_is_the_hosts_and_its_keys_run_there() {
+    let two = Two::new();
+    two.far
+        .run_checked(&["set-option", "-g", "prefix", "C-a"])
+        .expect("prefix");
+    two.far
+        .run_checked(&["set-option", "-gw", "mode-keys", "vi"])
+        .expect("mode keys");
+    let c = two.client().await;
+    c.call(Request::HostsConnect(api::HostConnect {
+        name: "devbox".into(),
+        destination: "devbox".into(),
+        dream: Some(
+            PathBuf::from(EXE)
+                .with_file_name("dream")
+                .display()
+                .to_string(),
+        ),
+        tmux: Some(tmux_program().display().to_string()),
+        tmux_socket: Some(two.far.socket().into()),
+        tmux_socket_path: None,
+        auto_reconnect: Some(true),
+    }))
+    .await
+    .expect("connect");
+    let (host, local) = (replica::Via::Host("devbox".into()), replica::Via::Local);
+    // What a desktop's window asks tmux through.
+    let keys = replica::clipboard::TmuxBuffers::start(two.root.join("rt/dreamerd.sock"))
+        .expect("the desktop's connection");
+
+    let far = keys.key_options(&host).await.expect("the host's options");
+    assert_eq!((far.prefix.as_str(), far.mode_keys.as_str()), ("C-a", "vi"));
+    assert!(far.asking.iter().any(|k| k == ","), "{far:?}");
+    let near = keys.key_options(&local).await.expect("local options");
+    assert_eq!(near.prefix, "C-b");
+    // A host this daemon does not know has no prefix layer.
+    assert!(
+        keys.key_options(&replica::Via::Host("nowhere".into()))
+            .await
+            .is_none()
+    );
+
+    let pane: u32 = two
+        .far
+        .run_checked(&["display-message", "-p", "-t", "main:", "#{pane_id}"])
+        .expect("pane")
+        .trim()
+        .trim_start_matches('%')
+        .parse()
+        .expect("pane id");
+    let (far_before, near_before) = (windows(&two.far), windows(&two.near));
+
+    // A key that needs no answer: prefix c makes a window on the host.
+    keys.prefix_key(&host, pane, "c".into(), None)
+        .await
+        .expect("prefix c");
+    assert_eq!(windows(&two.far).len(), far_before.len() + 1);
+    assert_eq!(windows(&two.near), near_before);
+
+    // A key that asks: the question comes back, and the answer renames
+    // the host's window.
+    let asked = keys
+        .prefix_key(&host, pane, ",".into(), None)
+        .await
+        .expect("prefix ,");
+    let q = asked.prompt.expect("a question");
+    assert_eq!(
+        (q.kind.as_str(), q.label.as_str()),
+        ("text", "(rename-window) ")
+    );
+    keys.prefix_key(&host, pane, ",".into(), Some("on the host".into()))
+        .await
+        .expect("answered");
+    assert!(
+        windows(&two.far).contains(&"on the host".to_owned()),
+        "{:?}",
+        windows(&two.far)
+    );
+    assert_eq!(windows(&two.near), near_before);
+
+    // Copy mode's copy and prefix ]: the host's buffers, not the local ones.
+    keys.write(&host, "copied on the host".into());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while keys.newest(&host).await.as_deref() != Some("copied on the host") {
+        assert!(Instant::now() < deadline, "the host's buffer never arrived");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        two.far.run_checked(&["show-buffer"]).expect("buffer"),
+        "copied on the host"
+    );
+    assert!(
+        keys.list(&host)
+            .await
+            .first()
+            .is_some_and(|b| b.sample.contains("copied on the host")),
+        "{:?}",
+        keys.list(&host).await
+    );
+    assert!(keys.newest(&local).await.is_none());
+}

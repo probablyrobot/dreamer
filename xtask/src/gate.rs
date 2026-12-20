@@ -728,6 +728,11 @@ pub fn remote_smoke_output(
             .args(["-L", socket, "send-keys", "-t", "main", ready, "Enter"])
             .status();
     }
+    // The host's tmux has another prefix than this machine's: the window
+    // that shows it must follow the host's.
+    let _ = Command::new(&tmux)
+        .args(["-L", &far, "set-option", "-g", "prefix", "C-a"])
+        .status();
     let bin = dir.join("target/debug");
     let ssh = root.join("ssh");
     std::fs::write(
