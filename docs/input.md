@@ -121,8 +121,10 @@ exactly. It does not use the system clipboard.
 ## tmux's prefix and copy mode
 
 Dreamer sends keys to panes as bytes, so tmux's key tables never see
-them. In a workspace window on the local daemon, Dreamer watches for the
-tmux server's own prefix and handles the key after it:
+them. In a workspace window, Dreamer watches for the tmux server's own
+prefix and handles the key after it. In a window that shows a host, the
+server is the host's: its prefix, its bindings, and its buffers
+([below](#in-a-hosts-window)).
 
 | After the prefix | Does |
 | --- | --- |
@@ -189,6 +191,34 @@ reason a typed command was refused.
   A binding that opens tmux's copy mode (prefix PageUp) opens Dreamer's
   instead.
 
+### In a host's window
+
+A window that shows a host reached over SSH has the same layer, on the
+host's tmux server:
+
+- **The prefix is the host's.** `prefix` and `prefix2` are read from the
+  host's tmux (`tmux.key_options`, through `hosts.call`), so a host whose
+  prefix is `C-a` is driven with `C-a` in its window while this machine's
+  windows keep `C-b`. Each tmux server's options are kept apart.
+- **Keys run on the host.** The key after the prefix goes to the host's
+  daemon (`tmux.prefix_key`), which types it on the host's tmux. A
+  binding that asks is asked in the pane here and answered there: prefix
+  `,` renames the host's window.
+- **Copy mode and buffers are the host's.** Prefix `[` uses the host's
+  `mode-keys`; a copy made there becomes the host's newest buffer; prefix
+  `]`, prefix `=`, and the middle button paste the host's buffers. A copy
+  made in tmux on a host by another client does not reach this machine's
+  clipboard: only the local tmux's buffers are followed.
+- **Until the host answers,** its prefix is not known and the layer is
+  off: keys go to the program, as before the host connected. The options
+  are asked for again while you type, at most every two seconds, so the
+  layer comes on by itself once the host is connected. A host whose
+  daemon is too old to have `tmux.key_options` stays without the layer.
+
+`crates/server/tests/hosts.rs` drives this through a stand-in SSH: a
+host whose prefix is `C-a` has a window made and renamed and a buffer
+written, and the local tmux is unchanged.
+
 `crates/tmux-backend/tests/keys.rs` types every key of tmux's default
 prefix table this way, on a private tmux: none may fail or leave tmux
 waiting, and each of the keys above must come back as a question or as
@@ -248,8 +278,8 @@ What differs from tmux's own copy mode:
   followed: only tmux's default tables are.
 - After the prefix, one key is handled. tmux's repeat time (bindings made
   with `bind-key -r`) does not keep the prefix table active for more.
-- A single-pane window (`dreamer --attach`) and hosts reached over SSH do
-  not have the prefix layer.
+- A single-pane window (`dreamer --attach`) does not have the prefix
+  layer.
 
 ## Scrolling
 

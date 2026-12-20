@@ -522,9 +522,9 @@ impl Workspace {
                 cx,
             );
         }));
-        ws._activation = Some(cx.observe_window_activation(window, |_, window, cx| {
+        ws._activation = Some(cx.observe_window_activation(window, |ws, window, cx| {
             if window.is_window_active() {
-                crate::prefix::refresh(cx);
+                crate::prefix::refresh(cx, &ws.via);
             }
         }));
         ws
@@ -2357,6 +2357,7 @@ impl Workspace {
             let feed = topology.clone();
             let local = via == replica::Via::Local;
             let services = socket.clone();
+            let via_for_keys = via.clone();
             let ws = window.replace_root(cx, |window, cx| {
                 Workspace::fresh(
                     cx,
@@ -2375,6 +2376,8 @@ impl Workspace {
             follow_topology(any, ws, topology, cx);
             if local {
                 local_services(any, services, cx);
+            } else {
+                tmux_keys(&services, &via_for_keys, cx);
             }
         });
     }
@@ -4680,7 +4683,12 @@ pub(crate) fn follow_topology(
             let t = topology.take().and_then(|u| u.topology);
             let alive = cx.update_window(any, |_, window, cx| {
                 weak.update(cx, |ws, cx| match t {
-                    Some(t) => ws.update_topology(t, window, cx),
+                    Some(t) => {
+                        // A host's prefix can be read once the host
+                        // answers, which its topology shows.
+                        crate::prefix::ensure(cx, &ws.via);
+                        ws.update_topology(t, window, cx);
+                    }
                     // A status change: redraw the status.
                     None => cx.notify(),
                 })
@@ -4896,18 +4904,31 @@ pub(crate) fn open_saved(
     Ok(())
 }
 
+/// The connection a window's prefix layer asks tmux through, once per
+/// process, and the key options of the tmux this window shows: the local
+/// daemon's, or a host's, which the local daemon reaches.
+fn tmux_keys(socket: &std::path::Path, via: &replica::Via, cx: &mut gpui::App) {
+    if crate::TMUX_BUFFERS.get().is_none()
+        && let Ok(b) = replica::clipboard::TmuxBuffers::start(socket.to_path_buf())
+    {
+        let _ = crate::TMUX_BUFFERS.set(b);
+    }
+    crate::prefix::refresh(cx, via);
+}
+
 /// What a window on this machine's own tmux brings up, once per process:
 /// the follower of tmux's paste buffers and the server of pane images.
 fn local_services(any: gpui::AnyWindowHandle, socket: PathBuf, cx: &mut gpui::App) {
+    static FOLLOWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    tmux_keys(&socket, &replica::Via::Local, cx);
     // tmux's paste buffers: one follower per process, for the local
     // daemon. A copy in tmux reaches the clipboard when the settings say
-    // so, under the same rule as a program's clipboard write.
-    if crate::TMUX_BUFFERS.get().is_none()
-        && let Ok(b) = replica::clipboard::TmuxBuffers::start(socket.clone())
+    // so, under the same rule as a program's clipboard write. A host's
+    // copies are not followed.
+    if let Some(b) = crate::TMUX_BUFFERS.get()
+        && !FOLLOWING.swap(true, std::sync::atomic::Ordering::AcqRel)
     {
         let copied = b.copied.clone();
-        let _ = crate::TMUX_BUFFERS.set(b);
-        crate::prefix::refresh(cx);
         cx.spawn(async move |cx| {
             while let Ok(text) = copied.recv().await {
                 let _ = cx.update_window(any, |_, window, cx| {
@@ -5124,6 +5145,8 @@ pub(crate) fn open_via(
     }
     if via == replica::Via::Local {
         local_services(any, socket_for_buffers.clone(), cx);
+    } else {
+        tmux_keys(&socket_for_buffers, &via, cx);
     }
     // The GUI benchmark (`cargo xtask bench gui`): measures this window.
     if via == replica::Via::Local
@@ -5350,6 +5373,42 @@ mod smoke {
         })
         .await;
         println!("smoke: text typed in the window ran on the host: REMOTE-42");
+        // tmux's prefix in the host's window is the host's own (C-a here,
+        // where this machine's is C-b), and the key after it runs on the
+        // host: prefix , asks in the pane and renames the host's window.
+        let named = |w: &Workspace| w.active_window().map(|x| x.name.clone());
+        let before = read(any, &ws, cx, |w, _| named(w)).flatten();
+        let via = replica::Via::Host(host.clone());
+        let host_prefix = replica::keys::Key {
+            code: replica::keys::Code::Char('a'),
+            ctrl: true,
+            alt: false,
+            shift: false,
+        };
+        wait_long(any, &ws, cx, "the host's prefix (C-a) read", deadline, {
+            let via = via.clone();
+            move |_, cx| {
+                crate::prefix::ensure(cx, &via);
+                crate::prefix::is_prefix(&via, &host_prefix)
+            }
+        })
+        .await;
+        if crate::prefix::is_prefix(&replica::Via::Local, &host_prefix) {
+            fail("the host's prefix was taken for this machine's");
+        }
+        clipboard::press(any, cx, &["ctrl-a", ",", "ctrl-u", "f", "a", "r", "enter"]);
+        wait_long(
+            any,
+            &ws,
+            cx,
+            "the host's window renamed by its prefix and `,`",
+            deadline,
+            |w, _| named(w).as_deref() == Some("far"),
+        )
+        .await;
+        println!(
+            "smoke: the host's prefix (C-a) and `,` asked in the pane and renamed the host's window from {before:?} to \"far\""
+        );
 
         let socket = read(any, &ws, cx, |w, _| w.socket.clone())
             .unwrap_or_else(|| fail("the window went away"));

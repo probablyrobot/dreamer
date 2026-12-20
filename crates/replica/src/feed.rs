@@ -179,8 +179,8 @@ pub struct Feed {
     /// This view's searches; a new one stops the one before.
     searches: crate::search::Searches,
     target: Arc<Target>,
-    /// The pane is the local daemon's (not a host's).
-    local: bool,
+    /// Whose pane it is: the local daemon's, or a host's.
+    via: crate::Via,
     /// One signal means "a newer frame is waiting"; never more than one.
     pub wake: async_channel::Receiver<()>,
     /// Signalled when the view takes a frame: the owner may build the next.
@@ -220,7 +220,7 @@ impl Feed {
         launch: Option<client::Launch>,
         frames: Frames,
     ) -> std::io::Result<Feed> {
-        let local = via == crate::Via::Local;
+        let route = via.clone();
         let latest = Arc::new(Mutex::new(None));
         let meta = Arc::new(Mutex::new(crate::PaneMeta::default()));
         let bells = Arc::new(AtomicU64::new(0));
@@ -289,7 +289,7 @@ impl Feed {
             clipboard,
             searches: crate::search::Searches::default(),
             target,
-            local,
+            via: route,
             wake,
             taken,
             typed,
@@ -360,13 +360,24 @@ impl Feed {
     /// The local daemon's pane this feed follows, once known; `None` for
     /// a host's pane.
     pub fn pane(&self) -> Option<u32> {
-        if !self.local {
+        if self.via != crate::Via::Local {
             return None;
         }
+        self.tmux_pane().map(|(_, pane)| pane)
+    }
+
+    /// The tmux server the pane is on: the local daemon's, or a host's.
+    pub fn via(&self) -> &crate::Via {
+        &self.via
+    }
+
+    /// The pane this feed follows, once known, and the tmux server it is
+    /// on: the local daemon's, or a host's. The id is that server's own.
+    pub fn tmux_pane(&self) -> Option<(&crate::Via, u32)> {
         self.target
             .known
             .load(Ordering::Acquire)
-            .then(|| self.target.pane.load(Ordering::Acquire) as u32)
+            .then(|| (&self.via, self.target.pane.load(Ordering::Acquire) as u32))
     }
 
     pub fn cancel_search(&self) {

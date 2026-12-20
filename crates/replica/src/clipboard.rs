@@ -9,7 +9,9 @@
 //!
 //! The same connection reads tmux's key options (the prefix and the copy
 //! mode keys) and types keys after the prefix for the window's key layer,
-//! so none of that waits on, or blocks, the window.
+//! so none of that waits on, or blocks, the window. Each of those asks
+//! names the tmux server it is for: the local daemon's, or a host's, which
+//! the local daemon reaches (`hosts.call`).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -17,19 +19,26 @@ use std::time::Duration;
 use api::{Request, Response};
 use client::Pushed;
 
+use crate::Via;
+
 /// What the window asks of the thread.
 #[derive(Debug)]
 enum Ask {
     /// Make this text tmux's newest buffer.
-    Write(String),
+    Write(Via, String),
     /// Read a buffer (the newest when unnamed) and answer.
-    Read(Option<String>, tokio::sync::oneshot::Sender<Option<String>>),
+    Read(
+        Via,
+        Option<String>,
+        tokio::sync::oneshot::Sender<Option<String>>,
+    ),
     /// List the buffers, newest first.
-    List(tokio::sync::oneshot::Sender<Vec<api::TmuxBufferInfo>>),
+    List(Via, tokio::sync::oneshot::Sender<Vec<api::TmuxBufferInfo>>),
     /// Read tmux's key options.
-    Keys(tokio::sync::oneshot::Sender<Option<api::KeyOptions>>),
+    Keys(Via, tokio::sync::oneshot::Sender<Option<api::KeyOptions>>),
     /// Type the prefix and a key on a pane.
     PrefixKey {
+        via: Via,
         pane: u32,
         key: String,
         answer: Option<String>,
@@ -62,46 +71,51 @@ impl TmuxBuffers {
         Ok(TmuxBuffers { asks, copied })
     }
 
-    /// Make `text` tmux's newest paste buffer (empty text is ignored).
-    pub fn write(&self, text: String) {
+    /// Make `text` the newest paste buffer of the tmux reached `via`
+    /// (empty text is ignored).
+    pub fn write(&self, via: &Via, text: String) {
         if !text.is_empty() {
-            let _ = self.asks.send(Ask::Write(text));
+            let _ = self.asks.send(Ask::Write(via.clone(), text));
         }
     }
 
-    /// tmux's newest paste buffer, if there is one.
-    pub async fn newest(&self) -> Option<String> {
-        self.named(None).await
+    /// That tmux's newest paste buffer, if there is one.
+    pub async fn newest(&self, via: &Via) -> Option<String> {
+        self.named(via, None).await
     }
 
     /// A paste buffer's text: `name`, or the newest.
-    pub async fn named(&self, name: Option<String>) -> Option<String> {
+    pub async fn named(&self, via: &Via, name: Option<String>) -> Option<String> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.asks.send(Ask::Read(name, tx)).ok()?;
+        self.asks.send(Ask::Read(via.clone(), name, tx)).ok()?;
         rx.await.ok().flatten()
     }
 
-    /// tmux's paste buffers, newest first, without their text.
-    pub async fn list(&self) -> Vec<api::TmuxBufferInfo> {
+    /// That tmux's paste buffers, newest first, without their text.
+    pub async fn list(&self, via: &Via) -> Vec<api::TmuxBufferInfo> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        if self.asks.send(Ask::List(tx)).is_err() {
+        if self.asks.send(Ask::List(via.clone(), tx)).is_err() {
             return Vec::new();
         }
         rx.await.unwrap_or_default()
     }
 
-    /// tmux's prefix, prefix2, mode-keys, and mode-style.
-    pub async fn key_options(&self) -> Option<api::KeyOptions> {
+    /// That tmux's prefix, prefix2, mode-keys, and mode-style; `None`
+    /// when it cannot be asked (a host that is not connected, or whose
+    /// daemon has no such method).
+    pub async fn key_options(&self, via: &Via) -> Option<api::KeyOptions> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.asks.send(Ask::Keys(tx)).ok()?;
+        self.asks.send(Ask::Keys(via.clone(), tx)).ok()?;
         rx.await.ok().flatten()
     }
 
-    /// Type tmux's prefix and then `key` (a tmux key name) on `pane`, so
-    /// tmux's own binding for it runs. A binding that asks a question
-    /// first returns the question instead; `answer` answers it.
+    /// Type tmux's prefix and then `key` (a tmux key name) on `pane` of
+    /// the tmux reached `via`, so tmux's own binding for it runs there. A
+    /// binding that asks a question first returns the question instead;
+    /// `answer` answers it.
     pub async fn prefix_key(
         &self,
+        via: &Via,
         pane: u32,
         key: String,
         answer: Option<String>,
@@ -109,6 +123,7 @@ impl TmuxBuffers {
         let (reply, rx) = tokio::sync::oneshot::channel();
         self.asks
             .send(Ask::PrefixKey {
+                via: via.clone(),
                 pane,
                 key,
                 answer,
@@ -164,7 +179,7 @@ async fn follow(
                     };
                     // Only the newest change matters to a clipboard.
                     if let Some(name) = b.events.iter().rev().find_map(|e| e.subject.clone())
-                        && let Some(text) = read(&c, Some(name)).await
+                        && let Some(text) = read(&c, &Via::Local, Some(name)).await
                     {
                         let _ = copied.try_send(text);
                     }
@@ -173,22 +188,26 @@ async fn follow(
                 None => return Err(()),
             },
             a = asks.recv() => match a {
-                Some(Ask::Write(text)) => {
-                    let _ = c
-                        .call(Request::ClipboardWriteTmuxBuffer(api::TmuxBufferWrite {
-                            endpoint: None,
-                            text,
-                        }))
+                Some(Ask::Write(via, text)) => {
+                    let _ = via
+                        .call(
+                            &c,
+                            Request::ClipboardWriteTmuxBuffer(api::TmuxBufferWrite {
+                                endpoint: None,
+                                text,
+                            }),
+                        )
                         .await;
                 }
-                Some(Ask::Read(name, reply)) => {
-                    let _ = reply.send(read(&c, name).await);
+                Some(Ask::Read(via, name, reply)) => {
+                    let _ = reply.send(read(&c, &via, name).await);
                 }
-                Some(Ask::List(reply)) => {
-                    let list = match c
-                        .call(Request::ClipboardListTmuxBuffers(
-                            api::TmuxBufferListParams::default(),
-                        ))
+                Some(Ask::List(via, reply)) => {
+                    let list = match via
+                        .call(
+                            &c,
+                            Request::ClipboardListTmuxBuffers(api::TmuxBufferListParams::default()),
+                        )
                         .await
                     {
                         Ok(Response::ClipboardListTmuxBuffers(l)) => l.buffers,
@@ -196,9 +215,9 @@ async fn follow(
                     };
                     let _ = reply.send(list);
                 }
-                Some(Ask::Keys(reply)) => {
-                    let keys = match c
-                        .call(Request::TmuxKeyOptions(api::KeyOptionsParams::default()))
+                Some(Ask::Keys(via, reply)) => {
+                    let keys = match via
+                        .call(&c, Request::TmuxKeyOptions(api::KeyOptionsParams::default()))
                         .await
                     {
                         Ok(Response::TmuxKeyOptions(o)) => Some(o),
@@ -207,18 +226,22 @@ async fn follow(
                     let _ = reply.send(keys);
                 }
                 Some(Ask::PrefixKey {
+                    via,
                     pane,
                     key,
                     answer,
                     reply,
                 }) => {
-                    let r = match c
-                        .call(Request::TmuxPrefixKey(api::PrefixKey {
-                            endpoint: None,
-                            pane,
-                            key,
-                            answer,
-                        }))
+                    let r = match via
+                        .call(
+                            &c,
+                            Request::TmuxPrefixKey(api::PrefixKey {
+                                endpoint: None,
+                                pane,
+                                key,
+                                answer,
+                            }),
+                        )
                         .await
                     {
                         Ok(Response::TmuxPrefixKey(r)) => Ok(r),
@@ -233,12 +256,15 @@ async fn follow(
     }
 }
 
-async fn read(c: &client::Client, name: Option<String>) -> Option<String> {
-    match c
-        .call(Request::ClipboardReadTmuxBuffer(api::TmuxBufferRead {
-            endpoint: None,
-            name,
-        }))
+async fn read(c: &client::Client, via: &Via, name: Option<String>) -> Option<String> {
+    match via
+        .call(
+            c,
+            Request::ClipboardReadTmuxBuffer(api::TmuxBufferRead {
+                endpoint: None,
+                name,
+            }),
+        )
         .await
     {
         Ok(Response::ClipboardReadTmuxBuffer(b)) if b.found => Some(b.text),

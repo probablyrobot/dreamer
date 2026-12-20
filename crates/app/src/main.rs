@@ -557,9 +557,10 @@ impl Shell {
         let Some(feed) = self.feed.clone() else {
             return;
         };
+        let via = feed.via().clone();
         cx.spawn(async move |_, _| {
             let Some(text) = (match TMUX_BUFFERS.get() {
-                Some(b) => b.newest().await,
+                Some(b) => b.newest(&via).await,
                 None => None,
             }) else {
                 return;
@@ -678,22 +679,34 @@ impl Shell {
             cx.notify();
             return true;
         }
+        let Some(via) = self.tmux().map(|(via, _)| via) else {
+            return false;
+        };
         if self.prefixed {
             self.prefixed = false;
             self.after_prefix(key, cx);
-            prefix::refresh(cx);
+            prefix::refresh(cx, &via);
             cx.notify();
             return true;
         }
-        if TMUX_BUFFERS.get().is_some()
-            && self.feed.as_ref().and_then(|f| f.pane()).is_some()
-            && prefix::is_prefix(&key)
-        {
+        if TMUX_BUFFERS.get().is_none() {
+            return false;
+        }
+        // A host's prefix is known once the host has answered.
+        prefix::ensure(cx, &via);
+        if prefix::is_prefix(&via, &key) {
             self.prefixed = true;
             cx.notify();
             return true;
         }
         false
+    }
+
+    /// The pane this view shows and the tmux server it is on (the local
+    /// daemon's, or a host's), once the pane is known.
+    fn tmux(&self) -> Option<(replica::Via, u32)> {
+        let (via, pane) = self.feed.as_ref()?.tmux_pane()?;
+        Some((via.clone(), pane))
     }
 
     /// The key after the prefix.
@@ -706,7 +719,7 @@ impl Shell {
         }
         // A key known to ask takes the keys that follow at once, before
         // the question itself is here.
-        if prefix::asks(&key) {
+        if self.tmux().is_some_and(|(via, _)| prefix::asks(&via, &key)) {
             self.ask = Some(prefix::Ask::coming(key.tmux_name()));
         }
         self.prefix_key(key.tmux_name(), None, cx);
@@ -717,14 +730,11 @@ impl Shell {
     /// (`answer` is what was answered); tmux's own words about it show as
     /// a notice.
     fn prefix_key(&mut self, name: String, answer: Option<String>, cx: &mut Context<Self>) {
-        let (Some(b), Some(pane)) = (
-            TMUX_BUFFERS.get(),
-            self.feed.as_ref().and_then(|f| f.pane()),
-        ) else {
+        let (Some(b), Some((via, pane))) = (TMUX_BUFFERS.get(), self.tmux()) else {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let r = b.prefix_key(pane, name.clone(), answer).await;
+            let r = b.prefix_key(&via, pane, name.clone(), answer).await;
             let _ = this.update(cx, |s, cx| match r {
                 // tmux's copy mode (prefix PageUp, say) cannot be shown
                 // here; Dreamer's takes its place.
@@ -840,7 +850,7 @@ impl Shell {
                 };
                 s.copy_rows = v.total_rows;
                 s.copy = Some(replica::copy_mode::CopyMode::new(
-                    prefix::table(),
+                    prefix::table(feed.via()),
                     &text,
                     v.total_rows as usize,
                     v.len as usize,
@@ -900,8 +910,8 @@ impl Shell {
     /// Copy mode's copy: as in tmux, a new paste buffer; and the system
     /// clipboard when `clipboard.tmux` brings tmux's copies there.
     fn copied(&mut self, text: String, cx: &mut Context<Self>) {
-        if let Some(b) = TMUX_BUFFERS.get() {
-            b.write(text.clone());
+        if let (Some(b), Some(feed)) = (TMUX_BUFFERS.get(), self.feed.as_ref()) {
+            b.write(feed.via(), text.clone());
         }
         let (from, write) = live::with(|l| (l.clipboard_tmux.from_tmux(), l.clipboard))
             .unwrap_or((true, workspace_config::ClipboardWrite::Focused));
@@ -911,11 +921,14 @@ impl Shell {
     }
 
     fn open_chooser(&mut self, cx: &mut Context<Self>) {
-        let Some(b) = TMUX_BUFFERS.get() else {
+        let (Some(b), Some(via)) = (
+            TMUX_BUFFERS.get(),
+            self.feed.as_ref().map(|f| f.via().clone()),
+        ) else {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let buffers = b.list().await;
+            let buffers = b.list(&via).await;
             let _ = this.update(cx, |s, cx| {
                 if buffers.is_empty() {
                     s.show_notice("no tmux buffers".into(), cx);
@@ -935,7 +948,7 @@ impl Shell {
             return;
         };
         cx.spawn(async move |_, _| {
-            if let Some(text) = b.named(name).await {
+            if let Some(text) = b.named(feed.via(), name).await {
                 feed.send(api::terminal_input::Event::Paste(api::PasteInput {
                     data: text.into_bytes(),
                     ..api::PasteInput::default()
@@ -960,7 +973,9 @@ impl Shell {
         let rgb = |c: terminal_ghostty::core::Rgb| {
             (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b)
         };
-        let (fg, bg) = prefix::mode_colors(&self.frame.colors);
+        let (fg, bg) = self.feed.as_ref().map_or((None, None), |f| {
+            prefix::mode_colors(f.via(), &self.frame.colors)
+        });
         let bg = bg.map_or(t.accent, rgb);
         let fg = fg.map_or(t.background, rgb);
         let label = |text: String| {
@@ -1982,7 +1997,7 @@ pub(crate) fn to_tmux_buffer(text: &str) {
     if live::with(|l| l.clipboard_tmux.to_tmux()).unwrap_or(false)
         && let Some(b) = TMUX_BUFFERS.get()
     {
-        b.write(text.to_owned());
+        b.write(&replica::Via::Local, text.to_owned());
     }
 }
 

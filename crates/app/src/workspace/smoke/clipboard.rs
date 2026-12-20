@@ -228,12 +228,15 @@ pub(in crate::workspace) async fn run(
         std::process::exit(5);
     }
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !crate::prefix::is_prefix(&replica::keys::Key {
-        code: replica::keys::Code::Char('b'),
-        ctrl: true,
-        alt: false,
-        shift: false,
-    }) {
+    while !crate::prefix::is_prefix(
+        &replica::Via::Local,
+        &replica::keys::Key {
+            code: replica::keys::Code::Char('b'),
+            ctrl: true,
+            alt: false,
+            shift: false,
+        },
+    ) {
         if Instant::now() > deadline {
             fail("tmux's prefix (C-b) was never read");
         }
