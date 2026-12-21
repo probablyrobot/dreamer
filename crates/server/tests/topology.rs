@@ -289,6 +289,75 @@ async fn settle_to(s: &Setup, want: (u32, u32)) {
     }
 }
 
+async fn claim(c: &Client, window: u32, client: u64, cols: u32, rows: u32) -> api::SizeResult {
+    match c
+        .call(Request::TmuxSizeWindow(api::SizeWindow {
+            window,
+            cols,
+            rows,
+            client,
+            claim: true,
+            ..api::SizeWindow::default()
+        }))
+        .await
+        .expect("size")
+    {
+        Response::TmuxSizeWindow(r) => r,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A window opened on a large screen and then on a small one: the desktop
+/// a person turns to sizes it, so its panes fit the screen they are at.
+#[tokio::test]
+async fn the_desktop_a_person_turns_to_takes_a_window_s_size_over() {
+    let s = Setup::new();
+    s.tmux(&["set-option", "-g", "window-size", "latest"]);
+    let mut a = s.client().await;
+    let b = s.client().await;
+    let Response::TmuxWatch(t) = a
+        .call(Request::TmuxWatch(api::TopologyParams::default()))
+        .await
+        .expect("watch")
+    else {
+        panic!("watch")
+    };
+    let window = t.topology.expect("topology").windows[0].id;
+    drop(a.pushed());
+
+    // The large screen first.
+    let r = size(&a, window, 1, 160, 50).await;
+    assert!(r.owner && r.applied, "{r:?}");
+    settle_to(&s, (160, 50)).await;
+
+    // The small one, turned to: its size is the window's.
+    let r = claim(&b, window, 2, 90, 28).await;
+    assert!(r.owner && r.applied && r.owner_client == Some(2), "{r:?}");
+    settle_to(&s, (90, 28)).await;
+
+    // It goes on owning what it asks for, with no claim.
+    let r = size(&b, window, 2, 92, 30).await;
+    assert!(r.owner && r.applied, "{r:?}");
+    settle_to(&s, (92, 30)).await;
+
+    // The large screen, left open, changes nothing by asking.
+    let r = size(&a, window, 1, 160, 50).await;
+    assert!(!r.owner && !r.applied && r.owner_client == Some(2), "{r:?}");
+    for _ in 0..10 {
+        assert_eq!(window_size(&s), (92, 30));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // The small one closes: the large screen's size comes back.
+    drop(b);
+    settle_to(&s, (160, 50)).await;
+
+    // Turned to again, it is the owner by its own claim.
+    let r = claim(&a, window, 1, 150, 45).await;
+    assert!(r.owner && r.applied, "{r:?}");
+    settle_to(&s, (150, 45)).await;
+}
+
 #[tokio::test]
 async fn one_client_owns_a_window_s_size_and_ownership_passes_on_disconnect() {
     let s = Setup::new();

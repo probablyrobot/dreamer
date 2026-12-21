@@ -5256,6 +5256,10 @@
     },
     "SizeWindow": {
       "fields": {
+        "claim": {
+          "repeated": false,
+          "type": "bool"
+        },
         "client": {
           "repeated": false,
           "type": "u64"
@@ -7074,5 +7078,5 @@
       }
     }
   },
-  "version": "1.91"
+  "version": "1.92"
 }

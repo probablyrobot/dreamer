@@ -133,10 +133,18 @@ from at most one Dreamer client, its **sizing owner**:
   the daemon keeps on it for output (attached with `ignore-size`, which
   is lifted while it sizes a window). A request from any other client is
   answered as a follower (`owner: false`) and changes nothing.
+- **The desktop in use.** A request with `claim` takes the window over
+  from its owner, and that client then owns every window it asks for,
+  until another client claims. The desktop sends it when you turn to its
+  window, and with a size it asks for within ten seconds of a key or a
+  click there. So a window opened on a large screen and then on a small
+  one fits the screen you are at; the other desktop keeps its own size
+  and shows the smaller layout.
 - **When clients ask.** Clients ask only when their own view changes size
-  or shows another window, never in reaction to a topology change. The
-  daemon never re-applies a size by itself. That is why two desktops of
-  different sizes cannot make a window oscillate.
+  or shows another window, never in reaction to a topology change, and
+  claim only for a person's own action. The daemon never re-applies a
+  size by itself. That is why two desktops of different sizes cannot make
+  a window oscillate.
 - **Handover.** When the owner's connection closes (or it asks with
   `release`, for that window alone), the most recent other requester
   becomes the owner, and its last request is applied once.
@@ -183,6 +191,10 @@ that size for the window it shows, once the area has been still for
   - another tmux client attached at 70x20 makes the window settle (at
     70x20) and stay put;
   - when the owner disconnects, the follower's last size is applied.
+- `the_desktop_a_person_turns_to_takes_a_window_s_size_over`: a second
+  client's claim is applied over the first owner's size, its later
+  requests are applied without a claim, the first client's are not, and
+  when it disconnects the first client's last size comes back.
 - `when_the_last_dreamer_window_goes_the_tmux_window_returns_to_the_terminal_s_size`:
   - a tmux client at 70x20 stands in for your terminal;
   - Dreamer sizes the window to 110x33;

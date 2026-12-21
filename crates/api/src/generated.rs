@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 91;
+pub const PROTOCOL_MINOR: u32 = 92;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -1891,7 +1891,7 @@ pub struct Topology {
     pub incarnation: u64,
 }
 
-/// Ask for a tmux window's size in cells. Applied only for the window's sizing owner: the first client to ask, until it disconnects or releases the window. Send it when your own window changes size, never in reaction to a topology change.
+/// Ask for a tmux window's size in cells. Applied only for the window's sizing owner: the first client to ask, until it disconnects, releases the window, or another client claims it. Send it when your own window changes size, never in reaction to a topology change.
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SizeWindow {
@@ -1910,6 +1910,9 @@ pub struct SizeWindow {
     #[prost(string, optional, tag = "6")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    /// Take the window's size over from its owner, and own every window this client asks for from now on, until another client claims. For the view a person has just turned to; never send it in reaction to a topology change.
+    #[prost(bool, tag = "7")]
+    pub claim: bool,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]

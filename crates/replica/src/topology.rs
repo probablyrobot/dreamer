@@ -39,6 +39,7 @@ enum Command {
         window: u32,
         cols: u32,
         rows: u32,
+        claim: bool,
     },
     Drawer(api::DrawerRequest),
     WebOpen(api::WebOpen),
@@ -184,9 +185,16 @@ impl TopologyFeed {
 
     /// Ask for a tmux window's size in cells. Applied only while this view
     /// owns the window's size; call it when the view's own size changes,
-    /// never in reaction to a topology change.
-    pub fn size_window(&self, window: u32, cols: u32, rows: u32) {
-        let _ = self.actions.send(Command::Size { window, cols, rows });
+    /// never in reaction to a topology change. With `claim`, this view
+    /// takes the size over from the view that owns it: only for the view
+    /// a person is using.
+    pub fn size_window(&self, window: u32, cols: u32, rows: u32, claim: bool) {
+        let _ = self.actions.send(Command::Size {
+            window,
+            cols,
+            rows,
+            claim,
+        });
     }
 }
 
@@ -357,12 +365,13 @@ impl Owner {
                             let _ = reply.try_send(record);
                         }
                     }
-                    Some(Command::Size { window, cols, rows }) => {
+                    Some(Command::Size { window, cols, rows, claim }) => {
                         let size = Request::TmuxSizeWindow(api::SizeWindow {
                             window,
                             cols,
                             rows,
                             client: self.client,
+                            claim,
                             ..api::SizeWindow::default()
                         });
                         // A follower's request is answered, not refused:

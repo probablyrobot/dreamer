@@ -9,6 +9,12 @@ and have no release.
 Under each version, "Internal" lists changes to the tests, the gate, the
 benchmarks, and the release process that do not change what Dreamer does.
 
+## Unreleased
+
+- A window open on two desktops takes its size from the one you are using.
+  Before, the first desktop to open it kept the size, so on a smaller
+  screen the panes reached past the window's edge.
+
 ## 0.28.1 (2026-12-20)
 
 - tmux's prefix works in a window that shows a host reached over SSH. The
