@@ -125,6 +125,22 @@ Sign-In and Security:
 xcrun notarytool store-credentials PROFILE --apple-id APPLE_ID --team-id TEAMID
 ```
 
+A keychain profile cannot be read while the Mac's screen is locked, so
+notarizing with one needs the Mac unlocked. To notarize with the screen
+locked, sign in with an App Store Connect API key instead of `--notarize`:
+
+```sh
+cargo xtask package --platform macos \
+  --sign "Developer ID Application: NAME (TEAMID)" \
+  --notarize-key FILE --notarize-key-id KEY_ID --notarize-issuer ISSUER_ID
+```
+
+`FILE` is the key's `.p8` file, which you download once when you make the
+key at appstoreconnect.apple.com under Users and Access, Integrations;
+the key's ID and the issuer ID are shown there. All three are needed.
+Keep the file outside the repository and readable only by you. The
+commands print the key's ID and the file's path, never its contents.
+
 Every release is signed and notarized (see [Releases](#releases)).
 
 ### Dreamer Web
@@ -517,8 +533,10 @@ It refuses to start unless:
 - this tree has passed the full macOS gate (`cargo xtask gate --full`, which
   pushing runs);
 - the keychain has exactly one Developer ID Application identity (or
-  `--sign` names one), and the notary profile works: `dreamer-notary`, or
-  the one `--notarize` names
+  `--sign` names one), and the notary service accepts the credentials:
+  the keychain profile `dreamer-notary`, or the one `--notarize` names,
+  or the API key `--notarize-key`, `--notarize-key-id` and
+  `--notarize-issuer` name
   ([Signing for distribution](#signing-for-distribution)).
 
 Then:
