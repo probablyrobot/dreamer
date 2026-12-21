@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 92;
+pub const PROTOCOL_MINOR: u32 = 93;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -5644,6 +5644,9 @@ pub struct RunResult {
     /// Its window or pane was closed after the output was read: it ended within the wait and keep was not set.
     #[prost(bool, tag = "5")]
     pub closed: bool,
+    /// The run ended but its pane was gone before all of its output was read (closed by someone, or with its window or session): output holds what was read until then, often nothing.
+    #[prost(bool, tag = "6")]
+    pub output_lost: bool,
 }
 
 /// An action waiting for the user: a connection at the elsewhere level acting on panes it did not create.

@@ -25,6 +25,23 @@ fn write(dir: &Path, name: &str, text: &str) {
     }
 }
 
+/// How long to wait for an older daemon to say the pane stays.
+const HOLD: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether `kept` appeared in `dir` within `wait`.
+fn kept(dir: &Path, wait: std::time::Duration) -> bool {
+    let until = std::time::Instant::now() + wait;
+    loop {
+        if dir.join("kept").exists() {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 pub fn run(args: &[String]) -> Result<std::process::ExitCode, String> {
     let usage = "usage: dream job-run DIR -- PROGRAM [ARGS...]";
     let [dir, sep, argv @ ..] = args else {
@@ -37,13 +54,18 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, String> {
     // This wrapper's own pid: while it lives, a job whose program has
     // exited is still writing its status, not lost.
     write(dir, "wrapper", &format!("{}\n", std::process::id()));
-    // Started by the daemon: wait (briefly) until it has set the pane to
-    // stay after the program exits, so even instant output stays readable.
-    if std::env::var_os("DREAMER_JOB_HOLD").is_some() {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !dir.join("kept").exists() && std::time::Instant::now() < until {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+    // A daemon older than this wrapper (one still running across an
+    // update) sets the pane to stay only after creating it, asks with
+    // `DREAMER_JOB_HOLD` to be waited for, and then writes `kept`. Today's
+    // daemon starts this wrapper in a pane that already stays and asks for
+    // nothing. Waiting is bounded, since that daemon may be gone; if it
+    // runs out, say so in the pane, because the pane may close with the
+    // program.
+    if std::env::var_os("DREAMER_JOB_HOLD").is_some() && !kept(dir, HOLD) {
+        println!(
+            "[dream: this pane was not set to stay within {} s; its output may go when the program ends]",
+            HOLD.as_secs()
+        );
     }
     let child = std::process::Command::new(&argv[0])
         .args(&argv[1..])

@@ -163,6 +163,24 @@ fn new_pane_id(r: Vec<tmux_protocol::Response>) -> Result<TmuxPaneId, CommandErr
         .ok_or(CommandError::Closed)
 }
 
+/// Whether tmux has the pane (a dead pane kept with `remain-on-exit`
+/// counts). An error when tmux did not answer.
+pub async fn pane_exists(conn: &Connection, target: TmuxPaneId) -> Result<bool, CommandError> {
+    let asked = conn
+        .execute(
+            // `display-message` answers for a target it cannot find.
+            TmuxCommand::new("list-panes")
+                .opt("-t", pane(target))
+                .opt_format("-F", "#{pane_id}"),
+        )
+        .await;
+    match asked {
+        Ok(_) => Ok(true),
+        Err(CommandError::Failed { .. }) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// The process id of the program running in a pane.
 pub async fn pane_pid(conn: &Connection, target: TmuxPaneId) -> Result<u32, CommandError> {
     let r = conn
@@ -196,27 +214,104 @@ pub async fn new_window(
     if let Some(n) = name {
         cmd = cmd.opt("-n", n.to_owned());
     }
-    if let Some(cwd) = &launch.cwd {
-        cmd = cmd.opt("-c", cwd.clone());
+    new_pane_id(conn.execute(with_launch(cmd, launch)).await?)
+}
+
+/// What a kept pane runs until it is set to stay: it prints nothing and
+/// ends by itself, so a pane whose setup never finished does not linger.
+const PLACEHOLDER: [&str; 2] = ["sleep", "300"];
+
+/// The step of creating a kept pane that failed.
+#[derive(Debug)]
+pub enum KeptError {
+    /// tmux did not create the pane.
+    Create(CommandError),
+    /// The pane could not be set to stay after its program exits. The
+    /// program was not started and the pane was closed.
+    Keep(CommandError),
+    /// The pane stays, but tmux did not start the program in it. The pane
+    /// was closed.
+    Start(CommandError),
+}
+
+impl KeptError {
+    pub fn error(&self) -> &CommandError {
+        match self {
+            Self::Create(e) | Self::Keep(e) | Self::Start(e) => e,
+        }
     }
-    for (k, v) in &launch.env {
-        cmd = cmd.opt("-e", format!("{k}={v}"));
+}
+
+/// The launch of the placeholder a kept pane starts with.
+fn placeholder(launch: &Launch) -> Launch {
+    Launch {
+        argv: PLACEHOLDER.iter().map(|a| (*a).to_owned()).collect(),
+        cwd: launch.cwd.clone(),
+        env: Vec::new(),
+        background: launch.background,
     }
-    // One argument would go through `sh -c`; wrapping it keeps argv exact.
-    let argv: Vec<String> = match launch.argv.as_slice() {
-        [] => Vec::new(),
-        [one] => vec!["/usr/bin/env".into(), one.clone()],
-        many => many.to_vec(),
+}
+
+/// Set `target` to stay, with its last output, after its program exits
+/// (`remain-on-exit`), then run `launch`'s program in it in place of the
+/// placeholder. Both go to tmux as one line, which it runs without doing
+/// anything else in between, and the second only if the first worked: the
+/// program never runs in a pane that would close under it.
+async fn keep_then_start(
+    conn: &Connection,
+    target: TmuxPaneId,
+    launch: &Launch,
+) -> Result<(), KeptError> {
+    let batch = Batch::new()
+        .push(
+            TmuxCommand::new("set-option")
+                .flag("-p")
+                .opt("-t", pane(target))
+                .arg("remain-on-exit")
+                .arg("on"),
+        )
+        .push(respawn_command(target, launch));
+    let Err(e) = conn.execute(batch).await else {
+        return Ok(());
     };
-    for a in argv {
-        cmd = cmd.arg(a);
-    }
-    let r = conn.execute(cmd).await?;
-    let line = r.first().map(first_line).unwrap_or_default();
-    line.strip_prefix('%')
-        .and_then(|n| n.parse().ok())
-        .map(TmuxPaneId)
-        .ok_or(CommandError::Closed)
+    // Nothing of the job runs in it; do not leave the placeholder behind.
+    let _ = kill_pane(conn, target).await;
+    Err(match e {
+        CommandError::Failed { index, .. } if index > 0 => KeptError::Start(e),
+        _ => KeptError::Keep(e),
+    })
+}
+
+/// [`new_window`] for a program whose pane must stay after it exits, so
+/// its output can still be read, however soon it ends. The pane exists and
+/// is set to stay before the program starts.
+pub async fn new_window_kept(
+    conn: &Connection,
+    target: TmuxSessionId,
+    name: Option<&str>,
+    launch: &Launch,
+) -> Result<TmuxPaneId, KeptError> {
+    let pane = new_window(conn, target, name, &placeholder(launch))
+        .await
+        .map_err(KeptError::Create)?;
+    keep_then_start(conn, pane, launch).await?;
+    Ok(pane)
+}
+
+/// [`split_pane`] for a program whose pane must stay after it exits; see
+/// [`new_window_kept`].
+pub async fn split_pane_kept(
+    conn: &Connection,
+    target: TmuxPaneId,
+    split: Split,
+    size: Option<Size>,
+    launch: &Launch,
+) -> Result<TmuxPaneId, KeptError> {
+    let pane = split_pane(conn, target, split, size, &placeholder(launch))
+        .await
+        .map_err(KeptError::Create)?;
+    keep_then_start(conn, pane, launch).await?;
+    Ok(pane)
 }
 
 pub async fn resize_pane(
@@ -256,6 +351,15 @@ pub async fn set_pane_title(
     .map(drop)
 }
 
+/// `respawn-pane -k` of `target` with `launch`'s program, directory, and
+/// environment.
+fn respawn_command(target: TmuxPaneId, launch: &Launch) -> TmuxCommand {
+    let cmd = TmuxCommand::new("respawn-pane")
+        .flag("-k")
+        .opt("-t", pane(target));
+    with_launch(cmd, launch)
+}
+
 /// Run `launch`'s program in pane `target` in place of the pane's own
 /// (`respawn-pane -k`), with its directory and environment; the pane
 /// keeps its place in its window.
@@ -264,25 +368,9 @@ pub async fn respawn_launch(
     target: TmuxPaneId,
     launch: &Launch,
 ) -> Result<(), CommandError> {
-    let mut cmd = TmuxCommand::new("respawn-pane")
-        .flag("-k")
-        .opt("-t", pane(target));
-    if let Some(cwd) = &launch.cwd {
-        cmd = cmd.opt("-c", cwd.clone());
-    }
-    for (k, v) in &launch.env {
-        cmd = cmd.opt("-e", format!("{k}={v}"));
-    }
-    // One argument would go through `sh -c`; wrapping it keeps argv exact.
-    let argv: Vec<String> = match launch.argv.as_slice() {
-        [] => Vec::new(),
-        [one] => vec!["/usr/bin/env".into(), one.clone()],
-        many => many.to_vec(),
-    };
-    for a in argv {
-        cmd = cmd.arg(a);
-    }
-    conn.execute(cmd).await.map(drop)
+    conn.execute(respawn_command(target, launch))
+        .await
+        .map(drop)
 }
 
 /// Run `argv` (exactly, at least two words) in a pane in place of its
@@ -387,20 +475,6 @@ pub async fn set_ignore_size(conn: &Connection, ignore: bool) -> Result<(), Comm
     conn.execute(TmuxCommand::new("refresh-client").opt("-f", flag))
         .await
         .map(drop)
-}
-
-/// Keep the pane, with its last output, when its program exits
-/// (`remain-on-exit`), so a finished job can still be read.
-pub async fn keep_on_exit(conn: &Connection, target: TmuxPaneId) -> Result<(), CommandError> {
-    conn.execute(
-        TmuxCommand::new("set-option")
-            .flag("-p")
-            .opt("-t", pane(target))
-            .arg("remain-on-exit")
-            .arg("on"),
-    )
-    .await
-    .map(drop)
 }
 
 /// Toggle zoom of the pane's window onto this pane.

@@ -6,6 +6,7 @@
 //! crashes. Its record lives in `<state dir>/jobs/<id>/`:
 //!
 //! - `job.json`: what was started, where, and when (written by the daemon);
+//! - `wrapper`: the wrapper's pid (written by the wrapper);
 //! - `pid`: the program's pid (written by the wrapper);
 //! - `status.json`: its exit status or signal (written by the wrapper);
 //! - `cancelled`: present once `jobs.cancel` was asked;
@@ -216,6 +217,27 @@ fn env_name_ok(n: &str) -> bool {
         && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// Why a job's pane was not created, kept, or given its program.
+fn not_started(id: &str, e: &tmux_backend::ops::KeptError) -> RpcError {
+    use tmux_backend::ops::KeptError;
+    let said = tmux_backend::ops::failure_message(e.error());
+    match e {
+        KeptError::Create(_) | KeptError::Start(_) => RpcError::new(code::INVALID_PARAMS, said),
+        KeptError::Keep(_) => {
+            log::warn(format!(
+                "jobs: {id} not started, its pane would not stay: {said}"
+            ));
+            RpcError::new(
+                code::UNAVAILABLE,
+                format!(
+                    "the job's pane could not be set to stay after its program exits, \
+                     so the program was not started: {said}"
+                ),
+            )
+        }
+    }
+}
+
 pub async fn start(state: &Arc<State>, p: api::JobStart) -> Result<JobRecord, RpcError> {
     start_at(state, p, None).await
 }
@@ -261,16 +283,15 @@ pub async fn start_at(
         .map(|e| (e.name.clone(), e.value.clone()))
         .collect();
     env.push(("DREAMER_JOB_ID".into(), id.clone()));
-    // The wrapper starts the program only once the pane is set to stay
-    // after it exits (`kept` below); a program that ends at once would
-    // otherwise take its pane, and its output, with it.
-    env.push(("DREAMER_JOB_HOLD".into(), "1".into()));
     env.push((
         "DREAMER_JOB_ARTIFACTS".into(),
         artifacts.display().to_string(),
     ));
     let started = now_ms();
-    let pane = {
+    // The pane is set to stay before the wrapper starts in it, so a
+    // program that ends at once cannot take its pane, and its output,
+    // with it. If that cannot be done there is no job.
+    let created = {
         let guard = state.endpoint().await?;
         let ep = guard
             .as_ref()
@@ -281,10 +302,8 @@ pub async fn start_at(
             env,
             background: true,
         };
-        let failed =
-            |e| RpcError::new(code::INVALID_PARAMS, tmux_backend::ops::failure_message(&e));
         if let Some((target, direction)) = split {
-            let pane = tmux_backend::ops::split_pane(
+            tmux_backend::ops::split_pane_kept(
                 &ep.conn,
                 domain::TmuxPaneId(target),
                 direction,
@@ -292,9 +311,6 @@ pub async fn start_at(
                 &launch,
             )
             .await
-            .map_err(failed)?;
-            let _ = tmux_backend::ops::keep_on_exit(&ep.conn, pane).await;
-            pane
         } else {
             let session = match p.session {
                 Some(s) => s,
@@ -309,20 +325,19 @@ pub async fn start_at(
                     .file_name()
                     .map_or_else(|| p.argv[0].clone(), |n| n.to_string_lossy().into_owned())
             });
-            let pane = tmux_backend::ops::new_window(
+            tmux_backend::ops::new_window_kept(
                 &ep.conn,
                 domain::TmuxSessionId(session),
                 Some(&name),
                 &launch,
             )
             .await
-            .map_err(failed)?;
-            // Its last output stays readable after it exits.
-            let _ = tmux_backend::ops::keep_on_exit(&ep.conn, pane).await;
-            pane
         }
     };
-    let _ = std::fs::write(dir.join("kept"), "");
+    let pane = match created {
+        Ok(pane) => pane,
+        Err(e) => return Err(not_started(&id, &e)),
+    };
     let job = json!({
         "id": id,
         "argv": p.argv,
