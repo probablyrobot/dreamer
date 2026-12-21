@@ -37,25 +37,72 @@ fn git(root: &Path, args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
+/// The first line a tool printed on standard output, or "unknown" with the
+/// reason. Standard error never ends up in the report.
 fn first_line(cmd: &str, args: &[&str]) -> String {
-    Command::new(cmd)
-        .args(args)
-        .output()
-        .ok()
-        .map(|o| {
-            let text = if o.stdout.is_empty() {
-                o.stderr
-            } else {
-                o.stdout
-            };
-            String::from_utf8_lossy(&text)
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_owned()
-        })
-        .unwrap_or_default()
+    match Command::new(cmd).args(args).output() {
+        Err(e) => format!("unknown ({cmd} did not start: {})", e.kind()),
+        Ok(o) if !o.status.success() => format!("unknown ({cmd} failed: {})", o.status),
+        Ok(o) => String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .next()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map_or_else(|| format!("unknown ({cmd} printed nothing)"), str::to_owned),
+    }
+}
+
+/// The version of the macOS SDK the build uses, or "unknown" with the
+/// reason.
+///
+/// The SDK is named: without `--sdk`, `xcrun` falls back to `SDKROOT` or
+/// the selected developer directory's default, and fails when that path is
+/// gone (after an Xcode update, for one). What the tool writes to standard
+/// error goes to the terminal and never into the report.
+fn macos_sdk_version() -> String {
+    const ARGS: &[&str] = &["--sdk", "macosx", "--show-sdk-version"];
+    let field = match Command::new("xcrun").args(ARGS).output() {
+        Err(e) => Err(format!("xcrun did not start: {}", e.kind())),
+        Ok(o) => {
+            let field = sdk_version_field(
+                o.status.success().then_some(()).ok_or(o.status),
+                &String::from_utf8_lossy(&o.stdout),
+            );
+            if field.is_err() {
+                eprint!("{}", String::from_utf8_lossy(&o.stderr));
+            }
+            field
+        }
+    };
+    field.unwrap_or_else(|reason| {
+        eprintln!("build-report: macOS SDK version not read: {reason}");
+        format!("unknown ({reason})")
+    })
+}
+
+/// The SDK version from what `xcrun --show-sdk-version` printed on standard
+/// output, or why there is none. Only a dotted number is a version; the
+/// reason never repeats what the tool printed.
+fn sdk_version_field(
+    status: Result<(), std::process::ExitStatus>,
+    stdout: &str,
+) -> Result<String, String> {
+    if let Err(status) = status {
+        return Err(format!("xcrun failed: {status}"));
+    }
+    let text = stdout.trim();
+    if text.is_empty() {
+        return Err("xcrun printed nothing".into());
+    }
+    let dotted_number = text.split('.').count() <= 4
+        && text
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    if dotted_number {
+        Ok(text.to_owned())
+    } else {
+        Err("xcrun did not print a version".into())
+    }
 }
 
 /// `key = "value"` from a section of a small TOML file.
@@ -342,7 +389,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "rust": channel,
             "rustc": first_line("rustc", &["-V"]),
             "zig": toml_value(&baseline, "zig", "version"),
-            "macos_sdk": if cfg!(target_os = "macos") { first_line("xcrun", &["--show-sdk-version"]) } else { String::new() },
+            "macos_sdk": if cfg!(target_os = "macos") { macos_sdk_version() } else { String::new() },
         },
         "dependencies": {
             "libghostty-vt": format!(
@@ -482,4 +529,36 @@ fn markdown(r: &Value) -> String {
         m.push_str(&format!("- {}\n", s(n)));
     }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    use super::sdk_version_field;
+
+    #[test]
+    fn the_sdk_field_is_a_version_or_says_why_not() {
+        assert_eq!(sdk_version_field(Ok(()), "27.3\n"), Ok("27.3".to_owned()));
+        assert_eq!(sdk_version_field(Ok(()), "15.5.1"), Ok("15.5.1".to_owned()));
+        assert_eq!(sdk_version_field(Ok(()), "26\n"), Ok("26".to_owned()));
+
+        // What the tool printed is never the field, whatever its status.
+        let diagnostic = "2026-12-21 17:48:34.506 xcodebuild[61601:226911875] \
+                          Writing error result bundle to /var/folders/x/ResultBundle.xcresult\n";
+        let failed = sdk_version_field(Err(ExitStatus::from_raw(1 << 8)), diagnostic);
+        assert_eq!(failed, Err("xcrun failed: exit status: 1".to_owned()));
+        for printed in [diagnostic, "27.3 beta", "27..3", ".27", "1.2.3.4.5"] {
+            assert_eq!(
+                sdk_version_field(Ok(()), printed),
+                Err("xcrun did not print a version".to_owned()),
+                "{printed:?}"
+            );
+        }
+        assert_eq!(
+            sdk_version_field(Ok(()), "\n"),
+            Err("xcrun printed nothing".to_owned())
+        );
+    }
 }
