@@ -359,8 +359,9 @@ layout:
   and the window's terminals keep running. Only a changed `window.yaml`
   replaces the window, which closes its terminals. Do not pass `--new`
   while developing: it opens another window each time.
-- `single: true` in `window.yaml` refuses `--new`; `pinned: false` keeps
-  pinned panes out of the window.
+- `single: true` in `window.yaml` keeps the app to one window even with
+  `--new`, which then selects the open one; `pinned: false` keeps pinned
+  panes out of the window.
 
 **A pinned app** sits at a side of every new window. Pinning is the
 user's setting, in `dreamer.yaml`; say what to add rather than editing
