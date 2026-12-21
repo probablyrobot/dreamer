@@ -77,8 +77,11 @@ impl Setup {
         self.tmux.run_checked(args).expect("tmux command");
     }
 
+    /// Type a command line into the pane once its shell waits for one.
     fn type_line(&self, pane: u32, text: &str) {
-        self.tmux(&["send-keys", "-t", &format!("%{pane}"), text, "Enter"]);
+        self.tmux
+            .type_line(&format!("%{pane}"), text)
+            .expect("type");
     }
 }
 

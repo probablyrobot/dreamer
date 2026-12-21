@@ -80,13 +80,9 @@ impl Setup {
         }
     }
 
+    /// Type a command line into the pane once its shell waits for one.
     fn type_line(&self, line: &str) {
-        self.tmux
-            .run_checked(&["send-keys", "-t", "main", "-l", line])
-            .expect("type");
-        self.tmux
-            .run_checked(&["send-keys", "-t", "main", "Enter"])
-            .expect("enter");
+        self.tmux.type_line("main", line).expect("type");
     }
 
     fn feed(&self, frames: Frames) -> Feed {

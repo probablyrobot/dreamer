@@ -65,13 +65,9 @@ impl Setup {
         }
     }
 
+    /// Type a command line into the pane once its shell waits for one.
     fn type_line(&self, line: &str) {
-        self.tmux
-            .run_checked(&["send-keys", "-t", "main", "-l", line])
-            .expect("type");
-        self.tmux
-            .run_checked(&["send-keys", "-t", "main", "Enter"])
-            .expect("enter");
+        self.tmux.type_line("main", line).expect("type");
     }
 
     fn screen(&self) -> String {
@@ -476,6 +472,8 @@ async fn a_person_typing_takes_over_from_leased_automation() {
     else {
         panic!("lease")
     };
+    // Typed through the daemon, so wait for the shell here.
+    s.tmux.wait_prompt("main").expect("prompt");
     leased(&agent, &lease.id, "echo AUTO''MATED\r")
         .await
         .expect("leased input");
@@ -494,6 +492,7 @@ async fn a_person_typing_takes_over_from_leased_automation() {
     );
 
     // The person types; the agent's next input is refused.
+    s.tmux.wait_prompt("main").expect("prompt");
     input(
         &person,
         Event::Text(api::TextInput {

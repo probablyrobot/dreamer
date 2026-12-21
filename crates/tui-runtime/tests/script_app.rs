@@ -275,6 +275,9 @@ fn a_typescript_app_works_under_its_grant_and_survives_a_runaway_handler() {
             },
         )
         .await;
+        // The app types a command line into the shell: the shell has to
+        // be at its prompt for the output to have a line to itself.
+        s.tmux.wait_prompt(&format!("%{shell}")).expect("prompt");
         input(
             &c,
             api::AppInput {

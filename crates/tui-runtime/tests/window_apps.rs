@@ -711,6 +711,9 @@ fn launching_a_window_app_again_keeps_to_one_window() {
         .find(|r| r.role == "train")
         .expect("role")
         .pane;
+    // The role's pane runs tmux's default shell, which is whatever the
+    // machine gives (zsh, say), so there is no known prompt to wait for.
+    // The marker is only looked for on the screen, wherever on a line.
     tmux(
         &s,
         &[
@@ -1340,8 +1343,7 @@ fn hook_in_pane(s: &Setup, pane: &str, report: &str) {
         beside("dream", "dreamer-cli").display(),
         file.display()
     );
-    tmux(s, &["send-keys", "-t", pane, "-l", &line]);
-    tmux(s, &["send-keys", "-t", pane, "Enter"]);
+    s.tmux.type_line(pane, &line).expect("type");
 }
 
 #[test]
@@ -1603,6 +1605,9 @@ fn the_train_monitor_example_charts_what_its_shell_prints() {
             let line = format!(
                 "i={from}; while [ $i -lt {to} ]; do echo \"step $i loss 0.$((900 - i * 7))\"; i=$((i+1)); done"
             );
+            // The window's shell is tmux's default shell, whatever the
+            // machine gives, so there is no known prompt to wait for. The
+            // app's pattern finds a step anywhere on a line.
             tmux(&s, &["send-keys", "-t", &shell, "-l", &line]);
             tmux(&s, &["send-keys", "-t", &shell, "Enter"]);
         };

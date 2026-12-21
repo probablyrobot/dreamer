@@ -206,10 +206,7 @@ async fn ensure_running_starts_a_daemon_that_outlives_its_terminal() {
         d.no_tmux(),
         tmux_program().display()
     );
-    term.run_checked(&["send-keys", "-t", "main", "-l", &line])
-        .expect("type");
-    term.run_checked(&["send-keys", "-t", "main", "Enter"])
-        .expect("enter");
+    term.type_line("main", &line).expect("type");
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut c = loop {
         match Client::connect(&d.socket(), "test").await {

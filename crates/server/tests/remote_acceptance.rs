@@ -284,12 +284,7 @@ async fn remote_acceptance_through_real_openssh() {
     let mut replica = Replica::new(0);
     replica.begin(&sub).expect("begin");
     let mut seen = Seen::default();
-    let type_far = |line: &str| {
-        far.run_checked(&["send-keys", "-t", "main", "-l", line])
-            .expect("type");
-        far.run_checked(&["send-keys", "-t", "main", "Enter"])
-            .expect("enter");
-    };
+    let type_far = |line: &str| far.type_line("main", line).expect("type");
     type_far("echo one-$((1+1))");
     pump(&mut rx, &mut replica, &mut seen, "one-2", |r, _| {
         r.text().contains("\none-2")
@@ -399,6 +394,8 @@ async fn remote_acceptance_through_real_openssh() {
     };
     let mut worst = Duration::ZERO;
     for i in 0..5 {
+        // The wait for the shell is not part of the echo's time.
+        far.wait_prompt("main").expect("prompt");
         let at = Instant::now();
         type_far(&format!("echo fwd-$(({i}+40))"));
         let want = format!("\nfwd-{}", i + 40);

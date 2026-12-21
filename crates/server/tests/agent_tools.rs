@@ -131,6 +131,12 @@ impl Setup {
     fn tmux(&self, args: &[&str]) {
         self.tmux.run_checked(args).expect("tmux command");
     }
+
+    /// Wait until the pane's shell is at its prompt. The tests type
+    /// through the daemon, which does not wait for the shell.
+    fn wait_prompt(&self, pane: u32) {
+        self.tmux.wait_prompt(&format!("%{pane}")).expect("prompt");
+    }
 }
 
 impl Drop for Setup {
@@ -245,6 +251,7 @@ async fn observing_needs_no_approval_and_never_acts() {
     let s = Setup::new();
     let owner = s.client().await;
     let pane = first_pane(&owner).await;
+    s.wait_prompt(pane);
     owner
         .call(text(pane, "echo seen-$((6*7))\n", None))
         .await
@@ -341,11 +348,13 @@ async fn typing_elsewhere_waits_for_approval_and_a_keystroke_takes_the_pane_back
     assert!(!read(&owner, pane).await.iter().any(|l| l == "nope-2"));
 
     // Approved for the pane: it types, and later typing needs no answer.
+    s.wait_prompt(pane);
     let allowed = typing("echo yes-$((2+2))\n");
     let a = waiting(&owner).await;
     answer(&owner, &a.id, api::ApprovalDecision::Pane).await;
     allowed.await.expect("task").expect("typed");
     shown(&owner, pane, "yes-4").await;
+    s.wait_prompt(pane);
     agent
         .call(text(pane, "echo again-$((3+3))\n", Some(&id)))
         .await
@@ -415,6 +424,7 @@ async fn with_approvals_never_an_agent_closes_a_window_it_did_not_create_unasked
 
     let agent = s.agent(api::ActLevel::Elsewhere).await;
     let id = lease(&agent, pane).await;
+    s.wait_prompt(pane);
     agent
         .call(text(pane, "echo free-$((2+2))\n", Some(&id)))
         .await
@@ -611,6 +621,7 @@ async fn watch_returns_on_a_pattern_on_quiet_and_on_timeout() {
 
     // A pattern in output written after the watch starts. The command
     // line itself does not match.
+    s.wait_prompt(pane);
     owner
         .call(text(pane, "sleep 0.5; echo READY-$((40+2))\n", None))
         .await
@@ -626,6 +637,7 @@ async fn watch_returns_on_a_pattern_on_quiet_and_on_timeout() {
     assert_eq!((r.match_start, r.match_end), (0, 8));
 
     // Quiet: the pane writes for about a second, then stops.
+    s.wait_prompt(pane);
     owner
         .call(text(
             pane,
@@ -673,6 +685,7 @@ async fn search_is_bounded_in_matches_lines_and_bytes() {
     let owner = s.client().await;
     let pane = first_pane(&owner).await;
     s.tmux(&["split-window", "-t", "main", "/bin/sh"]);
+    s.wait_prompt(pane);
     owner
         .call(text(
             pane,

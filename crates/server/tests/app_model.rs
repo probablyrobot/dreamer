@@ -298,13 +298,7 @@ fn a_collector_s_rows_are_a_table_s_data() {
         .expect("a pane")
         .to_owned();
     s.tmux
-        .run_checked(&[
-            "send-keys",
-            "-t",
-            &pane,
-            r"printf 'test parse::empty ... FAILED\n'",
-            "Enter",
-        ])
+        .type_line(&pane, r"printf 'test parse::empty ... FAILED\n'")
         .expect("type");
     let shown = until(&models, "the failure's row", |a| !a.rows.is_empty());
     let row = &shown.rows[0];

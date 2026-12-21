@@ -16,7 +16,7 @@ const EXE: &str = env!("CARGO_BIN_EXE_dreamerd");
 
 struct Setup {
     root: PathBuf,
-    _tmux: TmuxServer,
+    tmux: TmuxServer,
     daemon: Child,
 }
 
@@ -39,11 +39,7 @@ impl Setup {
             .stderr(Stdio::null())
             .spawn()
             .expect("dreamerd");
-        Setup {
-            root,
-            _tmux: tmux,
-            daemon,
-        }
+        Setup { root, tmux, daemon }
     }
 
     fn socket(&self) -> PathBuf {
@@ -99,9 +95,10 @@ async fn set(c: &Client, enabled: bool, reset: bool) -> api::Diagnostics {
     }
 }
 
-/// Type a command that prints `M<n>K` into pane 0, and wait until the
-/// daemon's mirror shows that line.
-async fn print_marker(c: &Client, n: u32) {
+/// Type a command that prints `M<n>K` into pane 0 once its shell waits
+/// for one, and wait until the daemon's mirror shows that line.
+async fn print_marker(s: &Setup, c: &Client, n: u32) {
+    s.tmux.wait_prompt("main").expect("prompt");
     c.call(Request::TerminalInput(api::TerminalInput {
         pane: 0,
         event: Some(Event::Text(api::TextInput {
@@ -142,7 +139,7 @@ fn count(d: &api::Diagnostics, stage: &str) -> u64 {
 async fn diagnostics_are_off_until_turned_on_then_time_every_daemon_stage() {
     let s = Setup::new();
     let c = s.client().await;
-    print_marker(&c, 1).await;
+    print_marker(&s, &c, 1).await;
 
     // Off by default: the output above was neither timed nor counted.
     let d = diagnostics(&c).await;
@@ -157,7 +154,7 @@ async fn diagnostics_are_off_until_turned_on_then_time_every_daemon_stage() {
     let mut f = Follower::start(s.socket(), 0, RetryPolicy::default())
         .await
         .expect("follow");
-    print_marker(&c, 2).await;
+    print_marker(&s, &c, 2).await;
     let deadline = Instant::now() + Duration::from_secs(10);
     while !f.replica().text().lines().any(|l| l.trim_end() == "M2K") {
         assert!(Instant::now() < deadline, "the replica never showed M2K");
@@ -204,7 +201,7 @@ async fn diagnostics_are_off_until_turned_on_then_time_every_daemon_stage() {
     set(&c, false, false).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     let before = diagnostics(&c).await;
-    print_marker(&c, 3).await;
+    print_marker(&s, &c, 3).await;
     let after = diagnostics(&c).await;
     assert!(!after.enabled);
     assert_eq!(after.records, before.records);

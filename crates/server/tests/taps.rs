@@ -72,10 +72,6 @@ impl Setup {
             }
         }
     }
-
-    fn tmux(&self, args: &[&str]) {
-        self.tmux.run_checked(args).expect("tmux command");
-    }
 }
 
 impl Drop for Setup {
@@ -157,20 +153,12 @@ async fn raw_text_and_meta_views_of_a_pane() {
     let raw = tap(&c, api::TapLevel::Raw, pane).await;
     let text = tap(&c, api::TapLevel::Text, pane).await;
     let meta = tap(&c, api::TapLevel::Meta, pane).await;
-    s.tmux(&[
-        "send-keys",
-        "-t",
-        &target,
-        "printf 'tap-%s\\n' one two",
-        "Enter",
-    ]);
-    s.tmux(&[
-        "send-keys",
-        "-t",
-        &target,
-        "printf '\\033]2;tap-title\\007'",
-        "Enter",
-    ]);
+    s.tmux
+        .type_line(&target, "printf 'tap-%s\\n' one two")
+        .expect("type");
+    s.tmux
+        .type_line(&target, "printf '\\033]2;tap-title\\007'")
+        .expect("type");
     let mut seen = Vec::new();
     let mut want = [(raw, false), (text, false), (meta, false)];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
@@ -244,13 +232,9 @@ async fn a_tap_that_stops_reading_gets_a_gap_and_slows_nothing() {
     let mut slow = s.client_with(1).await;
     let mut slow_rx = slow.pushed().expect("pushed");
     let slow_tap = tap(&slow, api::TapLevel::Raw, pane).await;
-    s.tmux(&[
-        "send-keys",
-        "-t",
-        &target,
-        "seq 1 300000; echo seq-done",
-        "Enter",
-    ]);
+    s.tmux
+        .type_line(&target, "seq 1 300000; echo seq-done")
+        .expect("type");
     // The pane and the reading tap get through all of it.
     let got = collect(&mut good_rx, good_tap, |g| {
         lines(g).iter().any(|l| l == "seq-done")

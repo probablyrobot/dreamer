@@ -158,13 +158,9 @@ async fn a_filter_publishes_matches_and_leaves_the_output_alone() {
     )
     .await
     .expect("install");
-    s.tmux(&[
-        "send-keys",
-        "-t",
-        &format!("%{pane}"),
-        "printf 'ok\\nERR one\\nERR two\\n'",
-        "Enter",
-    ]);
+    s.tmux
+        .type_line(&format!("%{pane}"), "printf 'ok\\nERR one\\nERR two\\n'")
+        .expect("type");
     let mut got = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while got.len() < 2 {
@@ -265,7 +261,9 @@ async fn a_self_triggering_filter_is_tripped() {
     )
     .await
     .expect("install");
-    s.tmux(&["send-keys", "-t", &format!("%{pane}"), "echo pong", "Enter"]);
+    s.tmux
+        .type_line(&format!("%{pane}"), "echo pong")
+        .expect("type");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     let tripped = loop {
         match tokio::time::timeout_at(deadline, rx.recv()).await {
@@ -365,7 +363,9 @@ async fn a_rule_that_feeds_itself_through_a_script_is_tripped() {
     )
     .await
     .expect("load");
-    s.tmux(&["send-keys", "-t", &format!("%{pane}"), "echo LOOP", "Enter"]);
+    s.tmux
+        .type_line(&format!("%{pane}"), "echo LOOP")
+        .expect("type");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     let tripped = loop {
         match tokio::time::timeout_at(deadline, rx.recv()).await {
@@ -422,41 +422,6 @@ async fn decorations(c: &Client, pane: u32) -> Vec<api::Decoration> {
     }
 }
 
-/// Wait until the pane's last lines are `line` and then an idle prompt.
-async fn prompt_after(c: &Client, pane: u32, line: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Ok(Response::TerminalRead(t)) = call(
-            c,
-            Request::TerminalRead(api::ReadParams {
-                pane,
-                history: Some(5),
-                endpoint: None,
-            }),
-        )
-        .await
-        {
-            let lines: Vec<&str> = t
-                .lines
-                .iter()
-                .map(|l| l.trim_end())
-                .filter(|l| !l.is_empty())
-                .collect();
-            if let [.., before, prompt] = lines.as_slice()
-                && *before == line
-                && prompt.ends_with(['$', '#', '%', '>'])
-            {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "never back at the prompt after {line}: {lines:?}"
-            );
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
 async fn wait_marks(c: &Client, pane: u32, n: usize) -> Vec<api::Decoration> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -489,13 +454,9 @@ async fn decorations_mark_matched_lines_until_a_reflow_or_respawn() {
     )
     .await
     .expect("install");
-    s.tmux(&[
-        "send-keys",
-        "-t",
-        &target,
-        "printf 'a\\nWARN one\\nb\\n'",
-        "Enter",
-    ]);
+    s.tmux
+        .type_line(&target, "printf 'a\\nWARN one\\nb\\n'")
+        .expect("type");
     let marks = wait_marks(&c, pane, 1).await;
     let m = &marks[0];
     assert_eq!(
@@ -521,7 +482,7 @@ async fn decorations_mark_matched_lines_until_a_reflow_or_respawn() {
     s.tmux(&["resize-window", "-t", "main", "-x", "70"]);
     wait_marks(&c, pane, 0).await;
     // So does a respawn, after a new mark.
-    s.tmux(&["send-keys", "-t", &target, "echo 'WARN two'", "Enter"]);
+    s.tmux.type_line(&target, "echo 'WARN two'").expect("type");
     wait_marks(&c, pane, 1).await;
     s.tmux(&["respawn-pane", "-k", "-t", &target, "/bin/sh"]);
     wait_marks(&c, pane, 0).await;
@@ -538,11 +499,7 @@ async fn a_view_finds_a_mark_on_its_own_copy_of_the_line() {
     let target = format!("%{pane}");
     let socket = s.root.join("rt/dreamerd.sock");
     // History above the line, so its row counts from well above the screen.
-    s.tmux(&["send-keys", "-t", &target, "seq 1 80", "Enter"]);
-    // Only once the shell is back at its prompt: keys typed while `seq`
-    // runs would be read after the prompt is printed, putting the output on
-    // the prompt's line (`$ MARKED here`), which `^MARKED` never matches.
-    prompt_after(&c, pane, "80").await;
+    s.tmux.type_line(&target, "seq 1 80").expect("type");
     let marks = replica::decorations::DecorationsFeed::start(socket.clone()).expect("feed");
     marks.watch([pane]);
     call(
@@ -558,13 +515,12 @@ async fn a_view_finds_a_mark_on_its_own_copy_of_the_line() {
     )
     .await
     .expect("install");
-    s.tmux(&[
-        "send-keys",
-        "-t",
-        &target,
-        "printf 'MARKED %s\\n' here",
-        "Enter",
-    ]);
+    // Typed once the shell is back at its prompt: output of keys typed
+    // while `seq` runs would land on the prompt's line (`$ MARKED here`),
+    // which `^MARKED` never matches.
+    s.tmux
+        .type_line(&target, "printf 'MARKED %s\\n' here")
+        .expect("type");
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while marks.marks(pane).is_empty() {

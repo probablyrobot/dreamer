@@ -69,14 +69,19 @@ impl Setup {
         }
     }
 
+    /// Type a command line into the pane once its shell waits for one.
     fn type_into(&self, pane: u32, line: &str) {
-        let target = format!("%{pane}");
         self.tmux
-            .run_checked(&["send-keys", "-t", &target, "-l", line])
+            .type_line(&format!("%{pane}"), line)
             .expect("type");
+    }
+
+    /// Interrupt the program flooding the pane. It reads nothing and the
+    /// pane shows no prompt, so this does not wait for one.
+    fn interrupt(&self, pane: u32) {
         self.tmux
-            .run_checked(&["send-keys", "-t", &target, "Enter"])
-            .expect("enter");
+            .run_checked(&["send-keys", "-t", &format!("%{pane}"), "C-c"])
+            .expect("interrupt");
     }
 
     /// Whether the daemon's mirror of `pane` shows a line equal to `line`.
@@ -119,6 +124,9 @@ async fn round_trips(s: &Setup, c: &Client, pane: u32, n: usize) -> Vec<Duration
     for _ in 0..n {
         let i = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let marker = format!("RT{i}X");
+        // Not part of the round trip: the shell has to be reading, or the
+        // echo of what is typed shares a line with the marker.
+        s.tmux.wait_prompt(&format!("%{pane}")).expect("prompt");
         let started = Instant::now();
         c.call(Request::TerminalInput(api::TerminalInput {
             pane,
@@ -188,7 +196,7 @@ async fn a_flooding_pane_and_a_stalled_subscriber_do_not_delay_another_pane() {
     let t = Instant::now();
     let busy = round_trips(&s, &c, 1, 20).await;
     let rate = (ingested(&c, 0).await - before) as f64 / t.elapsed().as_secs_f64() / 1e6;
-    s.type_into(0, "\u{3}");
+    s.interrupt(0);
     let (pasted, paste_time) = paste.await.expect("paste task");
 
     println!(
@@ -268,7 +276,7 @@ async fn a_pane_that_outruns_its_mirror_is_reattached_without_stalling_others() 
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let busy = round_trips(&s, &c, 1, 20).await;
-    s.type_into(0, "\u{3}");
+    s.interrupt(0);
     s.type_into(0, "clear; echo A''FTER");
     println!(
         "pressure: pane %1 round trip p95 {:?} quiet, {:?} while %0 outran its mirror ({} reattaches)",
@@ -351,7 +359,7 @@ async fn a_reattach_that_fails_is_tried_again_and_the_follower_goes_on() {
         assert!(Instant::now() < deadline, "pane %0 never outran its mirror");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    s.type_into(0, "\u{3}");
+    s.interrupt(0);
     s.type_into(0, "clear; echo A''FTER");
     let deadline = Instant::now() + Duration::from_secs(60);
     while !s.mirror_shows(&c, 0, "AFTER").await {
@@ -489,7 +497,7 @@ async fn a_pane_that_keeps_outrunning_its_mirror_stays_paused_and_catches_up_laz
     );
 
     // Its content is current when asked for.
-    s.type_into(0, "\u{3}");
+    s.interrupt(0);
     s.type_into(0, "clear; echo A''FTER");
     let deadline = Instant::now() + Duration::from_secs(30);
     while !s.mirror_shows(&c, 0, "AFTER").await {
@@ -558,7 +566,7 @@ async fn busy_panes_stay_under_tmux_flow_control_with_other_sessions_attached() 
     }
     tokio::time::sleep(Duration::from_secs(3)).await;
     let shared = round_trips(&s, &c, 1, 20).await;
-    s.type_into(0, "\u{3}");
+    s.interrupt(0);
     println!(
         "sessions: pane %1 input round trip p95 {:?} with 8 busy panes, {:?} with 4 more sessions attached",
         p95(&alone),
