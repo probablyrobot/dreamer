@@ -18,10 +18,21 @@ const APPROVAL_MS: u64 = 3000;
 
 /// Stands in for `dream job-run DIR -- PROGRAM [ARGS...]`, which lives in
 /// the CLI crate: it records the wrapper's pid, the program's pid, and its
-/// exit status in DIR, then prints the same last line.
+/// exit status in DIR, then prints the same last line. As the wrapper
+/// does, it starts the program only once the daemon has set the pane to
+/// stay after it exits (`kept` in DIR): a program that ends before that
+/// takes its pane, and its output, with it.
 const JOB_RUN: &str = r#"#!/bin/sh
 dir=$2; shift 3
 echo $$ > "$dir/wrapper"
+if [ -n "$DREAMER_JOB_HOLD" ]; then
+  n=0
+  while [ ! -e "$dir/kept" ] && [ "$n" -lt 1000 ]; do
+    sleep 0.005
+    n=$((n + 1))
+  done
+  unset DREAMER_JOB_HOLD
+fi
 sh -c 'echo $$ > "$0/pid"; exec "$@"' "$dir" "$@"
 code=$?
 printf '{"exit_code":%d,"ended_unix_ms":0}\n' "$code" > "$dir/.status.tmp"
