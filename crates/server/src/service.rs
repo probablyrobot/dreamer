@@ -239,6 +239,9 @@ pub struct State {
     /// Who owns each tmux window's size, and every client's latest request
     /// (most recent last), so ownership can pass on disconnect.
     pub sizing: Mutex<std::collections::HashMap<u32, Sizing>>,
+    /// The client a person turned to last (`SizeWindow.claim`), which owns
+    /// every window it asks a size for; 0 when none has claimed.
+    pub sizer: std::sync::atomic::AtomicU64,
     /// Pastes arriving in parts, by (pane, paste id), until the last part.
     /// Pastes still arriving in parts, by pane and paste id, with when
     /// their last part came. Bounded: see [`PASTE_IDLE`] and
@@ -629,6 +632,13 @@ async fn release_sizes(state: &State, clients: &[u64], only: Option<u32>) {
     let mut apply = Vec::new();
     let mut clear = Vec::new();
     let mut stop_sizing = false;
+    if only.is_none() {
+        let _ = state
+            .sizer
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |c| {
+                clients.contains(&c).then_some(0)
+            });
+    }
     {
         let mut sizing = state.sizing.lock().await;
         for (window, s) in sizing.iter_mut() {
@@ -1088,9 +1098,18 @@ impl api::Service for DaemonService {
                 ));
             }
         };
+        // The view a person turned to last sizes what it shows: it takes
+        // this window over, and every window it asks for later.
+        if p.claim {
+            self.0.sizer.store(p.client, Ordering::Relaxed);
+        }
+        let in_use = self.0.sizer.load(Ordering::Relaxed) == p.client;
         let s = sizing.entry(p.window).or_default();
         s.requests.retain(|(c, _, _)| *c != p.client);
         s.requests.push((p.client, cols, rows));
+        if in_use {
+            s.owner = Some(p.client);
+        }
         let owner = *s.owner.get_or_insert(p.client);
         drop(sizing);
         if owner != p.client {

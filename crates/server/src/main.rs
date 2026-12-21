@@ -343,6 +343,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
             input: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             topology: tokio::sync::watch::channel(None).0,
             sizing: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            sizer: std::sync::atomic::AtomicU64::new(0),
             pastes: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             leases: crate::leases::Leases::default(),
             approvals: crate::approvals::Approvals::default(),

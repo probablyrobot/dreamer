@@ -312,6 +312,10 @@ pub(crate) struct Workspace {
     area: Option<(u32, u32)>,
     requested: Option<(u32, u32, u32)>,
     size_pending: bool,
+    /// When a person last turned to this window or pressed a key or a
+    /// button in it: the view in use takes a tmux window's size over from
+    /// another desktop showing it.
+    used: Option<std::time::Instant>,
     /// Where the pane area was painted and its cell size, for turning
     /// pointer positions into cells; and a divider drag in progress.
     origin: Option<gpui::Point<gpui::Pixels>>,
@@ -416,6 +420,9 @@ struct Drag {
 /// times an unanswered request is sent again.
 const SIZE_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
 const SIZE_RETRIES: u8 = 3;
+/// How long after a key, a click, or turning to the window its view counts
+/// as the one in use.
+const IN_USE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Smallest pane a drag may leave, in cells.
 const MIN_PANE: u32 = 2;
@@ -449,6 +456,7 @@ impl Workspace {
             area: None,
             requested: None,
             size_pending: false,
+            used: None,
             origin: None,
             cell: None,
             drag: None,
@@ -525,8 +533,12 @@ impl Workspace {
         ws._activation = Some(cx.observe_window_activation(window, |ws, window, cx| {
             if window.is_window_active() {
                 crate::prefix::refresh(cx, &ws.via);
+                ws.turned_to();
             }
         }));
+        if window.is_window_active() {
+            ws.used = Some(std::time::Instant::now());
+        }
         ws
     }
 
@@ -767,6 +779,25 @@ impl Workspace {
     /// the window shown, differs from the last request, ask tmux for it
     /// after the size has been still for a moment. Never in reaction to a
     /// topology change: only this view's own size decides.
+    /// A person turned to this window: it sizes the tmux window it shows
+    /// from now on, whichever desktop sized it before. Another desktop
+    /// showing the window keeps its own size and draws what fits.
+    fn turned_to(&mut self) {
+        self.used = Some(std::time::Instant::now());
+        if let (Some((cols, rows)), Some(window)) = (self.area, self.active_window().map(|w| w.id))
+        {
+            self.requested = Some((window, cols, rows));
+            self.topology.size_window(window, cols, rows, true);
+        }
+    }
+
+    /// Whether a person used this window a moment ago. Only then does a
+    /// size it asks for take the tmux window over: two desktops left open
+    /// on one window would otherwise take it from each other.
+    fn in_use(&self) -> bool {
+        self.used.is_some_and(|t| t.elapsed() < IN_USE)
+    }
+
     fn area_painted(&mut self, cols: u32, rows: u32, cx: &mut Context<Self>) {
         self.area = Some((cols, rows));
         if self.size_pending {
@@ -792,7 +823,7 @@ impl Workspace {
                 };
                 if ws.requested != Some((window, cols, rows)) {
                     ws.requested = Some((window, cols, rows));
-                    ws.topology.size_window(window, cols, rows);
+                    ws.topology.size_window(window, cols, rows, ws.in_use());
                     ws.check_size(window, cols, rows, SIZE_RETRIES, cx);
                 }
             });
@@ -824,7 +855,7 @@ impl Workspace {
                     eprintln!(
                         "dreamer: tmux window @{window} is still {shown:?}, not the {cols}x{rows} asked for; asking again"
                     );
-                    ws.topology.size_window(window, cols, rows);
+                    ws.topology.size_window(window, cols, rows, false);
                     ws.check_size(window, cols, rows, left - 1, cx);
                 }
             });
@@ -3082,7 +3113,7 @@ impl Workspace {
                     // once, so its first frame when shown is not one at
                     // the size tmux made it with.
                     if let Some((cols, rows)) = self.area {
-                        self.topology.size_window(p.window, cols, rows);
+                        self.topology.size_window(p.window, cols, rows, false);
                     }
                     for page in view.pages(cx) {
                         page.update(cx, |w, cx| w.load_unshown(size, window, cx));
@@ -4259,8 +4290,12 @@ impl Render for Workspace {
                     ws.run_command(crate::palette::Command::PreviousPlace, None, window, cx)
                 }),
             )
+            .capture_any_mouse_down(cx.listener(|ws, _, _, _| {
+                ws.used = Some(std::time::Instant::now());
+            }))
             // Any key closes the context menu; Escape goes no further.
             .capture_key_down(cx.listener(|ws, ev: &gpui::KeyDownEvent, _, cx| {
+                ws.used = Some(std::time::Instant::now());
                 if ws.menu.take().is_some() {
                     if ev.keystroke.key == "escape" {
                         cx.stop_propagation();

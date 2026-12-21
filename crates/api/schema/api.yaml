@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 91 }
+version: { major: 1, minor: 92 }
 package: dreamer.v1
 
 types:
@@ -188,9 +188,9 @@ types:
   - message: SizeWindow
     doc: >-
       Ask for a tmux window's size in cells. Applied only for the window's
-      sizing owner: the first client to ask, until it disconnects or
-      releases the window. Send it when your own window changes size, never
-      in reaction to a topology change.
+      sizing owner: the first client to ask, until it disconnects, releases
+      the window, or another client claims it. Send it when your own window
+      changes size, never in reaction to a topology change.
     fields:
       - { n: 1, name: window, type: u32 }
       - { n: 2, name: cols, type: u32 }
@@ -198,6 +198,7 @@ types:
       - { n: 4, name: client, type: u64, doc: "The client's id (as in TerminalSubscribe)." }
       - { n: 5, name: release, type: bool, doc: "Give up ownership instead (cols and rows are ignored)." }
       - { n: 6, name: endpoint, type: string, optional: true }
+      - { n: 7, name: claim, type: bool, doc: "Take the window's size over from its owner, and own every window this client asks for from now on, until another client claims. For the view a person has just turned to; never send it in reaction to a topology change." }
 
   - message: SizeResult
     fields:
