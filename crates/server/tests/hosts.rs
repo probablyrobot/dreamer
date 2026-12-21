@@ -1750,6 +1750,12 @@ fn windows(tmux: &TmuxServer) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_prefix_in_a_hosts_window_is_the_hosts_and_its_keys_run_there() {
     let two = Two::new();
+    // Window names are compared below: tmux must not rename a window
+    // after the program it finds running in it, a moment after it starts.
+    for tmux in [&two.far, &two.near] {
+        tmux.run_checked(&["set-option", "-gw", "automatic-rename", "off"])
+            .expect("automatic-rename");
+    }
     two.far
         .run_checked(&["set-option", "-g", "prefix", "C-a"])
         .expect("prefix");
