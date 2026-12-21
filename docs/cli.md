@@ -123,7 +123,7 @@ in [termapp.md](termapp.md#building-an-app).
 | `dream app types DIR` | Write the editor declarations into a package |
 | `dream app preview PATH [--text] [--size WxH] [--view NAME]` | Draw it once from `fixtures/`, as text, with no daemon |
 | `dream app preview PATH --open [--session $N]` | Open a live preview in a new tab; it reloads as you save |
-| `dream app preview PATH --png FILE [--level L]` | Write the desktop's drawing of it as a PNG |
+| `dream app preview PATH --png FILE [--session $N \| --level L]` | Write the desktop's drawing of it as a PNG |
 | `dream app test PATH [--update] [--size WxH]` | Replay `fixtures/events.jsonl` and compare each screen with `fixtures/expect/` |
 | `dream app pack PATH [-o FILE] [--json]` | Check it, then write it as one file, `<id>-<version>.dreamerapp` |
 
@@ -146,11 +146,11 @@ in [termapp.md](termapp.md#building-an-app).
 | `dream app install URL[#REF] [--app NAME]... [--all] [--yes] [--name NAME]` | Install from a [git repository](termapp.md#apps-from-a-git-repository): its only app, the apps named (by folder or id), or `--all`; with several apps and neither, each is offered on the terminal and you answer for it. `REF` is a branch, a tag or a commit; without it, the default branch. Lists what each app asks for and what it runs, then asks; `--yes` answers where there is no terminal |
 | `dream app search [WORDS...] [--json]` | The apps of the app repositories, each with its id, version, tier, kind and origin ([app-catalog.md](app-catalog.md)) |
 | `dream app repo add URL[#REF] [--name NAME]` | Look in a git repository of apps too. Nothing of it is installed or run |
-| `dream app repo list [--json]`, `update [NAME...]`, `remove NAME` | The app repositories; fetch them again; stop looking in one |
+| `dream app repo list [--json]`, `update [NAME...] [--quiet]`, `remove NAME` | The app repositories; fetch them again (`--quiet` leaves out the counts); stop looking in one |
 | `dream app install ID [--yes]` | When this machine does not hold `ID`: install it from the app repository that has it, asking first |
 | `dream app repo registry [URL\|none\|default]` | Read the app registry at `URL`, say which one is read, read none, or read Dreamer's own again, which is the one read unless you say otherwise ([app-catalog.md](app-catalog.md#the-registry)) |
 | `dream registry entry\|check\|build` | For a registry's maintainers: write an app's index file, check submissions, and generate the catalog ([app-catalog.md](app-catalog.md#keeping-a-registry)) |
-| `dream app verify PATH\|NAME\|ID\|URL [--app FOLDER] [--no-review] [--with claude\|codex] [--json]` | A report on an app, kept by its package's SHA-256 and shown at install and update: what code checks found, and what an agent on your own login found reading its files ([app-catalog.md](app-catalog.md#reports)) |
+| `dream app verify PATH\|NAME\|ID\|URL [--app FOLDER] [--no-review] [--with claude\|codex] [--timeout SECONDS] [--json]` | A report on an app, kept by its package's SHA-256 and shown at install and update: what code checks found, and what an agent on your own login found reading its files ([app-catalog.md](app-catalog.md#reports)) |
 | `dream app update [NAME...] [--dry-run] [--yes]` | Fetch the repository each app was installed from and install what changed: every such app, or the ones named. `--dry-run` only says what would change. Asks before installing, for each app when several changed |
 | `dream app list` | Installed packages, and which differ from their package |
 | `dream app versions ID [--json]` | The versions the registry holds, which one is installed, and which are yanked |
