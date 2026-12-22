@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::util::repo_root;
 
@@ -415,7 +415,7 @@ fn live_smoke(dir: &Path) -> Result<Done, String> {
     let mut painted = Vec::new();
     for (name, frames) in [("live", "off"), ("live-frames", "always")] {
         let env = [(FRAMES_ENV, frames)];
-        let out = isolated_app_output(dir, name, &command, None, &[], &args, &[], &env)?;
+        let out = isolated_app_output(dir, name, &command, &[], &[], &args, &[], &env)?;
         let stdout = String::from_utf8_lossy(&out.stdout);
         for line in stdout.lines() {
             println!("gate:   {line}");
@@ -486,7 +486,7 @@ pub fn input_smoke_output(dir: &Path, env_remove: &[&str]) -> Result<std::proces
         dir,
         "input",
         "env PS1='$ ' /bin/sh",
-        Some("echo READY-FOR-INPUT"),
+        &[("main", "echo READY-FOR-INPUT")],
         &[],
         &["--smoke-input", "--expect", "READY-FOR-INPUT"],
         env_remove,
@@ -508,15 +508,11 @@ pub fn workspace_smoke_output(
         dir,
         "workspace",
         SH,
-        None,
+        &[("%0", READY), ("%1", READY), ("%2", READY), ("%3", READY)],
         &[
             &["split-window", "-t", "main:0", SH],
             &["split-window", "-h", "-t", "main:0", SH],
             &["new-window", "-t", "main", SH],
-            &["send-keys", "-t", "%0", READY, "Enter"],
-            &["send-keys", "-t", "%1", READY, "Enter"],
-            &["send-keys", "-t", "%2", READY, "Enter"],
-            &["send-keys", "-t", "%3", READY, "Enter"],
             &["select-window", "-t", "main:0"],
             &["new-session", "-d", "-s", "other", SH],
         ],
@@ -546,7 +542,7 @@ pub fn workspace_restore_output(
         dir,
         "workspace-restore",
         SH,
-        None,
+        &[],
         // `decoy` takes the id `other` had on the first server: only a
         // restore by name, not by the stale id, lands on `other`.
         &[
@@ -591,8 +587,8 @@ pub fn clipboard_smoke_output(
         dir,
         "clipboard",
         SH,
-        None,
-        &[&["send-keys", "-t", "%0", "echo READY-$TMUX_PANE", "Enter"]],
+        &[("%0", "echo READY-$TMUX_PANE")],
+        &[],
         &["--smoke-clipboard"],
         env_remove,
         &[
@@ -706,7 +702,7 @@ pub fn remote_smoke_output(
     let root = PathBuf::from(format!("/tmp/drm-gate-remote-{id}"));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("config")).map_err(|e| e.to_string())?;
-    for (socket, ready) in [(&near, "echo READY-LOCAL"), (&far, "echo READY-REMOTE")] {
+    for socket in [&near, &far] {
         let started = Command::new(&tmux)
             .args([
                 "-L",
@@ -724,9 +720,16 @@ pub fn remote_smoke_output(
         if !started.success() {
             return Err("could not start an isolated tmux server".into());
         }
-        let _ = Command::new(&tmux)
-            .args(["-L", socket, "send-keys", "-t", "main", ready, "Enter"])
-            .status();
+    }
+    let typed = [(&near, "echo READY-LOCAL"), (&far, "echo READY-REMOTE")]
+        .iter()
+        .try_for_each(|(socket, ready)| type_line(&tmux, socket, "main", ready));
+    if let Err(e) = typed {
+        for socket in [&near, &far] {
+            kill_server(&tmux, socket);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        return Err(e);
     }
     // The host's tmux has another prefix than this machine's: the window
     // that shows it must follow the host's.
@@ -794,10 +797,7 @@ pub fn remote_smoke_output(
         }
     }
     for socket in [&near, &far] {
-        let _ = Command::new(&tmux)
-            .args(["-L", socket, "kill-server"])
-            .stderr(std::process::Stdio::null())
-            .status();
+        kill_server(&tmux, socket);
     }
     let _ = std::fs::remove_dir_all(&root);
     out.map_err(|e| format!("dreamer: {e}"))
@@ -1044,16 +1044,18 @@ fn workspace_smoke(dir: &Path) -> Result<Done, String> {
 }
 
 /// Run `dreamer --attach 0 <args>` against an isolated tmux server whose
-/// pane runs `command` (optionally after typing `type_first` into it),
-/// with private daemon directories and the default-tmux guard, returning
-/// the app's output. `env_remove` names variables the app must not see,
-/// and `env` sets others.
+/// pane runs `command`, with private daemon directories and the
+/// default-tmux guard, returning the app's output. `setup` is tmux commands
+/// run on that server first; each `(target, line)` of `typed` is then typed
+/// into the shell in `target`, once that shell is at its prompt (see
+/// [`type_line`]). `env_remove` names variables the app must not see, and
+/// `env` sets others.
 #[allow(clippy::too_many_arguments)]
 fn isolated_app_output(
     dir: &Path,
     name: &str,
     command: &str,
-    type_first: Option<&str>,
+    typed: &[(&str, &str)],
     setup: &[&[&str]],
     args: &[&str],
     env_remove: &[&str],
@@ -1105,10 +1107,12 @@ fn isolated_app_output(
             .args(*cmd)
             .status();
     }
-    if let Some(line) = type_first {
-        let _ = Command::new(&tmux)
-            .args(["-L", &socket, "send-keys", "-t", "main", line, "Enter"])
-            .status();
+    let typed = typed
+        .iter()
+        .try_for_each(|(target, line)| type_line(&tmux, &socket, target, line));
+    if let Err(e) = typed {
+        kill_server(&tmux, &socket);
+        return Err(e);
     }
     let mut app = Command::new(dir.join("target/debug/dreamer"));
     for var in env_remove {
@@ -1131,11 +1135,87 @@ fn isolated_app_output(
     {
         let _ = Command::new("kill").arg(pid.to_string()).status();
     }
-    let _ = Command::new(&tmux)
-        .args(["-L", &socket, "kill-server"])
-        .status();
+    kill_server(&tmux, &socket);
     let _ = std::fs::remove_dir_all(&root);
     out.map_err(|e| format!("dreamer: {e}"))
+}
+
+/// Stop the isolated tmux server on `socket`, if it still runs.
+fn kill_server(tmux: &str, socket: &str) {
+    let _ = Command::new(tmux)
+        .args(["-L", socket, "kill-server"])
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// How long a shell may take to come to its prompt, or to show what was
+/// typed. Generous: a loaded machine can take seconds to start a shell.
+const PROMPT_WAIT: Duration = Duration::from_secs(30);
+
+/// The last line of a screen with anything on it, without trailing spaces.
+fn last_line(screen: &str) -> Option<&str> {
+    screen.lines().map(str::trim_end).rfind(|l| !l.is_empty())
+}
+
+/// Whether a screen's last line is a shell's prompt with nothing typed
+/// after it: it ends in `$` or `#`.
+fn at_prompt(screen: &str) -> bool {
+    last_line(screen).is_some_and(|l| l.ends_with('$') || l.ends_with('#'))
+}
+
+/// Type a command line into the shell in `target` of the isolated tmux
+/// server on `socket`, once the shell waits for one, and press Enter once
+/// tmux shows the typed text.
+///
+/// A terminal echoes what is typed the moment it is typed, wherever the
+/// cursor is. Typed right after `new-session`, before the shell's first
+/// prompt, a command's output lands on the prompt's line (`$ READY`), and
+/// a smoke that waits for a line that is `READY` and nothing else fails.
+/// At the prompt the shell has written everything and waits to read.
+///
+/// For a shell only, and one whose prompt ends in `$` or `#`: the gate's
+/// sessions run `env PS1='$ ' /bin/sh`.
+pub(crate) fn type_line(tmux: &str, socket: &str, target: &str, line: &str) -> Result<(), String> {
+    let run = |args: &[&str]| {
+        let out = Command::new(tmux)
+            .args(["-L", socket])
+            .args(args)
+            .output()
+            .map_err(|e| format!("{tmux}: {e}"))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(format!(
+                "tmux {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
+        }
+    };
+    // What tmux shows in the pane, wrapped lines joined, once `done` holds.
+    let wait = |what: &str, done: &dyn Fn(&str) -> bool| {
+        let deadline = Instant::now() + PROMPT_WAIT;
+        loop {
+            let screen = run(&["capture-pane", "-p", "-J", "-t", target])?;
+            if done(&screen) {
+                return Ok::<_, String>(screen);
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "{what} in {target} within {PROMPT_WAIT:?}; tmux shows:\n{screen}"
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let before = wait("the shell never came to its prompt", &at_prompt)?;
+    if !line.trim().is_empty() {
+        run(&["send-keys", "-t", target, "-l", line])?;
+        wait("the typed line never showed", &|s| {
+            last_line(s) != last_line(&before)
+        })?;
+    }
+    run(&["send-keys", "-t", target, "Enter"])?;
+    Ok(())
 }
 
 fn bundle_smoke(dir: &Path) -> Result<Done, String> {
@@ -1888,6 +1968,58 @@ pub fn no_config() -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prompt_is_a_last_line_ending_in_dollar_or_hash() {
+        assert!(at_prompt("$ \n\n"));
+        assert!(at_prompt("READY-%0\nsh-5.2$\n"));
+        assert!(at_prompt("# "));
+        assert!(!at_prompt(""));
+        assert!(!at_prompt("\n\n"));
+        assert!(!at_prompt("$ echo READY"));
+        assert!(!at_prompt("$ echo READY\nREADY\n"));
+    }
+
+    /// A line typed right after `new-session` runs at the shell's prompt:
+    /// its output is a line of its own, as the desktop's smokes expect.
+    #[test]
+    fn a_line_typed_into_a_new_session_prints_a_line_of_its_own() {
+        struct Server(String, String);
+        impl Drop for Server {
+            fn drop(&mut self) {
+                kill_server(&self.0, &self.1);
+            }
+        }
+        let tmux = std::env::var("DREAMER_TMUX").unwrap_or_else(|_| "tmux".into());
+        let server = Server(
+            tmux.clone(),
+            format!("dreamer-xtask-type-line-{}", std::process::id()),
+        );
+        let socket = server.1.as_str();
+        let started = Command::new(&tmux)
+            .args(["-L", socket, "-f", "/dev/null", "new-session", "-d"])
+            .args(["-s", "main", "-x", "100", "-y", "30"])
+            .arg("env PS1='$ ' /bin/sh")
+            .status()
+            .expect("tmux runs");
+        assert!(started.success(), "an isolated tmux server starts");
+        type_line(&tmux, socket, "main", "echo FIRST-$((6*7))").expect("first line typed");
+        // The second line is typed at the prompt after the first's output.
+        type_line(&tmux, socket, "main", "echo SECOND-$((2+3))").expect("second line typed");
+        // And an empty one waits for the prompt after the second's.
+        type_line(&tmux, socket, "main", "").expect("the prompt after the second");
+        let screen = Command::new(&tmux)
+            .args(["-L", socket, "capture-pane", "-p", "-t", "main"])
+            .output()
+            .expect("tmux runs");
+        let screen = String::from_utf8_lossy(&screen.stdout);
+        for want in ["FIRST-42", "SECOND-5"] {
+            assert!(
+                screen.lines().any(|l| l.trim_end() == want),
+                "no line is {want:?} in:\n{screen}"
+            );
+        }
+    }
 
     #[test]
     fn documentation_only_changes_skip_builds() {

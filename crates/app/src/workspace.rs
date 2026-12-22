@@ -5343,23 +5343,85 @@ mod smoke {
             .unwrap_or_default()
     }
 
-    /// Text into the first visible pane, through its feed (and so through
-    /// the coordinator for a host).
-    fn type_into_first(
+    /// Text into `pane`, through its feed (and so through the coordinator
+    /// for a host).
+    fn send_text(
         any: AnyWindowHandle,
         ws: &WeakEntity<Workspace>,
         cx: &mut AsyncApp,
-        line: &str,
+        pane: u32,
+        text: &str,
     ) {
-        let text = format!("{line}\r");
+        let text = text.to_owned();
         let _ = cx.update_window(any, move |_, _, cx| {
             let _ = ws.read_with(cx, |w, cx| {
-                if let Some(s) = w.pane_ids().first().and_then(|id| w.pane_shell(*id)) {
+                if let Some(s) = w.pane_shell(pane) {
                     s.read(cx)
                         .send_all([api::terminal_input::Event::Text(api::TextInput { text })]);
                 }
             });
         });
+    }
+
+    /// The last line with anything on it that `pane` shows.
+    fn pane_last_line(w: &Workspace, cx: &gpui::App, pane: u32) -> Option<String> {
+        crate::last_line(&w.pane_shell(pane)?.read(cx).frame)
+    }
+
+    /// Wait until the shell in `pane` is at its prompt (see
+    /// `crate::at_prompt`). Before anything is typed into a shell by another
+    /// way than `type_line`.
+    async fn wait_prompt(
+        any: AnyWindowHandle,
+        ws: &WeakEntity<Workspace>,
+        cx: &mut AsyncApp,
+        pane: u32,
+    ) {
+        let what = format!("the shell in pane %{pane} at its prompt");
+        wait_long(any, ws, cx, &what, PROMPT_WAIT, move |w, cx| {
+            w.pane_shell(pane)
+                .is_some_and(|s| crate::at_prompt(&s.read(cx).frame))
+        })
+        .await;
+    }
+
+    /// How long a shell may take to come to its prompt, or the pane to show
+    /// what was typed (a host's pane is fed over its connection).
+    const PROMPT_WAIT: Duration = Duration::from_secs(20);
+
+    /// Type a command line into the shell in `pane`, once the shell waits
+    /// for one, and press Enter once the pane shows the typed text: the
+    /// command's output is then on lines of its own, and the prompt this
+    /// line was typed at is no longer the pane's last line.
+    async fn type_line(
+        any: AnyWindowHandle,
+        ws: &WeakEntity<Workspace>,
+        cx: &mut AsyncApp,
+        pane: u32,
+        line: &str,
+    ) {
+        wait_prompt(any, ws, cx, pane).await;
+        let before = read(any, ws, cx, |w, cx| pane_last_line(w, cx, pane)).flatten();
+        send_text(any, ws, cx, pane, line);
+        let what = format!("the line typed into pane %{pane}");
+        wait_long(any, ws, cx, &what, PROMPT_WAIT, move |w, cx| {
+            pane_last_line(w, cx, pane) != before
+        })
+        .await;
+        send_text(any, ws, cx, pane, "\r");
+    }
+
+    /// A command line into the shell in the first visible pane.
+    async fn type_into_first(
+        any: AnyWindowHandle,
+        ws: &WeakEntity<Workspace>,
+        cx: &mut AsyncApp,
+        line: &str,
+    ) {
+        let pane = read(any, ws, cx, |w, _| w.pane_ids().first().copied())
+            .flatten()
+            .unwrap_or_else(|| fail("no pane to type into"));
+        type_line(any, ws, cx, pane, line).await;
     }
 
     fn first_pane_has_line(w: &Workspace, cx: &gpui::App, line: &str) -> bool {
@@ -5402,7 +5464,7 @@ mod smoke {
         })
         .await;
         println!("smoke: host `{host}`: its session's pane is shown through the coordinator");
-        type_into_first(any, &ws, cx, "echo REMOTE-$((6*7))");
+        type_into_first(any, &ws, cx, "echo REMOTE-$((6*7))").await;
         wait_long(any, &ws, cx, "REMOTE-42", deadline, |w, cx| {
             first_pane_has_line(w, cx, "REMOTE-42")
         })
@@ -5479,7 +5541,7 @@ mod smoke {
             |w, cx| !stale(w) && panes_following(w, cx),
         )
         .await;
-        type_into_first(any, &ws, cx, "echo BACK-$((2+3))");
+        type_into_first(any, &ws, cx, "echo BACK-$((2+3))").await;
         wait_long(any, &ws, cx, "BACK-5", deadline, |w, cx| {
             first_pane_has_line(w, cx, "BACK-5")
         })
@@ -5543,7 +5605,7 @@ mod smoke {
             panes_following(w, cx) && first_pane_has_line(w, cx, "BACK-5")
         })
         .await;
-        type_into_first(any, &ws, cx, "echo AGAIN-$((4+4))");
+        type_into_first(any, &ws, cx, "echo AGAIN-$((4+4))").await;
         wait_long(any, &ws, cx, "AGAIN-8", deadline, |w, cx| {
             first_pane_has_line(w, cx, "AGAIN-8")
         })
@@ -5760,7 +5822,12 @@ mod smoke {
         println!("smoke: workspace shows 2 tabs and panes {ids:?}, each following its own feed");
 
         // Another tmux client splits the window: the view follows.
-        tmux(&daemon, &["split-window", "-t", "main:0", "/bin/sh"]);
+        // The same shell as the gate's own panes: the checks below type
+        // into whichever pane is focused, at its `$` prompt.
+        tmux(
+            &daemon,
+            &["split-window", "-t", "main:0", "env PS1='$ ' /bin/sh"],
+        );
         wait_for(any, &ws, cx, "the pane another client split off", |w, _| {
             w.pane_ids().len() == 4
         })
@@ -6016,6 +6083,7 @@ mod smoke {
             fail(&format!("could not install a decorating filter: {e}"));
         }
         let target = format!("%{pane}");
+        wait_prompt(any, ws, cx, pane).await;
         tmux(
             daemon,
             &[
@@ -6503,7 +6571,7 @@ source = "windows"
     /// input for the program; the mirror's match is found (and named by its
     /// row and cells); Escape closes the bar and its matches.
     async fn find_in_pane(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncApp) {
-        type_into_first(any, ws, cx, "echo FIND''-ME-7");
+        type_into_first(any, ws, cx, "echo FIND''-ME-7").await;
         wait_for(any, ws, cx, "FIND-ME-7 in the first pane", |w, cx| {
             first_pane_has_line(w, cx, "FIND-ME-7")
         })
@@ -6793,6 +6861,7 @@ source = "windows"
         })
         .await;
         println!("smoke: clicking pane %{target} focused it");
+        wait_prompt(any, ws, cx, target).await;
         const KEYS: [&str; 12] = [
             "e", "c", "h", "o", "space", "t", "y", "p", "e", "d", "space", "x",
         ];

@@ -16,7 +16,7 @@ use gpui::{
 };
 
 use super::super::{PaneView, Workspace};
-use super::{fail, read, tmux, tmux_output, wait_for, wait_long};
+use super::{fail, read, tmux, tmux_output, type_line, wait_for, wait_long, wait_prompt};
 
 /// The clipboard shortcuts on this platform.
 const COPY: &str = if cfg!(target_os = "macos") {
@@ -111,24 +111,6 @@ fn pane_has_line(w: &Workspace, cx: &gpui::App, pane: u32, line: &str) -> bool {
 }
 
 /// Text into a terminal pane through its feed (setup, not the check).
-fn type_into(
-    any: AnyWindowHandle,
-    ws: &WeakEntity<Workspace>,
-    cx: &mut AsyncApp,
-    pane: u32,
-    text: &str,
-) {
-    let text = text.to_owned();
-    let _ = cx.update_window(any, move |_, _, cx| {
-        let _ = ws.read_with(cx, |w, cx| {
-            if let Some(s) = w.pane_shell(pane) {
-                s.read(cx)
-                    .send_all([api::terminal_input::Event::Text(api::TextInput { text })]);
-            }
-        });
-    });
-}
-
 /// Where cell (`col`, the middle of `row`) of a terminal pane is drawn, for
 /// the row that shows `line` last. A pane that was never drawn cannot be
 /// pointed at: not run if the window stopped painting, else a failure.
@@ -177,15 +159,16 @@ async fn paste_probe(
     n: usize,
 ) {
     let (a, b) = ready.split_at(ready.len() / 2);
-    type_into(
+    type_line(
         any,
         ws,
         cx,
         pane,
         &format!(
-            "clear; printf '\\033[?2004h'; stty raw -echo; printf '{a}''{b}\\r\\n'; head -c {n} | tr '\\033' E; printf '\\r\\n'; stty sane; printf '\\033[?2004l'\r"
+            "clear; printf '\\033[?2004h'; stty raw -echo; printf '{a}''{b}\\r\\n'; head -c {n} | tr '\\033' E; printf '\\r\\n'; stty sane; printf '\\033[?2004l'"
         ),
-    );
+    )
+    .await;
     let ready = ready.to_owned();
     wait_for(any, ws, cx, "the paste probe ready", move |w, cx| {
         pane_has_line(w, cx, pane, &ready)
@@ -265,7 +248,7 @@ async fn terminal(
     daemon: &[String],
     cx: &mut AsyncApp,
 ) {
-    type_into(any, ws, cx, 0, &format!("clear; echo '{WORDS}'\r"));
+    type_line(any, ws, cx, 0, &format!("clear; echo '{WORDS}'")).await;
     wait_for(any, ws, cx, "the words to select", |w, cx| {
         pane_has_line(w, cx, 0, WORDS)
     })
@@ -428,13 +411,14 @@ async fn terminal(
 
     // A program writes the clipboard (OSC 52).
     let b64 = crate::base64(b"OSC52-TEXT");
-    type_into(
+    type_line(
         any,
         ws,
         cx,
         0,
-        &format!("clear; printf '\\033]52;c;{b64}\\007'; echo OSC''-DONE\r"),
-    );
+        &format!("clear; printf '\\033]52;c;{b64}\\007'; echo OSC''-DONE"),
+    )
+    .await;
     wait_for(any, ws, cx, "the OSC 52 program to finish", |w, cx| {
         pane_has_line(w, cx, 0, "OSC-DONE")
     })
@@ -609,7 +593,7 @@ async fn drawer(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Async
     let pane = read(any, ws, cx, |w, _| drawer_pane(w))
         .flatten()
         .unwrap_or_else(|| fail("no drawer"));
-    type_into(any, ws, cx, pane, "clear; echo DRAWER-''OK\r");
+    type_line(any, ws, cx, pane, "clear; echo DRAWER-''OK").await;
     wait_for(any, ws, cx, "the drawer's line", move |w, cx| {
         pane_has_line(w, cx, pane, "DRAWER-OK")
     })
@@ -633,6 +617,7 @@ async fn drawer(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Async
     })
     .await;
     crate::clip::set_memory("echo DRAWER-''PASTED");
+    wait_prompt(any, ws, cx, pane).await;
     press(any, cx, &[PASTE, "enter"]);
     wait_for(any, ws, cx, "the paste run in the drawer", move |w, cx| {
         pane_has_line(w, cx, pane, "DRAWER-PASTED")
