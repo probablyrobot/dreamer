@@ -30,7 +30,10 @@ attached client is moved to it. The program gets two extra variables:
 (a signal), or `lost` (its pane is gone and it left no exit status), with
 its exit code or signal, start and end times, and pane. The pane stays
 after the program exits, with its output, until it is closed: read it
-with `terminal.read` or `dream read`.
+with `terminal.read` or `dream read`. It is set to stay before the
+program starts, so this holds however soon the program ends; if tmux
+refuses to set it, the program is not started and `jobs.start` fails
+with the reason.
 
 `jobs.artifacts` (`dream jobs artifacts ID`) lists the files in its
 artifacts directory (at most 1000). `jobs.cancel` (`dream jobs cancel ID`)

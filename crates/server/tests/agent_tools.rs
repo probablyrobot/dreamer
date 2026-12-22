@@ -18,21 +18,12 @@ const APPROVAL_MS: u64 = 3000;
 
 /// Stands in for `dream job-run DIR -- PROGRAM [ARGS...]`, which lives in
 /// the CLI crate: it records the wrapper's pid, the program's pid, and its
-/// exit status in DIR, then prints the same last line. As the wrapper
-/// does, it starts the program only once the daemon has set the pane to
-/// stay after it exits (`kept` in DIR): a program that ends before that
-/// takes its pane, and its output, with it.
+/// exit status in DIR, then prints the same last line. It starts the
+/// program at once: the daemon sets the pane to stay before the wrapper
+/// runs in it.
 const JOB_RUN: &str = r#"#!/bin/sh
 dir=$2; shift 3
 echo $$ > "$dir/wrapper"
-if [ -n "$DREAMER_JOB_HOLD" ]; then
-  n=0
-  while [ ! -e "$dir/kept" ] && [ "$n" -lt 1000 ]; do
-    sleep 0.005
-    n=$((n + 1))
-  done
-  unset DREAMER_JOB_HOLD
-fi
 sh -c 'echo $$ > "$0/pid"; exec "$@"' "$dir" "$@"
 code=$?
 printf '{"exit_code":%d,"ended_unix_ms":0}\n' "$code" > "$dir/.status.tmp"
@@ -601,6 +592,68 @@ async fn a_run_in_its_own_pane_returns_status_and_output() {
         panic!("approvals")
     };
     assert!(waiting.approvals.is_empty());
+}
+
+/// The stand-in wrapper above starts its program at once, without waiting
+/// for anything from the daemon: the pane is set to stay before the
+/// wrapper runs in it, so the output of a program that ends at once is
+/// still there to read.
+#[tokio::test]
+async fn a_run_s_pane_already_stays_when_its_program_starts() {
+    let s = Setup::new();
+    let agent = s.agent(api::ActLevel::Own).await;
+    for _ in 0..5 {
+        let Ok(Response::TerminalRun(r)) = agent
+            .call(Request::TerminalRun(api::TerminalRun {
+                argv: vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    r#"echo "stays=$("$0" show-options -pv -t "$TMUX_PANE" remain-on-exit)""#
+                        .into(),
+                    tmux_program().display().to_string(),
+                ],
+                timeout_ms: Some(10_000),
+                ..api::TerminalRun::default()
+            }))
+            .await
+        else {
+            panic!("run")
+        };
+        assert!(r.finished && !r.output_lost, "{r:?}");
+        assert_eq!(r.output, vec!["stays=on"], "{r:?}");
+    }
+}
+
+/// A run whose pane is closed under it ends with nothing left to read. It
+/// says so at once; it does not wait for output that cannot come and then
+/// answer as if the program had written nothing.
+#[tokio::test]
+async fn a_run_whose_pane_is_gone_says_its_output_was_lost() {
+    let s = Setup::new();
+    let agent = s.agent(api::ActLevel::Own).await;
+    let started = Instant::now();
+    let Ok(Response::TerminalRun(r)) = agent
+        .call(Request::TerminalRun(api::TerminalRun {
+            argv: vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                r#"echo before; "$0" kill-pane -t "$TMUX_PANE"; sleep 30"#.into(),
+                tmux_program().display().to_string(),
+            ],
+            timeout_ms: Some(20_000),
+            ..api::TerminalRun::default()
+        }))
+        .await
+    else {
+        panic!("run")
+    };
+    let took = started.elapsed();
+    assert!(r.finished, "{r:?}");
+    assert!(r.output_lost, "{r:?}");
+    // Nothing was closed by the run: the pane was already gone.
+    assert!(!r.closed, "{r:?}");
+    // Well inside the ten seconds a run allows its last output to arrive.
+    assert!(took < Duration::from_secs(6), "took {took:?}: {r:?}");
 }
 
 #[tokio::test]

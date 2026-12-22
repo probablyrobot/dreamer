@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 92 }
+version: { major: 1, minor: 93 }
 package: dreamer.v1
 
 types:
@@ -2142,6 +2142,7 @@ types:
       - { n: 3, name: output, type: string, repeated: true, doc: "The pane's text, oldest first, without trailing blank lines." }
       - { n: 4, name: truncated, type: bool, doc: "Older output was left out." }
       - { n: 5, name: closed, type: bool, doc: "Its window or pane was closed after the output was read: it ended within the wait and keep was not set." }
+      - { n: 6, name: output_lost, type: bool, doc: "The run ended but its pane was gone before all of its output was read (closed by someone, or with its window or session): output holds what was read until then, often nothing." }
 
   - enum: ApprovalDecision
     values:

@@ -261,6 +261,22 @@ async fn close(state: &Arc<State>, pane: domain::TmuxPaneId) -> bool {
     }
 }
 
+/// Whether tmux no longer has the pane. Asked of tmux itself: the topology
+/// and the mirrors can trail a pane that was only just created. False when
+/// tmux cannot be asked.
+async fn gone(state: &Arc<State>, pane: domain::TmuxPaneId) -> bool {
+    let Ok(guard) = state.endpoint().await else {
+        return false;
+    };
+    let Some(ep) = guard.as_ref() else {
+        return false;
+    };
+    matches!(
+        tmux_backend::ops::pane_exists(&ep.conn, pane).await,
+        Ok(false)
+    )
+}
+
 /// The text the job wrapper prints after its program ends.
 fn wrapper_line(line: &str) -> bool {
     line.starts_with("[job ") && line.ends_with(']')
@@ -313,11 +329,25 @@ pub async fn run(
         }
     };
     let mut text = read(host.clone()).await.unwrap_or_default();
+    let mut output_lost = false;
     if finished {
         let settle = Instant::now() + Duration::from_secs(10);
-        while !text.iter().any(|l| wrapper_line(l)) && Instant::now() < settle {
+        while !text.iter().any(|l| wrapper_line(l)) {
+            // That line never comes from a pane that is gone (closed by
+            // someone, or with its window or session): say so now rather
+            // than wait and answer with nothing.
+            if gone(state, pane).await {
+                output_lost = true;
+                break;
+            }
+            if Instant::now() >= settle {
+                break;
+            }
             tokio::time::sleep(LOOK).await;
-            text = read(host.clone()).await.unwrap_or_default();
+            // A mirror that went with its pane keeps what was last read.
+            if let Some(t) = read(host.clone()).await {
+                text = t;
+            }
         }
         if let Some(i) = text.iter().rposition(|l| wrapper_line(l)) {
             text.truncate(i);
@@ -333,12 +363,13 @@ pub async fn run(
     // The caller has the output now: a finished run's window or pane goes,
     // so repeated runs leave nothing behind. One still running stays for
     // the caller to follow.
-    let closed = finished && !keep && close(state, pane).await;
+    let closed = finished && !keep && !output_lost && close(state, pane).await;
     Ok(api::RunResult {
         job: Some(record),
         finished,
         output: text,
         truncated,
         closed,
+        output_lost,
     })
 }
