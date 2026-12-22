@@ -144,7 +144,7 @@ const USAGE: &str = "usage:
   dream service status
   dream service uninstall [--no-stop]
   dream app new|check|preview|test|pack|install|update|rollback|list|launch|types ... (see `dream app`)
-  dream app run APP_ID [--method M]... [--all-panes | --pane %N...] [--session $N] -- PROGRAM [ARGS...]
+  dream app run APP_ID [--method M]... [--all-panes | --pane %N...] [--session $N] [--ttl-ms N] [--name NAME] -- PROGRAM [ARGS...]
   dream --version";
 
 /// End quietly when whoever read the output has gone (`dream ... |

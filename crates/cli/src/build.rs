@@ -25,7 +25,7 @@ pub const USAGE: &str = "usage:
                                           draw it once from its fixtures as text, no daemon
   dream app preview PATH --open [--session $N]
                                           a live preview pane the desktop draws; reloads on save
-  dream app preview PATH --png FILE [--level observe|own|elsewhere]
+  dream app preview PATH --png FILE [--session $N | --level observe|own|elsewhere]
                                           the desktop's drawing of the preview pane as a PNG;
                                           with --level, as an agent at that level takes it
   dream app test PATH [--update] [--size WxH]
@@ -45,13 +45,15 @@ pub const USAGE: &str = "usage:
   dream app repo add URL[#REF] [--name NAME]
                                           look in a git repository of apps too; nothing of it is installed
   dream app repo list [--json]           the app repositories, and when each was last fetched
-  dream app repo update [NAME...]        fetch them again (the daemon does once a day unless catalog.refresh is off)
+  dream app repo update [NAME...] [--quiet]
+                                          fetch them again (the daemon does once a day unless catalog.refresh is off)
   dream app repo remove NAME             stop looking in one; what was installed from it stays
   dream app repo registry [URL|none|default]
                                           read the app registry at URL (an install by it fetches the commit it names
                                           and checks the package's hash), say which is read, read none, or read
                                           Dreamer's own again, which is the one read unless you say otherwise
-  dream app verify PATH|NAME|ID|URL [--app FOLDER] [--no-review] [--with claude|codex] [--json]
+  dream app verify PATH|NAME|ID|URL [--app FOLDER] [--no-review] [--with claude|codex]
+                [--timeout SECONDS] [--json]
                                           a report on an app, kept by its package's SHA-256 and shown when it is
                                           installed or updated: what code checks found, and what an agent on your
                                           own Claude Code or Codex login found reading its files
@@ -76,9 +78,11 @@ pub const USAGE: &str = "usage:
   dream app start NAME [--json]           run an installed package as an app instance the daemon supervises, with no pane
   dream app ps [--json]                   the app instances the daemon runs
   dream app stop INSTANCE                 stop one
-  dream app view INSTANCE [VIEW] [--beside %N]
-                                          show an instance's view (main when left out) in a new view pane
-  dream app run APP_ID [--method M]... [--all-panes] [--session $N] -- PROGRAM [ARGS...]";
+  dream app view INSTANCE [VIEW] [--beside %N | --session $N]
+                                          show an instance's view (main when left out) in a new view pane,
+                                          beside a pane or in a new window of a session
+  dream app run APP_ID [--method M]... [--all-panes | --pane %N...] [--session $N] [--ttl-ms N]
+                [--name NAME] -- PROGRAM [ARGS...]";
 
 /// `dreamer-termapp` beside this program, else on `PATH`.
 pub(crate) fn termapp() -> PathBuf {
