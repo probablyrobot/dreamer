@@ -2306,6 +2306,7 @@ fn main() -> ExitCode {
                         } else {
                             frame.text_dump()
                         };
+                        let prompt = !matches!(shell.smoke, Smoke::Off) && at_prompt(&frame);
                         shell.frame = frame;
                         shell.live_frames += 1;
                         shell.frame_changed(cx);
@@ -2318,8 +2319,13 @@ fn main() -> ExitCode {
                         }
                         cx.notify();
                         match &shell.smoke {
+                            // The input smoke types next: only once the shell is
+                            // back at its prompt.
                             Smoke::Expect(want) | Smoke::Input(want)
-                                if !shell.frame_seen && text.contains(want.as_str()) =>
+                                if !shell.frame_seen
+                                    && text.contains(want.as_str())
+                                    && (matches!(shell.smoke, Smoke::Expect(_))
+                                        || prompt) =>
                             {
                                 shell.frame_seen = true;
                                 window.refresh();
@@ -2327,9 +2333,11 @@ fn main() -> ExitCode {
                             }
                             Smoke::Input(_) if shell.frame_seen => {
                                 let line = |want: &str| text.lines().any(|l| l.trim_end() == want);
+                                // Every phase that types into the shell next waits
+                                // for its prompt as well as for the last output.
                                 match shell.input_phase {
                                     // Output of the typed command: exactly one line.
-                                    0 if line("hi日本") => {
+                                    0 if line("hi日本") && prompt => {
                                         println!(
                                             "smoke: typed and composed input reached the pane: hi日本"
                                         );
@@ -2346,7 +2354,7 @@ fn main() -> ExitCode {
                                                 .detach();
                                         }
                                     }
-                                    2 if line(MOUSE_EXPECTED) => {
+                                    2 if line(MOUSE_EXPECTED) && prompt => {
                                         println!(
                                             "smoke: click, release, and wheel reached the pane as {MOUSE_EXPECTED}"
                                         );
@@ -2357,7 +2365,10 @@ fn main() -> ExitCode {
                                             },
                                         )]);
                                     }
-                                    3 if line("SCROLL-READY") && shell.frame.view.rows_back() == 0 => {
+                                    3 if line("SCROLL-READY")
+                                        && prompt
+                                        && shell.frame.view.rows_back() == 0 =>
+                                    {
                                         shell.input_phase = 4;
                                         if let Some(grid) = shell.grid {
                                             let any = window.window_handle();
@@ -2377,7 +2388,7 @@ fn main() -> ExitCode {
                                             },
                                         )]);
                                     }
-                                    5 if shell.frame.view.rows_back() == 0 => {
+                                    5 if prompt && shell.frame.view.rows_back() == 0 => {
                                         let row = shell
                                             .frame
                                             .rows
@@ -2421,7 +2432,11 @@ fn main() -> ExitCode {
                                             .detach();
                                         }
                                     }
-                                    10 if line("TITLED") && shell.title == SMOKE_TITLE && shell.flash.is_some() => {
+                                    10 if line("TITLED")
+                                        && prompt
+                                        && shell.title == SMOKE_TITLE
+                                        && shell.flash.is_some() =>
+                                    {
                                         println!(
                                             "smoke: the window title follows the pane ({SMOKE_TITLE:?}) and a bell flashed"
                                         );
@@ -2448,7 +2463,7 @@ fn main() -> ExitCode {
                                         eprintln!("smoke: clipboard writes received: {got:?}");
                                         std::process::exit(3);
                                     }
-                                    8 => {
+                                    8 if prompt => {
                                         let row = shell
                                             .frame
                                             .rows
@@ -2802,6 +2817,32 @@ async fn wheel_history(any: gpui::AnyWindowHandle, grid: input::Grid, cx: &mut g
         window.dispatch_event(ev, cx);
     });
     fail_unless_past(any, 4, cx, "the wheel never scrolled the local history").await;
+}
+
+/// The last row of a pane's screen with anything on it, without trailing
+/// spaces. From the rows themselves: `text_dump` ends in a line about the
+/// cursor.
+pub(crate) fn last_line(frame: &FrameSnapshot) -> Option<String> {
+    frame
+        .rows
+        .iter()
+        .rev()
+        .map(|r| r.text().trim_end().to_owned())
+        .find(|l| !l.is_empty())
+}
+
+/// Whether the shell a smoke types into is at its prompt: the last row of
+/// the pane's screen with anything on it ends in `$` or `#`.
+///
+/// A terminal echoes what is typed the moment it is typed, wherever the
+/// cursor is. Typed after a command's output but before the prompt that
+/// follows it, a line is echoed above the prompt and its output lands on
+/// the prompt's line (`$ MARK`): no line is the marker any more, and a
+/// smoke that waits for that line fails. At the prompt the shell has
+/// written everything and waits to read. The smokes' shells run with
+/// `PS1='$ '`.
+pub(crate) fn at_prompt(frame: &FrameSnapshot) -> bool {
+    last_line(frame).is_some_and(|l| l.ends_with('$') || l.ends_with('#'))
 }
 
 /// A smoke wait ran out. If the window then does not paint when asked, it

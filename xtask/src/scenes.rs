@@ -361,8 +361,14 @@ pub(crate) fn launch_on(
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
-        for p in panes.lines() {
-            t(&["send-keys", "-t", p, text, "Enter"]);
+        // At each shell's prompt, so that no output shares a line with it.
+        let typed = panes
+            .lines()
+            .try_for_each(|p| crate::gate::type_line(&tmux, &socket, p, text));
+        if let Err(e) = typed {
+            t(&["kill-server"]);
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
         }
     }
     t(&["select-window", "-t", "main:0"]);
