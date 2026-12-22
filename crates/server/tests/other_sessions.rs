@@ -116,7 +116,39 @@ impl Setup {
             .expect("pane number")
     }
 
+    /// Wait until the pane's shell is back at its prompt: the last line
+    /// tmux shows with anything on it ends in `$` or `#`.
+    ///
+    /// A terminal echoes what is typed the moment it is typed, wherever
+    /// the cursor is. Typed before the shell's first prompt, a command's
+    /// output lands on the prompt's line (`$ MARK`); typed while the shell
+    /// is still writing the last command's output, its echo can land
+    /// between that output and its newline (`MARKecho ...`), even after
+    /// the output was seen alone on its line. Either way no line is the
+    /// marker any more, in tmux or in a mirror. At the prompt the shell
+    /// has written everything and waits to read.
+    fn wait_prompt(&self, pane: u32) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let s = self
+                .tmux
+                .run_checked(&["capture-pane", "-p", "-t", &format!("%{pane}")])
+                .unwrap_or_default();
+            let last = s.lines().map(str::trim_end).rfind(|l| !l.is_empty());
+            if last.is_some_and(|l| l.ends_with('$') || l.ends_with('#')) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the shell in %{pane} never came back to its prompt:\n{s}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Type a command line into the pane once its shell waits for one.
     fn type_line(&self, pane: u32, line: &str) {
+        self.wait_prompt(pane);
         let t = format!("%{pane}");
         self.tmux
             .run_checked(&["send-keys", "-t", &t, "-l", line])
@@ -266,6 +298,7 @@ async fn type_through_daemon(c: &Client, pane: u32, text: &str) {
 }
 
 /// Output, and input echo, in a pane of `target` reach the daemon's mirror.
+/// The pane's shell is left at its prompt, so the caller may type at once.
 async fn streams(s: &Setup, c: &Client, pane: u32, tag: &str) {
     wait_live(c, pane).await;
     // Markers are split with quotes so the shell's echo of the command
@@ -274,9 +307,11 @@ async fn streams(s: &Setup, c: &Client, pane: u32, tag: &str) {
     s.type_line(pane, &format!("echo {a}''{b}-OUT"));
     s.wait_tmux(pane, &format!("{tag}-OUT"));
     wait_mirror(s, c, pane, &format!("{tag}-OUT")).await;
+    s.wait_prompt(pane);
     type_through_daemon(c, pane, &format!("echo {a}''{b}-IN")).await;
     s.wait_tmux(pane, &format!("{tag}-IN"));
     wait_mirror(s, c, pane, &format!("{tag}-IN")).await;
+    s.wait_prompt(pane);
 }
 
 #[tokio::test(flavor = "multi_thread")]
