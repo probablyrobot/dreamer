@@ -74,10 +74,6 @@ impl Setup {
             }
         }
     }
-
-    fn tmux(&self, args: &[&str]) {
-        self.tmux.run_checked(args).expect("tmux command");
-    }
 }
 
 impl Drop for Setup {
@@ -119,17 +115,16 @@ async fn an_agent_cli_in_a_pane_is_found_as_a_run_with_its_evidence() {
     let pane = t.panes[0].id;
     let work = s.root.join("project");
     std::fs::create_dir_all(&work).expect("project");
-    s.tmux(&[
-        "send-keys",
-        "-t",
-        &format!("%{pane}"),
-        &format!(
-            "cd {} && {} 300",
-            work.display(),
-            bin.join("claude").display()
-        ),
-        "Enter",
-    ]);
+    s.tmux
+        .type_line(
+            &format!("%{pane}"),
+            &format!(
+                "cd {} && {} 300",
+                work.display(),
+                bin.join("claude").display()
+            ),
+        )
+        .expect("type");
     let deadline = Instant::now() + Duration::from_secs(10);
     let run = loop {
         let l = list(
@@ -257,16 +252,15 @@ async fn detached_descendants_are_attributed_only_by_what_remains() {
     // Forked twice from the pane's shell: reparented, but still on the
     // pane's terminal. Then the same, detached into a session of its own,
     // which leaves it no terminal either.
-    s.tmux(&[
-        "send-keys",
-        "-t",
-        &format!("%{pane}"),
-        &format!(
-            "( {claude} 121 & ) ; python3 -c '{DETACH}' {claude} 122",
-            claude = claude.display()
-        ),
-        "Enter",
-    ]);
+    s.tmux
+        .type_line(
+            &format!("%{pane}"),
+            &format!(
+                "( {claude} 121 & ) ; python3 -c '{DETACH}' {claude} 122",
+                claude = claude.display()
+            ),
+        )
+        .expect("type");
     let kept = wait_for_run(&c, "claude 121").await;
     strays.0.push(kept.pid);
     let detached = wait_for_run(&c, "claude 122").await;
@@ -312,17 +306,11 @@ async fn a_run_whose_metadata_cannot_be_read_is_listed_without_it() {
         panic!("topology")
     };
     let pane = t.panes[0].id;
-    s.tmux(&[
-        "send-keys",
-        "-t",
-        &format!("%{pane}"),
-        &format!(
+    s.tmux.type_line(&format!("%{pane}"), &format!(
             "cd {} && {} -c 'import ctypes,time; ctypes.CDLL(None).prctl(4,0,0,0,0); time.sleep(120)'",
             s.root.display(),
             claude.display()
-        ),
-        "Enter",
-    ]);
+        )).expect("type");
     let run = wait_for_run(&c, "time.sleep(120)").await;
     let _strays = Strays(vec![run.pid]);
     // The run shows as soon as it is started, which is before it has made
@@ -392,13 +380,12 @@ async fn a_run_whose_working_directory_is_refused_is_listed_without_it() {
         panic!("topology")
     };
     let pane = t.panes[0].id;
-    s.tmux(&[
-        "send-keys",
-        "-t",
-        &format!("%{pane}"),
-        &format!("cd {} && {} 123", s.root.display(), claude.display()),
-        "Enter",
-    ]);
+    s.tmux
+        .type_line(
+            &format!("%{pane}"),
+            &format!("cd {} && {} 123", s.root.display(), claude.display()),
+        )
+        .expect("type");
     let run = wait_for_run(&c, "claude 123").await;
     let _strays = Strays(vec![run.pid]);
     // The daemon did ask about this run, and was refused.

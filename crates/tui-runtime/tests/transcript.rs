@@ -291,13 +291,7 @@ fn a_bound_transcript_streams_shows_cards_and_draws_as_text() {
         // `@%N` in a prompt attaches that pane's text, read by the app.
         let shell = t.panes[0].id;
         s.tmux
-            .run_checked(&[
-                "send-keys",
-                "-t",
-                &format!("%{shell}"),
-                "echo attach-me",
-                "Enter",
-            ])
+            .type_line(&format!("%{shell}"), "echo attach-me")
             .expect("type into the shell");
         key(&c, pane, "Tab").await;
         text(&c, pane, &format!("what is in @%{shell}?")).await;

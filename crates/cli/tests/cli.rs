@@ -196,6 +196,9 @@ fn an_isolated_session_is_discovered_and_controlled_from_the_cli() {
         "--enter",
     ]);
     cli.wait_for_text(&format!("%{second}"), "typed by dream");
+    // Keys for the first pane's shell, once it is at its prompt: their
+    // output has to have a line to itself.
+    cli.tmux.wait_prompt(&format!("%{first}")).expect("prompt");
     cli.ok(&[
         "act",
         "keys",
@@ -1780,9 +1783,7 @@ fn declared_collectors_and_filters_start_with_the_daemon_and_follow_startup_yaml
     assert!(cli.run(&["config", "check"]).status.success());
 
     // The collector collects.
-    cli.tmux
-        .run_checked(&["send-keys", "-t", "%0", "echo ERR''-1", "Enter"])
-        .expect("typed");
+    cli.tmux.type_line("%0", "echo ERR''-1").expect("typed");
     cli.json_until(COLLECT, "a row", |all| {
         named(all, "collectors", "errs").is_some_and(|c| c["rows"] == 1)
     });
@@ -2458,7 +2459,7 @@ exec /bin/sh -c "exec $3"
         ),
     )
     .expect("hosts.yaml");
-    far.run_checked(&["send-keys", "-t", "main", "echo far-''marker", "Enter"])
+    far.type_line("main", "echo far-''marker")
         .expect("far output");
     cli.ok(&["ensure-running"]);
     cli.ok(&["hosts", "connect", "devbox"]);
@@ -2680,22 +2681,13 @@ exec /bin/sh -c "exec $3"
     std::os::unix::fs::symlink("/bin/bash", bin.join("codex")).expect("codex");
     std::os::unix::fs::symlink("/bin/sleep", bin.join("claude")).expect("claude");
     cli.tmux
-        .run_checked(&[
-            "send-keys",
-            "-t",
+        .type_line(
             "main",
             &format!("{} -c 'sleep 300 & wait'", bin.join("codex").display()),
-            "Enter",
-        ])
+        )
         .expect("codex");
-    far.run_checked(&[
-        "send-keys",
-        "-t",
-        "main",
-        &format!("{} 300", bin.join("claude").display()),
-        "Enter",
-    ])
-    .expect("claude");
+    far.type_line("main", &format!("{} 300", bin.join("claude").display()))
+        .expect("claude");
     cli.ok(&["ensure-running"]);
     cli.ok(&["hosts", "connect", "devbox"]);
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -2820,13 +2812,10 @@ fn hook_reports_drive_a_runs_state_until_they_stop() {
     )
     .expect("script");
     cli.tmux
-        .run_checked(&[
-            "send-keys",
-            "-t",
+        .type_line(
             "main",
             &format!("{} {}", bin.join("claude").display(), script.display()),
-            "Enter",
-        ])
+        )
         .expect("run");
     let runs = || -> serde_json::Value {
         let out = cli.ok(&["agents", "runs", "--json"]);
@@ -3756,7 +3745,7 @@ fn an_mcp_agent_collects_test_failures_from_another_pane() {
     };
     let type_in = |out: &str| {
         cli.tmux
-            .run_checked(&["send-keys", "-t", "%1", &format!("printf '{out}'"), "Enter"])
+            .type_line("%1", &format!("printf '{out}'"))
             .expect("type");
     };
     // The collector follows a pane from when its mirror is live, which on
@@ -4991,7 +4980,7 @@ fn a_session_is_saved_and_restored_with_its_splits_folders_and_programs() {
     ]);
     tmux(&["split-window", "-h", "-t", "=work:", "-l", "30", "-c", &b_s]);
     tmux(&["rename-window", "-t", "=work:", "code"]);
-    tmux(&["send-keys", "-t", "=work:", "sleep 4321", "Enter"]);
+    cli.tmux.type_line("=work:", "sleep 4321").expect("type");
     let panes = |format: &str| {
         tmux(&["list-panes", "-s", "-t", "=work", "-F", format])
             .lines()

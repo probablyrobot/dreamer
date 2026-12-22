@@ -193,8 +193,8 @@ async fn the_drawer_docks_hides_and_comes_back_as_the_same_running_pane() {
         .run_checked(&["split-window", "-h", "-t", "main:", "/bin/sh"])
         .expect("split");
     s.tmux
-        .run_checked(&["send-keys", "-t", "main:.0", "echo LEFT''MARK", "Enter"])
-        .expect("keys");
+        .type_line("main:.0", "echo LEFT''MARK")
+        .expect("type");
     s.tmux
         .run_checked(&["select-pane", "-t", "main:.0"])
         .expect("select");

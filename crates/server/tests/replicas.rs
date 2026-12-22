@@ -91,13 +91,9 @@ impl Setup {
             .expect("follow")
     }
 
+    /// Type a command line into the pane once its shell waits for one.
     fn type_line(&self, line: &str) {
-        self.tmux
-            .run_checked(&["send-keys", "-t", "main", "-l", line])
-            .expect("type");
-        self.tmux
-            .run_checked(&["send-keys", "-t", "main", "Enter"])
-            .expect("enter");
+        self.tmux.type_line("main", line).expect("type");
     }
 
     fn wait_tmux(&self, text: &str) {
@@ -588,6 +584,7 @@ async fn input_sent_through_the_feed_reaches_the_pane() {
     s.type_line("echo FEED-READY");
     feed_until(&feed, |t| t.contains("\nFEED-READY")).await;
     // Text the way a window sends committed text, then Enter as a key.
+    s.tmux.wait_prompt("main").expect("prompt");
     feed.send(api::terminal_input::Event::Text(api::TextInput {
         text: "echo VIA-FE''ED".into(),
     }));
@@ -641,6 +638,7 @@ async fn scrolling_is_local_new_output_keeps_the_view_and_typing_returns() {
     assert_eq!(later.rows[0].text(), top, "new output moved the view");
 
     // Typing returns to the bottom.
+    s.tmux.wait_prompt("main").expect("prompt");
     feed.send(api::terminal_input::Event::Text(api::TextInput {
         text: "echo TYP''ED\r".into(),
     }));

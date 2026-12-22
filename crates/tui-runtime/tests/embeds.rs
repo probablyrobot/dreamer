@@ -232,13 +232,7 @@ fn an_app_shows_two_panes_live_and_is_refused_a_third() {
         let (a, b, other) = (t.panes[0].id, t.panes[1].id, t.panes[2].id);
         for (p, word) in [(a, "alpha"), (b, "beta")] {
             s.tmux
-                .run_checked(&[
-                    "send-keys",
-                    "-t",
-                    &format!("%{p}"),
-                    &format!("echo {word}-$((1+1))"),
-                    "Enter",
-                ])
+                .type_line(&format!("%{p}"), &format!("echo {word}-$((1+1))"))
                 .expect("type");
         }
 
@@ -327,13 +321,7 @@ fn an_app_shows_two_panes_live_and_is_refused_a_third() {
 
         // Live: new output in a pane shows up.
         s.tmux
-            .run_checked(&[
-                "send-keys",
-                "-t",
-                &format!("%{b}"),
-                "echo gamma-$((2+1))",
-                "Enter",
-            ])
+            .type_line(&format!("%{b}"), "echo gamma-$((2+1))")
             .expect("type");
         screen_until(&s, pane, &["gamma-3"]).await;
 

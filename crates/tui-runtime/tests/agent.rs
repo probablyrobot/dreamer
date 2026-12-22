@@ -121,6 +121,9 @@ impl Setup {
         }
     }
 
+    /// Type a line into the app's composer. The app reads its input from
+    /// the start, so there is no prompt to wait for; a shell is typed into
+    /// with `TmuxServer::type_line`.
     fn type_line(&self, pane: &str, text: &str) {
         self.tmux
             .run_checked(&["send-keys", "-t", pane, "-l", text])
@@ -223,9 +226,7 @@ fn without_a_provider_an_inspector_searches_instead() {
         .expect("window")
         .trim()
         .to_owned();
-    s.tmux
-        .run_checked(&["send-keys", "-t", &other, "echo NEEDLE''-41", "Enter"])
-        .expect("echo");
+    s.tmux.type_line(&other, "echo NEEDLE''-41").expect("echo");
     let pane = s.app(&manifest, Path::new("/nonexistent/claude"));
     let head = s.wait(&pane, "said it has no model", |t| {
         t.contains("no model") && t.contains("[live]")
@@ -399,9 +400,7 @@ fn without_a_provider_a_filter_pane_watches_what_is_typed() {
     };
     let deadline = Instant::now() + Duration::from_secs(15);
     let shown = loop {
-        s.tmux
-            .run_checked(&["send-keys", "-t", &other, "echo ALARM''-7", "Enter"])
-            .expect("echo");
+        s.tmux.type_line(&other, "echo ALARM''-7").expect("echo");
         std::thread::sleep(Duration::from_millis(700));
         let t = s.screen(&pane);
         if seen(&t) {

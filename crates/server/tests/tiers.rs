@@ -172,13 +172,7 @@ async fn a_cold_pane_holds_no_mirror_and_comes_back_with_what_it_wrote() {
 
     // It keeps running in tmux while Cold.
     s.tmux
-        .run_checked(&[
-            "send-keys",
-            "-t",
-            &format!("%{pane}"),
-            "echo WHILE''-COLD",
-            "Enter",
-        ])
+        .type_line(&format!("%{pane}"), "echo WHILE''-COLD")
         .expect("type");
     let deadline = Instant::now() + Duration::from_secs(10);
     while !s
@@ -219,13 +213,7 @@ async fn a_cold_pane_holds_no_mirror_and_comes_back_with_what_it_wrote() {
 
     // And it follows live output again.
     s.tmux
-        .run_checked(&[
-            "send-keys",
-            "-t",
-            &format!("%{pane}"),
-            "echo AFTER''-WAKE",
-            "Enter",
-        ])
+        .type_line(&format!("%{pane}"), "echo AFTER''-WAKE")
         .expect("type");
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -380,7 +368,7 @@ async fn the_tier_policy_demotes_quiet_unfollowed_panes_and_keeps_followed_ones(
     // quietest.
     for p in &panes[3..] {
         s.tmux
-            .run_checked(&["send-keys", "-t", &format!("%{p}"), "echo busy", "Enter"])
+            .type_line(&format!("%{p}"), "echo busy")
             .expect("type");
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -450,7 +438,7 @@ async fn the_warm_memory_ceiling_demotes_quiet_unfollowed_panes_and_never_follow
     }
     for p in &panes[2..] {
         s.tmux
-            .run_checked(&["send-keys", "-t", &format!("%{p}"), "echo busy", "Enter"])
+            .type_line(&format!("%{p}"), "echo busy")
             .expect("type");
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -503,13 +491,7 @@ async fn colors_a_program_set_while_cold_survive_the_attach() {
     }
     until_state(&c, pane, api::MirrorState::Cold, "cold").await;
     s.tmux
-        .run_checked(&[
-            "send-keys",
-            "-t",
-            &format!("%{pane}"),
-            "printf '\\033]11;#402020\\007'",
-            "Enter",
-        ])
+        .type_line(&format!("%{pane}"), "printf '\\033]11;#402020\\007'")
         .expect("type");
     let deadline = Instant::now() + Duration::from_secs(10);
     while s
@@ -603,15 +585,7 @@ async fn a_looking_tap_keeps_its_pane_warm(level: api::TapLevel) {
     else {
         panic!("tap")
     };
-    s.tmux
-        .run_checked(&[
-            "send-keys",
-            "-t",
-            &format!("%{pane}"),
-            "for i in 1 2 3 4 5 6; do printf '\\033]2;step-%s\\007line-%s\\n' $i $i; sleep 1.5; done",
-            "Enter",
-        ])
-        .expect("type");
+    s.tmux.type_line(&format!("%{pane}"), "for i in 1 2 3 4 5 6; do printf '\\033]2;step-%s\\007line-%s\\n' $i $i; sleep 1.5; done").expect("type");
 
     let want: Vec<String> = (1..=6)
         .map(|i| {

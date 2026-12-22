@@ -148,17 +148,8 @@ async fn heavy_concurrent_output_reaches_every_mirror_in_order() {
     for p in &panes {
         let t = format!("%{}", p.0);
         h.server
-            .run_checked(&[
-                "send-keys",
-                "-t",
-                &t,
-                "-l",
-                &format!("seq 1 {N}; echo DONE-{}", p.0),
-            ])
+            .type_line(&t, &format!("seq 1 {N}; echo DONE-{}", p.0))
             .expect("type");
-        h.server
-            .run_checked(&["send-keys", "-t", &t, "Enter"])
-            .expect("enter");
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     for p in &panes {
@@ -219,12 +210,7 @@ async fn a_respawned_pane_gets_a_new_mirror_and_old_results_are_gone() {
     let mut h = start(2).await;
     let pane = h.panes()[1];
     let t = format!("%{}", pane.0);
-    h.server
-        .run_checked(&["send-keys", "-t", &t, "-l", "echo before-respawn"])
-        .expect("type");
-    h.server
-        .run_checked(&["send-keys", "-t", &t, "Enter"])
-        .expect("enter");
+    h.server.type_line(&t, "echo before-respawn").expect("type");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while !h
         .mirror_lines(pane)
@@ -334,17 +320,8 @@ async fn journal_retention_holds_per_pane_and_per_host_under_load() {
     for p in &panes {
         let t = format!("%{}", p.0);
         h.server
-            .run_checked(&[
-                "send-keys",
-                "-t",
-                &t,
-                "-l",
-                &format!("seq 1 40000; echo DONE-{}", p.0),
-            ])
+            .type_line(&t, &format!("seq 1 40000; echo DONE-{}", p.0))
             .expect("type");
-        h.server
-            .run_checked(&["send-keys", "-t", &t, "Enter"])
-            .expect("enter");
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     for p in &panes {
@@ -429,18 +406,7 @@ async fn a_busy_pane_that_is_looked_at_all_the_time_keeps_reaching_its_mirror() 
     let t = format!("%{}", pane.0);
     // Output without pauses (a line every 0.1 ms or so), at a rate any build
     // of the mirror keeps up with.
-    h.server
-        .run_checked(&[
-            "send-keys",
-            "-t",
-            &t,
-            "-l",
-            "perl -e 'use Time::HiRes; $|=1; for ($i = 0; ; $i++) { print qq(busy line $i\\n); Time::HiRes::usleep(100) }'",
-        ])
-        .expect("type");
-    h.server
-        .run_checked(&["send-keys", "-t", &t, "Enter"])
-        .expect("enter");
+    h.server.type_line(&t, "perl -e 'use Time::HiRes; $|=1; for ($i = 0; ; $i++) { print qq(busy line $i\\n); Time::HiRes::usleep(100) }'").expect("type");
     let host = h.host.clone();
     let looking = tokio::spawn(async move {
         loop {

@@ -128,13 +128,9 @@ exec /bin/sh -c "exec $3"
         Two::kill(&std::fs::read_to_string(self.root.join("bridge-pid")).expect("bridge pid"));
     }
 
+    /// Type a command line into the far pane once its shell waits for one.
     fn type_far(&self, line: &str) {
-        self.far
-            .run_checked(&["send-keys", "-t", "main", "-l", line])
-            .expect("type");
-        self.far
-            .run_checked(&["send-keys", "-t", "main", "Enter"])
-            .expect("enter");
+        self.far.type_line("main", line).expect("type");
     }
 }
 
@@ -1299,6 +1295,8 @@ async fn a_forward_reaches_the_hosts_loopback_and_closes_with_its_last_hold() {
         .collect();
     let mut worst = Duration::ZERO;
     for i in 0..10 {
+        // The wait for the shell is not part of the echo's time.
+        two.far.wait_prompt("main").expect("prompt");
         let t = Instant::now();
         two.type_far(&format!("echo mark-$(({i}+100))"));
         let want = format!("\nmark-{}", i + 100);

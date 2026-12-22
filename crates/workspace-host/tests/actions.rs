@@ -263,6 +263,9 @@ async fn every_action_reports_what_tmux_shows_afterwards() {
     assert!(completed(&r).contains("delivered 11 bytes"), "{r:?}");
     h.wait_for_text(second, "bytes-^A-ok").await;
 
+    // Keys for a shell: typed once it is at its prompt, so that their
+    // output starts a line.
+    h.server.wait_prompt(&format!("%{first}")).expect("prompt");
     let r = actions
         .submit(
             &mut h.ep,
