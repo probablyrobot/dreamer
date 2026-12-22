@@ -209,10 +209,6 @@ dream app install counter --dev
 dream app launch local.counter
 ```
 
-Without the capability the app still runs; the terminal's place in it
-says `refused` and why. After changing the two files, install and launch
-once more.
-
 Launching again never piles up windows. If nothing changed, it selects
 the window that is open. After a new install it starts the app again in
 that window, and the terminals in it keep running. Only a changed layout
@@ -249,6 +245,10 @@ app({
   },
 });
 ```
+
+Without the capability the app still runs; the terminal's place in it
+says `refused` and why. After changing the two files, install and launch
+once more.
 
 After it opens, the window is an ordinary tmux window. Move, resize, or
 close panes as you like. When the last view pane of a window app closes,

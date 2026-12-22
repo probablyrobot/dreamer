@@ -198,7 +198,7 @@ rest:
 | tmux sessions, windows, panes, and their programs | Untouched |
 | Pane mirrors | Rebuilt from tmux as each pane is next needed ([tmux-bootstrap.md](tmux-bootstrap.md)) |
 | App instances that have a view pane open (window apps, pinned apps) | Started again, as the installed version; their view panes reconnect by themselves ([termapp.md](termapp.md#after-a-restart)) |
-| A pane app | Shows its last screen, marked stale, until it is launched again |
+| A pane app | Keeps running; it reconnects by itself with the grant it had, its last screen marked stale until then ([termapp.md](termapp.md#after-a-restart)) |
 | Pinned panes | Kept; new windows get them as before |
 | The harness drawer | Its pane is found again by its tmux tag |
 | Agent sessions | The transcript is kept; a session resumes when it is next sent a prompt ([agent-sessions.md](agent-sessions.md#transcripts-and-restarts)) |

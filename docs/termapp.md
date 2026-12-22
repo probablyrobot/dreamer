@@ -1233,8 +1233,10 @@ layout:
 ```
 
 - **The grammar is the workspace file's** for one window
-  ([workspaces.md](workspaces.md)): `name`, and either `layout` (with
-  `split`, `panes`, and `size`) or `panes` with `arrange`.
+  ([workspaces.md](workspaces.md)): `name` (the app's id when left
+  out), `env` (variables for every terminal in it), and either `layout`
+  (with `split`, `panes`, and `size`) or `panes` with `arrange`. At
+  least one pane shows a view.
 - **A pane is a view or a terminal.** A view pane is `view: NAME` (`main`
   for the main view), with `size`, `title`, and `focus` only. A terminal
   pane takes `run`, `exec`, `shell`, `cwd`, `env`, `title`, `keep`, and

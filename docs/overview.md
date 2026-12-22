@@ -85,7 +85,7 @@ You can point Dreamer at another tmux server instead
 | When this happens | Your shells and programs | Agent sessions | Apps |
 | --- | --- | --- | --- |
 | You close the window or quit the desktop app | Keep running | Keep running | Keep running |
-| The daemon restarts (`dream restart`, an update) | Keep running | The conversation is kept; the session resumes when you next use it | An app instance that has a view pane open comes back by itself, and its panes reconnect. A simple pane app shows its last screen until you start it again |
+| The daemon restarts (`dream restart`, an update) | Keep running | The conversation is kept; the session resumes when you next use it | An app instance that has a view pane open comes back by itself, and its panes reconnect. A simple pane app keeps running and reconnects by itself with the grant it had |
 | tmux itself stops, or the machine reboots | End | The conversation is kept | End; a [workspace](workspaces.md) file brings your layout back |
 
 ## Apps
