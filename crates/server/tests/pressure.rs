@@ -12,15 +12,28 @@ use tmux_backend::server::tmux_program;
 
 const EXE: &str = env!("CARGO_BIN_EXE_dreamerd");
 
+/// One of these tests at a time. Each floods a pane and times typing into
+/// another, so side by side they time each other's floods as well: with
+/// three copies of this file running at once, the flood of the first test
+/// was read at 0.2 to 0.5 MB/s and the test failed eight times in nine;
+/// with one test of each copy at a time, once in eighteen (#636).
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Setup {
     root: PathBuf,
     tmux: TmuxServer,
     daemon: Child,
+    /// Let go last, once this test's tmux server and daemon are gone.
+    _turn: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Setup {
     /// Two panes: %0 and %1, both running /bin/sh.
     fn new(env: &[(&str, &str)]) -> Setup {
+        // A test that failed in its turn leaves nothing the next one uses.
+        let turn = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let root = PathBuf::from(format!(
             "/tmp/drm-pr-{}-{}",
@@ -49,7 +62,12 @@ impl Setup {
             cmd.env(k, v);
         }
         let daemon = cmd.spawn().expect("dreamerd");
-        Setup { root, tmux, daemon }
+        Setup {
+            root,
+            tmux,
+            daemon,
+            _turn: turn,
+        }
     }
 
     fn socket(&self) -> PathBuf {
@@ -212,7 +230,7 @@ async fn a_flooding_pane_and_a_stalled_subscriber_do_not_delay_another_pane() {
     );
     assert!(
         p95(&busy) < Duration::from_millis(250).max(p95(&quiet) * 5),
-        "input to a quiet pane was delayed by a busy one: p95 {:?} (quiet {:?})",
+        "input to a quiet pane was delayed by a busy one: p95 {:?} (quiet {:?}); every round trip: {busy:?}",
         p95(&busy),
         p95(&quiet)
     );
@@ -399,9 +417,15 @@ async fn a_pane_that_keeps_outrunning_its_mirror_stays_paused_and_catches_up_laz
     // mirror again right after each re-attach. It must then stay paused
     // (stale) and be caught up about once a second, never captured over
     // and over: each capture stalls every other pane on the connection.
+    // It goes stale only by holding the whole backlog again within a
+    // second of an attach. A flood fills 8 MiB that fast on a quiet
+    // machine only: on a loaded one %0 was attached again every two or
+    // three seconds and never went stale (#636), so the backlog here is
+    // one that a slow flood fills too.
     let s = Setup::new(&[
         ("DREAMER_MIRROR_WORKERS", "2"),
         ("DREAMER_TEST_SLOW_PANE", "0:2000"),
+        ("DREAMER_TEST_BACKLOG", "262144"),
     ]);
     let c = s.client().await;
     s.type_into(0, "echo A''READY");
