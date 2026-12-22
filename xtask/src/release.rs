@@ -139,8 +139,7 @@ fn step(root: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    const USAGE: &str =
-        "usage: cargo xtask release vX.Y.Z [--sign IDENTITY] [--notarize PROFILE] [--resume]";
+    const USAGE: &str = "usage: cargo xtask release vX.Y.Z [--sign IDENTITY] [--notarize PROFILE | --notarize-key FILE --notarize-key-id ID --notarize-issuer ISSUER] [--resume]";
     let (tag, rest) = match args.split_first() {
         Some((t, rest)) if t.starts_with('v') => (t.clone(), rest),
         _ => return Err(USAGE.into()),
@@ -154,19 +153,35 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .spawn();
     // Every release is Developer ID signed and notarized. The identity is
     // the keychain's one Developer ID Application identity unless named;
-    // the notary profile is `dreamer-notary` unless named.
+    // the notary service is signed in to with the keychain profile
+    // `dreamer-notary` unless another profile, or an API key, is named.
     let mut identity = None;
-    let mut profile = DEFAULT_NOTARY_PROFILE.to_owned();
+    let mut profile = None;
+    let mut key = crate::package::NotaryKeyArgs::default();
     let mut resume = false;
     let mut iter = rest.iter();
     while let Some(a) = iter.next() {
         match a.as_str() {
             "--resume" => resume = true,
             "--sign" => identity = Some(iter.next().ok_or(USAGE)?.clone()),
-            "--notarize" => profile = iter.next().ok_or(USAGE)?.clone(),
+            "--notarize" => profile = Some(iter.next().ok_or(USAGE)?.clone()),
+            "--notarize-key" => key.path = Some(iter.next().ok_or(USAGE)?.clone()),
+            "--notarize-key-id" => key.id = Some(iter.next().ok_or(USAGE)?.clone()),
+            "--notarize-issuer" => key.issuer = Some(iter.next().ok_or(USAGE)?.clone()),
             _ => return Err(USAGE.into()),
         }
     }
+    let notary = match (profile, key.finish()?) {
+        (Some(_), Some(_)) => {
+            return Err(
+                "--notarize and --notarize-key are two ways to do the same thing; give one".into(),
+            );
+        }
+        (None, Some(key)) => key,
+        (profile, None) => crate::package::Notary::Profile(
+            profile.unwrap_or_else(|| DEFAULT_NOTARY_PROFILE.to_owned()),
+        ),
+    };
     if !cfg!(target_os = "macos") {
         return Err("the release runs on the development Mac (it builds the macOS zip)".into());
     }
@@ -245,7 +260,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
 
     if !resume {
-        build_and_tag(&root, &out, &tag, &commit, identity, &profile)?;
+        build_and_tag(&root, &out, &tag, &commit, identity, &notary)?;
     }
     finish(&root, &out, &tag, &commit)
 }
@@ -257,7 +272,7 @@ fn build_and_tag(
     tag: &str,
     commit: &str,
     identity: Option<String>,
-    profile: &str,
+    notary: &crate::package::Notary,
 ) -> Result<(), String> {
     let root = root.to_path_buf();
     let identity = match identity {
@@ -265,52 +280,51 @@ fn build_and_tag(
         None => developer_id_identity()?,
     };
     // The credentials are checked before anything is built or tagged.
-    sh(
-        &root,
-        "xcrun",
-        &["notarytool", "history", "--keychain-profile", profile],
-    )
-    .map_err(|e| {
-        format!(
+    let mut history = vec!["notarytool".to_owned(), "history".to_owned()];
+    history.extend(notary.tool_args());
+    let history: Vec<&str> = history.iter().map(String::as_str).collect();
+    sh(&root, "xcrun", &history).map_err(|e| match notary {
+        crate::package::Notary::Profile(profile) => format!(
             "notary profile `{profile}` does not work ({e}); store it once with \
-             `xcrun notarytool store-credentials {profile} --apple-id APPLE_ID --team-id TEAMID`"
-        )
+             `xcrun notarytool store-credentials {profile} --apple-id APPLE_ID --team-id TEAMID`. \
+             A keychain profile cannot be read while the screen is locked; \
+             `--notarize-key` signs in with an API key file instead"
+        ),
+        crate::package::Notary::Key { .. } => {
+            format!("the notary service refused {notary} ({e}); check the key file, its ID, and the issuer")
+        }
     })?;
-    println!("release: signing with {identity}, notarizing with profile {profile}");
+    println!("release: signing with {identity}, notarizing with {notary}");
+    let notary_args = notary.xtask_args();
+    let with_notary = |head: &[&str]| -> Vec<String> {
+        head.iter()
+            .map(|s| (*s).to_owned())
+            .chain(notary_args.iter().cloned())
+            .collect()
+    };
+    let step_with_notary = |head: &[&str]| -> Result<(), String> {
+        let args = with_notary(head);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        step(&root, &args)
+    };
 
     // 1. The Mac's artifacts, from nothing.
     let _ = std::fs::remove_dir_all(out);
-    step(
-        &root,
-        &[
-            "package",
-            "--platform",
-            "macos",
-            "--sign",
-            &identity,
-            "--notarize",
-            profile,
-        ],
-    )?;
+    step_with_notary(&["package", "--platform", "macos", "--sign", &identity])?;
     // Chromium under the hardened runtime: the signed component draws pages.
     crate::web::smoke_packaged(true)?;
     step(&root, &["package", "--fresh", "--platform", "macos"])?;
     // The macOS server archive, for installing on a Mac over SSH: its
     // executables signed as the app's are.
-    step(
-        &root,
-        &[
-            "package",
-            "--platform",
-            "server",
-            "--target",
-            "aarch64-apple-darwin",
-            "--sign",
-            &identity,
-            "--notarize",
-            profile,
-        ],
-    )?;
+    step_with_notary(&[
+        "package",
+        "--platform",
+        "server",
+        "--target",
+        "aarch64-apple-darwin",
+        "--sign",
+        &identity,
+    ])?;
     step(
         &root,
         &[

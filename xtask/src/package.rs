@@ -74,6 +74,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut fresh = false;
     let mut arch = crate::fresh::native_arch().to_owned();
     let mut signing = Signing::default();
+    let mut key = NotaryKeyArgs::default();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -89,14 +90,39 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 signing.identity = Some(iter.next().ok_or("--sign needs an identity")?.clone());
             }
             "--notarize" => {
-                signing.notary = Some(
+                signing.notary = Some(Notary::Profile(
                     iter.next()
                         .ok_or("--notarize needs a notarytool keychain profile")?
+                        .clone(),
+                ));
+            }
+            "--notarize-key" => {
+                key.path = Some(iter.next().ok_or("--notarize-key needs a file")?.clone());
+            }
+            "--notarize-key-id" => {
+                key.id = Some(
+                    iter.next()
+                        .ok_or("--notarize-key-id needs a value")?
+                        .clone(),
+                );
+            }
+            "--notarize-issuer" => {
+                key.issuer = Some(
+                    iter.next()
+                        .ok_or("--notarize-issuer needs a value")?
                         .clone(),
                 );
             }
             other => return Err(format!("unknown package argument `{other}`")),
         }
+    }
+    if let Some(key) = key.finish()? {
+        if signing.notary.is_some() {
+            return Err(
+                "--notarize and --notarize-key are two ways to do the same thing; give one".into(),
+            );
+        }
+        signing.notary = Some(key);
     }
     if signing.notary.is_some() && signing.identity.is_none() {
         return Err(
@@ -188,8 +214,94 @@ pub struct Signing {
     /// A Developer ID Application identity, as `codesign --sign` takes it
     /// (its name or SHA-1).
     pub identity: Option<String>,
+    /// How Apple's notary service is signed in to.
+    pub notary: Option<Notary>,
+}
+
+/// The credentials `notarytool` signs in to Apple's notary service with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notary {
     /// A keychain profile made with `xcrun notarytool store-credentials`.
-    pub notary: Option<String>,
+    /// The keychain item cannot be read while the screen is locked.
+    Profile(String),
+    /// An App Store Connect API key: its `.p8` file, its key ID, and the
+    /// team's issuer ID. A file, so it works with the screen locked.
+    Key {
+        path: String,
+        id: String,
+        issuer: String,
+    },
+}
+
+impl Notary {
+    /// The arguments that sign `notarytool` in.
+    pub fn tool_args(&self) -> Vec<String> {
+        match self {
+            Notary::Profile(p) => vec!["--keychain-profile".into(), p.clone()],
+            Notary::Key { path, id, issuer } => vec![
+                "--key".into(),
+                path.clone(),
+                "--key-id".into(),
+                id.clone(),
+                "--issuer".into(),
+                issuer.clone(),
+            ],
+        }
+    }
+
+    /// The same credentials as `cargo xtask package` and `release` take
+    /// them.
+    pub fn xtask_args(&self) -> Vec<String> {
+        match self {
+            Notary::Profile(p) => vec!["--notarize".into(), p.clone()],
+            Notary::Key { path, id, issuer } => vec![
+                "--notarize-key".into(),
+                path.clone(),
+                "--notarize-key-id".into(),
+                id.clone(),
+                "--notarize-issuer".into(),
+                issuer.clone(),
+            ],
+        }
+    }
+}
+
+impl std::fmt::Display for Notary {
+    /// For a progress line: never the key itself, which is a file's
+    /// contents and is not read here.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Notary::Profile(p) => write!(f, "keychain profile {p}"),
+            Notary::Key { id, .. } => write!(f, "API key {id}"),
+        }
+    }
+}
+
+/// The three `--notarize-key…` arguments as they are read: all or none.
+#[derive(Debug, Default)]
+pub struct NotaryKeyArgs {
+    pub path: Option<String>,
+    pub id: Option<String>,
+    pub issuer: Option<String>,
+}
+
+impl NotaryKeyArgs {
+    /// The key, when all three were given; `None` when none was.
+    pub fn finish(self) -> Result<Option<Notary>, String> {
+        match (self.path, self.id, self.issuer) {
+            (None, None, None) => Ok(None),
+            (Some(path), Some(id), Some(issuer)) => {
+                if !Path::new(&path).is_file() {
+                    return Err(format!("--notarize-key: no file at {path}"));
+                }
+                Ok(Some(Notary::Key { path, id, issuer }))
+            }
+            _ => Err(
+                "an API key needs all of --notarize-key FILE, --notarize-key-id ID, and --notarize-issuer ISSUER"
+                    .into(),
+            ),
+        }
+    }
 }
 
 /// The macOS release artifacts in `out`: the base app (built with web
@@ -1344,9 +1456,9 @@ fn developer_id_sign_app(app: &Path, identity: &str) -> Result<(), String> {
 }
 
 /// Submit `path` (an app or a directory of them), zipped, to Apple's
-/// notary service with keychain `profile`, and wait for the verdict. On
+/// notary service, signed in as `notary` says, and wait for the verdict. On
 /// anything but Accepted, the service's log says why.
-pub fn notarize(path: &Path, out: &Path, profile: &str) -> Result<(), String> {
+pub fn notarize(path: &Path, out: &Path, notary: &Notary) -> Result<(), String> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1364,13 +1476,8 @@ pub fn notarize(path: &Path, out: &Path, profile: &str) -> Result<(), String> {
     let submitted = Command::new("xcrun")
         .args(["notarytool", "submit"])
         .arg(&upload)
-        .args([
-            "--keychain-profile",
-            profile,
-            "--wait",
-            "--output-format",
-            "json",
-        ])
+        .args(notary.tool_args())
+        .args(["--wait", "--output-format", "json"])
         .output()
         .map_err(|e| format!("xcrun notarytool: {e}"));
     let _ = std::fs::remove_file(&upload);
@@ -1395,7 +1502,8 @@ pub fn notarize(path: &Path, out: &Path, profile: &str) -> Result<(), String> {
     );
     if let Some(id) = reply["id"].as_str()
         && let Ok(log) = Command::new("xcrun")
-            .args(["notarytool", "log", id, "--keychain-profile", profile])
+            .args(["notarytool", "log", id])
+            .args(notary.tool_args())
             .output()
     {
         why.push_str(&format!(
@@ -1734,6 +1842,56 @@ pub fn smoke_from_zip(zip: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::graphical;
+    use super::{Notary, NotaryKeyArgs};
+
+    #[test]
+    fn an_api_key_needs_its_file_its_id_and_the_issuer() {
+        assert_eq!(NotaryKeyArgs::default().finish(), Ok(None));
+        let file = std::env::temp_dir().join(format!("dreamer-notary-key-{}", std::process::id()));
+        std::fs::write(&file, "not a key").expect("a temporary file");
+        let path = file.to_string_lossy().into_owned();
+        let partial = NotaryKeyArgs {
+            path: Some(path.clone()),
+            id: Some("KEYID".into()),
+            issuer: None,
+        };
+        assert!(
+            partial
+                .finish()
+                .expect_err("no issuer")
+                .contains("--notarize-issuer")
+        );
+        let whole = NotaryKeyArgs {
+            path: Some(path.clone()),
+            id: Some("KEYID".into()),
+            issuer: Some("ISSUER".into()),
+        };
+        let key = whole.finish().expect("all three").expect("a key");
+        assert_eq!(
+            key.tool_args(),
+            [
+                "--key",
+                path.as_str(),
+                "--key-id",
+                "KEYID",
+                "--issuer",
+                "ISSUER"
+            ]
+        );
+        // What a progress line says names the key, not where it is kept.
+        assert_eq!(key.to_string(), "API key KEYID");
+        std::fs::remove_file(&file).expect("the file removed");
+        let missing = NotaryKeyArgs {
+            path: Some(path),
+            id: Some("KEYID".into()),
+            issuer: Some("ISSUER".into()),
+        };
+        assert!(missing.finish().expect_err("no file").contains("no file"));
+        assert_eq!(
+            Notary::Profile("p".into()).tool_args(),
+            ["--keychain-profile", "p"]
+        );
+    }
 
     #[test]
     fn graphical_libraries_are_recognized_and_system_ones_are_not() {
