@@ -274,7 +274,7 @@ async fn a_one_mib_paste_arrives_byte_for_byte() {
         r.bytes as usize, N,
         "not bracketed: the program did not ask"
     );
-    assert_eq!(r.batches, 64, "16 KiB per tmux batch");
+    assert_eq!(r.batches, 512, "2 KiB per tmux batch");
     s.wait_line("PASTED");
     let got = std::fs::read(&out).expect("pasted file");
     assert_eq!(got.len(), N);

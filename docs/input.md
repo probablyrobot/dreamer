@@ -348,8 +348,12 @@ In smoke mode, an open is recorded instead of launching a browser.
 
 Encoded bytes reach the pane through tmux's literal-byte path
 (`send-keys -H`):
-- in batches of 64 commands of 256 bytes (16 KiB per batch);
+- in batches of 8 commands of 256 bytes (2 KiB per batch);
 - each batch acknowledged before the next is sent.
+
+tmux runs a batch without yielding, so input to every other pane waits
+for the one under way. A batch is kept small for that reason: see
+[daemon.md](daemon.md#under-pressure).
 
 Large input is never one unbounded command line and is never reordered.
 The daemon delivers one input event at a time, so a paste cannot

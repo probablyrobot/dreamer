@@ -270,6 +270,7 @@ demand.
 | `DREAMER_TEST_ABORT_AFTER_DISPATCH` | Abort the process right after an action reaches tmux, to test crash recovery |
 | `DREAMER_TEST_PASTE_TOTAL` | What all unfinished pastes may hold together, in bytes (default 128 MiB), to test the limit |
 | `DREAMER_TEST_SLOW_PANE` | `PANE:MICROS`: sleep that long before applying each output chunk of that pane, so it outruns its mirror |
+| `DREAMER_TEST_BACKLOG` | Output held for a pane before it has outrun its mirror, in bytes (default 8 MiB), so a slow flood outruns it too |
 | `DREAMER_MIRROR_WORKERS` | Number of mirror owner threads (default: cores, 1 to 4). The pressure test sets 1 so two panes share an owner |
 | `DREAMER_SSH` | The `ssh` program the coordinator runs (default `ssh` from `PATH`). Tests point it at a stand-in so no real SSH configuration is used |
 | `DREAMER_SERVER_ARTIFACTS` | A directory of server archives for `hosts.install` to use, with no download (default: `share/dreamer/server` beside the daemon, then the downloaded ones, then this version's release; see [remote.md](remote.md#where-the-archive-comes-from)) |
@@ -286,7 +287,9 @@ One busy pane must not slow down another:
 - **Input lanes.** Input is delivered one event at a time per pane, so a
   paste is never interleaved with other input to the same pane. Each pane
   has its own lane: a large paste into one pane never holds up typing in
-  another.
+  another. tmux itself runs one command line at a time, so a paste goes
+  to it 2 KiB at a time ([input.md](input.md#delivery)), and typing in
+  another pane waits for at most one such line.
 - **Stalled subscribers.** A subscriber that stops reading is ended as
   `lagged` when its queue fills. The pane's owner never waits for it (see
   [mirrors.md](mirrors.md)).
@@ -325,6 +328,19 @@ mirror shows the output.
 | --- | --- | --- | --- | --- |
 | debug, before per-pane lanes | Apple M3 Max (Mac15,11), 36 GiB, macOS 27.2 | 8.5 ms | 19.7 s (waited for the whole paste) | 2.3 MB/s |
 | debug, per-pane lanes | same | 8.7 ms | 38.7 ms | 5.1 MB/s |
+| debug, a paste sent 16 KiB to a tmux command line | Apple M1 Ultra (Mac13,2), 128 GiB, macOS 27.2.1 | 8.0 to 8.5 ms | 14.9, 55.1 and 61.6 ms (three runs) | 4.9 to 14.0 MB/s |
+| debug, 2 KiB to a line | same | 8.6 to 9.7 ms | 20.2 to 25.6 ms (five runs) | 9.8 to 13.0 MB/s |
+
+With twenty round trips the p95 is the slowest one, and under pressure
+the slowest one waits for tmux: tmux runs one command line at a time, and
+a line of the paste was under way. tmux 3.8a alone, with no Dreamer,
+takes 88 ms for a line of 64 `send-keys -H` commands of 256 bytes each to
+a pane running `yes`, 22 ms for 16 commands and 5.6 ms for 4 (the same
+machine): about 5 µs a byte, however the bytes are divided. So the size
+of a line sets how long typing in another pane can wait, and not how long
+the paste takes: the 8 MiB took 30 to 40 s at 16 KiB to a line and 27 to
+29 s at 2 KiB. On a loaded Linux x86-64 CI machine one round trip took
+257 ms at 16 KiB.
 
 A second test, `a_pane_that_outruns_its_mirror_is_reattached_without_stalling_others`,
 puts %0 and %1 on separate workers. It makes %0's output slow to apply
@@ -344,11 +360,19 @@ Each re-attach's fresh capture shares the tmux command channel with %1's
 input. Holding a backlog first makes re-attaches rarer, and that is
 where most of the improvement comes from.
 
-Both tests fail if the p95 under pressure exceeds 250 ms or five times the
-quiet p95, whichever is larger. These numbers come from a debug-build
-test, not the benchmark harness. They show the property, not
-performance. Delivering a paste costs about 0.4 MiB/s through tmux's
-literal-byte path (`send-keys -H`); that is the next thing to measure.
+The bound is 250 ms or five times the quiet p95, whichever is larger. The
+first test fails if its slowest round trip under pressure exceeds it. The
+second fails if more than two of its twenty do, or if one takes 2 s: the
+round trip under way when %0 is captured again waits for tmux to write
+the capture out. These numbers come from a debug-build test, not the
+benchmark harness. They show the property, not performance.
+
+The tests of this file run one at a time. Each floods a pane, so side by
+side they time each other's floods: with three copies of the file running
+at once on the machine above, the first test's flood was read at 0.2 to
+0.5 MB/s and the test failed in eight of nine runs; with one test of each
+copy at a time it was read at 0.7 to 9.8 MB/s, and failed in one of
+eighteen.
 
 ## Diagnostics
 

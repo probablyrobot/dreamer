@@ -21,6 +21,20 @@ use crate::{Control, MirrorState, SessionClients, worker_of};
 /// Absorbs bursts without a re-capture.
 const BACKLOG_BYTES: usize = 8 << 20;
 
+/// [`BACKLOG_BYTES`], or `DREAMER_TEST_BACKLOG` for tests: a pane goes
+/// stale only when it holds this much again within
+/// [`CATCH_UP_INTERVAL`] of an attach, and on a loaded machine a flood is
+/// too slow to hold 8 MiB in a second.
+fn backlog_limit() -> usize {
+    static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        std::env::var("DREAMER_TEST_BACKLOG")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(BACKLOG_BYTES)
+    })
+}
+
 /// Attaches in progress at once; more wait their turn. Each attach is a
 /// few command batches on the shared control connection, whose queue is
 /// bounded: hundreds of new panes at once would overflow it.
@@ -639,7 +653,7 @@ impl Router {
             queue.push_back((record, at));
         }
         let held = *bytes;
-        if held > BACKLOG_BYTES {
+        if held > backlog_limit() {
             self.outran(pane, s.generation);
         }
     }
@@ -1387,7 +1401,7 @@ impl Router {
                 // instead of waiting for the next tick.
                 self.drain_pane(pane);
                 let held = self.backlog.get(&pane).map_or(0, |(_, b)| *b);
-                if held > BACKLOG_BYTES {
+                if held > backlog_limit() {
                     self.outran(pane, generation);
                 }
             }

@@ -517,9 +517,15 @@ pub async fn rename_session(
 }
 
 /// Bytes per `send-keys -H` command and commands per batch: a batch is
-/// one bounded command line (16 KiB of input).
+/// one bounded command line (2 KiB of input). tmux runs a line without
+/// yielding and takes about 5 µs for each byte sent this way, so every
+/// other pane waits for a batch under way: 16 KiB to a line held a
+/// keystroke into another pane for 90 ms on a quiet machine and a quarter
+/// of a second on a loaded one, all through a large paste. 2 KiB holds it
+/// for about 11 ms, and the paste is delivered no slower: the time is
+/// tmux's per byte, not the batches'.
 const SEND_CHUNK: usize = 256;
-const SEND_BATCH: usize = 64;
+const SEND_BATCH: usize = 8;
 
 /// Exact bytes to the pane's program (`send-keys -H`). Large input goes in
 /// bounded batches, each acknowledged before the next is sent, so nothing
