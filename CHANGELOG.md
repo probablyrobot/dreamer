@@ -9,6 +9,52 @@ and have no release.
 Under each version, "Internal" lists changes to the tests, the gate, the
 benchmarks, and the release process that do not change what Dreamer does.
 
+## 0.29.0 (2026-12-22)
+
+- A job's pane is set to stay before its program starts. A program that
+  ended at once could take its pane, and its output, with it if the
+  daemon was slow to tell tmux to keep the pane. If the pane cannot be
+  kept, the job is not started and `jobs.start` or `terminal.run` says
+  why (#868).
+- `terminal.run` answers at once when its pane is gone and says the
+  output was lost (`output_lost`). Before, it waited ten seconds and
+  answered with no output. The API is 1.93 (#868).
+- Typing in one pane is no longer held behind a large paste into
+  another. A paste goes to tmux in lines of 2 KiB, not 16 KiB; tmux
+  finishes a line before it does anything else, which took about 88 ms
+  for the larger lines on the development Mac. `InputResult.batches` is
+  eight times larger for the same paste (#873).
+- `dream app` shows every option its commands take: `--session` for
+  `app view` and `app preview --png`, `--pane`, `--ttl-ms` and `--name`
+  for `app run`, `--timeout` for `app verify`, and `--quiet` for
+  `app repo update` (#866).
+- The documentation says what a pane app does when the daemon restarts
+  (it keeps running and reconnects with the grant it had), lists
+  `apps.open_window` among the owner's methods, and covers a window
+  app's `env`, its default name, and that one pane must show a view
+  (#864).
+
+Internal:
+
+- A release can notarize with an App Store Connect API key file
+  (`--notarize-key`, `--notarize-key-id`, `--notarize-issuer`), which
+  works while the Mac's screen is locked; the keychain profile cannot be
+  read then (#860).
+- The build report's macOS SDK field is the SDK's version, or "unknown"
+  with the reason. In the 0.28.2 report it held a line of `xcodebuild`
+  output (#861).
+- Tests, the gate, and the desktop's on-screen checks type into a shell
+  only when it is at its prompt. Typed earlier, the terminal's echo
+  could share a line with the output a check compares (#863, #869,
+  #872).
+- The Kosmonaut test server is ready when it says it listens. A
+  connection its port accepted could come from something else, so a test
+  went on before the server had bound (#870).
+- The pressure tests run one at a time and no longer time each other,
+  and the test of a pane that stays paused uses a smaller backlog (#873).
+- The test of a run in its own pane no longer depends on how fast the
+  daemon keeps the pane (#862, #868).
+
 ## 0.28.2 (2026-12-21)
 
 - A window open on two desktops takes its size from the one you are using.
