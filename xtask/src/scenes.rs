@@ -209,6 +209,9 @@ pub const WEB_PAGE_COLOR: u32 = 0x3a_7d_44;
 pub const COMPONENTS_APP: &str = "examples/apps/components/app.toml";
 
 pub(crate) fn build(root: &Path) -> Result<(), String> {
+    if crate::gate::prebuilt() {
+        return Ok(());
+    }
     let build = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .args([
             "build",

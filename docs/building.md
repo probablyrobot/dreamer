@@ -93,6 +93,10 @@ Reports are written to `target/gate/<platform>/<tree>-<mode>.json`. A
 check that needs a display records "not run" when the screen is locked;
 it does not pass silently.
 
+On a Mac, the checks that drive windows can run in a virtual Mac instead
+of on your screen, so that the screen can be locked or in use while they
+run: see [mac-gate-guest.md](mac-gate-guest.md).
+
 Pull requests run formatting, lints, the build, and the tests on x86-64
 Linux in GitHub Actions. The slower Linux checks run weekly, on version
 tags, and on demand.

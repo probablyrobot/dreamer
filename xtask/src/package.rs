@@ -1787,11 +1787,16 @@ pub fn signing_state(app: &Path) -> (String, String, bool) {
         _ => field("Authority=").unwrap_or_else(|| "unsigned".to_owned()),
     };
     let team = field("TeamIdentifier=").unwrap_or_else(|| "not set".to_owned());
-    let stapled = Command::new("xcrun")
-        .args(["stapler", "validate", "-q"])
-        .arg(app)
-        .status()
-        .is_ok_and(|s| s.success());
+    // Only a Developer ID signature can have a ticket. `xcrun` is one of
+    // the developer tools, which the gate's guest does not have: there it
+    // would only offer to install them, over the windows being checked.
+    let stapled = !matches!(kind.as_str(), "adhoc" | "unsigned")
+        && !crate::gate::prebuilt()
+        && Command::new("xcrun")
+            .args(["stapler", "validate", "-q"])
+            .arg(app)
+            .status()
+            .is_ok_and(|s| s.success());
     (kind, team, stapled)
 }
 
@@ -1824,7 +1829,30 @@ fn record_bundle(app: &Path, zip: &Path, sha256: &str) -> Result<(), String> {
 }
 
 /// Unpack a bundle zip outside the source tree and launch it from there.
+/// Where the host built and verified it ([`crate::gate::prebuilt`]), it
+/// is only launched: the tools that verify a bundle come with the build's.
 pub fn smoke_from_zip(zip: &Path) -> Result<String, String> {
+    let dir = unpacked(zip)?;
+    let app = dir.join("Dreamer.app");
+    let result = if crate::gate::prebuilt() {
+        launch_smoke(&app)
+    } else {
+        verify_bundle(&app).and_then(|()| launch_smoke(&app))
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+/// Unpack a bundle zip outside the source tree and verify what was in it.
+pub fn verify_zip(zip: &Path) -> Result<(), String> {
+    let dir = unpacked(zip)?;
+    let result = verify_bundle(&dir.join("Dreamer.app"));
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+/// `zip` unpacked into a new folder in the temporary directory.
+fn unpacked(zip: &Path) -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join(format!("dreamer-unpacked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1832,11 +1860,24 @@ pub fn smoke_from_zip(zip: &Path) -> Result<String, String> {
         Command::new("ditto").args(["-x", "-k"]).arg(zip).arg(&dir),
         "ditto -x",
     )?;
-    let app = dir.join("Dreamer.app");
-    verify_bundle(&app)?;
-    let result = launch_smoke(&app);
-    let _ = std::fs::remove_dir_all(&dir);
-    result
+    Ok(dir)
+}
+
+/// The base app's zip among the macOS packages in `out`.
+pub fn app_zip_in(out: &Path) -> Result<PathBuf, String> {
+    std::fs::read_dir(out)
+        .map_err(|e| format!("{}: {e}", out.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.starts_with("dreamer-")
+                    && n.ends_with("-apple-darwin.zip")
+                    && !n.starts_with("dreamer-web-")
+                    && !n.starts_with("dreamer-server-")
+            })
+        })
+        .ok_or_else(|| format!("no app zip in {}", out.display()))
 }
 
 #[cfg(test)]

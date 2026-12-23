@@ -21,6 +21,12 @@ Internal:
 - The tests' tmux servers, and the gate's, remove their socket file when
   they stop. tmux leaves it, and tens of thousands had gathered beside
   the developer's own socket (#876).
+- The macOS gate can open its windows in a virtual Mac. With
+  `git config dreamer.gate-guest NAME`, everything is still built on the
+  Mac, and the on-screen stages, the package stage's launch, and a
+  release's packaged web pages are drawn in the tart guest `NAME`, so
+  the Mac's screen can be locked or in use. The report names the guest
+  for each such stage (#855).
 
 ## 0.29.0 (2026-12-22)
 

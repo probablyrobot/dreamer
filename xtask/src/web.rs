@@ -126,6 +126,21 @@ pub fn smoke_packaged(require: bool) -> Result<(), String> {
     }
     let (kind, _, _) = crate::package::signing_state(&app);
     println!("web: {} ({kind})", app.display());
+    // With a guest for the gate's on-screen stages, the packages are drawn
+    // there too: this needs no screen of the host's.
+    if let Some(mut guest) = crate::guest::Guest::configured(&repo_root())? {
+        return match guest.show_packaged(&app, &component, &out.join("web-smoke"))? {
+            true => {
+                println!("web: smoke passed");
+                Ok(())
+            }
+            false if require => Err("web: smoke not run: nothing was drawn in the guest".into()),
+            false => {
+                println!("web: smoke not run: nothing was drawn");
+                Ok(())
+            }
+        };
+    }
     match smoke(&app, &component, &out.join("web-smoke"))? {
         Smoke::Passed(lines) => {
             println!("{}\nweb: smoke passed", lines.join("\n"));
@@ -449,6 +464,74 @@ pub fn bundle(root: &Path, profile: Profile, web: &WebDeps) -> Result<(PathBuf, 
     )?;
     verify_component(&component)?;
     Ok((app, component))
+}
+
+/// Where the built WebAssembly example is kept beside the bundle `app`.
+fn kept_wasm_example(app: &Path) -> PathBuf {
+    app.parent().unwrap_or(app).join("particles")
+}
+
+/// Build the WebAssembly example and keep what runs of it (its manifest
+/// and its `web` directory) beside the bundle `app`, for a smoke run on a
+/// machine that builds nothing. A build that fails leaves none: the
+/// smoke's WebAssembly checks are then not run there, as here.
+pub fn keep_wasm_example(app: &Path) -> Result<(), String> {
+    let kept = kept_wasm_example(app);
+    let _ = std::fs::remove_dir_all(&kept);
+    let Ok(built) = wasm_example(app) else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(&kept).map_err(|e| format!("{}: {e}", kept.display()))?;
+    std::fs::copy(built.join("app.toml"), kept.join("app.toml"))
+        .map_err(|e| format!("copy the example's manifest: {e}"))?;
+    run_checked(
+        Command::new("ditto")
+            .arg(built.join("web"))
+            .arg(kept.join("web")),
+        "ditto",
+    )
+    .map(drop)
+}
+
+/// The app and the component in a folder that holds both.
+pub fn packaged_in(dir: &Path) -> (PathBuf, PathBuf) {
+    (dir.join("Dreamer.app"), dir.join(TOP))
+}
+
+/// The web smoke on the app and the component in the shared folder `dir`
+/// (and the example kept beside them), copied to this machine first; the
+/// captures go to `dir/web-smoke`. `false` when nothing was drawn.
+pub fn smoke_shared(dir: &Path) -> Result<bool, String> {
+    let (app, component) = local_copy(dir)?;
+    let smoke = smoke(&app, &component, &dir.join("web-smoke"));
+    let _ = std::fs::remove_dir_all(app.parent().unwrap_or(&app));
+    match smoke? {
+        Smoke::Passed(lines) => {
+            println!("{}", lines.join("\n"));
+            Ok(true)
+        }
+        Smoke::NotRun(lines) => {
+            println!("{lines}");
+            Ok(false)
+        }
+    }
+}
+
+/// The bundle and the component [`bundle`] left in `root`'s target
+/// directory, copied to this machine's temporary folder, with the kept
+/// example, so that Chromium runs from a disk of this machine's, as an
+/// installed app does, and not from a folder another machine shares.
+pub fn bundled_copy(root: &Path) -> Result<(PathBuf, PathBuf), String> {
+    local_copy(&cargo_target(root).join("web-bundle"))
+}
+
+/// A copy of the folder `from`, which holds an app and its component, in
+/// this machine's temporary folder.
+fn local_copy(from: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let to = std::env::temp_dir().join("dreamer-gate-web-bundle");
+    let _ = std::fs::remove_dir_all(&to);
+    run_checked(Command::new("ditto").arg(from).arg(&to), "ditto")?;
+    Ok(packaged_in(&to))
 }
 
 fn run_checked(cmd: &mut Command, what: &str) -> Result<String, String> {
@@ -908,6 +991,16 @@ const WASM_CHECKS: usize = 3;
 /// deps web` fetched, unless `DREAMER_WASM_BINDGEN` names another; without
 /// either, the one on `PATH`.
 fn wasm_example(app: &Path) -> Result<PathBuf, String> {
+    // Shown from another machine's build: the example it kept beside the
+    // bundle ([`keep_wasm_example`]), since nothing is built here.
+    if crate::gate::prebuilt() {
+        let kept = kept_wasm_example(app);
+        return if kept.join("app.toml").is_file() {
+            Ok(kept)
+        } else {
+            Err("the example was not built where the bundle was".into())
+        };
+    }
     let dir = crate::util::repo_root().join("examples/apps/particles");
     let mut build = Command::new(app.join("Contents/MacOS/dream"));
     build.args(["app", "build"]).arg(&dir);
