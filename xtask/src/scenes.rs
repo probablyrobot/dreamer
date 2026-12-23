@@ -287,10 +287,7 @@ impl Running {
             let _ = Command::new("kill").arg(pid.to_string()).status();
         }
         // The server may already be gone with its last session.
-        let _ = Command::new(&self.tmux)
-            .args(["-L", &self.socket, "kill-server"])
-            .stderr(std::process::Stdio::null())
-            .status();
+        crate::util::stop_tmux_server(&self.tmux, &self.socket);
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -366,7 +363,7 @@ pub(crate) fn launch_on(
             .lines()
             .try_for_each(|p| crate::gate::type_line(&tmux, &socket, p, text));
         if let Err(e) = typed {
-            t(&["kill-server"]);
+            crate::util::stop_tmux_server(&tmux, &socket);
             let _ = std::fs::remove_dir_all(&dir);
             return Err(e);
         }

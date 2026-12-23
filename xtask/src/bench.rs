@@ -846,7 +846,7 @@ fn gui(root: &std::path::Path, rest: &[String]) -> Result<(), String> {
     }
     let _ = daemon.kill();
     let _ = daemon.wait();
-    let _ = t(&["kill-server"]);
+    crate::util::stop_tmux_server(&tmux, &socket);
     let _ = std::fs::remove_dir_all(&dir);
     let status = status?;
     let written = std::fs::read_to_string(&out)

@@ -1063,9 +1063,7 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
     match far_started {
         Ok(s) if s.success() => {}
         other => {
-            let _ = Command::new(&tmux)
-                .args(["-L", &socket, "kill-server"])
-                .status();
+            crate::util::stop_tmux_server(&tmux, &socket);
             let _ = std::fs::remove_dir_all(&root);
             return Err(match other {
                 Err(e) => e,
@@ -1211,10 +1209,7 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
         }
     }
     for socket in [&socket, &far] {
-        let _ = Command::new(&tmux)
-            .args(["-L", socket, "kill-server"])
-            .stderr(std::process::Stdio::null())
-            .status();
+        crate::util::stop_tmux_server(&tmux, socket);
     }
     // What the desktop said last, for a failure: its log goes with the
     // run's folder.

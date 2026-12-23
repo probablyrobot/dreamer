@@ -87,6 +87,27 @@ pub fn sha256_file(path: &std::path::Path) -> Result<String, String> {
     Err("neither sha256sum nor shasum is available".into())
 }
 
+/// Stop the isolated tmux server on socket name `socket`, if it still
+/// runs, and remove its socket file: tmux leaves a killed server's socket
+/// where it was, in the directory the developer's own socket is in.
+pub fn stop_tmux_server(tmux: &str, socket: &str) {
+    let quiet = |args: &[&str]| {
+        Command::new(tmux)
+            .args(["-L", socket])
+            .args(args)
+            .stderr(std::process::Stdio::null())
+            .output()
+    };
+    let path = quiet(&["display-message", "-p", "#{socket_path}"])
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()));
+    let _ = quiet(&["kill-server"]);
+    if let Some(path) = path.filter(|p| p.ends_with(socket)) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_version;
