@@ -546,7 +546,9 @@ Then:
    - The macOS zip and the Dreamer Web zip, Developer ID signed,
      notarized, and stapled, with their `.sha256` and signing records.
    - Web pages drawn with that app and component (`cargo xtask web smoke
-     --packaged`), so keep the screen unlocked while it runs.
+     --packaged`), so keep the screen unlocked while it runs; with a
+     guest for the gate ([mac-gate-guest.md](mac-gate-guest.md)) they are
+     drawn there, and the screen does not matter.
    - The macOS server archive, its executables Developer ID signed and
      notarized.
    - The ARM64 desktop tarball, `.deb`, `.rpm`, and server archive, built

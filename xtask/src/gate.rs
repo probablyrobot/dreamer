@@ -27,6 +27,46 @@ const GIT_HOOK_ENV: &[&str] = &[
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 ];
 
+/// The on-screen stages a configured guest runs (see [`crate::guest`]):
+/// each opens windows, and needs them drawn and in front.
+const GUEST_STAGES: &[&str] = &[
+    "bundle",
+    "matrix",
+    "cache",
+    "live",
+    "input",
+    "workspace",
+    "clipboard",
+    "screens",
+    "preview",
+    "remote",
+    "web",
+    "package",
+];
+
+/// Which part of an on-screen stage this process does. With a guest, a
+/// stage is done in two parts: what it builds and checks without a screen,
+/// on the host, up to the point where it asks for one; then what it shows,
+/// in the guest, from what the host built.
+static PART: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(WHOLE);
+const WHOLE: u8 = 0;
+const BUILDS: u8 = 1;
+const SHOWS: u8 = 2;
+
+/// Set when a stage doing only its builds reached the point where it
+/// needs a screen, which is where the guest takes over.
+static ASKED_FOR_SCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn part() -> u8 {
+    PART.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// This process shows what another machine built: it must build nothing,
+/// and check nothing that needs the build's tools.
+pub(crate) fn prebuilt() -> bool {
+    part() == SHOWS
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Platform {
     Mac,
@@ -124,6 +164,8 @@ struct StageResult {
     command: String,
     outcome: Outcome,
     millis: u128,
+    /// The guest the stage's on-screen part ran in, if it did.
+    guest: Option<String>,
 }
 
 fn stages(platform: Platform) -> Vec<Stage> {
@@ -296,6 +338,15 @@ fn headless_build(dir: &Path) -> Result<Done, String> {
 /// fails unless `DREAMER_GATE_ALLOW_NO_GUI=1` is set for this run, in which
 /// case it is recorded as not run.
 fn require_gui() -> Result<bool, String> {
+    match part() {
+        BUILDS => {
+            ASKED_FOR_SCREEN.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Ok(false);
+        }
+        // Started over SSH into the guest's logged-in session.
+        SHOWS => return Ok(true),
+        _ => {}
+    }
     if crate::package::gui_session_available() {
         return Ok(true);
     }
@@ -315,6 +366,11 @@ fn require_gui() -> Result<bool, String> {
 fn require_refreshing_display() -> Result<bool, String> {
     if !require_gui()? {
         return Ok(false);
+    }
+    // The guest was found logged in and unlocked before its first stage,
+    // and it has no Python for the probe.
+    if prebuilt() {
+        return Ok(true);
     }
     match crate::package::screen_locked() {
         Some(true) => {
@@ -566,14 +622,7 @@ pub fn clipboard_smoke_output(
 ) -> Result<std::process::Output, String> {
     const SH: &str = "env PS1='$ ' /bin/sh";
     // The app pane's host runs beside the app.
-    let build = clean_git_env(Command::new("cargo"))
-        .args(["build", "--locked", "-p", "dreamer-termapp"])
-        .current_dir(dir)
-        .status()
-        .map_err(|e| format!("cargo build: {e}"))?;
-    if !build.success() {
-        return Err("building dreamer-termapp failed".into());
-    }
+    build(dir, &["dreamer-termapp"])?;
     let config = state.join("config");
     std::fs::create_dir_all(&config).map_err(|e| format!("{}: {e}", config.display()))?;
     // The drawer's harness is a plain shell: the check is about the
@@ -676,23 +725,7 @@ pub fn remote_smoke_output(
     dir: &Path,
     env_remove: &[&str],
 ) -> Result<std::process::Output, String> {
-    let build = clean_git_env(Command::new("cargo"))
-        .args([
-            "build",
-            "--locked",
-            "-p",
-            "dreamer-app",
-            "-p",
-            "dreamer-server",
-            "-p",
-            "dreamer-cli",
-        ])
-        .current_dir(dir)
-        .status()
-        .map_err(|e| format!("cargo build: {e}"))?;
-    if !build.success() {
-        return Err("building dreamer, dreamerd, and dream failed".into());
-    }
+    build(dir, &["dreamer-app", "dreamer-server", "dreamer-cli"])?;
     let tmux = std::env::var("DREAMER_TMUX").unwrap_or_else(|_| "tmux".into());
     let id = std::process::id();
     let (near, far) = (
@@ -1043,6 +1076,25 @@ fn workspace_smoke(dir: &Path) -> Result<Done, String> {
     }
 }
 
+/// `cargo build` of `packages` in `dir`; nothing where the host built
+/// them already ([`prebuilt`]).
+fn build(dir: &Path, packages: &[&str]) -> Result<(), String> {
+    if prebuilt() {
+        return Ok(());
+    }
+    let mut cmd = clean_git_env(Command::new("cargo"));
+    cmd.args(["build", "--locked"]).current_dir(dir);
+    for p in packages {
+        cmd.args(["-p", p]);
+    }
+    let status = cmd.status().map_err(|e| format!("cargo build: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("building {} failed", packages.join(", ")))
+    }
+}
+
 /// Run `dreamer --attach 0 <args>` against an isolated tmux server whose
 /// pane runs `command`, with private daemon directories and the
 /// default-tmux guard, returning the app's output. `setup` is tmux commands
@@ -1061,21 +1113,7 @@ fn isolated_app_output(
     env_remove: &[&str],
     env: &[(&str, &str)],
 ) -> Result<std::process::Output, String> {
-    let build = clean_git_env(Command::new("cargo"))
-        .args([
-            "build",
-            "--locked",
-            "-p",
-            "dreamer-app",
-            "-p",
-            "dreamer-server",
-        ])
-        .current_dir(dir)
-        .status()
-        .map_err(|e| format!("cargo build: {e}"))?;
-    if !build.success() {
-        return Err("building dreamer and dreamerd failed".into());
-    }
+    build(dir, &["dreamer-app", "dreamer-server"])?;
     let tmux = std::env::var("DREAMER_TMUX").unwrap_or_else(|_| "tmux".into());
     let socket = format!("dreamer-gate-{name}-{}", std::process::id());
     let root = PathBuf::from(format!("/tmp/drm-gate-{name}-{}", std::process::id()));
@@ -1218,8 +1256,13 @@ pub(crate) fn type_line(tmux: &str, socket: &str, target: &str, line: &str) -> R
 fn bundle_smoke(dir: &Path) -> Result<Done, String> {
     use crate::package::{Profile, build_bundle, launch_smoke, verify_bundle};
     let out = dir.join("target").join("gate-bundle");
-    let app = build_bundle(dir, Profile::Debug, &out)?;
-    verify_bundle(&app)?;
+    let app = if prebuilt() {
+        out.join("Dreamer.app")
+    } else {
+        let app = build_bundle(dir, Profile::Debug, &out)?;
+        verify_bundle(&app)?;
+        app
+    };
     if !require_gui()? {
         return Ok(Done::NotRun);
     }
@@ -1230,22 +1273,15 @@ fn bundle_smoke(dir: &Path) -> Result<Done, String> {
     Ok(Done::Passed)
 }
 
-/// Web panes and the Dreamer Web component (macOS), when `cargo xtask deps
-/// web` has provisioned the pinned CEF, so this is the stage a Chromium
-/// update passes: the desktop with its `web` feature passes clippy; it
-/// bundles without Chromium, and the component (the framework and its
-/// helper apps, each signed) is built beside it, and a helper loads the
-/// framework; the bundle's `dream web status` says, with an empty data
-/// directory, how to add the component, and `dream web install` adds it;
-/// and, with a refreshing display, the desktop draws pages with Chromium
-/// from the installed component, checked in captures of the window.
-/// Without CEF, or without a display that refreshes, recorded as not run.
-fn web_panes(dir: &Path) -> Result<Done, String> {
+/// The web stage's builds and its checks without a screen: clippy with
+/// the web feature, the bundle and the component, and adding the component
+/// with the bundle's `dream`. `None` without the web engine's dependencies.
+fn web_bundle(dir: &Path) -> Result<Option<(PathBuf, PathBuf)>, String> {
     let Some(web) = crate::web::provisioned()? else {
         println!(
             "gate: the web engine is not provisioned (cargo xtask deps web); web panes recorded as not run"
         );
-        return Ok(Done::NotRun);
+        return Ok(None);
     };
     let clippy = clean_git_env(Command::new("cargo"))
         .args([
@@ -1280,10 +1316,42 @@ fn web_panes(dir: &Path) -> Result<Done, String> {
     for line in added? {
         println!("gate:   {line}");
     }
+    // The guest builds nothing, the example for the WebAssembly checks
+    // included.
+    if part() == BUILDS {
+        crate::web::keep_wasm_example(&app)?;
+    }
+    Ok(Some((app, component)))
+}
+
+/// Web panes and the Dreamer Web component (macOS), when `cargo xtask deps
+/// web` has provisioned the pinned CEF, so this is the stage a Chromium
+/// update passes: the desktop with its `web` feature passes clippy; it
+/// bundles without Chromium, and the component (the framework and its
+/// helper apps, each signed) is built beside it, and a helper loads the
+/// framework; the bundle's `dream web status` says, with an empty data
+/// directory, how to add the component, and `dream web install` adds it;
+/// and, with a refreshing display, the desktop draws pages with Chromium
+/// from the installed component, checked in captures of the window.
+/// Without CEF, or without a display that refreshes, recorded as not run.
+fn web_panes(dir: &Path) -> Result<Done, String> {
+    let (app, component) = if prebuilt() {
+        crate::web::bundled_copy(dir)?
+    } else {
+        match web_bundle(dir)? {
+            Some(built) => built,
+            None => return Ok(Done::NotRun),
+        }
+    };
     if !require_refreshing_display()? {
         return Ok(Done::NotRun);
     }
-    match crate::web::smoke(&app, &component, &dir.join("target/gate/web"))? {
+    let smoke = crate::web::smoke(&app, &component, &dir.join("target/gate/web"));
+    if prebuilt() {
+        // The copy made for this run.
+        let _ = std::fs::remove_dir_all(app.parent().unwrap_or(&app));
+    }
+    match smoke? {
         crate::web::Smoke::Passed(lines) => {
             for line in lines {
                 println!("gate:   {line}");
@@ -1307,17 +1375,27 @@ fn web_panes(dir: &Path) -> Result<Done, String> {
 fn package_away_from_tree(dir: &Path) -> Result<Done, String> {
     use crate::package::{Profile, macos_packages, smoke_from_zip};
     let out = dir.join("target").join("package");
-    let web = crate::deps::ensure_web(&crate::manifest::Manifest::load()?)?;
-    let made = macos_packages(dir, Profile::Release, &out, &web, &Default::default())?;
-    println!("gate:   {}", made.zip.display());
-    println!("gate:   {}", made.component_zip.display());
-    for line in crate::fresh::mac_check(dir)? {
-        println!("gate:   {line}");
-    }
+    let zip = if prebuilt() {
+        crate::package::app_zip_in(&out)?
+    } else {
+        let web = crate::deps::ensure_web(&crate::manifest::Manifest::load()?)?;
+        let made = macos_packages(dir, Profile::Release, &out, &web, &Default::default())?;
+        println!("gate:   {}", made.zip.display());
+        println!("gate:   {}", made.component_zip.display());
+        for line in crate::fresh::mac_check(dir)? {
+            println!("gate:   {line}");
+        }
+        // The guest launches the unpacked app; what is in the zip is
+        // verified here, where the tools for that are.
+        if part() == BUILDS {
+            crate::package::verify_zip(&made.zip)?;
+        }
+        made.zip
+    };
     if !require_gui()? {
         return Ok(Done::NotRun);
     }
-    let output = smoke_from_zip(&made.zip)?;
+    let output = smoke_from_zip(&zip)?;
     for line in output.lines() {
         println!("gate:   {line}");
     }
@@ -1674,6 +1752,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
     let mut results = Vec::new();
     let mut failed = None;
+    // The guest that shows the on-screen stages, if one is configured. It
+    // is started at the first stage that needs it.
+    let mut guest = crate::guest::Guest::configured(&root)?;
     for stage in stages(platform) {
         let command = match stage.action {
             Action::Cmd(program, args) => format!("{program} {}", args.join(" ")),
@@ -1695,6 +1776,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 command,
                 outcome: Outcome::Skipped,
                 millis: 0,
+                guest: None,
             });
             continue;
         }
@@ -1709,6 +1791,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 command,
                 outcome: Outcome::Reused,
                 millis: 0,
+                guest: None,
             });
             continue;
         }
@@ -1736,7 +1819,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     Outcome::Failed
                 }
             }
-            Action::Builtin(f) => match f(&worktree) {
+            Action::Builtin(f) => match on_screen(stage.name, f, &worktree, &mut guest) {
                 Ok(Done::Passed) => Outcome::Passed,
                 Ok(Done::NotRun) => Outcome::NotRun,
                 Err(e) => {
@@ -1749,20 +1832,32 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if outcome == Outcome::Failed {
             failed = Some(stage.name);
         }
+        // Where the stage's windows were: a guest that took it over.
+        let shown_in = guest
+            .as_ref()
+            .filter(|g| g.ran(stage.name))
+            .map(|g| g.label());
         println!(
-            "gate: {:<8} {:<7} {:>6} ms",
+            "gate: {:<8} {:<7} {:>6} ms{}",
             stage.name,
             outcome.as_str(),
-            millis
+            millis,
+            shown_in
+                .as_ref()
+                .map(|g| format!("  (in {g})"))
+                .unwrap_or_default()
         );
         results.push(StageResult {
             name: stage.name,
             command,
             outcome,
             millis,
+            guest: shown_in,
         });
     }
 
+    // Stops the guest, if this run started it.
+    drop(guest);
     let report = write_report(&root, platform, mode, &tree, scope, &results)?;
     println!("gate: report {}", report.display());
     if mode == Mode::Staged && failed.is_none() {
@@ -1784,6 +1879,76 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 worktree.display()
             ))
         }
+    }
+}
+
+/// Run a built-in stage: whole, here; or, for an on-screen stage with a
+/// guest configured, its builds here and its windows in the guest.
+fn on_screen(
+    name: &'static str,
+    stage: fn(&Path) -> Result<Done, String>,
+    worktree: &Path,
+    guest: &mut Option<crate::guest::Guest>,
+) -> Result<Done, String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(guest) = guest.as_mut().filter(|_| GUEST_STAGES.contains(&name)) else {
+        return stage(worktree);
+    };
+    // Most stages ask for a screen first and build after; the guest
+    // builds nothing, so everything they start is built before.
+    if !matches!(name, "bundle" | "web" | "package") {
+        build(
+            worktree,
+            &[
+                "dreamer-app",
+                "dreamer-server",
+                "dreamer-cli",
+                "dreamer-termapp",
+            ],
+        )?;
+    }
+    ASKED_FOR_SCREEN.store(false, Relaxed);
+    PART.store(BUILDS, Relaxed);
+    let built = stage(worktree);
+    PART.store(WHOLE, Relaxed);
+    match built? {
+        // The stage ended before it needed a screen (a dependency that is
+        // not provisioned, say): that is its result.
+        done if !ASKED_FOR_SCREEN.load(Relaxed) => Ok(done),
+        _ => guest
+            .show(name, worktree)
+            .map(|shown| if shown { Done::Passed } else { Done::NotRun }),
+    }
+}
+
+/// `cargo xtask gate-stage NAME DIR`: the on-screen part of one stage, from
+/// what is already built in `DIR`. This is what the gate runs in a guest;
+/// it exits 5 when the stage could not be judged (not run).
+pub fn stage(args: &[String]) -> Result<(), String> {
+    let [name, dir] = args else {
+        return Err("usage: cargo xtask gate-stage NAME DIR".into());
+    };
+    use std::sync::atomic::Ordering::Relaxed;
+    // A release's signed packages, in a folder the host shared.
+    if name == "web-packaged" {
+        PART.store(SHOWS, Relaxed);
+        return match crate::web::smoke_shared(Path::new(dir))? {
+            true => Ok(()),
+            false => std::process::exit(5),
+        };
+    }
+    let platform = Platform::host().ok_or("the gate runs on macOS or Linux only")?;
+    let stage = stages(platform)
+        .into_iter()
+        .find(|s| s.name == name && GUEST_STAGES.contains(&s.name))
+        .ok_or_else(|| format!("`{name}` is not an on-screen stage of the gate"))?;
+    let Action::Builtin(run) = stage.action else {
+        return Err(format!("`{name}` is not a built-in stage"));
+    };
+    PART.store(SHOWS, Relaxed);
+    match run(Path::new(dir))? {
+        Done::Passed => Ok(()),
+        Done::NotRun => std::process::exit(5),
     }
 }
 
@@ -1950,12 +2115,16 @@ fn write_report(
     for (i, r) in results.iter().enumerate() {
         let _ = write!(
             json,
-            "{}\n    {{ \"name\": \"{}\", \"result\": \"{}\", \"millis\": {}, \"command\": \"{}\" }}",
+            "{}\n    {{ \"name\": \"{}\", \"result\": \"{}\", \"millis\": {}, \"command\": \"{}\"{} }}",
             if i == 0 { "" } else { "," },
             r.name,
             r.outcome.as_str(),
             r.millis,
             json_escape(&r.command),
+            r.guest
+                .as_ref()
+                .map(|g| format!(", \"guest\": \"{}\"", json_escape(g)))
+                .unwrap_or_default(),
         );
     }
     json.push_str("\n  ]\n}\n");
@@ -1978,7 +2147,7 @@ pub(crate) fn json_escape(s: &str) -> String {
     out
 }
 
-fn clean_git_env(mut cmd: Command) -> Command {
+pub(crate) fn clean_git_env(mut cmd: Command) -> Command {
     for var in GIT_HOOK_ENV {
         cmd.env_remove(var);
     }
@@ -2105,6 +2274,7 @@ mod tests {
             command: String::new(),
             outcome,
             millis: 0,
+            guest: None,
         }
     }
 

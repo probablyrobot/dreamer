@@ -1574,7 +1574,7 @@ impl WebPane {
                 let reply = rx.recv().await.ok()?.ok()?;
                 decode_snapshot(&reply, screen.as_ref()).ok()
             });
-            let timer = ex.timer(SNAPSHOT_WAIT);
+            let timer = ex.timer(snapshot_wait());
             let image = futures_lite::future::or(decoded, async {
                 timer.await;
                 None
@@ -2065,6 +2065,20 @@ enum Go {
 /// it) before it is hidden without one.
 #[cfg(feature = "web")]
 const SNAPSHOT_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// [`SNAPSHOT_WAIT`], or `DREAMER_TEST_SNAPSHOT_WAIT_MS` for the on-screen
+/// checks: on a virtual machine's display Chromium's capture can take
+/// longer than the wait, and a check of the snapshot then finds none.
+#[cfg(feature = "web")]
+fn snapshot_wait() -> std::time::Duration {
+    static WAIT: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+    *WAIT.get_or_init(|| {
+        std::env::var("DREAMER_TEST_SNAPSHOT_WAIT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map_or(SNAPSHOT_WAIT, std::time::Duration::from_millis)
+    })
+}
 
 /// How often a page on screen has its title and scroll position kept.
 #[cfg(feature = "web")]

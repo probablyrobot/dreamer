@@ -11,6 +11,7 @@ mod desktop;
 mod doctor;
 mod fresh;
 mod gate;
+mod guest;
 mod headless;
 mod hooks;
 mod icons;
@@ -94,6 +95,8 @@ fn main() -> ExitCode {
             desktop::run(&args[2..])
         }
         Some("gate") => gate::run(&args[1..]),
+        // What the gate runs in a guest; not a command for people.
+        Some("gate-stage") => gate::stage(&args[1..]),
         Some("icons") => icons::run(&args[1..]),
         Some("plugin") => plugin::run(&args[1..]),
         Some("policy") => policy::run(&args[1..]),
