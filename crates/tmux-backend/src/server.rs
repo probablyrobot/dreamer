@@ -191,6 +191,17 @@ fn prompt(screen: &str) -> Option<&str> {
 
 impl Drop for TmuxServer {
     fn drop(&mut self) {
+        // tmux leaves a killed server's socket file where it was, in the
+        // directory the developer's own socket is in; ask where it is
+        // while the server can still say.
+        let socket = self
+            .run(&["display-message", "-p", "#{socket_path}"])
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()));
         let _ = self.run(&["kill-server"]);
+        if let Some(socket) = socket.filter(|s| s.ends_with(&self.socket)) {
+            let _ = std::fs::remove_file(socket);
+        }
     }
 }

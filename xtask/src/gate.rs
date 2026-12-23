@@ -1142,10 +1142,7 @@ fn isolated_app_output(
 
 /// Stop the isolated tmux server on `socket`, if it still runs.
 fn kill_server(tmux: &str, socket: &str) {
-    let _ = Command::new(tmux)
-        .args(["-L", socket, "kill-server"])
-        .stderr(std::process::Stdio::null())
-        .status();
+    crate::util::stop_tmux_server(tmux, socket);
 }
 
 /// How long a shell may take to come to its prompt, or to show what was
@@ -1534,7 +1531,69 @@ fn arm64_container(dir: &Path) -> Result<Done, String> {
     }
 }
 
+/// What says which tmux server a process was started in. Nothing the gate
+/// runs may inherit it: a tmux command that named no server would then act
+/// on the developer's own.
+const TMUX_ENV: &[&str] = &["TMUX", "TMUX_PANE"];
+
+/// Start the gate again without [`TMUX_ENV`], when it was started from a
+/// tmux pane. Returns how that run ended.
+fn without_tmux_env(args: &[String]) -> Option<Result<(), String>> {
+    if TMUX_ENV.iter().all(|v| std::env::var_os(v).is_none()) {
+        return None;
+    }
+    let again = || -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|e| format!("cannot find xtask: {e}"))?;
+        let mut cmd = Command::new(exe);
+        cmd.arg("gate").args(args);
+        for var in TMUX_ENV {
+            cmd.env_remove(var);
+        }
+        let status = cmd
+            .status()
+            .map_err(|e| format!("cannot run the gate: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            // The run printed why.
+            std::process::exit(status.code().unwrap_or(1))
+        }
+    };
+    Some(again())
+}
+
+/// On macOS, keep the display awake and the user marked as active for as
+/// long as the gate runs: the on-screen stages need their windows drawn,
+/// and a run outlasts the screen saver's wait when nobody is at the Mac.
+/// `caffeinate -u` holds for a few seconds only, so it is declared again
+/// and again; each declaration resets the idle time.
+fn keep_screen_in_use() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let me = std::process::id().to_string();
+    let _ = Command::new("caffeinate")
+        .args(["-d", "-i", "-w", &me])
+        .stdin(std::process::Stdio::null())
+        .spawn();
+    std::thread::spawn(|| {
+        loop {
+            let held = Command::new("caffeinate")
+                .args(["-u", "-t", "20"])
+                .stdin(std::process::Stdio::null())
+                .status();
+            if held.is_err() {
+                return;
+            }
+        }
+    });
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
+    if let Some(ended) = without_tmux_env(args) {
+        return ended;
+    }
+    keep_screen_in_use();
     let mut platform = None;
     let mut mode = Mode::Staged;
     for arg in args {

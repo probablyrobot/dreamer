@@ -9,6 +9,19 @@ and have no release.
 Under each version, "Internal" lists changes to the tests, the gate, the
 benchmarks, and the release process that do not change what Dreamer does.
 
+## Unreleased
+
+Internal:
+
+- The gate runs nothing with `TMUX` or `TMUX_PANE` set, so no tmux command
+  it starts can act on the server the gate was started from (#876).
+- On macOS the gate keeps the display awake and the user marked as active
+  while it runs. The screen saver used to cover the later on-screen
+  stages when nobody was at the Mac (#876).
+- The tests' tmux servers, and the gate's, remove their socket file when
+  they stop. tmux leaves it, and tens of thousands had gathered beside
+  the developer's own socket (#876).
+
 ## 0.29.0 (2026-12-22)
 
 - A job's pane is set to stay before its program starts. A program that
