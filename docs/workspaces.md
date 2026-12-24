@@ -1,8 +1,15 @@
 # Workspaces
 
-A workspace file describes a tmux session declaratively: its windows, how
-each window is split, and what runs in every pane. `dream workspace up`
-creates the session; any tmux client can attach to it.
+A workspace is a recipe for a place to work: the windows, terminals,
+apps, and pages you want together. Use one to recreate a useful layout
+or give a project a starting point. You can write it yourself, save a
+running session, or ask your harness to help shape it.
+
+The file describes one tmux session. `dream workspace up` creates it;
+any tmux client can attach to its terminals and native apps' TUI views.
+Web pages need the desktop. A workspace belongs to one host and does not
+snapshot live processes. It can be versioned with the rest of your
+[environment](environment.md).
 
 ## Where files live
 
@@ -206,8 +213,11 @@ windows:
 
 `size: 30%` is a share of the parent split; `size: 12` is a number of cells
 (columns in a horizontal split, rows in a vertical one). Children without a
-size share what is left equally. Percentages may not add up to 100% or more
-when some children have no size, and must add up to 100% when all do.
+size share what is left equally. For percentage layouts, leave at least
+one child without a size and keep the explicit percentages below 100%.
+For a 70/30 split, give one child `size: 30%` and let the other take the
+remainder. The current validator rejects explicit percentages totaling
+100%, even when every child has a size.
 
 ## Errors
 

@@ -1,26 +1,28 @@
 # Apps
 
-An app shows something other than a terminal in a pane: a table of test
-failures, a form, a chart of a training run, a chat with an agent. This
-page explains what apps are and walks from a first app to one that fills
-a whole window. [The apps reference](termapp.md) has every detail, and
-[Designing apps](app-design.md) says how to make one clear and pleasant
-to use.
+An app gives a task its own interface. It might be a temporary view of
+test failures, a web tool, a chart of training runs, or a whole workbench
+with an agent and terminals. You can write it yourself or ask your
+harness to build it through Dreamer's app tools.
+
+This guide starts with native components, then grows an app into several
+views and a window. [Web apps](#build-a-web-app) and
+[process apps](#build-a-process-app) offer other ways to build.
+[The reference](termapp.md) lists the full API; [Designing apps](app-design.md)
+covers layout, wording, and interaction.
 
 ## What an app is
 
-An app is a folder with a manifest, `app.toml`, and usually one
-TypeScript file. It describes its interface as a tree of ready-made
-parts: tables, lists, text, inputs, buttons, charts, terminals. Dreamer
-draws that tree twice:
+An app is a package with a manifest, `app.toml`. A native app describes
+its interface as a tree of components: tables, lists, text, inputs,
+buttons, charts, terminals, and conversations. Dreamer draws these
+components natively in the desktop and as a TUI in a plain tmux client.
 
-- **natively**, in the desktop app, with your theme and your mouse;
-- **as text**, in the pane itself, so the same app works over SSH or in
-  any `tmux attach`.
-
-App code never draws pixels and never touches the operating system. It
-runs in a sandbox and can call only the parts of Dreamer's API that its
-manifest asks for.
+For logic, the usual starting point is `app.ts`: TypeScript run in the
+app host's sandbox, with access to the Dreamer methods its manifest asks
+for. A process app can supply the tree from a program in another language.
+A web app supplies a page instead, rendered by Chromium on the desktop.
+These have different execution and permission boundaries, described below.
 
 <img src="images/pane-app.png" alt="One app drawn twice: natively in the desktop, and as text in a terminal pane">
 
@@ -43,7 +45,7 @@ grow it without rewriting it.
 | Manifest app | Only `app.toml`: where the data comes from and how to show it | Showing API data in tables, lists, charts, and forms |
 | Script app | `app.toml` and `app.ts` | Anything with state and logic. Start here. |
 | Process app | A program in any language that sends its view as JSON | Needing files, the network, or other programs |
-| Web app | A web page in the package | An interface that is already a page |
+| Web app | HTML, CSS, JavaScript, or Rust/Wasm in a packaged page | Custom browser interfaces and existing web UIs |
 
 The rest of this page uses a script app.
 
@@ -304,6 +306,74 @@ windows:
 `dream workspace up training` checks that every app is installed before
 it creates anything.
 
+## Build a web app
+
+For a page that needs no Dreamer API, open its address with
+`dream browser ADDRESS`. For a page that should read or control the
+environment, make a package with two files:
+
+```toml
+# pane-web/app.toml
+schema_version = 2
+id = "local.pane-web"
+version = "0.1.0"
+title = "My panes"
+capabilities = ["tmux.topology"]
+
+[web]
+```
+
+```html
+<!-- pane-web/web/index.html -->
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>My panes</title>
+<pre id="panes">Loading panes…</pre>
+<script type="module">
+  const output = document.querySelector("#panes");
+  try {
+    const topology = await window.dreamer.call("tmux.topology", {});
+    output.textContent = topology.panes
+      .map(pane => `%${pane.id}: ${pane.current_command}`)
+      .join("\n");
+  } catch (error) {
+    output.textContent = error.message;
+  }
+</script>
+</html>
+```
+
+Run `dream app check pane-web`, `dream app install pane-web`, then
+`dream app launch local.pane-web`. The page reads the pane inventory
+through the app's grant. Only its own origin has this bridge; an ordinary
+website opened beside it does not.
+
+Use your preferred web tools to produce the files in `web/`, or use
+`web.url` for a local development server. For Rust/Wasm, start with
+`dream app new particles --template web-rust` and follow
+[Pages in Rust](termapp.md#pages-in-rust-webassembly) for the required
+toolchain and `dream app build`.
+
+Web apps need Dreamer Web on macOS Apple Silicon or Linux x86-64. They
+show a placeholder in plain tmux; they do not acquire a TUI automatically.
+[Web pages and web apps](termapp.md#web-pages-and-web-apps) covers origins,
+navigation, downloads, and the bridge's supported calls.
+
+## Build a process app
+
+When the tool needs files, an existing library, or other programs, a
+process app can implement its logic in Rust, Python, or another language.
+It exchanges view trees, input events, and API calls with the app host
+using JSON on standard streams. The host draws its native components.
+The [Rust SDK and process protocol](app-protocol.md) describe the contract.
+
+A process app runs with your OS privileges. Its Dreamer API calls are
+limited by its grant, but the process itself is not sandboxed. TypeScript
+script apps have no direct filesystem or process access; their optional
+`fetch` is limited to declared hosts. Choose the execution model as well
+as the interface.
+
 ## Apps that ship with Dreamer
 
 Some apps come with Dreamer and need no install. Use them by name, like
@@ -355,10 +425,12 @@ before installing. Nothing an app sends can widen its own grant.
 
 ## What happens when things restart
 
-- **Closing the window** changes nothing: apps keep running.
+- **Closing the desktop window** leaves app logic running. Browser pages
+  render in the desktop and reload when shown again.
 - **Restarting the daemon** (`dream restart`, an update): instances
   that have a view pane open come back by themselves, and those panes
-  reconnect without being reopened. A simple pane app keeps running,
+  reconnect without being reopened. An instance starts fresh unless its
+  app persists its own state. A simple pane app keeps running,
   shows its last screen marked stale for a moment, and reconnects by
   itself with the grant it had.
 - **Removing an app** while the daemon is down: its panes say so.

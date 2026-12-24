@@ -1,7 +1,13 @@
 # Desktop app
 
-`dreamer` is the desktop app. Each window shows one tmux session: its
-tmux windows as tabs, and each pane drawn as its own terminal.
+The desktop is where you see and work with your environment: terminals,
+native app views, web pages, and your harness. Each desktop window shows
+one tmux session, its tmux windows as tabs. Panes retain their place in
+that layout whether they show a shell, an app, or a page.
+
+Use the palette to find commands, the drawer for your harness, and apps
+to give the task its own interface. For a first session, follow
+[Getting started](getting-started.md); this page is the desktop reference.
 
 ```text
 dreamer [--workspace] [-L socket | --tmux-socket-path PATH] [--tmux PATH]

@@ -30,7 +30,7 @@ release instead, see [Installing Dreamer](install.md).
 
 ```sh
 cargo xtask doctor          # checks the tools above and says what is missing
-cargo xtask deps prepare    # fetches and builds the pinned native dependencies
+cargo xtask deps prepare --locked # fetches and builds the pinned native dependencies
 cargo build --workspace --locked
 cargo test --workspace --locked
 ```
@@ -46,12 +46,12 @@ To build only the four executables:
 cargo build --locked -p dreamer-app -p dreamer-server -p dreamer-cli -p dreamer-termapp
 ```
 
-Run the desktop from the checkout with `cargo run -p dreamer-app`.
+Run the desktop from the checkout with `cargo run --locked -p dreamer-app`.
 
 Web panes (macOS arm64 and Linux x86-64) are the `web` feature of
 `dreamer-app`. On macOS building it needs one more step, `cargo xtask
 deps web`, which fetches the pinned Chromium Embedded Framework; on
-Linux it builds as is (`cargo build -p dreamer-app --features web`), and
+Linux it builds as is (`cargo build --locked -p dreamer-app --features web`), and
 Chromium comes at run time from the Dreamer Web component. `cargo xtask
 deps web` then `cargo xtask web bundle` builds the desktop with web panes
 and that component ([desktop.md](web-panes.md#a-build-with-web-panes)).
@@ -65,7 +65,13 @@ and that component ([desktop.md](web-panes.md#a-build-with-web-panes)).
 | `crates/cli` | `dream`, the command-line interface |
 | `crates/tui-runtime` | `dreamer-termapp`, the runtime for apps in panes |
 | `crates/sdk` | `dreamer-sdk`, for extensions and apps written in Rust |
-| `crates/*` | The libraries those are built from |
+| `crates/api`, `schema/` | The shared API and generated bindings |
+| `crates/providers` | Harness protocols and one-shot provider adapters |
+| `crates/app-model`, `crates/app-script`, `crates/view-tree` | App behavior, sandboxed TypeScript, and native component trees |
+| `crates/web-engine`, `crates/web-component` | Chromium integration and its installable component |
+| `crates/tmux-backend`, `crates/mirror`, `crates/replica` | Process/layout control, terminal state, and client replicas |
+| `crates/environment`, `crates/workspace-config` | Versioned setup and configuration |
+| `crates/*` | The other libraries those programs are built from |
 | `xtask` | Build tooling: `cargo xtask <command>` |
 | `packaging` | The install script, package templates, and icons |
 | `examples/apps` | Example pane apps |

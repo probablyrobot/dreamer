@@ -1,56 +1,145 @@
 # Getting started
 
-Ten minutes with Dreamer: open it, split a pane, look at it from the
-command line, bring in an agent, and run a first app. Keys are written
-macOS first, then Linux.
+Start with a terminal and your harness, then add a tool of your own.
+This tour ends with a setup you can keep. Install Dreamer and tmux first;
+[Installing Dreamer](install.md) covers the requirements.
 
-If you have not installed it yet, start with
-[Installing Dreamer](install.md). You need tmux.
-
-## 1. Open it
+## 1. Open your environment
 
 ```sh
 open -a Dreamer     # macOS
-dreamer             # Linux
+# On Linux:
+dreamer
 ```
 
-You get one window with one shell. Behind it is a tmux session on
-Dreamer's own tmux server, so nothing here touches a tmux you already
-use.
+By default, Dreamer uses its own tmux server, named `dreamer`. Its window
+shows a tmux session; each tab is a tmux window. Your existing default
+tmux server is separate.
 
-## 2. Split, tab, and close
+A few keys are enough to begin:
 
-| Do this | With |
-| --- | --- |
-| Split the pane to the right | Cmd-D, or Ctrl-Shift-O |
-| Split it downward | Cmd-Shift-D, or Ctrl-Shift-E |
-| Open a tab (a tmux window) | Cmd-T, or Ctrl-Shift-T |
-| Show one pane alone, and back | Cmd-Shift-Enter, or Ctrl-Shift-Enter |
-| Find any command | Cmd-Shift-P, or Ctrl-Shift-P (the palette) |
+| Do this | macOS | Linux |
+| --- | --- | --- |
+| Open the command palette | Cmd-Shift-P | Ctrl-Shift-P |
+| Show the harness drawer | Cmd-J | Ctrl-Shift-J |
+| Split to the right | Cmd-D | Ctrl-Shift-O |
+| Split downward | Cmd-Shift-D | Ctrl-Shift-E |
+| Open a tab | Cmd-T | Ctrl-Shift-T |
+| Zoom a pane, or return to the layout | Cmd-Shift-Enter | Ctrl-Shift-Enter |
 
-Drag the gap between two panes to resize them. Start something
-long-running in one, such as `top`, then close the window with Cmd-W
-(Ctrl-Shift-W) and open Dreamer again: it is still running. The window
-is only a view; tmux owns the programs.
+Drag a divider to resize panes. Your shell and editor work here as
+ordinary terminal programs.
 
-## 3. Look from the command line
+## 2. Connect your harness
 
-`dream` does what the window does, from any shell:
+The quickest start is pi, which Dreamer can install:
 
 ```sh
-dream ls                              # sessions, windows, and panes
-dream read %0 --history 50            # the text of pane %0
-dream act split %0 -h -- htop         # a new pane beside %0, running htop
-dream act send %0 'echo hello' --enter
+dream agents update
 ```
 
-Panes are named as tmux names them: `%0`, `%1`, and so on. `dream ls`
-shows which is which.
+Open the drawer with Cmd-J (Ctrl-Shift-J on Linux) and follow the login
+there. The drawer runs pi's own terminal interface. Dreamer's pi profile
+already includes its tools and app-building skills.
 
-## 4. Make it yours
+For a harness you already use, choose it in
+`~/.config/dreamer/dreamer.yaml`:
 
-Press Cmd-, (or choose "Settings…" in the palette) to open
-`dreamer.yaml`. Changes apply as you save:
+```yaml
+agents:
+  default: claude      # or codex, or opencode
+```
+
+Install and log into that harness yourself. Register Dreamer's MCP server
+using the command for your harness in [MCP setup](mcp.md#connect-claude-code-codex-or-opencode),
+then install the guides it can use:
+
+```sh
+dream skills install
+```
+
+A harness in the drawer needs that MCP connection to use Dreamer's tools.
+Changing the setting affects a new drawer; an existing one keeps its
+harness. [Agents](agents.md) explains switching and custom harnesses.
+
+## 3. Give it a task you can see
+
+In another pane, start some work from your project: tests, a build, a
+server, or a log viewer. Then ask your connected harness:
+
+> Read the output in my other panes and tell me what needs attention.
+> Ask before changing anything there.
+
+Dreamer's tools let it read the running work directly. You can still type
+in the terminals yourself. By default, acting in a pane you own requires
+approval at the `elsewhere` level. Approve or deny in the tab strip, or
+inspect pending requests with `dream approvals`.
+
+The three levels are `observe`, `own`, and `elsewhere`: observe the work,
+act in panes the agent created, or also request actions in your panes.
+These control access through Dreamer's API. A harness's own shell and
+file tools have its own permissions; a Dreamer grant does not sandbox
+the harness. [Grants](grants.md) explains the boundary.
+
+## 4. Build a tool for the work
+
+Ask the harness for a specific interface:
+
+> Make a pane app that lists my panes and lets me select one. Check it,
+> preview it, and open it beside this terminal.
+
+You can do the same from a shell. Run these in a directory where you want
+to keep the app's source:
+
+```sh
+dream app new panes
+dream app check panes
+dream app preview panes --text
+dream app install panes
+dream app launch local.panes
+```
+
+The template creates `./panes`, including a manifest, TypeScript source,
+and sample data. The installed app opens in a new tab. It lists your
+panes; Enter selects one. Dreamer draws its native components, while a
+plain tmux client sees a TUI.
+
+Edit `panes/app.ts`, then run `dream app install panes --dev` and launch
+it again to try the change. Use [Apps](apps.md) for web interfaces,
+process apps, multiple views, and windows that combine apps with terminals.
+
+## 5. Keep what you like
+
+To keep the layout and locations without recording the commands running
+in your panes:
+
+```sh
+dream workspace save --no-commands
+```
+
+To version your setup, initialize an environment once, then save changes:
+
+```sh
+dream env init --name my-environment
+dream env save -m "First working environment"
+```
+
+These saves stay local. [Workspaces](workspaces.md) describes what can be
+recreated, and [The environment](environment.md) explains sharing and
+restoring settings and packages. Project files and running process state
+are separate from these saves.
+
+Closing the desktop window leaves tmux's programs running. Closing a
+pane ends the work in that pane. To return through a plain terminal:
+
+```sh
+tmux -L dreamer attach
+```
+
+## Make it yours
+
+Open Settings from the palette. The file is
+`~/.config/dreamer/dreamer.yaml`, and changes apply as you save:
 
 ```yaml
 font:
@@ -59,72 +148,7 @@ terminal:
   theme: nord
 ```
 
-"Theme…" in the palette previews every theme as you move through the
-list. [Settings](settings.md) lists every key.
-
-## 5. Bring in an agent
-
-Dreamer runs the agent you already use, with that agent's own login. The
-quickest start is pi, which Dreamer installs for you:
-
-```sh
-dream agents update      # download pi
-```
-
-Then press Cmd-J (Ctrl-Shift-J). A pane slides up at the bottom of the
-window: the drawer. The first time, it walks you through pi's login. Ask
-it something about your other panes, for example "what is running in the
-pane on the right?".
-
-An agent works at a level you choose: `observe` (it may only look),
-`own` (it may also act in panes it created), or `elsewhere` (it may also
-act in your panes, and Dreamer asks you first). pi in the drawer runs at
-`elsewhere`.
-
-Prefer Claude Code, Codex, or opencode? Give it Dreamer's tools once:
-
-```sh
-claude mcp add dreamer -- dream mcp --level elsewhere
-dream skills install
-```
-
-and set `agents.default` in `dreamer.yaml`
-([Agents](agents.md#use-claude-code-codex-or-opencode)).
-
-When an agent asks to act in one of your panes, the window's tab strip
-shows the question with Allow and Deny. From a shell, `dream approvals`
-lists what is waiting, and `dream approvals allow ID` lets one through. For an
-agent that may only look, use `--level observe`.
-
-## 6. Run a first app
-
-An app draws an interface in a pane instead of a terminal. This makes
-one from a template, checks it, and opens it in a new tab:
-
-```sh
-dream app new panes
-dream app check panes
-dream app install panes
-dream app launch local.panes
-```
-
-It lists your panes, and Enter selects one. The files are in `./panes`:
-a short manifest, one TypeScript file, and sample data for previews.
-Change the TypeScript, run `dream app install panes --dev`, and launch
-it again. (`--dev` is for work in progress: a plain install refuses
-changed files under an unchanged version.)
-[Apps](apps.md) goes on from here, up to apps that fill a window or sit
-in every window.
-
-## Where next
-
-- [How Dreamer works](overview.md): the parts and the vocabulary.
-- [The desktop app](desktop.md): every key, the sidebar, find, web panes.
-- [Workspaces](workspaces.md): describe a session in a file and bring it
-  up with one command.
-- [Pinned panes](settings.md#pinned-panes): a usage meter or a notes pane
-  in every window.
-- [Remote hosts](remote.md): the same on another machine, over SSH.
-
-When something looks wrong, `dream doctor` checks the setup and
-`dream status` shows what the daemon is doing.
+[Build an environment](build-an-environment.md) connects these pieces into
+a project workbench. [Remote hosts](remote.md) takes the same pattern to
+another machine over SSH. When something looks wrong, `dream doctor`
+checks your setup and `dream status` reports the daemon's state.

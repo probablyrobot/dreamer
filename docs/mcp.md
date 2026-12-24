@@ -1,10 +1,15 @@
 # MCP
 
-`dream mcp` is an MCP server on standard input and output. It gives an
-agent with an MCP client, such as Claude Code, Codex, or opencode,
-Dreamer's tools:
-reading and searching panes, running commands, changing the layout,
-collectors, memory, apps, and the browser.
+MCP connects your harness to the environment it is working in. It can
+read running work, arrange panes, create and preview apps, and open them
+for you to use. The harness can run inside Dreamer or in another
+application on the same machine.
+
+`dream mcp` supplies these tools over standard input and output to an MCP
+client, such as Claude Code, Codex, or opencode. The daemon checks their
+permissions on every call. The app tools can build the interface as well
+as operate it; [Build an environment](build-an-environment.md) shows the
+human workflow.
 
 An [agent session](agent-sessions.md) that Dreamer starts gets this
 server by itself. Register it yourself for a Claude Code, Codex, or

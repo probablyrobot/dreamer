@@ -1,29 +1,49 @@
 # Dreamer documentation
 
-Dreamer is four programs:
+Dreamer lets you and your agent harness build a working environment around
+a task. Start with a shell and a conversation, add native apps or web
+interfaces, work on this machine or another over SSH, and keep the setup
+when it becomes useful.
+
+## Start here
+
+1. [Install Dreamer](install.md).
+2. [Get started](getting-started.md): connect a harness and make a first tool.
+3. [Build an environment](build-an-environment.md): assemble a project
+   workbench, use it remotely, and save it.
+4. [Understand how it works](overview.md): execution, permissions, and
+   what survives closing or restarting each part.
+
+## Find your way
+
+| You want to… | Read |
+| --- | --- |
+| Use the harness you already know | [Agents](agents.md), then [MCP setup](mcp.md) |
+| Make a native tool, web app, or whole workbench | [Apps](apps.md) |
+| Find something already built | [The app catalog](app-catalog.md) |
+| Work on a server over SSH | [Remote hosts](remote.md) |
+| Save a layout or your whole setup | [Workspaces](workspaces.md), [The environment](environment.md) |
+| Change the look and behavior | [Settings](settings.md), [The desktop](desktop.md) |
+| Understand what an agent may do | [Grants](grants.md) |
+
+The guides below lead into detailed references. You do not need to learn
+the internals to use Dreamer. When a page names a program, these are the
+four installed together:
 
 | Program | What it is |
 | --- | --- |
 | `dreamer` | The desktop app. It draws each tmux pane as its own surface. |
 | `dreamerd` | The daemon. It drives tmux, mirrors every pane, and runs agents, jobs, and extensions. It starts on demand and keeps working when the window is closed. |
-| `dream` | The command line. Everything the desktop does, without a window. |
+| `dream` | The command line for inspecting and controlling the environment, including app tools and the MCP server. |
 | `dreamer-termapp` | The runtime for apps that live in panes. |
-
-New here? Read these in order:
-
-1. [Installing Dreamer](install.md)
-2. [Getting started](getting-started.md): a ten-minute tour
-3. [How Dreamer works](overview.md): the parts, and the words these pages
-   use
-4. [The desktop app](desktop.md), then [Apps](apps.md) or
-   [Agents](agents.md), whichever you came for
 
 ## Using Dreamer
 
 | Page | What it covers |
 | --- | --- |
 | [Installing Dreamer](install.md) | Install, update, uninstall, packages for each system |
-| [Getting started](getting-started.md) | The first ten minutes: panes, the command line, an agent, a first app |
+| [Getting started](getting-started.md) | Your harness, running work, a first app, and a saved setup |
+| [Build an environment](build-an-environment.md) | A project workbench, from an improvised tool to a repeatable layout |
 | [How Dreamer works](overview.md) | tmux, the daemon, the desktop, apps, agents, permissions, and a glossary |
 | [The desktop app](desktop.md) | Panes, tabs, windows, keys, the palette, find, the agent drawer |
 | [Web panes](web-panes.md) | Web pages in panes: opening them, the browser controls, remote pages, and the Chromium component |
@@ -92,4 +112,5 @@ For people writing a client, an extension, or Dreamer itself.
 | [Changelog](../CHANGELOG.md) | What changed in each version |
 | [Dependency baseline](dependency-baseline.md) | Every pinned toolchain and native dependency |
 | [Desktop internals](desktop-internals.md) | Frame scheduling, the renderer, and window checks |
+| [Mac gate guest](mac-gate-guest.md) | Run window checks in a virtual Mac |
 | [Linux desktop gate](linux-desktop-gate.md) | Evidence that windows render on a real Linux display |

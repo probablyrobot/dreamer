@@ -1,9 +1,16 @@
 # Agents
 
-Dreamer does not ship a model. It runs the agent programs you already
-have, each with its own login, and gives them a careful way to see and
-drive your terminal: read a pane, run a command, watch for output,
-arrange the layout. You decide how far each may go.
+Your harness is a collaborator in the environment. It can inspect the
+work running in your panes, run checks, build an app to make the results
+clearer, and arrange the tools around the task. Dreamer supplies the
+shared workspace and its API; the harness supplies the conversation and
+model, using its own login.
+
+You can work in the harness's terminal interface, connect an MCP client
+from another application, or put a daemon-managed conversation inside an
+app. Choose the path that suits how you want to work. Deeper integration
+needs a supported protocol; running an arbitrary CLI in a pane alone does
+not give it Dreamer's tools.
 
 ## Three ways to work with an agent
 
