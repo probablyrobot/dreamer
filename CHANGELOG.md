@@ -27,6 +27,11 @@ Internal:
   release's packaged web pages are drawn in the tart guest `NAME`, so
   the Mac's screen can be locked or in use. The report names the guest
   for each such stage (#855).
+- A push or a pull request that changes only the project's own
+  documentation (`docs/`, the Markdown files at the top, `LICENSE`,
+  `NOTICE`) builds and tests nothing: the push gate runs its policy,
+  plugin, and formatting checks, and the pull request's Linux job is
+  skipped. Before, only the commit gate skipped them.
 
 ## 0.29.0 (2026-12-22)
 
