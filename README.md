@@ -12,7 +12,11 @@ what a plain terminal lacks: agents that can see and drive panes with your
 permission, panes that hold apps and web pages, and a daemon that keeps
 watching your output when the window is closed.
 
-<img src="docs/images/splits.png" alt="Dreamer on macOS: one tmux window split into five panes, each drawn as its own surface">
+<img src="docs/images/workspace.png" alt="Dreamer on macOS: a post-training experimentation workbench in one window on a remote host, with an agent's terminal pane beside five app panes that show a training project's evals, costs, and loss curves">
+
+A post-training experimentation workbench built in Dreamer: an agent in a
+terminal pane, beside app panes that show the project's evals, costs, and
+training runs.
 
 ## Install
 
@@ -78,11 +82,6 @@ uninstall.
   does not run until you approve it. [The environment](docs/environment.md)
 - **A command line for all of it.** `dream` does everything the window
   does, with no window. [dream](docs/cli.md)
-
-<img src="docs/images/pane-app.png" alt="One pane app drawn twice: natively in the desktop on the left, and as a TUI in a terminal pane on the right">
-
-The same pane app, drawn natively by the desktop (left) and as a TUI in a
-terminal pane (right).
 
 ## First steps
 
