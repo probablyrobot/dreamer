@@ -12,7 +12,11 @@ what a plain terminal lacks: agents that can see and drive panes with your
 permission, panes that hold apps and web pages, and a daemon that keeps
 watching your output when the window is closed.
 
-<img src="docs/images/workspace.png" alt="Dreamer on macOS: one window on a remote host, with an agent's terminal pane beside five app panes that show a training project's evals, costs, and loss curves">
+<img src="docs/images/workspace.png" alt="Dreamer on macOS: a post-training experimentation workbench in one window on a remote host, with an agent's terminal pane beside five app panes that show a training project's evals, costs, and loss curves">
+
+A post-training experimentation workbench built in Dreamer: an agent in a
+terminal pane, beside app panes that show the project's evals, costs, and
+training runs.
 
 ## Install
 
