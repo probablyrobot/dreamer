@@ -5,11 +5,14 @@ script API, packages, and how apps run. New to apps? Read
 [Apps](apps.md) first; it explains what they are and builds one step by
 step.
 
-A pane app is a small program with a user interface that runs as a tmux
-pane's own program: a table of panes, a dashboard of test failures, a
-chat with an agent. Because it is the pane's real program, it works
-through any plain `tmux attach`, and keeps running with no desktop window
-open. The Dreamer desktop draws the same app natively.
+A pane app runs as a tmux pane's program; an app instance can publish
+views to several panes. Native component trees are drawn by the desktop
+and as a TUI by the app host. Web content is drawn by Chromium on a
+supported desktop and has a placeholder in a plain terminal.
+
+App logic can continue with no desktop open. Browser pages depend on the
+desktop. Script apps run sandboxed in QuickJS; external process apps run
+with the user's OS privileges. Both use grants for their Dreamer API calls.
 
 An app is a package: a directory with a manifest, `app.toml`. There are
 four ways to write one.

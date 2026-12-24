@@ -1,5 +1,10 @@
 # Agent sessions
 
+An app can include a conversation as part of its interface: a monitor
+that helps explain a run, or a workbench with a shared agent view. Use an
+agent session when that conversation should belong to the environment
+rather than to a terminal UI.
+
 An agent session is a conversation with a harness that the daemon runs,
 for apps, scripts, and other headless use. It keeps running when no
 client is connected, and its transcript outlives the daemon. The

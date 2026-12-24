@@ -1,9 +1,38 @@
 # Remote hosts
 
-Dreamer shows the tmux panes of another machine beside your local ones.
-Your local daemon reaches the daemon on that machine through your own
-`ssh`, with your SSH configuration and keys. Nothing listens on a network
-port on either side.
+Keep the interface on your desktop and run the work where it belongs:
+a development machine, a build server, or a host with the hardware your
+project needs. Dreamer brings that host's terminals and native app views
+into the same desktop as your local sessions.
+
+Your local daemon reaches the remote daemon through system SSH, using
+your SSH configuration and keys. No public Dreamer service port is needed;
+web forwarding and proxies use local loopback listeners.
+
+## What runs where
+
+| Part | Location |
+| --- | --- |
+| Shells, builds, jobs, and terminal harnesses in a remote session | The remote host, in its tmux server |
+| Native app logic and daemon-managed conversations on that host | The remote host |
+| Terminal rendering and native app views | Your local desktop, from state and view data sent over SSH |
+| Chromium and page JavaScript | Your local desktop machine |
+| A remote web development server | The remote host; its loopback port is reached through SSH |
+
+This streams terminal state and app views, not a remote desktop's video.
+Each session belongs to one host; a split does not join panes from
+different tmux servers into one layout. Connecting a host does not copy
+project files, install your apps there, or transfer harness logins. Set
+those up on the host, or use a [saved environment](environment.md) for the
+configuration and packages that can travel.
+
+For a remote page, `pages: local` is the default: ordinary requests leave
+from your desktop, while the host's loopback addresses are forwarded.
+With `pages: host`, requests go through the host's network. Chromium
+renders locally in both cases. See [Pages of a remote host](web-panes.md#pages-of-a-remote-host).
+
+A dropped connection leaves remote work running. Dreamer reconnects views;
+it does not automatically repeat an action whose result was lost.
 
 ## Connect to a host
 

@@ -1,6 +1,10 @@
 # The environment
 
-Your Dreamer setup is a directory of files: settings, themes, workspaces,
+An environment is the setup you build around your work. It can begin as
+a few panes and an app made for one task, then become something you keep,
+change, and carry to another machine.
+
+The saved form is a directory of files: settings, themes, workspaces,
 the scripts and extensions that start by themselves, and the apps you
 installed. Dreamer can version that directory with git, so that you can
 see what changed, go back to an earlier state, keep it in a repository
@@ -10,6 +14,12 @@ directory is your **environment**.
 Everything here is `dream env`. Nothing is sent anywhere until you run
 `dream env publish`, and nothing that arrives from elsewhere runs until
 you approve it.
+
+An environment save includes configuration and installed app packages.
+It does not include your project repositories, running processes,
+scrollback, or harness credentials. A [workspace](workspaces.md) is one
+recipe within that environment; tmux keeps the current processes alive.
+Use [Build an environment](build-an-environment.md) for the complete workflow.
 
 It needs git. Pulling needs git 2.38 or later.
 

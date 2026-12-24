@@ -1,160 +1,200 @@
 # How Dreamer works
 
-Dreamer is a terminal built on tmux. This page explains the parts, how
-they fit together, and the words the rest of the documentation uses. Read
-it once and the other pages will make sense faster.
+Dreamer is a place to work with an agent harness and to build the tools
+around that work. Terminals, native app views, and web pages share a
+desktop. You and your harness can inspect running programs, arrange the
+interface, and turn a useful experiment into a setup you use again.
+
+Its approach to an IDE starts with the harness and the task. The editor,
+test runner, browser, dashboards, and conversations can be assembled into
+a workbench for that task. Dreamer supplies the components and control
+surface; you decide what the environment becomes.
+
+[Build an environment](build-an-environment.md) puts this into practice.
+This page explains the parts and their boundaries.
 
 ## The short version
 
-- **tmux runs your programs.** Sessions, windows, and panes are real tmux
-  objects. Dreamer never replaces tmux; it drives it.
-- **A daemon watches and guards them.** `dreamerd` talks to tmux, keeps an
-  up-to-date copy of every pane's screen, and decides who may read or
-  touch what.
-- **The desktop app draws them.** `dreamer` shows each pane as its own
-  surface in a window. Closing the window stops nothing.
-- **Everything else is a client of the daemon:** the `dream` command,
-  apps that live in panes, and agents. They all use the same API, each
-  with its own permissions.
+- **The harness works with you.** It uses its own model and login, and
+  can reach Dreamer's tools through MCP or a supported session adapter.
+- **tmux runs your terminal programs.** It owns sessions, windows, panes,
+  and layout. They continue when the desktop closes.
+- **The daemon makes the work accessible.** It exposes terminal state,
+  jobs, apps, conversations, and remote hosts through a permission-scoped API.
+- **The desktop draws the environment.** It renders terminals and native
+  app views, and hosts Chromium pages on supported platforms.
+- **Your files describe what to keep.** App packages, workspace recipes,
+  settings, and scripts can be versioned together.
 
-```text
-  you                                            your programs
-   |                                                   |
-   v                                                   v
-+----------+        +------------------+        +--------------+
-| dreamer  | <----> |     dreamerd     | <----> |     tmux     |
-| (window) |        |   (the daemon)   |        | sessions,    |
-+----------+        |                  |        | windows,     |
-+----------+        | - mirrors panes  |        | panes        |
-|  dream   | <----> | - checks grants  |        +--------------+
-|  (CLI)   |        | - runs apps,     |
-+----------+        |   agent sessions,|
-+----------+        |   jobs, filters  |
-| apps and | <----> |                  |
-| agents   |        +------------------+
-+----------+
+## Shape the environment through the same tools
+
+An agent can read a test failure, run a check, build a table of results,
+and open it beside your shell. A person can perform those steps with the
+CLI and desktop. An app can watch the same data and offer its own controls.
+They meet at the daemon's typed API, with different permissions.
+
+```mermaid
+flowchart LR
+    Human[You] --> Desktop[Dreamer desktop]
+    Human --> Harness[Agent harness]
+    Harness --> Tools[MCP tools]
+    Desktop <--> Daemon[dreamerd]
+    Tools <--> Daemon
+    CLI[dream CLI] <--> Daemon
+    Apps[App logic] <--> Daemon
+    Daemon <--> Tmux[tmux: sessions and processes]
+    Daemon <-->|SSH| Remote[Remote dreamerd and tmux]
 ```
+
+The diagram shows control and data paths. It does not make the harness or
+an external app process part of Dreamer's sandbox.
 
 ## The four programs
 
 | Program | What it does |
 | --- | --- |
-| `dreamer` | The desktop app. Each window shows one tmux session: its tmux windows as tabs, each pane as a terminal (or an app, or a web page). |
-| `dreamerd` | The daemon. One per user. It starts by itself when something needs it and keeps running when the window is closed. |
-| `dream` | The command line. Almost anything the window can do, `dream` can do from a shell or a script. |
-| `dreamer-termapp` | The app host. It runs an app inside a pane and draws it as text, so the app also works in a plain terminal. |
+| `dreamer` | The desktop. A window shows a tmux session, with its windows as tabs and its panes as terminals, apps, or pages. |
+| `dreamerd` | The background server. It starts on demand and manages mirrors, permissions, jobs, app instances, agent sessions, and host connections. |
+| `dream` | The CLI, including app-building tools, the MCP server, and the SSH bridge. |
+| `dreamer-termapp` | The app host. It runs packages, renders native components as a TUI, and publishes their views for the desktop. |
 
-You install them together and rarely think about them separately. The
-one worth remembering is the daemon: when something looks stuck,
-`dream status` tells you what it is doing.
+The desktop and headless tools are separate. A remote server needs no
+window system or GPU. `dream status` reports the daemon's state.
 
 ## tmux, and which tmux
 
-Dreamer keeps its sessions on **its own tmux server** (`tmux -L
-dreamer`), so the tmux you may already use in another terminal is left
-alone. Because the panes are real tmux panes:
+Dreamer uses its own tmux server by default, `tmux -L dreamer`. Your
+existing default tmux server stays separate. You can choose another in
+[settings](settings.md#tmux-server).
 
-- your programs keep running when you close the window, quit the app, or
-  restart the daemon;
-- `tmux -L dreamer attach` shows the same sessions from any terminal;
-- tmux keys, tmux commands, and tmux configuration all still work.
+A session holds windows; a window holds panes. Dreamer follows that
+layout and sends typed operations to tmux. Your editor, shell, build,
+and terminal harness remain ordinary programs. Attach to the same work
+from another terminal with `tmux -L dreamer attach`.
 
-You can point Dreamer at another tmux server instead
-([settings.md](settings.md#tmux-server)).
+Terminal parsing uses the pinned public libghostty-vt API, and Dreamer's
+renderer draws the result. tmux and the renderer each have supported
+subsets; [terminal compatibility](terminal-compatibility.md) records them.
 
 ## What the daemon adds
 
-- **Mirrors.** The daemon keeps a copy of each pane's terminal state: the
-  screen, the scrollback, the colors. This is why a window can show a
-  pane that has been running for hours without replaying its output, and
-  why an agent
-  can read a pane's text without attaching to it.
-  ([mirrors.md](mirrors.md))
-- **Permissions.** Every connection to the daemon holds a *grant* that
-  says what it may do. Yours can do everything. An app or an agent gets
-  a narrow one. ([Permissions in one minute](#permissions-in-one-minute))
-- **Things that run without a window.** Agent sessions, jobs, filters on
-  pane output, collectors that turn output into rows, and apps the
-  daemon supervises.
-- **Remote hosts.** The daemon reaches another machine's daemon over
-  plain SSH, so its panes appear beside your local ones.
-  ([remote.md](remote.md))
+A **mirror** is the daemon's copy of a pane's screen and retained
+history. It lets a desktop display a running pane and an agent read its
+text. Mirrors have resource budgets, and inactive panes can become cold;
+Dreamer does not promise an unlimited archive of all output.
 
-## What survives what
+[Collectors](collectors.md) turn matching output into bounded tables.
+[Filters](filters.md) react to lines, and [scripts](scripts.md) automate
+work in the background. These observe the output without changing what
+the program wrote or another tmux client sees.
 
-| When this happens | Your shells and programs | Agent sessions | Apps |
-| --- | --- | --- | --- |
-| You close the window or quit the desktop app | Keep running | Keep running | Keep running |
-| The daemon restarts (`dream restart`, an update) | Keep running | The conversation is kept; the session resumes when you next use it | An app instance that has a view pane open comes back by itself, and its panes reconnect. A simple pane app keeps running and reconnects by itself with the grant it had |
-| tmux itself stops, or the machine reboots | End | The conversation is kept | End; a [workspace](workspaces.md) file brings your layout back |
+[Jobs](jobs.md) keep records of managed commands. [Agent sessions](agent-sessions.md)
+keep conversations for apps and scripts. [App instances](termapp.md#app-instances)
+run shared logic for several views. Each can be useful while the desktop
+is closed.
 
 ## Apps
 
-An app is a small program that shows something other than a terminal in
-a pane: a table of test failures, a form, a chart, a chat. You describe
-its interface once, and it is drawn twice: natively by the desktop, and
-as text by the app host for any plain terminal.
+An app is a package with a manifest and an interface for some part of
+your work. It can be small enough to make during a conversation, or grow
+into a workbench you use every day.
 
-There are a few ways an app appears:
+| Build with | What you get |
+| --- | --- |
+| A manifest or TypeScript | Dreamer's native components: tables, forms, charts, conversations, and more, with a TUI representation |
+| A process in Rust or another language | The same components, driven through the app protocol by a program with OS access |
+| A web page | HTML, CSS, and JavaScript, with an app-origin bridge to the API; Rust/Wasm can run in the page too |
 
-| You want | Use | It is |
-| --- | --- | --- |
-| One app in one pane | A **pane app** | The simplest kind. Its program runs in the pane it is shown in. |
-| The same app in several panes | **Views** of an **instance** | The daemon runs the app once, with no pane of its own. Each pane shows one of its views. |
-| A whole window laid out for one task | A **window app** | An instance plus a window: some panes show its views, others are ordinary terminals it can read. |
-| Something in every window | A **pinned pane** | A program, a web page, or an app (a pinned app) that the daemon adds at a side of each new window. |
+A native view is a tree of Dreamer's components, not an arbitrary
+application window embedded in the desktop. A web page is rendered by
+Chromium; its terminal representation is a placeholder.
 
-[Apps](apps.md) builds a first app in a few minutes and grows it into a
-window app.
+### One pane or a whole workbench
+
+A **pane app** runs in the pane that displays it. An **instance** runs
+once under the daemon and can publish several named **views**, each shown
+in its own pane. A **window app** supplies a layout combining views with
+ordinary terminals. A **pinned app** can appear at the side of each new
+window.
+
+[Apps](apps.md) takes you from a first native app to these larger forms,
+and shows when to choose a web or process app.
 
 ## Agents
 
-Dreamer does not ship a model. It runs the agent programs you already
-have, each with its own login, and gives them a careful way to see and
-drive your terminal. There are three ways an agent meets Dreamer:
+The **harness** is the agent program, such as pi, Claude Code, Codex, or
+opencode. It owns the model interaction. Dreamer offers three ways to
+work with one:
 
-1. **An agent in a pane.** pi, Claude Code, Codex, or opencode runs in a
-   pane like any program, usually in the *drawer* at the bottom of the
-   window. Through Dreamer's tools it can read other panes, run
-   commands, and arrange the layout, within the level you chose.
-2. **An agent session.** The daemon runs the agent with no terminal of
-   its own, and apps show the conversation. This is how a chat app or a
-   monitor works.
-3. **A one-shot run.** `dream agents ask` sends one prompt and prints the
-   answer. Some apps and delegated tasks do the same.
+1. Run its terminal interface in a pane, often the harness drawer.
+2. Let the daemon run a conversation through a supported protocol, and
+   show it in an app.
+3. Send a single prompt through a configured provider.
 
-[Agents](agents.md) explains all three.
+These paths have different adapters and capabilities. Any terminal CLI
+can run in a pane; an MCP client can use Dreamer's tools; a custom ACP
+agent can be configured for managed sessions. Selecting a harness alone
+does not connect every tool automatically. [Agents](agents.md) explains
+the setup for each path.
 
 ## Permissions in one minute
 
-- Whoever can open the daemon's socket is you, and you can do everything.
-- An **app** gets only what its package declares: certain methods, on
-  certain panes. `dream app check` shows what that is before you install
-  it.
-- An **agent** gets an *act level*:
+A **grant** limits a connection's Dreamer API methods and targets.
+Apps declare the capabilities they need; agents typically use an act level:
 
-  | Level | The agent may |
-  | --- | --- |
-  | `observe` | Look: list, read, search, and watch panes |
-  | `own` | Also act in panes and windows it created itself |
-  | `elsewhere` | Also act in your panes, asking you first |
+| Level | Through Dreamer's tools, the agent may… |
+| --- | --- |
+| `observe` | Read, search, and watch panes; use collectors and add memory |
+| `own` | Also act in panes and windows it created |
+| `elsewhere` | Also request actions in your panes, with approval by default |
 
-- Nothing an agent or app sends can widen its own grant, and no terminal
-  output can either.
+The owner connection has full authority. An app or agent cannot widen its
+own grant. Web inspection and access through remote hosts require
+additional capabilities. [Grants](grants.md) covers the details and the
+setting that changes approval behavior.
 
-[Grants](grants.md) has the details, and `dream approvals` answers a
-waiting request.
+These grants govern the API. TypeScript app logic runs in a sandbox;
+an external process app or terminal harness runs with the privileges of
+the user who starts it. Its own file, shell, and network access are a
+separate boundary.
+
+## Local and remote
+
+A local daemon coordinates connections to remote daemons over system SSH.
+Each host owns its processes and layout. The desktop renders remote
+terminal state and native app views locally; it does not stream a remote
+desktop's pixels.
+
+Web pages also render locally. Remote loopback servers can be reached
+through SSH forwarding, and a host profile can route page requests through
+that host. Connecting does not move your source files, apps, or harness
+credentials. [Remote hosts](remote.md) explains the setup and reconnect
+behavior.
+
+## What survives what
+
+| Event | What happens |
+| --- | --- |
+| Close the desktop | tmux programs, daemon-managed work, and app logic continue. Browser pages depend on the desktop and reload when shown again. |
+| Lose SSH | Remote processes continue. Views reconnect when the link returns; failed actions are not replayed automatically. |
+| Restart the daemon | tmux programs continue. Agent transcripts remain; conversations resume when used. Recorded app instances with surviving view panes start again, and pane apps reconnect. Instance memory is not automatically restored. |
+| Close a pane | Its terminal program ends. Closing an instance's view is distinct from stopping the instance; window apps stop when their last view closes. |
+| Stop tmux or reboot | The terminal processes end. Saved workspace recipes can recreate a layout and start commands; they do not resume process memory. |
 
 ## Where things live
 
-| What | Where |
-| --- | --- |
-| Settings, themes, workspaces, installed apps | `~/.config/dreamer/` ([settings.md](settings.md)) |
-| The daemon's log and records | Its state directory; `dream doctor` prints the paths |
-| Your sessions | Dreamer's tmux server: `tmux -L dreamer ls` |
+Your **environment** is the configuration directory, normally
+`~/.config/dreamer/`, together with the setup it describes. `dream env`
+can version its settings, app packages, workspace files, and automation.
+A **workspace file** describes a tmux session to create or recreate.
 
-The configuration directory can be saved and restored as one unit with
-`dream env` ([cli.md](cli.md#the-environment)).
+Project source, harness credentials, daemon state, and live processes
+are separate from an environment save. Host profiles and memory are
+excluded from environment versioning. Use `dream config-dir` for the
+configuration path and `dream doctor` for the other paths.
+
+[The environment](environment.md) covers saving and sharing;
+[Workspaces](workspaces.md) covers layout recipes.
 
 ## Words used in these pages
 
@@ -167,7 +207,7 @@ The configuration directory can be saved and restored as one unit with
 | Act level | How far an agent may act: `observe`, `own`, or `elsewhere`. |
 | Approval | A question the daemon asks you before an agent acts in one of your panes. |
 | App | A program that draws an interface in a pane instead of a terminal. |
-| App host | `dreamer-termapp`, which runs an app and draws it as text. |
+| App host | `dreamer-termapp`, which runs packages, publishes views, and draws native components as a TUI. |
 | Instance | An app the daemon runs once, with no pane of its own, for several panes to show. |
 | View | One named screen of an app. A view pane shows one view of an instance. |
 | Window app | An app that opens a whole tmux window: views plus terminals. |
@@ -177,11 +217,13 @@ The configuration directory can be saved and restored as one unit with
 | Agent session | A conversation with an agent that the daemon runs, with no terminal of its own. |
 | Provider | A way to run one prompt on a model, through a CLI you are logged in to. |
 | Workspace | A file that describes a tmux session, so it can be brought up again. |
+| Environment | Your settings, packages, workspace recipes, and automation, saved together in Dreamer's configuration directory. |
 | Filter, collector | Rules that act on pane output: a filter reacts to lines, a collector turns them into rows. |
 
 ## Where to go next
 
-- [Getting started](getting-started.md): the first ten minutes.
+- [Getting started](getting-started.md): your harness, work, and first app.
+- [Build an environment](build-an-environment.md): put the pieces together.
 - [The desktop app](desktop.md): the window, keys, and palette.
 - [Apps](apps.md): build something for a pane or a window.
 - [Agents](agents.md): run an agent and decide what it may do.

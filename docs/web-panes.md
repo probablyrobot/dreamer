@@ -1,6 +1,11 @@
 # Web panes
 
-A web pane shows one web page in a pane, drawn by Chromium itself. In
+A web pane brings a development preview, documentation, or a web tool into
+the environment beside your harness and terminals. Open an ordinary page
+by address, or build a [web app](apps.md#build-a-web-app) whose own page can
+use Dreamer's API under its declared permissions.
+
+A web pane shows one web page, drawn by Chromium itself. In
 tmux it is an ordinary pane, so splitting, resizing, zooming, moving it,
 and keeping it when the desktop restarts all work as for any pane. It is
 also a small [browser](#the-browser), whose controls show only when you

@@ -315,7 +315,7 @@ Both need Docker. `--arch` defaults to the machine's own architecture.
     on X11 (Xvfb, with Mesa's software Vulkan), which must present a
     frame;
   - the `.deb` and the `.rpm`, when they were built (see
-    [below](#deb-and-rpm)).
+    [below](#deb-rpm-and-the-pacman-package)).
 
   It writes `target/package/fresh-<arch>.json`, which the build report
   matches to the archives by checksum.

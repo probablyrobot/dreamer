@@ -2,21 +2,99 @@
 
 <img src="packaging/icons/linux/128.png" width="96" height="96" alt="Dreamer icon: a halftone moon">
 
-A terminal for macOS and Linux where your shells, your agents, and small
-apps share one workspace.
+**A working environment you can shape with your agent.**
 
-Dreamer draws every [tmux](https://github.com/tmux/tmux) pane as its own
-native surface. tmux still owns your sessions, so they outlive the window
-and everything that works in tmux works here. Around that, Dreamer adds
-what a plain terminal lacks: agents that can see and drive panes with your
-permission, panes that hold apps and web pages, and a daemon that keeps
-watching your output when the window is closed.
+Dreamer brings agent harnesses, terminals, native apps, and web pages into
+one desktop on macOS and Linux. Start with a shell and a conversation.
+Build the tools the work calls for. Keep the environment that emerges,
+or use it for an afternoon and throw it away.
+
+The idea is to make the environment part of what you can build. A coding
+agent can run your tests, but it can also make a panel for the failures,
+open the app you are developing, and arrange the tools around the task.
+A training run can have its own workbench of metrics and experiments.
+An investigation can have a temporary dashboard that disappears when
+the question is answered.
+
+This is Dreamer's approach to the IDE: the harness helps you work on the
+software **and on the place where you work**. Your editor can be one
+part of that place. The layout, tools, and interfaces can change with
+the problem.
 
 <img src="docs/images/workspace.png" alt="Dreamer on macOS: a post-training experimentation workbench in one window on a remote host, with an agent's terminal pane beside five app panes that show a training project's evals, costs, and loss curves">
 
-A post-training experimentation workbench built in Dreamer: an agent in a
-terminal pane, beside app panes that show the project's evals, costs, and
-training runs.
+A workbench built in Dreamer: an agent beside apps for a training
+project's evaluations, costs, and runs, working on a remote host.
+
+## Start with your harness
+
+Use pi, Claude Code, Codex, opencode, or a configured ACP agent. Dreamer
+provides the place to work and the tools to control it; your harness
+provides the conversation and model, using its own login.
+
+Through Dreamer's tools, an agent can read and search panes, run work,
+watch its output, arrange windows, and build and open apps. You can
+inspect the same work, type in the same terminals, and decide what the
+agent may change. Connect an MCP client from inside Dreamer or from
+another application. A CLI harness can always run as a terminal program;
+MCP and the supported session adapters provide deeper integration.
+
+[Choose and connect a harness](docs/agents.md) ·
+[Give it Dreamer's tools](docs/mcp.md)
+
+## Make the interface the task needs
+
+A Dreamer app can be a table, a form, a chart, a conversation, a web
+interface, or a whole window combining several views with terminals.
+Build one yourself, ask your harness to build it, or install an existing
+app. Pin a useful tool beside every window.
+
+There are several ways to build:
+
+| Use | When you want |
+| --- | --- |
+| Native components, described in a manifest or TypeScript | Tables, forms, charts, and controls that follow Dreamer's theme and also work as a TUI in plain tmux |
+| A process app in Rust or another language | Your own program, with access to files and other tools, publishing a native view through the app protocol |
+| HTML, CSS, and JavaScript | A web interface, with a permission-scoped bridge to Dreamer's API |
+| Rust compiled to WebAssembly | A browser canvas, simulation, or other computation inside a web app |
+
+Native apps use Dreamer's components. Web apps use Chromium and need the
+desktop to display their pages; plain tmux shows a placeholder. You can
+also open an ordinary website or development server without making it
+an app.
+
+[Build an app](docs/apps.md) · [Browse apps](docs/app-catalog.md) ·
+[Open a web page](docs/web-panes.md)
+
+## Work where the work runs
+
+Dreamer's foundation is tmux. Shells, editors, builds, and agents are real
+processes in real tmux panes. Closing the desktop leaves them running;
+you can come back through Dreamer or attach with a plain terminal.
+
+The same desktop reaches other machines through your own SSH. A remote
+host runs its processes and app logic there; Dreamer renders its terminal
+state and native app views here. Browser pages render locally and can
+reach a remote development server through the SSH connection. Local and
+remote sessions are available in the same desktop, each with its own
+host and layout.
+
+[Work on another machine](docs/remote.md) ·
+[Understand what runs where](docs/overview.md)
+
+## Keep what proves useful
+
+Some tools only need to exist for one task. Others become part of how you
+work. Save a layout as a workspace, package an app, or version your
+settings, apps, and workspace recipes together with `dream env`.
+
+A saved workspace recreates a setup; tmux keeps the current work alive.
+Those are different kinds of persistence. Saving an environment does not
+snapshot running processes or copy your project files.
+
+[Build your first environment](docs/build-an-environment.md) ·
+[Save a workspace](docs/workspaces.md) ·
+[Version your environment](docs/environment.md)
 
 ## Install
 
@@ -24,123 +102,86 @@ training runs.
 curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh
 ```
 
-This installs the latest release without root: `Dreamer.app` on macOS 15 or
-later (Apple Silicon), or the desktop and tools under `~/.local` on Linux
-(x86-64 and ARM64). Update later with `dream update`.
+The installer uses no root for the standard macOS app and Linux archive
+installations. It installs `Dreamer.app` on macOS or the desktop and
+command-line tools under `~/.local` on Linux. Update with `dream update`.
 
-### Requirements
+You need:
 
-- **macOS 15 or later on Apple Silicon**, or **Linux on x86-64 or ARM64**
-  with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40, RHEL 10
-  and newer, Arch Linux and the distributions built on it).
-- **[tmux](https://github.com/tmux/tmux) 3.8 or later.** Dreamer does not
-  bring tmux: install it yourself (`brew install tmux`, or your
-  distribution's package) and check with `tmux -V`. Without it, or with
-  an older one, Dreamer's window has no panes to show. Where a system's
-  own package is older than 3.8, take tmux from Homebrew or build it from
-  its [releases](https://github.com/tmux/tmux/releases). On Arch, the
-  install script's package brings tmux.
-- **On Linux, for the desktop:** Wayland or X11, and a working Vulkan
-  driver. The server and the `dream` tool need neither.
+- **macOS 15 or later on Apple Silicon**, or **Linux x86-64 or ARM64**
+  with glibc 2.39 or later.
+- **tmux 3.8 or later**, installed separately (`brew install tmux` on
+  macOS). Check with `tmux -V`; some distribution packages are older.
+  The Arch package includes tmux as a dependency.
+- **For the Linux desktop:** Wayland or X11 and a working Vulkan driver.
+  The headless server and CLI need no display or GPU.
 
-The install script checks tmux and says at its end when it is missing or
-too old.
+Web panes are available on macOS Apple Silicon and Linux x86-64 with
+Dreamer Web, the Chromium component. Linux ARM64 has no web panes yet.
 
-There are also `.deb` and `.rpm` packages and plain archives on the
-[releases page](https://github.com/probablyrobot/dreamer/releases).
-[Installing Dreamer](docs/install.md) has every option, including how to
-uninstall.
+[Installation options and troubleshooting](docs/install.md) ·
+[Release packages](https://github.com/probablyrobot/dreamer/releases)
 
-## What you get
-
-- **A native terminal on tmux.** Splits, tabs, windows, and sessions are
-  real tmux objects, drawn on the GPU with one theme across the terminals
-  and the window. Close the window and nothing stops.
-  [The desktop app](docs/desktop.md)
-- **Agents in panes.** Run pi, Claude Code, Codex, opencode, or any ACP
-  agent beside your shells. Each uses its own login. What an agent may
-  read or touch is a grant you choose, and anything beyond it asks you
-  first.
-  [Agents](docs/agents.md), [grants](docs/grants.md)
-- **Your panes as tools.** An MCP server lets the agent you already use
-  read panes, run commands, watch for output, and arrange the layout.
-  [MCP](docs/mcp.md)
-- **Output you can query.** Filters act on lines as they appear. Collectors
-  turn output into rows: test failures, commands and exit codes, errors.
-  [Filters](docs/filters.md), [collectors](docs/collectors.md)
-- **Apps in panes.** A small manifest or a TypeScript file becomes a table,
-  a form, a chart, or a chat in a pane, drawn natively in the desktop and
-  as a TUI everywhere else. An app can also fill a whole window, or sit
-  pinned at the side of every window. [Apps](docs/apps.md)
-- **Web pages in panes** on macOS, through a Chromium component installed
-  on demand. [Web panes](docs/web-panes.md)
-- **Remote hosts over SSH.** The same panes, agents, and tools on another
-  machine, with no listener on either side. [Remote hosts](docs/remote.md)
-- **Your setup, versioned.** Settings, themes, workspaces, scripts and
-  apps are one directory you can save, restore, keep in a repository of
-  your own, and clone onto another machine. What arrives from elsewhere
-  does not run until you approve it. [The environment](docs/environment.md)
-- **A command line for all of it.** `dream` does everything the window
-  does, with no window. [dream](docs/cli.md)
-
-## First steps
+## Your first session
 
 ```sh
-open -a Dreamer            # macOS; on Linux run `dreamer`
-dream ls                   # sessions, windows, and panes
-dream agents update        # install pi; then Cmd-J (Ctrl-Shift-J) opens the agent drawer
-dream skills install       # teach Claude Code, Codex, and opencode to configure Dreamer
+open -a Dreamer             # macOS; on Linux run: dreamer
 ```
 
-Split a pane with Cmd-D (Ctrl-Shift-O), and find every command in the
-palette, Cmd-Shift-P (Ctrl-Shift-P). Settings live in
-`~/.config/dreamer/dreamer.yaml` and apply as you save.
+Open the harness drawer with Cmd-J (Linux: Ctrl-Shift-J). For the default
+pi harness, first run `dream agents update`, then follow its login in the
+drawer. To use a harness you already have, follow the
+[harness setup](docs/agents.md#use-claude-code-codex-or-opencode).
 
-[Getting started](docs/getting-started.md) is a ten-minute tour, and
-[How Dreamer works](docs/overview.md) explains the parts: tmux, the
-daemon, apps, and agents.
+With Dreamer's tools connected, try:
 
-## Documentation
+> Show me what is running here. Build a small pane app that helps me
+> follow this work, and open it beside my terminal.
 
-[The documentation index](docs/README.md) lists every page. The ones most
-people want:
+Or start an app directly:
 
-| To | Read |
+```sh
+dream app new panes
+dream app check panes
+dream app preview panes --text
+dream app install panes
+dream app launch local.panes
+```
+
+The [getting-started guide](docs/getting-started.md) walks through the
+harness, permissions, first app, and saving your setup. Find commands in
+the palette with Cmd-Shift-P (Linux: Ctrl-Shift-P).
+
+## Learn more
+
+[The documentation](docs/README.md) has guides for people using Dreamer,
+building apps, and developing Dreamer itself.
+
+| You want to… | Start here |
 | --- | --- |
-| Understand the parts and the vocabulary | [How Dreamer works](docs/overview.md) |
-| Take a ten-minute tour | [Getting started](docs/getting-started.md) |
-| Install, update, uninstall | [Installing Dreamer](docs/install.md) |
-| Learn the window, keys, and palette | [The desktop app](docs/desktop.md) |
+| Understand the environment and its boundaries | [How Dreamer works](docs/overview.md) |
+| Put together a place for a project | [Build an environment](docs/build-an-environment.md) |
 | Change fonts, themes, and behavior | [Settings](docs/settings.md) |
-| Describe a session in a file | [Workspaces](docs/workspaces.md) |
-| Run and connect agents | [Agents](docs/agents.md), [MCP](docs/mcp.md) |
-| Work on another machine | [Remote hosts](docs/remote.md) |
-| Build an app for a pane or a window | [Apps](docs/apps.md) |
-| Write an extension in Rust | [Extensions](docs/extensions.md) |
+| Learn the window and keyboard | [The desktop](docs/desktop.md) |
+| Control what an agent or app may do | [Grants](docs/grants.md) |
+| Turn output into useful data | [Collectors](docs/collectors.md) |
+| Write an app or extension | [Apps](docs/apps.md), [extensions](docs/extensions.md) |
 
-## Status
+Dreamer is under active development. See the [changelog](CHANGELOG.md)
+for release history, [terminal compatibility](docs/terminal-compatibility.md)
+for the supported terminal features, and the
+[web guide](docs/web-panes.md) for browser platform differences.
 
-Dreamer is at version 0.16 and changes quickly. macOS on Apple Silicon is
-the most used platform. Linux packages are built and checked for every
-release; on x86-64 they include web panes, with Chromium added by
-`dream web install`. Linux on ARM64 has no web panes yet.
-[Terminal compatibility](docs/terminal-compatibility.md) records what is
-tested.
-
-## Building from source
+## Build from source
 
 ```sh
 cargo xtask doctor
-cargo xtask deps prepare
+cargo xtask deps prepare --locked
 cargo build --workspace --locked
 ```
 
-[Building Dreamer](docs/building.md) explains the prerequisites, the
-checks, and the layout of the repository.
-
-## Changes
-
-[CHANGELOG.md](CHANGELOG.md) lists what changed in each version.
+[Building Dreamer](docs/building.md) covers prerequisites, repository
+structure, and verification.
 
 ## License
 
