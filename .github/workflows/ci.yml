@@ -27,8 +27,43 @@ env:
 # ARM64 Linux in a container before every push.
 
 jobs:
+  # A pull request that changes only the project's own documentation
+  # (docs/, the Markdown files at the top, LICENSE, NOTICE) builds nothing:
+  # no build reads those. The job below is then skipped, which counts as
+  # passed for the branch rule. The Mac's push gate decides the same way
+  # (`prose_scope` in xtask/src/gate.rs; a test there holds the two
+  # together).
+  changes:
+    name: what changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.paths.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request's merge commit and its two parents.
+          fetch-depth: 2
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            echo "$changed"
+            other=$(echo "$changed" | grep -vE '^(docs/|[^/]+\.md$|LICENSE$|NOTICE$)' || true)
+            if [ -n "$changed" ] && [ -z "$other" ]; then
+              code=false
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "code: $code"
+
   linux-x86_64:
     name: lint, build and test (linux x86-64)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     # A cold Kosmonaut server build (once per pin, then cached) adds about 15.
     timeout-minutes: 65

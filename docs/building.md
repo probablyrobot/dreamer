@@ -89,6 +89,14 @@ This points git at the hooks in `.githooks/`:
   package and, on a Mac with Docker, the headless tests on ARM64 Linux in
   a container.
 
+A change to the project's own documentation alone builds and tests
+nothing: files under `docs/`, the Markdown files at the top of the
+repository, `LICENSE`, and `NOTICE`. No build reads them. Both hooks then
+run only the policy, plugin, and formatting checks, and the pull
+request's Linux job is skipped. Markdown inside a crate or a plugin (a
+skill, a crate's README) is shipped, so a push that changes it runs
+everything.
+
 Reports are written to `target/gate/<platform>/<tree>-<mode>.json`. A
 check that needs a display records "not run" when the screen is locked;
 it does not pass silently.

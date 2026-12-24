@@ -1701,7 +1701,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Mode::Full => git_clean(&root, &["rev-parse", "HEAD^{tree}"])?,
     };
     let scope = match mode {
-        Mode::Full => Scope::Code,
+        // What this branch changes since it left `origin/main`. Unknown
+        // (no such ref, or nothing changed) counts as code.
+        Mode::Full => git_clean(&root, &["merge-base", "origin/main", "HEAD"])
+            .and_then(|base| git_clean(&root, &["diff", "--name-only", "-z", base.trim(), "HEAD"]))
+            .map(|changed| prose_scope(changed.split('\0').filter(|p| !p.is_empty())))
+            .unwrap_or(Scope::Code),
         Mode::Staged => {
             let changed = git_inherited(&root, &["diff", "--cached", "--name-only", "-z"])?;
             scope_for(changed.split('\0').filter(|p| !p.is_empty()))
@@ -1767,7 +1772,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let wanted = match stage.when {
             When::Always => true,
             When::Code => scope == Scope::Code,
-            When::Full => mode == Mode::Full,
+            When::Full => mode == Mode::Full && scope == Scope::Code,
         };
         let skip = failed.is_some() || !wanted;
         if skip {
@@ -1993,6 +1998,33 @@ fn run_teed(mut cmd: Command, log: &Path) -> std::io::Result<bool> {
     }
     Ok(status.success())
 }
+
+/// The paths a push or a pull request may change without the builds and
+/// tests running: the project's own documentation, which no build reads.
+/// Narrower than [`scope_for`]: a Markdown file inside a crate or a plugin
+/// (a skill, a crate's README) is shipped, and a pre-commit run that
+/// skipped it leaves it to the push. `.github/workflows/ci.yml` decides
+/// the same for a pull request with [`PROSE`].
+fn prose_scope<'a>(paths: impl IntoIterator<Item = &'a str>) -> Scope {
+    let is_prose = |p: &str| {
+        p.starts_with("docs/")
+            || (!p.contains('/') && p.ends_with(".md"))
+            || matches!(p, "LICENSE" | "NOTICE")
+    };
+    let mut any = false;
+    for path in paths {
+        any = true;
+        if !is_prose(path) {
+            return Scope::Code;
+        }
+    }
+    if any { Scope::Docs } else { Scope::Code }
+}
+
+/// [`prose_scope`]'s rule as the pattern `ci.yml` matches changed paths
+/// with; a test holds the two together.
+#[cfg(test)]
+const PROSE: &str = r"^(docs/|[^/]+\.md$|LICENSE$|NOTICE$)";
 
 /// Classify changed paths. Anything that is not plainly documentation counts
 /// as code, so an unknown file type never skips the build.
@@ -2261,6 +2293,40 @@ mod tests {
         assert_eq!(scope_for(["Cargo.lock"]), Scope::Code);
         assert_eq!(scope_for([".githooks/pre-commit"]), Scope::Code);
         assert_eq!(scope_for(["docs.rs"]), Scope::Code);
+    }
+
+    #[test]
+    fn a_push_skips_builds_only_for_the_project_s_own_documentation() {
+        assert_eq!(
+            prose_scope(["README.md", "docs/images/workspace.png", "CHANGELOG.md"]),
+            Scope::Docs
+        );
+        assert_eq!(prose_scope(["LICENSE", "NOTICE"]), Scope::Docs);
+        // Shipped Markdown, and anything that is not prose.
+        for shipped in [
+            "crates/sdk/README.md",
+            "plugins/dreamer/skills/dreamer-apps/SKILL.md",
+            ".gitignore",
+            "docs.rs",
+            "Cargo.lock",
+        ] {
+            assert_eq!(
+                prose_scope(["README.md", shipped]),
+                Scope::Code,
+                "{shipped}"
+            );
+        }
+        assert_eq!(prose_scope(std::iter::empty()), Scope::Code);
+    }
+
+    #[test]
+    fn ci_skips_builds_for_the_same_paths_as_the_push_gate() {
+        let ci =
+            std::fs::read_to_string(repo_root().join(".github/workflows/ci.yml")).expect("ci.yml");
+        assert!(
+            ci.contains(&format!("grep -vE '{PROSE}'")),
+            "ci.yml must match changed paths with {PROSE}"
+        );
     }
 
     #[test]
