@@ -683,6 +683,18 @@ fn gui(root: &std::path::Path, rest: &[String]) -> Result<(), String> {
         .output()
         .map_err(|e| format!("dreamer-bench machine: {e}"))?;
     let machine = String::from_utf8_lossy(&machine.stdout).trim().to_owned();
+    // On a headless display (`cargo xtask headless-display`), the machine
+    // says so: its output is not a monitor, and has its own size.
+    let machine = match std::env::var(crate::headless_display::NAMED) {
+        Ok(named) if !named.is_empty() => serde_json::from_str::<Value>(&machine)
+            .ok()
+            .and_then(|mut m| {
+                m.as_object_mut()?.insert("headless".into(), json!(named));
+                Some(m.to_string())
+            })
+            .unwrap_or(machine),
+        _ => machine,
+    };
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());

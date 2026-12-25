@@ -75,6 +75,13 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 Internal:
 
+- `cargo xtask gate linux-desktop --headless` runs the Linux desktop gate
+  on a display of its own: a headless sway with its own Xwayland, drawn
+  by the machine's GPU, so the session can be locked or in use. Its
+  report is `<commit>-headless.json`, and says so. `cargo xtask headless-display -- COMMAND` runs any command there,
+  such as the GUI bench, whose result then names the display.
+  `cargo xtask screenshot` and the gate's web runs capture under sway as
+  well as Hyprland (#898).
 - A scene's desktop (`cargo xtask screenshot`, the gates' web runs) is not
   reopened after the scene ends. Each web run of the Linux desktop gate
   left a desktop, its daemon and its Dreamer Web processes running (#899).

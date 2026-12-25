@@ -582,7 +582,7 @@ Opens a reference scene (default single-pane) against an isolated tmux
 server and saves a PNG of the app's own window, at device resolution, to
 DIR (default target/screenshots). --settings is appended to the scene's
 dreamer.yaml, e.g. --settings 'font: {size: 15, letter_spacing: -0.3}'.
-Only Dreamer's window is captured: on macOS with screencapture, on Linux\nunder Hyprland (Wayland or XWayland) with grim.
+Only Dreamer's window is captured: on macOS with screencapture, on Linux\nunder Hyprland or sway (Wayland or XWayland) with grim.
 
 --x11 runs the app on X11 (WAYLAND_DISPLAY removed; XWayland under a
 Wayland desktop). The web-pane scene (Linux) builds the app with web panes
@@ -635,8 +635,8 @@ pub fn screenshot(args: &[String]) -> Result<(), String> {
             other => return Err(format!("unknown argument `{other}`\n\n{SCREENSHOT_USAGE}")),
         }
     }
-    if !cfg!(target_os = "macos") && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
-        return Err("screenshot: on Linux, only Hyprland is supported so far".into());
+    if !can_capture() {
+        return Err("screenshot: on Linux, only Hyprland and sway are supported so far".into());
     }
     if display_asleep() {
         return Err("screenshot: the display is asleep, so the window is not drawn".into());
@@ -1057,11 +1057,58 @@ fn window_of(pid: u32) -> Option<String> {
     id.parse::<u32>().ok().map(|_| id)
 }
 
+/// Whether a window can be captured here: on Linux, under Hyprland or
+/// sway, which say where a process's window is.
+pub(crate) fn can_capture() -> bool {
+    cfg!(target_os = "macos") || hyprland() || sway()
+}
+
+fn hyprland() -> bool {
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty())
+}
+
+fn sway() -> bool {
+    std::env::var_os("SWAYSOCK").is_some_and(|v| !v.is_empty())
+}
+
+/// The visible window of `pid` in sway's tree (`swaymsg -t get_tree`), as
+/// `grim -g` takes it. A Wayland client's and an XWayland client's node
+/// both carry `pid` and `rect`.
+#[cfg(not(target_os = "macos"))]
+fn sway_window_of(tree: &serde_json::Value, pid: u32) -> Option<String> {
+    let mine = tree["pid"].as_u64() == Some(u64::from(pid))
+        && tree["visible"].as_bool() == Some(true)
+        && tree["rect"]["width"].as_i64().is_some_and(|w| w > 0);
+    if mine {
+        let r = &tree["rect"];
+        return Some(format!(
+            "{},{} {}x{}",
+            r["x"].as_i64()?,
+            r["y"].as_i64()?,
+            r["width"].as_i64()?,
+            r["height"].as_i64()?
+        ));
+    }
+    ["nodes", "floating_nodes"]
+        .iter()
+        .filter_map(|k| tree[k].as_array())
+        .flatten()
+        .find_map(|n| sway_window_of(n, pid))
+}
+
 /// The app's window on Linux: its rectangle in the compositor's layout,
-/// as `grim -g` takes it (`x,y wxh`). Hyprland only: it lists windows
-/// with their process, for Wayland and XWayland clients alike.
+/// as `grim -g` takes it (`x,y wxh`). Hyprland and sway: each lists
+/// windows with their process, for Wayland and XWayland clients alike.
 #[cfg(not(target_os = "macos"))]
 fn window_of(pid: u32) -> Option<String> {
+    if sway() && !hyprland() {
+        let out = Command::new("swaymsg")
+            .args(["-t", "get_tree", "-r"])
+            .output()
+            .ok()?;
+        let tree: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+        return sway_window_of(&tree, pid);
+    }
     let out = Command::new("hyprctl")
         .args(["clients", "-j"])
         .output()
@@ -1143,7 +1190,7 @@ fn capture_window(pid: u32, path: &Path, settle: f64) -> Result<(), String> {
 /// window: Linux under Hyprland (`hyprctl -j locked`). macOS has its own
 /// check (`package::screen_locked`).
 pub(crate) fn session_locked() -> bool {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") || !hyprland() {
         return false;
     }
     Command::new("hyprctl")
@@ -1158,7 +1205,7 @@ pub(crate) fn session_locked() -> bool {
 /// Every output is off (DPMS), so nothing is drawn: Linux under Hyprland.
 /// macOS reports a locked screen instead (`package::screen_locked`).
 pub(crate) fn display_asleep() -> bool {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") || !hyprland() {
         return false;
     }
     let Some(out) = Command::new("hyprctl")
@@ -1176,4 +1223,34 @@ pub(crate) fn display_asleep() -> bool {
             })
         })
         .unwrap_or(false)
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use super::sway_window_of;
+
+    /// sway's tree nests windows under outputs and workspaces, tiled or
+    /// floating; a window that is not visible is not the one to capture.
+    #[test]
+    fn a_process_window_is_found_in_sways_tree_where_it_is_visible() {
+        let tree = serde_json::json!({
+            "pid": null, "rect": {"x": 0, "y": 0, "width": 1920, "height": 1200},
+            "nodes": [{ "nodes": [{
+                "nodes": [
+                    {"pid": 7, "visible": false,
+                     "rect": {"x": 0, "y": 0, "width": 1920, "height": 1200}},
+                    {"pid": 9, "visible": true,
+                     "rect": {"x": 960, "y": 0, "width": 960, "height": 1200}}
+                ],
+                "floating_nodes": [
+                    {"pid": 11, "visible": true,
+                     "rect": {"x": 10, "y": 20, "width": 300, "height": 200}}
+                ]
+            }]}]
+        });
+        assert_eq!(sway_window_of(&tree, 9).as_deref(), Some("960,0 960x1200"));
+        assert_eq!(sway_window_of(&tree, 11).as_deref(), Some("10,20 300x200"));
+        assert_eq!(sway_window_of(&tree, 7), None);
+        assert_eq!(sway_window_of(&tree, 1), None);
+    }
 }

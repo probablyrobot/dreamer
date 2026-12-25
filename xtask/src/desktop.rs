@@ -34,6 +34,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Err("linux-desktop runs on a Linux desktop session".into());
     }
     let mut allow_missing: Vec<String> = Vec::new();
+    let mut headless = false;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -42,8 +43,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     .ok_or("--allow-missing needs a backend")?
                     .clone(),
             ),
+            "--headless" => headless = true,
             other => return Err(format!("unknown linux-desktop argument `{other}`")),
         }
+    }
+    if headless {
+        let rest: Vec<String> = args
+            .iter()
+            .filter(|a| *a != "--headless")
+            .cloned()
+            .collect();
+        return crate::headless_display::run_inside(&rest);
     }
     let root = repo_root();
     let commit = capture("git", &["-C", &root.to_string_lossy(), "rev-parse", "HEAD"])
@@ -420,8 +430,8 @@ fn web_pane(root: &std::path::Path, backend: &'static str) -> Run {
         );
         return r;
     }
-    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
-        let r = not_run("captures need Hyprland so far".into());
+    if !crate::scenes::can_capture() {
+        let r = not_run("captures need Hyprland or sway so far".into());
         println!(
             "linux-desktop: {backend:<7} {:<18} NOT RUN ({})",
             "web", r.detail
@@ -444,9 +454,13 @@ fn web_pane(root: &std::path::Path, backend: &'static str) -> Run {
         );
         return r;
     }
+    let headless = std::env::var_os(crate::headless_display::NAMED).is_some_and(|h| !h.is_empty());
     let path = crate::util::cargo_target(root)
         .join("gate/linux-desktop")
-        .join(format!("web-pane-{backend}.png"));
+        .join(format!(
+            "web-pane-{backend}{}.png",
+            if headless { "-headless" } else { "" }
+        ));
     let result = crate::scenes::capture_web(root, backend == "x11", &path);
     let passed = result.is_ok();
     let detail = match result {
@@ -551,13 +565,17 @@ fn write_report(commit: &str, dirty: bool, runs: &[Run]) -> Result<String, Strin
         .trim_matches('"')
         .to_owned();
     let env = |n: &str| std::env::var(n).unwrap_or_default();
+    // Set by `--headless` for the run inside its compositor.
+    let headless = std::env::var(crate::headless_display::NAMED)
+        .ok()
+        .filter(|h| !h.is_empty());
     let mut s = String::new();
     let _ = write!(
         s,
         "{{\n  \"commit\": \"{}\",\n  \"dirty\": {dirty},\n  \"distro\": \"{}\",\n  \
          \"kernel\": \"{}\",\n  \"arch\": \"{}\",\n  \"desktop\": \"{}\",\n  \
          \"session_type\": \"{}\",\n  \"compositor\": \"{}\",\n  \
-         \"x11_server\": \"{}\",\n  \"remote\": {},\n  \"runs\": [",
+         \"x11_server\": \"{}\",\n  \"remote\": {},\n  \"headless\": {},\n  \"runs\": [",
         json(commit),
         json(&distro),
         json(&capture("uname", &["-r"]).unwrap_or_default()),
@@ -567,6 +585,9 @@ fn write_report(commit: &str, dirty: bool, runs: &[Run]) -> Result<String, Strin
         json(&compositor()),
         x11_server(),
         std::env::var_os("SSH_CONNECTION").is_some(),
+        headless
+            .as_ref()
+            .map_or_else(|| "null".to_owned(), |h| format!("\"{}\"", json(h))),
     );
     for (i, r) in runs.iter().enumerate() {
         let _ = write!(
@@ -582,7 +603,12 @@ fn write_report(commit: &str, dirty: bool, runs: &[Run]) -> Result<String, Strin
         );
     }
     s.push_str("\n  ]\n}\n");
-    let path = dir.join(format!("{}.json", &commit[..12.min(commit.len())]));
+    // A headless run's report is beside a real display's, not over it.
+    let path = dir.join(format!(
+        "{}{}.json",
+        &commit[..12.min(commit.len())],
+        if headless.is_some() { "-headless" } else { "" }
+    ));
     std::fs::write(&path, s).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
 }
