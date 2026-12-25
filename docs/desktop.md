@@ -220,8 +220,10 @@ the coordinator show none: the host's events are not relayed.
   strip.
 - **Status.** The tab strip says something only when something is not
   normal: "connecting…", "reconnecting: why", "could not start dreamerd:
-  why" (see [daemon.md](daemon.md#files)), or "N panes catching up"
-  while panes resynchronize.
+  why" (see [daemon.md](daemon.md#files)), "N panes catching up"
+  while panes resynchronize, or "N panes not updating; trying again"
+  for panes that could not: each is started over after a second, then
+  after longer waits, up to half a minute, until it follows again.
 - **An agent asks.** When an agent wants to act in a pane or window it did
   not create, every window's tab strip shows the question, for example
   "pi asks to close window @3", with **Allow**, **Always here** (later

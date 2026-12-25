@@ -78,7 +78,8 @@ pub enum FollowState {
     /// The daemon connection ended; call [`Follower::reconnect`].
     Disconnected,
     PaneClosed,
-    /// Resnapshots kept failing; the view is stale and says so.
+    /// Resnapshots kept failing; the view is stale and says so, until
+    /// [`Follower::restart`] succeeds.
     UnableToCatchUp(String),
 }
 
@@ -265,6 +266,22 @@ impl Follower {
     /// the daemon still holds the records, a new checkpoint otherwise. On
     /// frames, a full frame.
     pub async fn reconnect(&mut self) -> Result<(), FollowError> {
+        self.connect(true).await
+    }
+
+    /// Start over after giving up ([`FollowState::UnableToCatchUp`]): a
+    /// new connection, a fresh checkpoint (what the replica holds is not
+    /// trusted), and the full count of resnapshots again. On an error
+    /// the state stays as it was, to be tried again later.
+    pub async fn restart(&mut self) -> Result<(), FollowError> {
+        // The subscription was the old connection's.
+        self.subscription = None;
+        self.connect(false).await?;
+        self.resnapshots = 0;
+        Ok(())
+    }
+
+    async fn connect(&mut self, resume: bool) -> Result<(), FollowError> {
         let features: &[&str] = match self.frames {
             Frames::Off => &[],
             Frames::On | Frames::Always => &[wire::feature::TERMINAL_FRAMES],
@@ -275,7 +292,7 @@ impl Follower {
         self.switch = None;
         self.backlog.clear();
         self.frames_failed = false;
-        self.subscribe(true).await
+        self.subscribe(resume).await
     }
 
     /// The connection may carry screen frames.

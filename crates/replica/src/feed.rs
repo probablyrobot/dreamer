@@ -136,7 +136,51 @@ pub enum FeedStatus {
     /// Lost the daemon; retrying.
     Reconnecting(String),
     PaneClosed,
+    /// Resynchronizing kept failing, and why. The view is stale; the feed
+    /// starts over after a wait, and goes back to `Following` when that
+    /// works.
     UnableToCatchUp(String),
+}
+
+/// When a feed that gave up is started over: after [`Revival::FIRST`],
+/// then after twice as long each time, up to [`Revival::LONGEST`]. A feed
+/// that followed for [`Revival::SETTLED`] before giving up again starts
+/// from the short wait; one that gives up again sooner (a daemon that
+/// answers and then fails the pane each time) keeps the longer waits, so
+/// it is not asked every second or two.
+#[derive(Debug, Default)]
+struct Revival {
+    /// Waits handed out since the feed last settled.
+    tries: u32,
+    /// When the last restart worked, until the next wait is asked for.
+    restarted: Option<tokio::time::Instant>,
+}
+
+impl Revival {
+    const FIRST: Duration = Duration::from_secs(1);
+    const LONGEST: Duration = Duration::from_secs(30);
+    const SETTLED: Duration = Duration::from_secs(60);
+
+    /// How long to wait, at `now`, before the next restart.
+    fn wait(&mut self, now: tokio::time::Instant) -> Duration {
+        if self
+            .restarted
+            .take()
+            .is_some_and(|t| now.saturating_duration_since(t) >= Self::SETTLED)
+        {
+            self.tries = 0;
+        }
+        let wait = Self::FIRST
+            .saturating_mul(1 << self.tries.min(16))
+            .min(Self::LONGEST);
+        self.tries = self.tries.saturating_add(1);
+        wait
+    }
+
+    /// A restart worked at `now`.
+    fn restarted(&mut self, now: tokio::time::Instant) {
+        self.restarted = Some(now);
+    }
 }
 
 #[derive(Debug, Default)]
@@ -948,6 +992,7 @@ impl Owner {
         };
         let mut f = self.connect(&socket, pane).await;
         self.set(FeedStatus::Following);
+        let mut revival = Revival::default();
         self.target.pane.store(u64::from(pane), Ordering::Release);
         let mut held_since: Option<tokio::time::Instant> = None;
         let mut autoscroll: Option<CellPos> = None;
@@ -1146,9 +1191,14 @@ impl Owner {
                         self.set(FeedStatus::PaneClosed);
                         return;
                     }
+                    // Not for ever: started over now and then, so the pane
+                    // follows again once the daemon or its host can serve
+                    // it.
                     FollowState::UnableToCatchUp(why) => {
                         self.set(FeedStatus::UnableToCatchUp(why.clone()));
-                        return;
+                        if !self.revive(&mut f, &mut revival, &mut view_rx).await {
+                            return;
+                        }
                     }
                     FollowState::Disconnected => self.reconnect(&mut f).await,
                 },
@@ -1157,6 +1207,37 @@ impl Owner {
                     self.set(FeedStatus::Reconnecting(e.to_string()));
                     self.reconnect(&mut f).await;
                 }
+            }
+        }
+    }
+
+    /// The follower gave up: start it over ([`Follower::restart`]) after
+    /// a wait, and again after longer ones ([`Revival`]) until it follows.
+    /// `false` when the view dropped its feed meanwhile. What the view
+    /// asks of a pane that is not followed goes nowhere, as it would
+    /// while reconnecting.
+    async fn revive(
+        &self,
+        f: &mut Follower,
+        revival: &mut Revival,
+        view_rx: &mut tokio::sync::mpsc::UnboundedReceiver<ViewCommand>,
+    ) -> bool {
+        loop {
+            let wait = tokio::time::sleep(revival.wait(tokio::time::Instant::now()));
+            tokio::pin!(wait);
+            loop {
+                tokio::select! {
+                    () = &mut wait => break,
+                    c = view_rx.recv() => if c.is_none() {
+                        return false;
+                    },
+                }
+            }
+            if f.restart().await.is_ok() {
+                revival.restarted(tokio::time::Instant::now());
+                self.set(FeedStatus::Following);
+                self.report_focus();
+                return true;
             }
         }
     }
@@ -1192,6 +1273,23 @@ fn client_id() -> u64 {
 mod tests {
     use super::*;
     use tokio::time::Instant;
+
+    #[test]
+    fn a_feed_that_gave_up_is_restarted_after_waits_that_grow_to_half_a_minute() {
+        let start = Instant::now();
+        let mut r = Revival::default();
+        // Restarts that fail: 1, 2, 4, 8, 16 seconds, then 30 for good.
+        let waits: Vec<u64> = (0..8).map(|_| r.wait(start).as_secs()).collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30, 30]);
+        // One worked, and the feed gave up again within the minute: the
+        // long wait stays.
+        r.restarted(start);
+        assert_eq!(r.wait(start + Duration::from_secs(59)), Revival::LONGEST);
+        // One worked and the feed followed for a minute: short again.
+        r.restarted(start);
+        assert_eq!(r.wait(start + Revival::SETTLED), Revival::FIRST);
+        assert_eq!(r.wait(start + Revival::SETTLED), Revival::FIRST * 2);
+    }
 
     /// Records arriving faster than frames can be shown: at most one frame
     /// per interval, and none while the view has not taken the last.

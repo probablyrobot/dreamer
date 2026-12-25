@@ -24,6 +24,23 @@ pub enum TopologyStatus {
     CannotStart(String),
 }
 
+/// What became of the last size this view asked for a tmux window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeAnswer {
+    /// tmux was given the size.
+    Applied,
+    /// Another view owns the window's size; this one's is kept for when
+    /// that view lets go.
+    Follows,
+    /// The request went nowhere (the daemon, the host, or tmux failed
+    /// it): the window was not sized, and nothing remembers the size.
+    Failed,
+}
+
+/// The answer to the last size asked for each window; none while it is
+/// on its way.
+type SizeAnswers = Arc<Mutex<std::collections::HashMap<u32, SizeAnswer>>>;
+
 /// How often a daemon that could not start is started again.
 const RESTART_EVERY: Duration = Duration::from_secs(5);
 
@@ -54,6 +71,7 @@ pub struct TopologyFeed {
     status: Arc<Mutex<TopologyStatus>>,
     age: Arc<Mutex<client::Age>>,
     actions: tokio::sync::mpsc::UnboundedSender<Command>,
+    sizes: SizeAnswers,
     /// This view's client id, for window sizing ownership.
     pub client: u64,
     /// One signal means "a newer topology is waiting".
@@ -78,6 +96,7 @@ impl TopologyFeed {
         let latest = Arc::new(Mutex::new(None));
         let status = Arc::new(Mutex::new(TopologyStatus::Connecting));
         let age = Arc::new(Mutex::new(client::Age::Same));
+        let sizes = SizeAnswers::default();
         let (wake_tx, wake) = async_channel::bounded(1);
         let (actions, actions_rx) = tokio::sync::mpsc::unbounded_channel();
         let client = {
@@ -91,6 +110,7 @@ impl TopologyFeed {
             latest: latest.clone(),
             status: status.clone(),
             age: age.clone(),
+            sizes: sizes.clone(),
             wake: wake_tx,
             client,
         };
@@ -111,6 +131,7 @@ impl TopologyFeed {
             status,
             age,
             actions,
+            sizes,
             client,
             wake,
         })
@@ -189,12 +210,22 @@ impl TopologyFeed {
     /// takes the size over from the view that owns it: only for the view
     /// a person is using.
     pub fn size_window(&self, window: u32, cols: u32, rows: u32, claim: bool) {
+        if let Ok(mut sizes) = self.sizes.lock() {
+            sizes.remove(&window);
+        }
         let _ = self.actions.send(Command::Size {
             window,
             cols,
             rows,
             claim,
         });
+    }
+
+    /// What became of the last size asked for `window`
+    /// ([`TopologyFeed::size_window`]); `None` while it has no answer,
+    /// as when the daemon is not connected.
+    pub fn size_answer(&self, window: u32) -> Option<SizeAnswer> {
+        self.sizes.lock().ok()?.get(&window).copied()
     }
 }
 
@@ -203,6 +234,7 @@ struct Owner {
     latest: Arc<Mutex<Option<api::TopologyUpdate>>>,
     status: Arc<Mutex<TopologyStatus>>,
     age: Arc<Mutex<client::Age>>,
+    sizes: SizeAnswers,
     wake: async_channel::Sender<()>,
     client: u64,
 }
@@ -376,7 +408,11 @@ impl Owner {
                         });
                         // A follower's request is answered, not refused:
                         // an error is a request that went nowhere.
-                        match self.via.call(&c, size).await {
+                        let answer = self.via.call(&c, size).await;
+                        if let Ok(mut sizes) = self.sizes.lock() {
+                            sizes.insert(window, size_answer(&answer));
+                        }
+                        match answer {
                             Err(e) => eprintln!(
                                 "dreamer: tmux window @{window} was not sized to {cols}x{rows}: {e}"
                             ),
@@ -425,5 +461,14 @@ impl Owner {
                 },
             }
         }
+    }
+}
+
+/// What the daemon's reply to a size request says of the window.
+fn size_answer(answer: &Result<Response, client::ClientError>) -> SizeAnswer {
+    match answer {
+        Ok(Response::TmuxSizeWindow(r)) if r.applied => SizeAnswer::Applied,
+        Ok(Response::TmuxSizeWindow(_)) => SizeAnswer::Follows,
+        Ok(_) | Err(_) => SizeAnswer::Failed,
     }
 }

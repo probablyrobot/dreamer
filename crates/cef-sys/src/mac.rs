@@ -5,7 +5,7 @@
 //! All of it must run on the main thread.
 
 use std::ffi::{CStr, c_void};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, Imp, Sel};
 use objc2::{ffi, msg_send, sel};
@@ -33,7 +33,44 @@ extern "C-unwind" fn set_handling_send_event(_this: &AnyObject, _sel: Sel, value
     HANDLING_SEND_EVENT.store(value.as_bool(), Ordering::Relaxed);
 }
 
+/// How many [`EventHold`]s are alive.
+static EVENTS_HELD: AtomicUsize = AtomicUsize::new(0);
+
+/// While one is alive, the application's `sendEvent:` delivers nothing.
+///
+/// Chromium sends events of its own from the tasks its message pump runs
+/// (a key the page did not want goes back to the application, for the
+/// menu bar's key equivalents). AppKit then calls into the toolkit, which
+/// must not already be inside a call of its own: GPUI panics when its
+/// menu is validated while the app is borrowed, and a panic cannot cross
+/// AppKit's frames. Whoever must run Chromium's work from inside the
+/// toolkit holds one of these around it; the events sent meanwhile are
+/// dropped.
+#[must_use = "events are held only while this is alive"]
+#[derive(Debug)]
+pub struct EventHold(());
+
+/// Stop `sendEvent:` from delivering until the returned value is dropped.
+pub fn hold_events() -> EventHold {
+    EVENTS_HELD.fetch_add(1, Ordering::Relaxed);
+    EventHold(())
+}
+
+impl Drop for EventHold {
+    fn drop(&mut self) {
+        EVENTS_HELD.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Whether `sendEvent:` delivers now.
+fn delivering() -> bool {
+    EVENTS_HELD.load(Ordering::Relaxed) == 0
+}
+
 extern "C-unwind" fn send_event(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+    if !delivering() {
+        return;
+    }
     let was = HANDLING_SEND_EVENT.swap(true, Ordering::Relaxed);
     if let Some(superclass) = AnyClass::get(c"NSApplication") {
         // SAFETY: `this` is the application object, an instance of a
@@ -644,4 +681,21 @@ pub unsafe fn compose(view: *mut c_void, marked: &str, committed: &str) -> Resul
         let _: () = msg_send![input, insertText: &*committed, replacementRange: none];
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{delivering, hold_events};
+
+    #[test]
+    fn events_are_delivered_again_only_when_every_hold_is_gone() {
+        assert!(delivering());
+        let outer = hold_events();
+        let inner = hold_events();
+        assert!(!delivering());
+        drop(outer);
+        assert!(!delivering());
+        drop(inner);
+        assert!(delivering());
+    }
 }

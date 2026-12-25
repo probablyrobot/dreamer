@@ -11,6 +11,27 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+- On macOS the desktop no longer ends with `uncaught foreign exception`
+  when Chromium hands an event back to the application, as it does with a
+  key a web page left for the menu bar. Chromium's work ran inside a GPUI
+  update, so the menu could not be validated: GPUI panicked, and the panic
+  could not pass through AppKit. That work now runs between GPUI's
+  events, and while Dreamer quits, where it must run inside GPUI, such
+  events are not delivered (#888).
+
+- A pane whose view could not resynchronize is started over, after a
+  second and then after longer waits, up to half a minute, until it
+  follows again. It used to stop for good after five tries in a row (a
+  second or two of a daemon or a host losing tmux), black or stale, and
+  read as "catching up" until the window was reloaded. The tab strip now
+  says "N panes not updating; trying again" for such panes (#888).
+- A size the desktop asked for a tmux window is asked for again until
+  tmux shows it: three times a second apart, as before, then less and
+  less often, up to twice a minute. A request that failed, or three that
+  changed nothing, used to be the last, and the window stayed at the
+  size tmux gave it (80x24 on a host whose daemon had just attached)
+  until the desktop's window was resized. A view that does not own the
+  window's size still stops asking (#888).
 Internal:
 
 - The gate runs nothing with `TMUX` or `TMUX_PANE` set, so no tmux command

@@ -1101,6 +1101,14 @@ pub fn started() -> bool {
 
 /// Run CEF's pending work. Call it on the main thread when the `wake`
 /// given to [`start`] asks, and periodically while browsers exist.
+///
+/// Call it from the event loop itself, never from inside a call of the
+/// toolkit's (a GPUI update, a window callback). On macOS the work
+/// includes Chromium sending events to the application (`NSApp
+/// sendEvent:`): a key the page did not want reaches the menu bar that
+/// way, and the toolkit is called back to validate and run the menu item.
+/// GPUI panics there when its app is already borrowed, and the panic
+/// cannot unwind through AppKit, so the process ends.
 pub fn do_work() {
     if started() {
         do_message_loop_work();
@@ -1111,10 +1119,15 @@ pub fn do_work() {
 
 /// Close CEF after the last browser has closed, pumping its work until
 /// then, at most for `timeout`. Every [`WebView`] must have been dropped.
+///
+/// This runs inside the toolkit's quit, so on macOS the events Chromium
+/// sends to the application meanwhile are not delivered (see [`do_work`]).
 pub fn shutdown(timeout: Duration) -> Result<(), String> {
     if !started() {
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    let _held = cef_sys::mac::hold_events();
     let until = Instant::now() + timeout;
     // Cookies first (logins survive a restart), whether or not every
     // browser closes in time: Chromium writes them to disk only now and then.
