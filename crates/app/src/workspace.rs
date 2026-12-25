@@ -3982,6 +3982,8 @@ impl Render for Workspace {
         let gap = Self::pane_gap();
         let (cw, ch) = (f32::from(m.width), f32::from(m.height));
         let placed = place_panes(&self.visible(), cw, ch, gap);
+        // The cells the area holds: what is certainly inside it.
+        let area_width = self.area.map_or(0.0, |(cols, _)| cols as f32 * cw);
         let w = self.active_window().cloned();
         let zoomed = w.as_ref().is_some_and(|w| w.zoomed);
         let unsupported = w.as_ref().is_some_and(|w| !w.layout_supported);
@@ -4073,10 +4075,6 @@ impl Render for Workspace {
                         .top(px(at.top - PANE_PAD_ROWS))
                         .w(px(at.width))
                         .h(px(at.height + 2.0 * PANE_PAD_ROWS))
-                        // Which pane has focus matters only among several.
-                        .when(Some(id) == focused && !zoomed && zoomable && !quiet, |d| {
-                            d.border_1().border_color(c(place_frame))
-                        })
                         .group("pane")
                         .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window, cx| {
                             entity.update(cx, |ws, cx| {
@@ -4101,6 +4099,23 @@ impl Render for Workspace {
                                 .h(px(at.height))
                                 .child(view),
                         )
+                        // Which pane has focus matters only among several.
+                        // The frame is drawn over the pane, not as its
+                        // border: a border would move the rows and cover
+                        // the last column's edge.
+                        .when(Some(id) == focused && !zoomed && zoomable && !quiet, |d| {
+                            let (left, right) = frame_outset(&at, gap, cw, area_width);
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(px(-left))
+                                    .right(px(-right))
+                                    .border_1()
+                                    .border_color(c(place_frame)),
+                            )
+                        })
                         .children(mode_banners.remove(&id))
                         .children(pin_chip)
                         .when(Some(id) == focused && zoomable, |d| {
@@ -7279,6 +7294,30 @@ pub(crate) fn place_panes(
         .collect()
 }
 
+/// The width of the frame around the focused pane, in pixels.
+const FRAME: f32 = 1.0;
+
+/// How far the focused pane's frame reaches past the pane's left and
+/// right edges. The frame belongs in the space between panes, so that it
+/// covers no part of a cell; where there is no such space (no gap, or the
+/// edge of the area) it is drawn over the outermost pixels of the pane.
+/// Above and below, a pane already has room of its own.
+fn frame_outset(at: &Placed, gap: Option<f32>, cell: f32, area_width: f32) -> (f32, f32) {
+    // A neighbour starts `between` after this pane ends, and is painted
+    // over what reaches it.
+    let between = gap.map_or(cell, |g| g.clamp(0.0, cell));
+    if between < FRAME {
+        return (0.0, 0.0);
+    }
+    let left = if at.left >= FRAME { FRAME } else { 0.0 };
+    let right = if at.left + at.width + FRAME <= area_width {
+        FRAME
+    } else {
+        0.0
+    };
+    (left, right)
+}
+
 /// The gap between the rows of two panes, one above the other: the gap
 /// between the panes and the room each keeps inside itself.
 fn row_gap(gap: Option<f32>) -> Option<f32> {
@@ -7895,6 +7934,39 @@ mod tests {
         );
         // A single pane has none.
         assert!(dividers(&panes[..1]).is_empty());
+    }
+
+    #[test]
+    fn the_focused_pane_s_frame_is_drawn_between_panes_and_not_over_cells() {
+        let at = |left: f32, width: f32| Placed {
+            left,
+            top: 0.0,
+            width,
+            height: 100.0,
+        };
+        // Between two panes there is the gap: the frame goes there.
+        assert_eq!(
+            frame_outset(&at(402.0, 300.0), Some(2.0), 8.0, 1000.0),
+            (1.0, 1.0)
+        );
+        assert_eq!(
+            frame_outset(&at(408.0, 300.0), None, 8.0, 1000.0),
+            (1.0, 1.0)
+        );
+        // At the area's edges there is nothing beside the pane.
+        assert_eq!(
+            frame_outset(&at(0.0, 400.0), Some(2.0), 8.0, 1000.0),
+            (0.0, 1.0)
+        );
+        assert_eq!(
+            frame_outset(&at(600.0, 400.0), Some(2.0), 8.0, 1000.0),
+            (1.0, 0.0)
+        );
+        // With no gap a neighbour begins where the pane ends.
+        assert_eq!(
+            frame_outset(&at(400.0, 300.0), Some(0.0), 8.0, 1000.0),
+            (0.0, 0.0)
+        );
     }
 
     #[test]
