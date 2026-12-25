@@ -66,9 +66,9 @@ pub struct PaneInfo {
     pub command: String,
     pub title: String,
     pub mode: Option<String>,
-    /// The session whose harness drawer this pane is: the pane's
-    /// `@dreamer-drawer-for` user option ([`crate::ops::DRAWER_FOR`]).
-    pub drawer_for: Option<TmuxSessionId>,
+    /// The window's active pane before the one active now (tmux's
+    /// `{last}` pane).
+    pub last: bool,
     /// What the desktop draws over the pane instead of its terminal: the
     /// pane's `@dreamer_surface` user option ([`crate::ops::SURFACE`]),
     /// such as `web:<URL>`.
@@ -235,11 +235,7 @@ impl Inventory {
             .push(list("list-panes", true, "#{pane_current_command}".into()))
             .push(list("list-panes", true, "#{pane_title}".into()))
             .push(list("list-panes", true, "#{pane_mode}".into()))
-            .push(list(
-                "list-panes",
-                true,
-                format!("#{{{}}}", crate::ops::DRAWER_FOR),
-            ))
+            .push(list("list-panes", true, "#{pane_last}".into()))
             .push(list(
                 "list-panes",
                 true,
@@ -333,9 +329,9 @@ impl Inventory {
         let pane_modes = text_rows(&r[10]);
         aligned(pane_rows.len(), &pane_commands, "pane commands")?;
         aligned(pane_rows.len(), &pane_titles, "pane titles")?;
-        let pane_drawers = text_rows(&r[11]);
+        let pane_lasts = text_rows(&r[11]);
         aligned(pane_rows.len(), &pane_modes, "pane modes")?;
-        aligned(pane_rows.len(), &pane_drawers, "pane drawers")?;
+        aligned(pane_rows.len(), &pane_lasts, "pane last flags")?;
         let pane_surfaces = text_rows(&r[12]);
         aligned(pane_rows.len(), &pane_surfaces, "pane surfaces")?;
         let pane_scrolls = text_rows(&r[13]);
@@ -345,12 +341,12 @@ impl Inventory {
         let pane_views = text_rows(&r[15]);
         aligned(pane_rows.len(), &pane_views, "pane views")?;
         let mut panes = BTreeMap::new();
-        for ((((((((f, command), title), mode), drawer), surface), scroll), pin), view) in pane_rows
+        for ((((((((f, command), title), mode), last), surface), scroll), pin), view) in pane_rows
             .iter()
             .zip(pane_commands)
             .zip(pane_titles)
             .zip(pane_modes)
-            .zip(pane_drawers)
+            .zip(pane_lasts)
             .zip(pane_surfaces)
             .zip(pane_scrolls)
             .zip(pane_pins)
@@ -377,7 +373,7 @@ impl Inventory {
                     // A tmux-drawn mode (copy, choose, ...): its screen is not
                     // the program's output, so mirrors do not show it.
                     mode: (f[8] == "1").then_some(mode).filter(|m| !m.is_empty()),
-                    drawer_for: id(drawer.trim(), '$', TmuxSessionId).ok(),
+                    last: last.trim() == "1",
                     surface: Some(surface).filter(|s| !s.is_empty()),
                     web_scroll: crate::ops::web_scroll(&scroll),
                     pin: Some(pin).filter(|p| !p.is_empty()),

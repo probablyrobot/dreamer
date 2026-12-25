@@ -1,9 +1,9 @@
 // Drives the pi extension's pane context and send_to_pane (the profile's
-// extensions/dreamer/daemon.ts) against a real dreamerd, as pi in a harness
-// drawer would. Run by tests/pi_profile.rs with the daemon's environment;
+// extensions/dreamer/daemon.ts) against a real dreamerd, as pi in a pane
+// beside the user's would. Run by tests/pi_profile.rs with the daemon's environment;
 // prints one JSON line per step and exits non-zero on the first failure.
 //
-// A second, unnarrowed connection plays the user: it shows the drawer,
+// A second, unnarrowed connection plays the user: it opens the harness,
 // types into the pane, and answers the approval.
 //
 // argv: path to daemon.ts, the user's pane (one the agent did not create).
@@ -35,20 +35,25 @@ const type = (p, text, enter = true) =>
 		enter ? user.call("terminal.input", { pane: p, event: { key: { key: "Enter" } } }) : undefined,
 	);
 
-let session;
+let harness;
 try {
 	await type(pane, "echo PANE''MARK");
 	await until("the mark", async () => (await screen(pane)).includes("PANEMARK"));
-	const list = await user.call("terminal.list", {});
-	session = list.terminals.find((t) => t.pane === pane).session;
-	const d = await user.call("drawer.toggle", { session, want: "show" });
-	step("drawer", { ok: d.shown === true && d.from_pane === pane, drawer: d });
+	const o = await user.call("agents.open", { pane });
+	harness = o.pane;
+	// The drawer of older versions is gone, and says what replaced it.
+	const gone = await user.call("drawer.status", { pane }).then(
+		() => "answered",
+		(e) => e.message,
+	);
+	step("harness", { ok: typeof harness === "number" && harness !== pane && gone.includes("agents.open"), opened: o, gone });
 } catch (e) {
-	fail("drawer", e);
+	fail("harness", e);
 }
 
-// pi in that drawer: DREAMER_DRAWER names the session.
-const s = new m.Session({ ...process.env, DREAMER_DRAWER: `$${session}` });
+// pi in that pane: TMUX_PANE names it, and the pane it was opened beside
+// is the window's last pane.
+const s = new m.Session({ ...process.env, TMUX_PANE: `%${harness}` });
 const approvals = [];
 s.onApproval = (a) => approvals.push(a);
 

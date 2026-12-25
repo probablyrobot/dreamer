@@ -1,5 +1,5 @@
 // Drives the pi extension's memory (the profile's extensions/dreamer/
-// daemon.ts) against a real dreamerd, as pi in the harness drawer would:
+// daemon.ts) against a real dreamerd, as pi in a pane would:
 // the index a new session starts with, the tools, and the chat's /memory
 // command. Run by tests/pi_profile.rs after another harness remembered a
 // fact in the project; prints one JSON line per step and exits non-zero on
@@ -16,7 +16,7 @@ const fail = (name, e) => {
 	process.exit(1);
 };
 
-// pi in the drawer: an agent at the default level, its own pi session.
+// pi in a pane: an agent at the default level, its own pi session.
 const pi = (session, level = "elsewhere") => {
 	const s = new m.Session({ ...process.env, DREAMER_AGENT_LEVEL: level });
 	s.memory = { cwd: project, session };

@@ -1,8 +1,7 @@
 //! `dreamer --smoke-clipboard`: copy and paste in every kind of pane, with
 //! an in-memory clipboard (the user's is never read or replaced). Against
 //! an isolated tmux whose session `main` has one shell pane that printed
-//! `READY-%0`, and a private configuration whose harness drawer runs a
-//! shell.
+//! `READY-%0`, and a private configuration whose harness is a shell.
 //!
 //! Every gesture is dispatched to the window as a person's would be
 //! (keystrokes, mouse events, the platform text input), so the window's
@@ -229,7 +228,7 @@ pub(in crate::workspace) async fn run(
     terminal(any, ws, &daemon, cx).await;
     tmux_sync(any, ws, &daemon, cx).await;
     prefix_prompt(any, ws, &daemon, cx).await;
-    drawer(any, ws, cx).await;
+    harness_pane(any, ws, cx).await;
     app_pane(any, ws, &daemon, cx).await;
     super::view_panes::run(any, ws, cx).await;
     super::pinned::run(any, ws, cx).await;
@@ -558,31 +557,33 @@ async fn prefix_prompt(
     );
 }
 
-/// The harness drawer (a shell here) copies and pastes as a terminal pane
-/// does.
-async fn drawer(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncApp) {
+/// A harness opened beside the pane from the palette (a shell here)
+/// takes focus, and copies and pastes as a terminal pane does.
+async fn harness_pane(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncApp) {
+    let panes_now = |w: &Workspace| -> Vec<u32> {
+        w.current
+            .as_ref()
+            .map(|t| t.panes.iter().map(|p| p.id).collect())
+            .unwrap_or_default()
+    };
+    let before = read(any, ws, cx, |w, _| panes_now(w)).unwrap_or_default();
     let _ = cx.update_window(any, |_, window, cx| {
         if let Some(ws) = ws.upgrade() {
-            ws.update(cx, |w, cx| w.toggle_drawer(false, window, cx));
+            ws.update(cx, |w, cx| {
+                w.run_command(crate::palette::Command::OpenHarness, None, window, cx)
+            });
         }
     });
-    let drawer_pane = |w: &Workspace| {
-        let session = w.session?;
-        w.current
-            .as_ref()?
-            .panes
-            .iter()
-            .find(|p| p.drawer_of == Some(session))
-            .map(|p| p.id)
-    };
+    let opened = move |w: &Workspace| panes_now(w).into_iter().find(|p| !before.contains(p));
+    let shown = opened.clone();
     wait_long(
         any,
         ws,
         cx,
-        "the drawer shown and focused",
+        "the harness opened beside the pane and focused",
         Duration::from_secs(20),
         move |w, cx| {
-            drawer_pane(w).is_some_and(|d| {
+            shown(w).is_some_and(|d| {
                 w.focused == Some(d)
                     && w.pane_shell(d)
                         .is_some_and(|s| s.read(cx).frame.text_dump().contains('$'))
@@ -590,55 +591,62 @@ async fn drawer(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Async
         },
     )
     .await;
-    let pane = read(any, ws, cx, |w, _| drawer_pane(w))
+    let pane = read(any, ws, cx, |w, _| opened(w))
         .flatten()
-        .unwrap_or_else(|| fail("no drawer"));
-    type_line(any, ws, cx, pane, "clear; echo DRAWER-''OK").await;
-    wait_for(any, ws, cx, "the drawer's line", move |w, cx| {
-        pane_has_line(w, cx, pane, "DRAWER-OK")
+        .unwrap_or_else(|| fail("no harness pane"));
+    type_line(any, ws, cx, pane, "clear; echo HARNESS-''OK").await;
+    wait_for(any, ws, cx, "the harness pane's line", move |w, cx| {
+        pane_has_line(w, cx, pane, "HARNESS-OK")
     })
     .await;
     pause(cx, 200).await;
-    let at = cell_of(any, ws, cx, pane, "DRAWER-OK").await;
+    let at = cell_of(any, ws, cx, pane, "HARNESS-OK").await;
     dispatch(
         any,
         cx,
         vec![
             down(at(0.1), MouseButton::Left, 1),
-            drag_to(at(4.5)),
-            drag_to(at(8.9)),
-            up(at(8.9), MouseButton::Left, 1),
+            drag_to(at(5.0)),
+            drag_to(at(9.9)),
+            up(at(9.9), MouseButton::Left, 1),
         ],
     );
     pause(cx, 200).await;
     press(any, cx, &[COPY]);
-    wait_for(any, ws, cx, "the drawer's selection copied", |_, _| {
-        clipboard().as_deref() == Some("DRAWER-OK")
-    })
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the harness pane's selection copied",
+        |_, _| clipboard().as_deref() == Some("HARNESS-OK"),
+    )
     .await;
-    crate::clip::set_memory("echo DRAWER-''PASTED");
+    crate::clip::set_memory("echo HARNESS-''PASTED");
     wait_prompt(any, ws, cx, pane).await;
     press(any, cx, &[PASTE, "enter"]);
-    wait_for(any, ws, cx, "the paste run in the drawer", move |w, cx| {
-        pane_has_line(w, cx, pane, "DRAWER-PASTED")
-    })
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the paste run in the harness pane",
+        move |w, cx| pane_has_line(w, cx, pane, "HARNESS-PASTED"),
+    )
     .await;
-    let _ = cx.update_window(any, |_, window, cx| {
-        if let Some(ws) = ws.upgrade() {
-            ws.update(cx, |w, cx| w.toggle_drawer(false, window, cx));
-        }
-    });
+    // Its program ends: the pane closes as any pane does, and the pane
+    // beside it has the keys again.
+    wait_prompt(any, ws, cx, pane).await;
+    type_line(any, ws, cx, pane, "exit").await;
     wait_long(
         any,
         ws,
         cx,
-        "the drawer hidden",
+        "the harness pane closed",
         Duration::from_secs(10),
         move |w, _| !w.panes.contains_key(&pane) && w.focused == Some(0),
     )
     .await;
     println!(
-        "smoke: harness drawer: a drag and {COPY} copied \"DRAWER-OK\"; {PASTE} pasted into its shell, as in a terminal pane"
+        "smoke: harness pane: the palette's command opened it beside the pane; a drag and {COPY} copied \"HARNESS-OK\"; {PASTE} pasted into its shell, as in a terminal pane"
     );
 }
 

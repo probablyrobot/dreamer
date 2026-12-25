@@ -223,7 +223,7 @@ export default function (pi: ExtensionAPI) {
 		(pi as any).sendMessage({ customType: "dreamer-context", content, display: true }, { deliverAs: "nextTurn" });
 
 	pi.registerCommand("pane", {
-		description: "Attach a pane to your next prompt: the pane the drawer came from (or %N), its visible text, or with `last` its last command and output",
+		description: "Attach a pane to your next prompt: the pane you were in before this one (or %N), its visible text, or with `last` its last command and output",
 		handler: async (args: string, ctx: any) => {
 			if (ctx?.hasUI) ui = ctx.ui;
 			const words = (args ?? "").trim().split(/\s+/).filter((w) => w !== "");

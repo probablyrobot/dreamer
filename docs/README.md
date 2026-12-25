@@ -45,7 +45,7 @@ four installed together:
 | [Getting started](getting-started.md) | Your harness, running work, a first app, and a saved setup |
 | [Build an environment](build-an-environment.md) | A project workbench, from an improvised tool to a repeatable layout |
 | [How Dreamer works](overview.md) | tmux, the daemon, the desktop, apps, agents, permissions, and a glossary |
-| [The desktop app](desktop.md) | Panes, tabs, windows, keys, the palette, find, the agent drawer |
+| [The desktop app](desktop.md) | Panes, tabs, windows, keys, the palette, find, a harness in a pane |
 | [Web panes](web-panes.md) | Web pages in panes: opening them, the browser controls, remote pages, and the Chromium component |
 | [Settings](settings.md) | Every key in `dreamer.yaml`: fonts, themes, links, clipboard |
 | [Input](input.md) | Keys, mouse, selection, copy and paste, scrolling |

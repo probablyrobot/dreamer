@@ -612,7 +612,7 @@ pub fn workspace_restore_output(
 }
 
 /// The clipboard smoke: copy and paste in a terminal pane, through tmux's
-/// buffers, in the harness drawer (a shell here), and in a native app
+/// buffers, in a harness pane (a shell here), and in a native app
 /// pane, with an in-memory clipboard. Session `main` has one shell pane
 /// that printed `READY-%0`; the configuration is private.
 pub fn clipboard_smoke_output(
@@ -625,8 +625,8 @@ pub fn clipboard_smoke_output(
     build(dir, &["dreamer-termapp"])?;
     let config = state.join("config");
     std::fs::create_dir_all(&config).map_err(|e| format!("{}: {e}", config.display()))?;
-    // The drawer's harness is a plain shell: the check is about the
-    // drawer's terminal, not about any agent.
+    // The harness is a plain shell: the check is about the pane the
+    // palette's command opens, not about any agent.
     std::fs::write(
         config.join("dreamer.yaml"),
         "agents:\n  pi:\n    command: [env, 'PS1=$ ', /bin/sh]\n",

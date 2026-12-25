@@ -104,7 +104,7 @@ fn targets(r: &Request) -> Targets {
         | Request::DaemonDiagnostics(_)
         | Request::DaemonSetDiagnostics(_)
         | Request::TmuxPrefixKey(_)
-        | Request::DrawerToggle(_)
+        | Request::AgentsOpen(_)
         | Request::PinsShow(_)
         | Request::PinsHide(_)
         | Request::AppsStart(_)

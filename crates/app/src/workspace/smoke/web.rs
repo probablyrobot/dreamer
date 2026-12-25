@@ -17,8 +17,8 @@
 //! Last, input, delivered through AppKit as a person's would be: a click
 //! in the page's text field focuses the pane; keys and an input method's
 //! composition type into the field (its value read back through
-//! DevTools); Cmd+J shows the harness drawer (a shell here) from inside
-//! the page and hides it again, focus going back to the page; and Cmd+A
+//! DevTools); Cmd+D, pressed inside the page, splits its pane, and when
+//! the new pane is closed the page has the keys again; and Cmd+A
 //! selects the whole field through Chromium's own edit command. Copy,
 //! cut, and paste are not pressed: they would use the system pasteboard,
 //! which a check never touches. A window that is not the key window
@@ -797,10 +797,10 @@ const TYPED: &str = "hi日本";
 
 /// macOS virtual key codes.
 const KEY_A: u16 = 0x00;
+const KEY_D: u16 = 0x02;
 const KEY_H: u16 = 0x04;
 const KEY_X: u16 = 0x07;
 const KEY_I: u16 = 0x22;
-const KEY_J: u16 = 0x26;
 const KEY_DELETE: u16 = 0x33;
 
 /// Use pane `pane`'s page, on the UI thread.
@@ -979,44 +979,47 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
     }
     println!("smoke: web input: keys and an input method composition typed {TYPED:?}");
 
-    // Cmd+J from inside the page shows the drawer and focuses it; again,
-    // it hides and the page has the keys back.
-    let drawer = |w: &Workspace| {
-        let session = w.session?;
+    // Cmd+D from inside the page is Dreamer's own shortcut: it splits the
+    // page's pane, and the new pane has the keys. Closed again, the page
+    // has them back.
+    let panes_now = |w: &Workspace| -> Vec<u32> {
         w.current
-            .as_ref()?
-            .panes
-            .iter()
-            .find(|p| p.drawer_of == Some(session))
-            .map(|p| p.id)
+            .as_ref()
+            .map(|t| t.panes.iter().map(|p| p.id).collect())
+            .unwrap_or_default()
     };
-    press(any, ws, cx, pane, &[(KEY_J, "j", true)]).unwrap_or_else(|e| fail(&e));
+    let before = read(any, ws, cx, |w, _| panes_now(w)).unwrap_or_default();
+    let split = move |w: &Workspace| panes_now(w).into_iter().find(|p| !before.contains(p));
+    press(any, ws, cx, pane, &[(KEY_D, "d", true)]).unwrap_or_else(|e| fail(&e));
+    let shown = split.clone();
     wait_long(
         any,
         ws,
         cx,
-        "the drawer shown and focused by Cmd+J from the page",
+        "a pane split off and focused by Cmd+D from the page",
         Duration::from_secs(20),
         move |w, cx| {
-            drawer(w).is_some_and(|d| w.focused == Some(d) && w.panes.contains_key(&d))
+            shown(w).is_some_and(|d| w.focused == Some(d) && w.panes.contains_key(&d))
                 && page_focus(w, cx, pane, false)
         },
     )
     .await;
-    println!("smoke: web input: Cmd+J in the page showed and focused the drawer");
-    press(any, ws, cx, pane, &[(KEY_J, "j", true)]).unwrap_or_else(|e| fail(&e));
+    println!("smoke: web input: Cmd+D in the page split its pane and focused the new one");
+    let _ = cx.update_window(any, |_, window, cx| {
+        let _ = ws.update(cx, |w, cx| {
+            w.run_command(crate::palette::Command::KillPane, None, window, cx);
+        });
+    });
     wait_long(
         any,
         ws,
         cx,
-        "the drawer hidden and the page focused again",
+        "the new pane closed and the page focused again",
         TEN,
-        move |w, cx| {
-            drawer(w).is_none_or(|d| !w.panes.contains_key(&d)) && page_focus(w, cx, pane, true)
-        },
+        move |w, cx| split(w).is_none() && page_focus(w, cx, pane, true),
     )
     .await;
-    println!("smoke: web input: Cmd+J hid the drawer; the page has the keys again");
+    println!("smoke: web input: the new pane closed; the page has the keys again");
 
     // Select all becomes Chromium's own edit command: the caret at the
     // field's end becomes the whole field selected. Copy, cut, and paste

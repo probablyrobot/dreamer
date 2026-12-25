@@ -16,7 +16,7 @@ not give it Dreamer's tools.
 
 | Way | What it is | Use it for |
 | --- | --- | --- |
-| **An agent in a pane** | The agent's own terminal interface, running in a pane like any program. Usually in the *drawer*, a pane that slides up at the bottom of the window. | Everyday work: ask, review, let it run commands beside your shells. |
+| **An agent in a pane** | The agent's own terminal interface, running in a pane like any program, opened wherever you want it. | Everyday work: ask, review, let it run commands beside your shells. |
 | **An agent session** | A conversation the daemon runs, with no terminal of its own. Apps show it and write to it. It keeps going when no window is open. | Chat apps, monitors, anything scripted. See [Agent sessions](agent-sessions.md). |
 | **A one-shot run** | One prompt, one answer: `dream agents ask`. | A quick question from a shell or a script. See [Agent providers](providers.md). |
 
@@ -39,24 +39,26 @@ credentials and never gives it an API key ([Logins](#logins)).
 
 ## Start an agent
 
-Install pi once, then open the harness drawer:
+Install pi once, then open your harness in a pane:
 
 ```sh
 dream agents update      # download pi into Dreamer's data directory
-dream drawer show        # or press Cmd-J (macOS) or Ctrl-Shift-J (Linux) in Dreamer
+dream agents open        # beside the pane you are in
 ```
 
-The drawer is a tmux pane at the bottom of the window that runs the
-harness's own terminal interface
-([desktop.md](desktop.md#the-harness-drawer)). Each tmux session has its
-own.
+`dream agents open` splits the pane and starts the harness's own
+terminal interface in the new one. In the desktop, the palette has "Open
+harness beside this pane" and "Open harness in a new window"
+([desktop.md](desktop.md#a-harness-in-a-pane)). It is an ordinary pane:
+open as many as you want, in any split or window, on this machine or in a
+host's window.
 
-The first time, pi has no login. The drawer shows the reason and runs
+The first time, pi has no login. The pane shows the reason and runs
 pi's own login for the `openai-codex` provider (a ChatGPT Plus or Pro
 subscription). pi starts once the login is ready. To use a Claude Pro or
 Max subscription instead, see [The base model](pi.md#the-base-model).
 
-To run pi in a pane of your choice instead of the drawer, run it there:
+You can also type the harness's command in any shell pane:
 
 ```sh
 dream agents pi
@@ -77,10 +79,11 @@ agents:
 
 `dream config check` reports whether Dreamer finds the program and
 whether it is logged in (opencode reports its login only when a session
-starts). The drawer then runs `claude`, `codex`, or `opencode` from the
-daemon's `PATH`, as you would run it in a shell. A drawer that is
-already running keeps its harness: press Cmd-Shift-J (Ctrl-Alt-Shift-J
-on Linux) or run `dream drawer new --yes` to start a fresh one.
+starts). `dream agents open` and the palette's commands then run
+`claude`, `codex`, or `opencode` from the daemon's `PATH`, as you would
+run it in a shell. A harness that is already running is not replaced;
+`dream agents open --harness NAME` starts another one beside it without
+changing the default.
 
 Two more steps give that CLI Dreamer's tools and instructions:
 
@@ -91,7 +94,7 @@ dream skills install                                    # Dreamer's skills, for 
 ```
 
 [mcp.md](mcp.md#connect-claude-code-codex-or-opencode) explains the
-first. Without it, a Claude Code, Codex, or opencode in the drawer works
+first. Without it, a Claude Code, Codex, or opencode in a pane works
 as it does in any terminal and cannot see your other panes. An
 [agent session](agent-sessions.md) that the daemon runs gets the tools without
 this step.
@@ -108,12 +111,12 @@ this step.
 - Dreamer never falls back to a metered API key. It removes
   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, and
   `CODEX_API_KEY` from the environment of pi (`dream agents pi`), of
-  Claude Code, Codex, or opencode in the drawer, of every agent
-  session's harness, and of delegated and `dream agents ask` runs.
-- Except in the drawer, no model turn starts without a login. You get
-  the reason and the command that logs in
+  Claude Code, Codex, or opencode that `agents.open` starts, of every
+  agent session's harness, and of delegated and `dream agents ask` runs.
+- No model turn starts without a login. You get the reason and the
+  command that logs in
   ([No model turn without a login](pi.md#no-model-turn-without-a-login)).
-  Claude Code, Codex, and opencode in the drawer show their own login
+  Claude Code, Codex, and opencode in a pane show their own login
   screen.
 - A harness with your own `command` runs exactly as you wrote it, with
   the pane's environment. If you want it to use an API key, that is
@@ -130,7 +133,7 @@ An agent reaches Dreamer through a [grant](grants.md) with an act level
 | `own` | Also type, run commands, and change the layout in panes it created |
 | `elsewhere` | Also act in your panes, after you approve each action or the pane |
 
-- **pi** started by `dream agents pi` (and so the drawer) runs at
+- **pi** started by `dream agents pi` (and so by `dream agents open`) runs at
   `elsewhere`. Set `DREAMER_AGENT_LEVEL` to `observe` or `own` in its
   environment for less (`DREAMER_AGENT_LEVEL=observe dream agents pi`).
 - **Claude Code, Codex, and opencode** hold what the `dream mcp` you
@@ -219,14 +222,16 @@ starts; for opencode the line says to log in with `opencode auth login`,
 and no opencode command is run. These lines are information; they do not
 change the exit status.
 
-## The harness drawer
+## A harness in a pane
 
-The drawer ([desktop.md](desktop.md#the-harness-drawer)) runs the harness
-in a tmux pane: its own terminal interface, as you would run it in a
-shell. The daemon starts it the first time a session's drawer is asked
-for.
+`agents.open` (`dream agents open`, and the desktop's palette commands)
+starts a harness in a new tmux pane: its own terminal interface, as you
+would run it in a shell. With a pane, that pane is split side by side;
+with a session, the harness gets a new window named after it. The new
+pane is selected. Each call starts another harness; none is replaced.
 
-- **Which program.** `agents.default` names the harness. With a
+- **Which program.** `agents.default` names the harness, unless the call
+  names another one from the settings. With a
   `command`, that program and its arguments run exactly as given (no
   shell). Without one, pi runs only through `dream agents pi`, which
   checks Dreamer's pi profile (restoring the last good one if a change
@@ -240,23 +245,35 @@ for.
   daemon's `PATH`, and run without API-key variables. A custom ACP agent
   runs its `command`.
 - **When it is missing,** the pane says so (for pi: run `dream agents
-  update`) and closes on Enter. The next use starts the harness again.
-- **Working directory:** that of the focused pane in the window it is
-  first shown in.
+  update`) and closes on Enter; the answer carries the same reason.
+- **Working directory:** that of the pane it was opened beside, or of the
+  session's active pane for a new window.
 - **Environment.** The pane gets `DREAMER_RUNTIME_DIR`,
   `DREAMER_STATE_DIR`, `DREAMER_DATA_DIR`, and `DREAMER_CONFIG_DIR`, so
-  `dream` and Dreamer's tools inside the harness reach this daemon, and
-  `DREAMER_DRAWER` with the session id (`$N`). For pi,
+  `dream` and Dreamer's tools inside the harness reach this daemon. For pi,
   `PI_CODING_AGENT_DIR` is `agents.pi.agent_dir`, else Dreamer's pi
   profile, `<data dir>/pi-profile`, created if missing.
-- **Tagged in tmux.** The pane carries the user option
-  `@dreamer_drawer_for` with its session id, so a restarted daemon finds
-  it again, and other tmux clients can see which pane it is.
-- **Never put to sleep.** While the pane exists the tier policy treats
-  it as followed, so a hidden drawer keeps its mirror
-  ([settings.md](settings.md#pane-tiers)).
-- `drawer.toggle` is for the user's own clients only: an app or agent
+- **On a host.** The daemon that answers reads its own settings and
+  starts its own programs, so in a host's window the harness is the
+  host's, with the host's `dream` and login.
+- **A pane like any other.** Nothing marks it in tmux. It is saved with a
+  workspace, and the [tier policy](settings.md#pane-tiers) treats it as
+  it treats every pane.
+- `agents.open` is for the user's own clients only: an app or agent
   grant cannot call it.
+
+Versions up to 0.29 had a harness drawer (Cmd-J, `dream drawer`, and
+`drawer:` in the settings). It is gone:
+
+- A daemon that finds harness panes an older version parked in the tmux
+  session `_dreamer_drawers` moves each into a new window of the session
+  it belonged to, named after its harness, and removes that session. A
+  parked harness whose session no longer exists stays in an ordinary
+  session named `harness`. Every harness keeps running.
+- A `dreamer.yaml` that still has `drawer:` is read as before; the key
+  does nothing, and `dream config check` notes it.
+- `drawer.toggle` and `drawer.status` remain in the API and always fail
+  with `precondition`, naming `agents.open`.
 
 ## Notifications
 

@@ -15,7 +15,8 @@ a test watcher, a development server, a training job. Split panes as
 needed. tmux owns these processes, so the desktop can come and go while
 they continue.
 
-Open the harness drawer. Give it the task and the boundaries that matter:
+Open your harness in a pane beside them (the palette's "Open harness
+beside this pane"). Give it the task and the boundaries that matter:
 
 > Help me investigate this test failure. Read the test output and build
 > a view of the failures I need to follow. Keep the original output
@@ -84,8 +85,8 @@ dream workspace up ./workshop.yaml
 ```
 
 The session has a shell rooted at the project and an app beside it.
-Select the `workshop` session in the desktop. Open the harness drawer
-there to work with it. `up` refuses an existing session of the same name;
+Select the `workshop` session in the desktop. Open your harness in a
+pane there to work with it. `up` refuses an existing session of the same name;
 it does not replace running work.
 
 A workspace is a recipe you can edit. Add another window, a command in a

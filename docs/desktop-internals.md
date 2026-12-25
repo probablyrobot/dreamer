@@ -240,7 +240,7 @@ platform other than macOS, answers why instead.
 
 `dreamer --smoke-clipboard` checks copy and paste in every kind of pane
 there is, against an isolated tmux server, private daemon directories,
-and a private configuration whose harness drawer runs a shell. A smoke
+and a private configuration whose harness is a shell. A smoke
 run never reads or replaces the clipboard you use: every desktop smoke
 uses an in-memory clipboard and primary selection instead. Every gesture
 is dispatched to the window as input, so the window's own input policy
@@ -257,8 +257,9 @@ decides what it does.
 - **tmux:** a buffer set by another tmux client reaches the clipboard
   once, and a Dreamer copy becomes tmux's newest buffer without coming
   back to the clipboard.
-- **Harness drawer:** a drag and Copy copy from it, and Paste types into
-  it, as in a terminal pane.
+- **Harness pane:** the palette's "Open harness beside this pane" opens
+  it and it takes focus; a drag and Copy copy from it, and Paste types
+  into it, as in a terminal pane; it closes when its program ends.
 - **App pane:** a form app launched as a registered app and joined beside
   the terminal pane. A click focuses it; typed keys and an IME commit go
   into its first field; the palette shortcut opens the palette over it,
@@ -337,10 +338,9 @@ configuration directories:
 - then input, sent through AppKit as a person's would be: a click in the
   page's text field focuses the web pane (it starts on the shell pane);
   keys, a Delete, and an input method composing "日" and committing "日本"
-  type `hi日本` into the field, read back through DevTools; Cmd+J pressed
-  in the page shows and focuses the harness drawer (a shell in this
-  check's configuration), and pressed again hides it and gives the keys
-  back to the page; Cmd+A selects the whole field (its selection read
+  type `hi日本` into the field, read back through DevTools; Cmd+D pressed
+  in the page splits its pane and focuses the new one, and closing that
+  pane gives the keys back to the page; Cmd+A selects the whole field (its selection read
   back through DevTools), through Chromium's own select all. Copy, cut,
   and paste are not pressed: they use the system clipboard, which the
   gate never touches, so copy and paste in a page is not checked by the

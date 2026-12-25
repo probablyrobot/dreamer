@@ -126,7 +126,7 @@ The **harness** is the agent program, such as pi, Claude Code, Codex, or
 opencode. It owns the model interaction. Dreamer offers three ways to
 work with one:
 
-1. Run its terminal interface in a pane, often the harness drawer.
+1. Run its terminal interface in a pane, beside your work.
 2. Let the daemon run a conversation through a supported protocol, and
    show it in an app.
 3. Send a single prompt through a configured provider.
@@ -213,7 +213,6 @@ configuration path and `dream doctor` for the other paths.
 | Window app | An app that opens a whole tmux window: views plus terminals. |
 | Pinned pane | A pane the daemon adds to every new window. |
 | Harness | The agent program a session runs: pi, Claude Code, Codex, opencode, or an ACP agent. |
-| Drawer | The pane at the bottom of a window that holds your agent. |
 | Agent session | A conversation with an agent that the daemon runs, with no terminal of its own. |
 | Provider | A way to run one prompt on a model, through a CLI you are logged in to. |
 | Workspace | A file that describes a tmux session, so it can be brought up again. |

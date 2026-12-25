@@ -384,7 +384,6 @@ impl Live {
             .env_remove("TMUX_PANE")
             .env_remove("DREAMER_RPC_SOCKET")
             .env_remove("DREAMER_SOCKET")
-            .env_remove("DREAMER_DRAWER")
             .env_remove("DREAMER_SESSION_ID")
             .env_remove("DREAMER_SESSION_TICKET")
             .stdout(std::process::Stdio::piped())
@@ -501,9 +500,9 @@ fn the_extension_builds_installs_and_opens_an_app() {
     );
 }
 
-/// Pane context and send_to_pane as pi in a harness drawer uses them: once
-/// the drawer is shown, `@pane` attaches the pane it came from, `@%N` a
-/// named pane, and `@errors` the errors collector's rows; a code block sent
+/// Pane context and send_to_pane as pi in a pane uses them: once the
+/// harness is opened beside a pane, `@pane` attaches that pane (the one
+/// active before it), `@%N` a named pane, and `@errors` the errors collector's rows; a code block sent
 /// to the user's pane is pasted there after approval, without Enter; and
 /// the user typing in that pane ends the agent's lease.
 #[test]
@@ -520,7 +519,7 @@ fn the_extension_attaches_pane_context_and_sends_to_a_pane() {
     live.steps(
         child,
         &[
-            "drawer", "@pane", "@%N", "plain", "last", "@errors", "send", "revoked", "stopped",
+            "harness", "@pane", "@%N", "plain", "last", "@errors", "send", "revoked", "stopped",
             "not sent",
         ],
     );
@@ -531,7 +530,7 @@ fn the_extension_attaches_pane_context_and_sends_to_a_pane() {
 /// memory`, holding its session's grant (so it may not forget); a second
 /// harness, an MCP client through `dream mcp`, recalls it; a new session's
 /// first prompt, and only its first, starts with the index naming it; and
-/// pi in the drawer sees it in its index, recalls it with its tools, and
+/// pi in a pane sees it in its index, recalls it with its tools, and
 /// edits and forgets it from the chat's `/memory`. All on the default
 /// provider, sqlite, where a memory has no file.
 #[test]
@@ -658,7 +657,7 @@ esac
         p[p.len() - 1]
     );
 
-    // pi in the drawer: index, tools, and the chat's /memory.
+    // pi in a pane: index, tools, and the chat's /memory.
     let child = live.node(
         &node,
         "pi_extension_memory.mjs",

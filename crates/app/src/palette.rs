@@ -37,8 +37,10 @@ pub(crate) enum Command {
     KillPane,
     KillWindow,
     ToggleSidebar,
-    ToggleDrawer,
-    NewDrawer,
+    /// Start the configured harness in a pane beside the focused one.
+    OpenHarness,
+    /// Start the configured harness in a new window of the session.
+    OpenHarnessWindow,
     OpenHost,
     /// Show a host (or `local`) in this window.
     ShowHost,
@@ -107,8 +109,8 @@ pub(crate) const ALL: [Command; 60] = [
     Command::KillPane,
     Command::KillWindow,
     Command::ToggleSidebar,
-    Command::ToggleDrawer,
-    Command::NewDrawer,
+    Command::OpenHarness,
+    Command::OpenHarnessWindow,
     Command::OpenHost,
     Command::ShowHost,
     Command::NextPlace,
@@ -188,8 +190,8 @@ impl Command {
             Command::KillPane => "Kill pane (ends its program)…",
             Command::KillWindow => "Kill window (ends its programs)…",
             Command::ToggleSidebar => "Toggle sidebar (hosts and apps)",
-            Command::ToggleDrawer => "Harness drawer: show, focus, or hide",
-            Command::NewDrawer => "New harness drawer (ends the running harness)…",
+            Command::OpenHarness => "Open harness beside this pane",
+            Command::OpenHarnessWindow => "Open harness in a new window",
             Command::OpenHost => "Open host in a new window…",
             Command::ShowHost => "Show host here… (or local)",
             Command::NextPlace => "Next host (or this machine)",
@@ -256,10 +258,7 @@ impl Command {
 
     /// Ends programs: asks for a second Enter.
     pub(crate) fn destructive(self) -> bool {
-        matches!(
-            self,
-            Command::KillPane | Command::KillWindow | Command::NewDrawer
-        )
+        matches!(self, Command::KillPane | Command::KillWindow)
     }
 
     /// Needs a name typed before it runs.

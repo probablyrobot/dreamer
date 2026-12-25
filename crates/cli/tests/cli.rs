@@ -4252,41 +4252,55 @@ columns = ["argv", "state"]
     cli.wait_pane(&pane, "succeeded");
 }
 
+/// `dream agents open`: the configured harness beside a pane, a named
+/// one in a new window, more than one at a time; `dream ls` lists them as
+/// ordinary panes.
 #[test]
-fn the_drawer_toggles_from_a_shell_and_asks_before_replacing_its_harness() {
+fn dream_agents_open_starts_a_harness_in_a_pane_or_a_new_window() {
     let cli = Cli::new();
     std::fs::create_dir_all(cli.root.join("config")).expect("config");
     std::fs::write(
         cli.root.join("config/dreamer.yaml"),
-        "agents:\n  default: claude\n  claude:\n    command: ['/bin/sh', '-c', 'echo DRAWER''''HARNESS; exec sleep 600']\n",
+        "agents:\n  default: claude\n  claude:\n    command: ['/bin/sh', '-c', 'echo PANE''''HARNESS; exec sleep 600']\n  codex:\n    command: ['/bin/sh', '-c', 'echo WINDOW''''HARNESS; exec sleep 600']\n",
     )
     .expect("settings");
-    let shown = cli.ok(&["drawer", "toggle", "--session", "main"]);
-    assert!(
-        shown.contains("shown in @") && shown.contains("(claude)"),
-        "{shown}"
-    );
-    let status: serde_json::Value =
-        serde_json::from_str(&cli.ok(&["drawer", "status", "--session", "main", "--json"]))
-            .expect("json");
-    let pane = status["pane"].as_u64().expect("pane");
-    cli.wait_for_text(&format!("%{pane}"), "DRAWERHARNESS");
-    let refused = cli.on_tmux(&["drawer", "new", "--session", "main"]);
-    assert!(!refused.status.success());
-    let why = String::from_utf8_lossy(&refused.stderr);
-    assert!(why.contains("--yes"), "{why}");
-    let hidden = cli.ok(&["drawer", "toggle", "--session", "main"]);
-    assert!(hidden.contains("hidden"), "{hidden}");
+    let first = cli
+        .tmux
+        .format("main:", "#{pane_id}")
+        .expect("pane")
+        .trim()
+        .to_owned();
+    let beside = cli.ok(&["agents", "open", "--pane", &first]);
+    let beside = beside.trim();
+    assert!(beside.starts_with('%') && beside != first, "{beside}");
+    cli.wait_for_text(beside, "PANEHARNESS");
+    let window = |pane: &str| cli.tmux.format(pane, "#{window_id}").expect("window");
+    assert_eq!(window(beside), window(&first));
+
+    let opened: serde_json::Value = serde_json::from_str(&cli.ok(&[
+        "agents",
+        "open",
+        "--session",
+        "main",
+        "--harness",
+        "codex",
+        "--json",
+    ]))
+    .expect("json");
+    assert_eq!(opened["harness"], "codex");
+    let other = format!("%{}", opened["pane"].as_u64().expect("pane"));
+    cli.wait_for_text(&other, "WINDOWHARNESS");
+    assert_ne!(window(&other), window(&first));
+
     let ls = cli.ok(&["ls"]);
-    assert!(
-        ls.contains("(hidden drawers)") && ls.contains("(drawer of "),
-        "{ls}"
-    );
-    let fresh: serde_json::Value =
-        serde_json::from_str(&cli.ok(&["drawer", "new", "--yes", "--session", "main", "--json"]))
-            .expect("json");
-    assert_eq!(fresh["created"], true);
-    assert_ne!(fresh["pane"].as_u64(), Some(pane));
+    assert!(!ls.contains("drawer"), "{ls}");
+    assert!(ls.contains(beside) && ls.contains(&other), "{ls}");
+
+    // A pane and a session at once is refused before anything opens.
+    let both = cli.on_tmux(&["agents", "open", "--pane", &first, "--session", "main"]);
+    assert!(!both.status.success());
+    let why = String::from_utf8_lossy(&both.stderr);
+    assert!(why.contains("exclusive"), "{why}");
 }
 
 /// `dream memory` with `provider: files`: what it remembers is a plain

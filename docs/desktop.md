@@ -5,8 +5,8 @@ native app views, web pages, and your harness. Each desktop window shows
 one tmux session, its tmux windows as tabs. Panes retain their place in
 that layout whether they show a shell, an app, or a page.
 
-Use the palette to find commands, the drawer for your harness, and apps
-to give the task its own interface. For a first session, follow
+Use the palette to find commands, a pane beside your work for your
+harness, and apps to give the task its own interface. For a first session, follow
 [Getting started](getting-started.md); this page is the desktop reference.
 
 ```text
@@ -259,45 +259,32 @@ the coordinator show none: the host's events are not relayed.
   found again by name, and otherwise the first session is shown. An id
   from another server is never reopened.
 
-## The harness drawer
+## A harness in a pane
 
-The drawer is the agent harness (pi by default; see
-[agents.md](agents.md#the-harness-drawer)) in an ordinary tmux pane that
-slides up at the bottom of the window and away again. Each tmux session
-has its own. Nothing exists until the first use.
+Your agent harness (pi by default; see
+[agents.md](agents.md#a-harness-in-a-pane)) runs in an ordinary tmux pane.
+Open one wherever you want it, and as many as you want:
 
-| Key (macOS) | Key (Linux) | Does |
-| --- | --- | --- |
-| Cmd-J | Ctrl-Shift-J | Hidden: show it and focus it. Shown but not focused: focus it. Focused: hide it, and focus the pane you came from |
-| Cmd-Shift-J | Ctrl-Alt-Shift-J | Start a fresh harness in the drawer. The running one ends |
+| Palette command | Does |
+| --- | --- |
+| Open harness beside this pane | Splits the focused pane side by side and starts the harness in the new pane, in the focused pane's directory |
+| Open harness in a new window | Starts the harness in a new tab (tmux window) of the session shown |
 
-The palette has both: "Harness drawer: show, focus, or hide", and "New
-harness drawer (ends the running harness)…", which asks for a second
-Enter.
+Neither has a shortcut. Both start the harness `agents.default` names.
+`dream agents open` does the same from a shell, and can name another
+harness ([cli.md](cli.md#open-a-harness)); typing `dream agents pi`,
+`claude`, `codex`, or `opencode` at a prompt works too.
 
-- **Showing** docks the pane into the window you are looking at, across
-  its whole width, at the bottom, taking 35 % of the height (`drawer.side`
-  and `drawer.size` in [settings](settings.md#harness-drawer)). The other
-  panes reflow as tmux lays them out, and every tmux client sees the same
-  layout. A window that would keep fewer than 8 rows (or 20 columns, on a
-  side) for its other panes shows the drawer zoomed instead.
-- **Hiding** moves the pane to a holding session, `_dreamer_drawers`. The
-  harness keeps running there. Showing it again brings back the same pane
-  with everything in it. Tabs, the sidebar, and the session chosen at
-  startup leave the holding session out. The drawer keeps streaming while
-  hidden, so what the harness writes then is in its mirror when it comes
-  back (see [mirrors.md](mirrors.md#every-session-streams)).
-- **In another window,** the key brings the drawer to the window you are
-  looking at.
-- **The pane you came from** is the pane that had focus when the drawer
-  was shown, or when the key moved focus from it to the shown drawer.
-  Hiding focuses it again; it stays recorded while the drawer is hidden,
-  until the next show. `drawer.status` reports it as `from_pane`, and pi's
-  `@pane` attaches its text ([agents.md](pi.md#pane-context-and-send-to-pane)).
-- The daemon does the moving (`drawer.toggle`); the window follows the
-  topology. `dream drawer` does the same from a shell
-  ([cli.md](cli.md#harness-drawer)), for a tmux key of your own. Dreamer
-  never changes tmux's configuration.
+- The new pane takes focus. It is a pane like any other: split it, zoom
+  it, move it with tmux, close it by ending the harness. Every tmux client
+  sees the same layout.
+- In a window that shows a [remote host](#remote-hosts), the command goes
+  to that host's daemon: the harness is the host's, started with the
+  host's settings, in a pane of the host's tmux.
+- pi's `@pane` attaches the text of the pane you were in before pi's
+  ([pi.md](pi.md#pane-context-and-send-to-pane)).
+- The daemon starts the pane (`agents.open`); the window follows the
+  topology. Dreamer never changes tmux's configuration.
 
 ## Windows
 
@@ -354,8 +341,6 @@ is still a few keystrokes away.
 | Find in the focused pane | Cmd-F | Ctrl-Shift-F |
 | Command palette | Cmd-Shift-P | Ctrl-Shift-P |
 | Sidebar | Cmd-Shift-S | Ctrl-Shift-S |
-| Harness drawer: show, focus, or hide | Cmd-J | Ctrl-Shift-J |
-| New harness drawer | Cmd-Shift-J | Ctrl-Alt-Shift-J |
 | Zoom the focused pane | Cmd-Shift-Enter | Ctrl-Shift-Enter |
 | Bigger text, smaller text, actual size | Cmd-=, Cmd--, Cmd-0 | (palette) |
 | Full screen | Ctrl-Cmd-F | F11 |
@@ -374,8 +359,8 @@ The macOS menu bar is short:
   Others, Show All, Quit Dreamer.
 - **Shell:** New Window, New Tab, Split Right, Split Down, Close Window.
 - **Edit:** Copy, Paste, Find….
-- **View:** Command Palette, Sidebar, Harness Drawer, Zoom Pane,
-  Bigger, Smaller, Actual Size, Enter Full Screen.
+- **View:** Command Palette, Sidebar, Zoom Pane, Bigger, Smaller,
+  Actual Size, Enter Full Screen.
 - **Window:** Minimize, Zoom, Next Tab, Previous Tab, Bring All to Front,
   and the list of open windows, which macOS keeps.
 
@@ -583,7 +568,7 @@ Focus moves between terminal panes and app panes the same way:
   as in a terminal pane: the key after it runs your tmux binding for it,
   and the prefix and `]` pastes tmux's newest buffer into the focused
   input.
-- Dreamer's shortcuts (the palette, zoom, the drawer, Find, and the rest
+- Dreamer's shortcuts (the palette, zoom, splits, Find, and the rest
   in [Menus and shortcuts](#menus-and-shortcuts)) work whichever kind of
   pane has focus.
 
@@ -695,8 +680,8 @@ Escape closes.
 | Next tab, Previous tab (tmux window) | Switches tmux windows, wrapping around |
 | Focus next pane | Moves focus here and in tmux |
 | Zoom or unzoom pane | Toggles zoom |
-| Harness drawer: show, focus, or hide | As Cmd-J ([the harness drawer](#the-harness-drawer)) |
-| New harness drawer (ends the running harness)… | Destructive: a second Enter starts a fresh harness in the drawer |
+| Open harness beside this pane | Splits the focused pane and starts your harness in the new pane ([a harness in a pane](#a-harness-in-a-pane)) |
+| Open harness in a new window | Starts your harness in a new tab (tmux window) of the session shown |
 | Toggle sidebar (hosts and apps) | Opens or closes the [sidebar](#sidebar-status-and-the-saved-arrangement) |
 | Show host here… (or local), Next host, Previous host | Show another place in this window: see [Remote hosts](#remote-hosts) |
 | Open host in a new window…, Reconnect host…, Verify host in a terminal…, Install or update the server on a host…, Disconnect host…, Add, Edit, and Remove a host profile… | See [Remote hosts](#remote-hosts) |

@@ -260,25 +260,23 @@ standard input and output. See [mcp.md](mcp.md).
 (`TMUX_PANE`), and outside tmux the active window of the session most
 clients are attached to. `--json` prints the reply.
 
-## Harness drawer
+## Open a harness
 
-`dream drawer toggle|show|hide|status|new` works the session's
-[harness drawer](desktop.md#the-harness-drawer) from a shell, so a tmux
-key of your own can run it (for example `bind j run-shell "dream drawer
-toggle --pane '#{pane_id}'"` in your own tmux configuration).
+`dream agents open [--pane %N | --session $N|NAME] [--harness NAME]
+[--json]` starts an agent harness in a new pane
+([agents.md](agents.md#a-harness-in-a-pane)) and prints the pane (`%N`).
 
-| Command | Does |
+| Option | Does |
 | --- | --- |
-| `toggle` | Hidden or in another window: show it here and focus it. Shown but not focused: focus it. Focused: hide it |
-| `show` | Show it here and focus it, starting the harness if there is none |
-| `hide` | Move it to the holding session; focus goes back where it was |
-| `status` | Whether the session has one, its pane, where it is, and the pane you came from |
-| `new --yes` | End the running harness and start a fresh one, shown. Without `--yes` it refuses while a drawer exists |
+| `--pane %N` | Split that pane side by side and start the harness in the new one, in that pane's directory |
+| `--session $N` or a session name | Start it in a new window of that session instead |
+| `--harness NAME` | A harness from the settings (`pi`, `claude`, `codex`, `opencode`, or one of yours) instead of `agents.default` |
+| `--json` | Print the daemon's answer: the pane, the harness, the command it was started with, and why it could not start, if it could not |
 
-`--session $N` (or a session name), `--window @N`, or `--pane %N` names
-the session and the window to show it in. Without them, the pane the
-command runs in (`TMUX_PANE`) does; run in the drawer itself, it means
-the drawer's session. `--json` prints the daemon's answer as data.
+Without `--pane` or `--session`, the pane the command runs in
+(`TMUX_PANE`) is split. Each run starts another harness. A tmux key of
+your own can run it (for example `bind j run-shell "dream agents open
+--pane '#{pane_id}'"` in your own tmux configuration).
 
 ## Web panes
 

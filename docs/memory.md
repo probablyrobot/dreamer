@@ -490,7 +490,7 @@ out. With no memories there is no index. Later prompts go as they are.
 
 For a session the daemon runs (`agent.sessions.send`) the daemon puts the
 index before the first prompt; the transcript keeps the prompt as sent.
-In the harness drawer, Dreamer's pi extension adds it to pi's first
+In pi's own terminal interface, Dreamer's pi extension adds it to pi's first
 prompt as a `dreamer-memory` message.
 
 ## CLI

@@ -21,7 +21,6 @@ A few keys are enough to begin:
 | Do this | macOS | Linux |
 | --- | --- | --- |
 | Open the command palette | Cmd-Shift-P | Ctrl-Shift-P |
-| Show the harness drawer | Cmd-J | Ctrl-Shift-J |
 | Split to the right | Cmd-D | Ctrl-Shift-O |
 | Split downward | Cmd-Shift-D | Ctrl-Shift-E |
 | Open a tab | Cmd-T | Ctrl-Shift-T |
@@ -38,9 +37,10 @@ The quickest start is pi, which Dreamer can install:
 dream agents update
 ```
 
-Open the drawer with Cmd-J (Ctrl-Shift-J on Linux) and follow the login
-there. The drawer runs pi's own terminal interface. Dreamer's pi profile
-already includes its tools and app-building skills.
+Open the command palette and run "Open harness beside this pane" (or run
+`dream agents open` in a shell), then follow the login in the new pane.
+The pane runs pi's own terminal interface. Dreamer's pi profile already
+includes its tools and app-building skills.
 
 For a harness you already use, choose it in
 `~/.config/dreamer/dreamer.yaml`:
@@ -58,9 +58,9 @@ then install the guides it can use:
 dream skills install
 ```
 
-A harness in the drawer needs that MCP connection to use Dreamer's tools.
-Changing the setting affects a new drawer; an existing one keeps its
-harness. [Agents](agents.md) explains switching and custom harnesses.
+A harness in a pane needs that MCP connection to use Dreamer's tools.
+Changing the setting affects the next harness you open; one that is
+running stays as it is. [Agents](agents.md) explains switching and custom harnesses.
 
 ## 3. Give it a task you can see
 

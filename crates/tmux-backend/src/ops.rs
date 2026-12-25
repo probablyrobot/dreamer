@@ -706,15 +706,6 @@ pub async fn window_zoomed(conn: &Connection, target: TmuxWindowId) -> Result<bo
     Ok(r.first().map(first_line).as_deref() == Some("1"))
 }
 
-/// The pane user option that makes a pane a session's harness drawer: the
-/// session id (`$N`). It lives in tmux, so a restarted daemon finds every
-/// drawer again from the inventory.
-pub const DRAWER_FOR: &str = "@dreamer_drawer_for";
-/// The pane that was focused before the drawer was shown (`%N`), focused
-/// again when it hides.
-pub const DRAWER_RETURN: &str = "@dreamer_drawer_return";
-/// The harness the drawer was started with.
-pub const DRAWER_HARNESS: &str = "@dreamer_drawer_harness";
 /// The pane user option that makes a pane a placeholder for a surface the
 /// desktop draws over its rectangle instead of the terminal: `web:<URL>`
 /// for a web page. It lives in tmux, so the pane keeps its page across
@@ -759,11 +750,7 @@ pub fn web_surface(surface: &str) -> Option<&str> {
         .filter(|url| web_url_allowed(url))
 }
 
-/// The session hidden drawers wait in, created when first needed. Clients
-/// leave it out of their tabs and session lists.
-pub const DRAWER_HOLDING: &str = "_dreamer_drawers";
-
-/// Where a docked pane goes relative to the window's other panes.
+/// Which side of a window a pane spans ([`split_full`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Bottom,
@@ -772,21 +759,49 @@ pub enum Side {
     Left,
 }
 
-/// Move a pane into the window of pane `target`, across the whole window
-/// on `side` (`join-pane -f`), taking `size` of it. Focus stays where it
-/// was. A window left with no panes closes.
-pub async fn dock_pane(
+/// The session an older Dreamer kept hidden harness drawers in. The
+/// drawer is gone; the daemon moves what such a session still holds into
+/// ordinary windows when it connects ([`retired_drawer_panes`]).
+pub const RETIRED_DRAWER_HOLDING: &str = "_dreamer_drawers";
+
+/// The pane user option that marked a session's harness drawer for an
+/// older Dreamer: the session id (`$N`).
+pub const RETIRED_DRAWER_FOR: &str = "@dreamer_drawer_for";
+
+/// The pane user options an older Dreamer set on a harness drawer pane.
+pub const RETIRED_DRAWER_OPTIONS: [&str; 3] = [
+    RETIRED_DRAWER_FOR,
+    "@dreamer_drawer_return",
+    "@dreamer_drawer_harness",
+];
+
+/// The panes an older Dreamer marked as harness drawers, each with the
+/// session it was the drawer of when that option still reads as one.
+pub async fn retired_drawer_panes(
     conn: &Connection,
-    source: TmuxPaneId,
-    target: TmuxPaneId,
-    side: Side,
-    size: Option<Size>,
-) -> Result<(), CommandError> {
-    let cmd = TmuxCommand::new("join-pane").flag("-d").flag("-f");
-    let cmd = with_size(side_flags(cmd, side), size);
-    conn.execute(cmd.opt("-s", pane(source)).opt("-t", pane(target)))
-        .await
-        .map(drop)
+) -> Result<Vec<(TmuxPaneId, Option<TmuxSessionId>)>, CommandError> {
+    let r = conn
+        .execute(
+            TmuxCommand::new("list-panes")
+                .flag("-a")
+                .opt_format("-F", format!("#{{pane_id}} #{{{RETIRED_DRAWER_FOR}}}")),
+        )
+        .await?;
+    let lines = r.first().map(|r| r.body.as_slice()).unwrap_or_default();
+    Ok(lines
+        .iter()
+        .filter_map(|line| {
+            let line = String::from_utf8_lossy(line);
+            let (p, s) = line.split_once(' ')?;
+            let s = s.trim();
+            if s.is_empty() {
+                return None;
+            }
+            let p = p.strip_prefix('%')?.parse().ok()?;
+            let s = s.strip_prefix('$').and_then(|n| n.parse().ok());
+            Some((TmuxPaneId(p), s.map(TmuxSessionId)))
+        })
+        .collect())
 }
 
 /// Move a pane into a new window at the end of session `target`, named
@@ -952,19 +967,6 @@ pub async fn global_option(conn: &Connection, name: &'static str) -> Result<Stri
         )
         .await?;
     Ok(r.first().map(first_line).unwrap_or_default())
-}
-
-/// Keep a session when no client is attached to it, whatever the global
-/// `destroy-unattached` is (set on that session only).
-pub async fn keep_unattached(conn: &Connection, target: TmuxSessionId) -> Result<(), CommandError> {
-    conn.execute(
-        TmuxCommand::new("set-option")
-            .opt("-t", session(target))
-            .arg("destroy-unattached")
-            .arg("off"),
-    )
-    .await
-    .map(drop)
 }
 
 /// The working directory of the program in a pane, when tmux can tell.

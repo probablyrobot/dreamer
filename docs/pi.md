@@ -114,7 +114,7 @@ pi's credentials to decide.
 | --- | --- |
 | `agent.sessions.send` (and `dream agents sessions send`) | Refused with `precondition` and the command that logs in, before the harness is started or sent anything |
 | `agent.sessions.create`, `resume` | The harness starts with `PI_OFFLINE=1`; no prompt is sent |
-| `dream agents pi`, and the drawer that runs it | The login step comes first: the reason and the `pi auth login P` command. In a terminal, pi's own login runs, and pi starts only once the check says `ready`; otherwise nothing starts. Outside a terminal it exits with an error. So `dream agents pi --print ...` (a scripted prompt) never runs without a login |
+| `dream agents pi`, and a pane `dream agents open` starts it in | The login step comes first: the reason and the `pi auth login P` command. In a terminal, pi's own login runs, and pi starts only once the check says `ready`; otherwise nothing starts. Outside a terminal it exits with an error. So `dream agents pi --print ...` (a scripted prompt) never runs without a login |
 
 **Held to the provider.** In a session, before each prompt Dreamer asks
 pi for its current model (`get_state`). When it is not the pinned
@@ -126,8 +126,9 @@ Dreamer's extension does the same before each prompt
 (`DREAMER_PI_PROVIDER`, set by `dream agents pi`): it switches to the
 pinned provider's model, or holds the prompt back with a notice.
 
-A drawer with `agents.pi.command` set runs that command exactly as
-given, without these checks; run `dream agents pi` in it to keep them.
+With `agents.pi.command` set, `dream agents open` runs that command
+exactly as given, without these checks; make the command `dream agents
+pi` to keep them.
 
 ## The tmux key format warning
 
@@ -241,7 +242,7 @@ the level, the profile), `/dreamer-reload` (commit, then reload),
   agent's grant ([grants.md](grants.md#act-levels-and-approvals)): every
   pane, the level from `DREAMER_AGENT_LEVEL` (`observe`, `own`, or
   `elsewhere`, the default), and the tools' methods plus
-  `events.subscribe` and `drawer.status`; with `DREAMER_AGENT_WEB_INSPECT=1`,
+  `events.subscribe`; with `DREAMER_AGENT_WEB_INSPECT=1`,
   also `web.inspect` for the page tools
   ([grants.md](grants.md#reading-and-driving-pages)). The collector methods are in the grant at every
   level, `observe` included: collectors only read
@@ -276,7 +277,7 @@ the level, the profile), `/dreamer-reload` (commit, then reload),
   parameters and results of `dream mcp`'s app tools. `app_launch` gets the
   installed app's `apps.launch` request from `dream app launch NAME
   --request` and sends it on the extension's own connection, beside the
-  pane pi runs in (`TMUX_PANE`, the drawer) unless told otherwise, so the
+  pane pi runs in (`TMUX_PANE`) unless told otherwise, so the
   daemon checks it against the session's grant, the session owns the new
   pane, and a split of a pane it did not create waits for your approval.
   An image preview runs `dream app preview DIR --png FILE --level LEVEL`
@@ -296,9 +297,9 @@ Durable memory ([memory.md](memory.md)) is the same for every harness:
   call with what was recalled, remembered, or forgotten.
 - **Context.** The project is the session's working directory. The
   session scope is the daemon's agent session (`DREAMER_SESSION_ID`) when
-  the daemon runs the harness, and pi's own session id in the drawer.
+  the daemon runs the harness, and pi's own session id in a pane.
 - **Index.** A session's first prompt starts with the index of its scopes
-  ([memory.md](memory.md#the-index-in-the-first-prompt)). In the drawer
+  ([memory.md](memory.md#the-index-in-the-first-prompt)). In a pane
   the extension adds it to pi's first prompt as a `dreamer-memory`
   message, shown in the chat; a resumed pi session that already has a
   prompt does not get it again. In a session the daemon runs, the daemon
@@ -317,7 +318,7 @@ is sent as typed, followed by one fenced block per reference:
 
 | Reference | Attaches |
 | --- | --- |
-| `@pane` | The visible text of the pane you came from: the pane that had focus when the drawer was shown, or when the drawer key moved focus to it |
+| `@pane` | The visible text of the pane you came from: the pane that was active in pi's window before pi's own (tmux's last pane) |
 | `@%N` | The visible text of pane `%N` |
 | `@name` | The newest 20 rows of the collector `name` ([collectors.md](collectors.md)): each row's id, time, pane, command, exit status, fields, and its matched line with context, or its captured lines |
 
@@ -336,10 +337,12 @@ is sent as typed, followed by one fenced block per reference:
   space, a quote, or an opening bracket, so mail addresses do not.
   `@name` counts only when a collector has that name; anything else stays
   as typed. A reference that cannot be attached (a pane that is gone, or
-  `@pane` outside a drawer) is left as typed, with a notice.
-- **Where you came from.** `@pane` and `/pane` ask `drawer.status` for
-  `from_pane`, for the session in `DREAMER_DRAWER`. pi started outside a
-  drawer has no such pane: name one with `@%N`.
+  `@pane` when pi is alone in its window) is left as typed, with a notice.
+- **Where you came from.** `@pane` and `/pane` read the topology for the
+  pane marked `last` in the window of pi's own pane (`TMUX_PANE`): the
+  pane you opened pi beside, or the one you last switched from. With
+  one other pane in the window, it is that pane. pi alone in its
+  window, or outside tmux, has no such pane: name one with `@%N`.
 - **Reading is not acting.** Attaching reads panes with `terminal.read`
   and collectors with `collect.query`, which every level may call.
 

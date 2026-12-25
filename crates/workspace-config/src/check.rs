@@ -255,7 +255,7 @@ pub const SCHEMA: &[Key] = &[
         path: "agents.opencode.command",
         kind: "argv list",
         default: "[opencode] (found on PATH)",
-        doc: "How opencode is started. Sessions add `acp` to run its ACP server; the drawer runs it as given.",
+        doc: "How opencode is started. Sessions add `acp` to run its ACP server; in a pane it runs as given.",
         example: "[opencode]",
         live: false,
     },
@@ -274,22 +274,6 @@ pub const SCHEMA: &[Key] = &[
         doc: "Another harness: an agent that speaks the Agent Client Protocol on its standard streams (protocol: acp, with its command), or another configuration of pi, Claude Code, Codex, or opencode. NAME is letters, digits, - and _; set agents.default to NAME to use it.",
         example: "{protocol: acp, command: [gemini, --experimental-acp]}",
         live: false,
-    },
-    Key {
-        path: "drawer.side",
-        kind: "bottom | right | left",
-        default: "bottom",
-        doc: "Where the harness drawer docks in the window it is shown in. Applies the next time it is shown.",
-        example: "bottom",
-        live: true,
-    },
-    Key {
-        path: "drawer.size",
-        kind: "percent, 10 to 90",
-        default: "35",
-        doc: "How much of the window's height (bottom) or width (left, right) the drawer takes. A window too small to leave room for the other panes shows the drawer zoomed instead.",
-        example: "35",
-        live: true,
     },
     Key {
         path: "tiers.cold_after",
@@ -565,7 +549,7 @@ pub fn check_with(dir: &Path, checks: &crate::startup::Checks<'_>) -> Vec<Checke
             Checked {
                 notes: parsed
                     .as_ref()
-                    .map(|s| s.memory.notes.clone())
+                    .map(|s| [s.notes.clone(), s.memory.notes.clone()].concat())
                     .unwrap_or_default(),
                 problem: parsed.err().map(|e| e.to_string()),
                 file: settings,
@@ -756,6 +740,12 @@ mod tests {
             r[0].notes.iter().any(|n| n.contains("memory.embedder")),
             "{r:?}"
         );
+        // A key that is no longer used is accepted, with a note.
+        std::fs::write(d.join("dreamer.yaml"), "drawer:\n  side: right\n").expect("write");
+        let r = check(&d);
+        assert!(r.iter().all(|c| c.problem.is_none()), "{r:?}");
+        assert!(r[0].notes.iter().any(|n| n.contains("`drawer:`")), "{r:?}");
+        assert!(SCHEMA.iter().all(|k| !k.path.starts_with("drawer")));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

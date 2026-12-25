@@ -53,8 +53,7 @@ export const COLLECTOR_PRESETS = ["errors", "test-failures", "commands", "urls",
 /** The methods of the agent's grant at `level`: the same set `dream mcp
  * --level` uses (collectors only read panes, so every level may create
  * and query them; stopping one is an action), plus the event stream
- * (approvals and collector rows) and `drawer.status` (the pane the drawer
- * came from). */
+ * (approvals and collector rows). */
 export function agentMethods(l: Level): string[] {
 	const m = [
 		"tmux.topology",
@@ -76,8 +75,6 @@ export function agentMethods(l: Level): string[] {
 		"memory.remember",
 		"events.subscribe",
 	];
-	// Which pane the drawer came from, for `@pane` and `/pane`.
-	m.push("drawer.status");
 	if (l !== "observe") {
 		m.push("terminal.input", "terminal.run", "actions.submit", "jobs.start", "jobs.cancel", "collect.stop", "memory.update", "memory.forget");
 		// Opening the apps it builds and looking at the app panes it opened.
@@ -356,8 +353,8 @@ export function attachment(label: string, lines: string[]): string {
 	return `${label}${note}:\n${fence}text\n${body}\n${fence}`;
 }
 
-/** A context reference in a prompt: `@pane` (the pane the drawer came
- * from), `@%N` (pane N), or `@name` (a collector, if one has that name). */
+/** A context reference in a prompt: `@pane` (the pane that was active
+ * before the harness's own), `@%N` (pane N), or `@name` (a collector, if one has that name). */
 export type ContextRef = { token: string; pane?: number; from?: boolean; collector?: string };
 
 /** The `@` references in `text`, each once, in order. An `@` counts only at
@@ -378,10 +375,22 @@ export function contextRefs(text: string): ContextRef[] {
 	return out;
 }
 
-/** `DREAMER_DRAWER` (`$N`, set in the harness drawer): its session id. */
-export function drawerSession(env: Record<string, string | undefined> = process.env): number | undefined {
-	const m = /^\$(\d+)$/.exec(env.DREAMER_DRAWER ?? "");
+/** `TMUX_PANE` (`%N`): the pane this harness runs in, if it is in one. */
+export function ownPane(env: Record<string, string | undefined> = process.env): number | undefined {
+	const m = /^%(\d+)$/.exec(env.TMUX_PANE ?? "");
 	return m ? Number(m[1]) : undefined;
+}
+
+/** The pane `@pane` names for a harness in pane `own`: the one that was
+ * active in its window before it (tmux's last pane), or the only other
+ * pane of that window. */
+export function lastPane(topology: any, own: number): number | undefined {
+	const panes: any[] = topology?.panes ?? [];
+	const mine = panes.find((p) => p.id === own);
+	if (!mine) return undefined;
+	const others = panes.filter((p) => p.window === mine.window && p.id !== own && !p.dead);
+	const last = others.find((p) => p.last === true) ?? (others.length === 1 ? others[0] : undefined);
+	return last?.id;
 }
 
 /** How a pane is named in an attachment's label. */
@@ -525,8 +534,8 @@ export class Session {
 	collectors: boolean | undefined;
 	readonly socket: string;
 	readonly level: Level;
-	/** The tmux session whose harness drawer this runs in, if it does. */
-	readonly drawer: number | undefined;
+	/** The pane this harness runs in, if it runs in one. */
+	readonly pane: number | undefined;
 	/** An approval this session waits for was requested or answered. */
 	onApproval: (a: { id: string; pane?: number; what: string; answered?: string }) => void = () => {};
 	/** Collectors whose new rows this session tells its agent about. */
@@ -544,7 +553,7 @@ export class Session {
 	constructor(env: Record<string, string | undefined> = process.env) {
 		this.socket = socketPath(env);
 		this.level = level(env);
-		this.drawer = drawerSession(env);
+		this.pane = ownPane(env);
 		const id = env.DREAMER_SESSION_ID ?? "";
 		const ticket = env.DREAMER_SESSION_TICKET ?? "";
 		this.agentSession = id && ticket ? { id, ticket } : undefined;
@@ -557,16 +566,16 @@ export class Session {
 		return this.agentSession !== undefined;
 	}
 
-	/** The pane that had focus before the drawer was shown or focused. */
+	/** The pane that was active in this window before the harness's own. */
 	async fromPane(): Promise<number> {
-		if (this.drawer === undefined) {
-			throw new Error("@pane is the pane the harness drawer came from, and this pi is not running in a drawer; name a pane with @%N");
+		if (this.pane === undefined) {
+			throw new Error("@pane is the pane that was active in this window before this one, and this pi is not running in a tmux pane; name a pane with @%N");
 		}
-		const s = await this.call("drawer.status", { session: this.drawer });
-		if (typeof s?.from_pane !== "number") {
-			throw new Error("the drawer has no pane it came from (that pane is gone); name a pane with @%N");
+		const from = lastPane(await this.call("tmux.topology", {}), this.pane);
+		if (from === undefined) {
+			throw new Error("@pane is the pane that was active in this window before this one, and there is none (pi is alone in its window, or that pane is gone); name a pane with @%N");
 		}
-		return s.from_pane;
+		return from;
 	}
 
 	private async paneInfo(pane: number): Promise<any> {

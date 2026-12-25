@@ -40,7 +40,7 @@ pub(crate) struct PaneRow {
     pub title: String,
     /// What the pane was started with; empty for the default shell.
     pub start: String,
-    /// A pinned pane, a view pane or a drawer: Dreamer's, put back by the
+    /// A pinned pane or a view pane: Dreamer's, put back by the
     /// daemon, never by a workspace file.
     pub ours: bool,
     /// `web:<URL>` for a web pane.
@@ -515,10 +515,9 @@ fn per_pane(server: &Server, format: &str) -> HashMap<u32, String> {
 fn read(server: &Server) -> (HashMap<u32, PaneRow>, BTreeMap<String, Vec<Win>>) {
     let mut panes: HashMap<u32, PaneRow> = HashMap::new();
     let flags = format!(
-        "#{{pane_pid}} #{{pane_active}} #{{pane_dead}} #{{?{},1,0}}#{{?{},1,0}}#{{?{},1,0}}",
+        "#{{pane_pid}} #{{pane_active}} #{{pane_dead}} #{{?{},1,0}}#{{?{},1,0}}",
         tmux_backend::ops::PIN,
         tmux_backend::ops::VIEW,
-        tmux_backend::ops::DRAWER_FOR,
     );
     for (id, row) in per_pane(server, &flags) {
         let f: Vec<&str> = row.split(' ').collect();
@@ -677,10 +676,6 @@ pub fn save(args: &[&str]) -> Result<(), String> {
         workspace_config::workspace_dir().ok_or("cannot determine the configuration directory")?;
     let mut saved = 0;
     for (id, name) in &all {
-        // Hidden drawers are Dreamer's, not a session of anybody's.
-        if name == tmux_backend::ops::DRAWER_HOLDING {
-            continue;
-        }
         if !wanted.is_empty() && !wanted.contains(name) {
             continue;
         }

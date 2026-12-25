@@ -282,7 +282,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 .collect::<Vec<_>>()
                 .join("\n"),
         });
-        // Copy and paste in a terminal pane, through tmux, in the drawer,
+        // Copy and paste in a terminal pane, through tmux, in a harness pane,
         // and in a native app pane, with an in-memory clipboard; on X11 a
         // finished selection must also become the primary selection.
         let started = Instant::now();
@@ -297,7 +297,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 .contains("smoke: terminal pane: a program's OSC 52 write reached the clipboard")
             && stdout
                 .contains("smoke: tmux: a buffer set by another client reached the clipboard once")
-            && stdout.contains("smoke: harness drawer:")
+            && stdout.contains("smoke: harness pane:")
             && stdout.contains("smoke: app pane: the prefix and an arrow moved focus")
             && stdout.contains("smoke: tmux: prefix , asked in the pane")
             && (backend != "x11"

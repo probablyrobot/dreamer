@@ -35,9 +35,9 @@ pub use plan::{Arrange, PanePlan, PaneRef, Plan, SizeArg, SplitStep, Start, Wind
 pub use schema::{Direction, NodeSpec, Size, WindowSpec, WorkspaceFile};
 pub use settings::{
     Appearance, CatalogSettings, ClipboardSettings, ClipboardTmux, ClipboardWrite, Decorations,
-    DownloadSettings, DrawerSettings, DrawerSide, EmbedderSettings, EnvSettings, FallbackSettings,
-    FontSettings, KosmonautServer, KosmonautSettings, LinkSettings, MemoryProvider, MemorySettings,
-    MiddleClick, PaneGap, RenderFrames, RenderSettings, STARTER_SETTINGS, Settings, SqliteSettings,
+    DownloadSettings, EmbedderSettings, EnvSettings, FallbackSettings, FontSettings,
+    KosmonautServer, KosmonautSettings, LinkSettings, MemoryProvider, MemorySettings, MiddleClick,
+    PaneGap, RenderFrames, RenderSettings, STARTER_SETTINGS, Settings, SqliteSettings,
     TierSettings, TmuxConfig, TmuxServerChoice, TmuxSettings, WebColor, WebComponent, WebSettings,
     WindowSettings, ensure_settings_file, load_settings, settings_path,
 };
