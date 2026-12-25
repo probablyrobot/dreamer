@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use api::{Request, Response};
 use client::{Client, Pushed};
 use prost::Message;
+use replica::topology::SizeAnswer;
 use tmux_backend::TmuxServer;
 use tmux_backend::server::tmux_program;
 use tokio::sync::mpsc::Receiver;
@@ -33,7 +34,12 @@ impl Setup {
         let tmux = TmuxServer::start(100, 30, "/bin/sh").expect("tmux");
         tmux.run_checked(&["set-option", "-g", "default-shell", "/bin/sh"])
             .expect("shell");
-        let daemon = Command::new(EXE)
+        let daemon = Setup::daemon(&root, &tmux);
+        Setup { root, tmux, daemon }
+    }
+
+    fn daemon(root: &std::path::Path, tmux: &TmuxServer) -> Child {
+        Command::new(EXE)
             .args(["--background", "--tmux-socket", tmux.socket(), "--tmux"])
             .arg(tmux_program())
             .env("DREAMER_RUNTIME_DIR", root.join("rt"))
@@ -45,14 +51,32 @@ impl Setup {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .expect("dreamerd");
-        Setup { root, tmux, daemon }
+            .expect("dreamerd")
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.root.join("rt/dreamerd.sock")
+    }
+
+    /// Stop the daemon and start another on the same tmux server: what
+    /// the first kept in memory (who sizes which window) is gone.
+    async fn restart_daemon(&mut self) {
+        let c = self.client().await;
+        let _ = c.call(Request::DaemonShutdown(api::Empty {})).await;
+        drop(c);
+        let _ = self.daemon.wait();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.socket().exists() {
+            assert!(Instant::now() < deadline, "the daemon did not stop");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self.daemon = Setup::daemon(&self.root, &self.tmux);
     }
 
     async fn client(&self) -> Client {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            match Client::connect(&self.root.join("rt/dreamerd.sock"), "test").await {
+            match Client::connect(&self.socket(), "test").await {
                 Ok(c) => return c,
                 Err(_) if Instant::now() < deadline => {
                     tokio::time::sleep(Duration::from_millis(50)).await
@@ -263,13 +287,18 @@ async fn size(c: &Client, window: u32, client: u64, cols: u32, rows: u32) -> api
 
 /// The window's size as tmux reports it.
 fn window_size(s: &Setup) -> (u32, u32) {
+    size_of(s, "main:0")
+}
+
+/// The size of the window `target` names, as tmux reports it.
+fn size_of(s: &Setup, target: &str) -> (u32, u32) {
     let out = s
         .tmux
         .run_checked(&[
             "display-message",
             "-p",
             "-t",
-            "main:0",
+            target,
             "#{window_width}x#{window_height}",
         ])
         .expect("size");
@@ -412,6 +441,15 @@ async fn one_client_owns_a_window_s_size_and_ownership_passes_on_disconnect() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     println!("sizing: with another tmux client at 70x20 the window settled at {settled:?}");
+    // The owner asking for its size again, as a desktop does when tmux
+    // shows another, tells tmux nothing new: it changes nothing, so it
+    // takes the window from no tmux client either.
+    let r = size(&a, window, 1, 110, 33).await;
+    assert!(r.owner && r.applied, "{r:?}");
+    for _ in 0..20 {
+        assert_eq!(window_size(&s), settled, "asking again moved the window");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let _ = other.kill();
     let _ = other.wait();
 
@@ -539,4 +577,226 @@ async fn the_user_s_own_clients_hold_the_owner_grant() {
     c.call(Request::TmuxTopology(api::TopologyParams::default()))
         .await
         .expect("topology");
+}
+
+/// The daemon's control clients on the test's tmux server, by name.
+fn control_clients(s: &Setup) -> Vec<String> {
+    s.tmux
+        .run_checked(&["list-clients", "-F", "#{client_name}"])
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The daemon's link to tmux drops and it attaches again. Its new
+/// control client has no window sizes, and tmux leaves it out until it
+/// sizes a window; from then on it counts for the session's other windows
+/// too, at its default 80x24. So every window gets its owner's size back
+/// from what the daemon kept, with no view asking for it.
+#[tokio::test]
+async fn windows_get_their_owner_s_size_back_when_the_daemon_attaches_to_tmux_again() {
+    let s = Setup::new();
+    s.tmux(&["set-option", "-g", "window-size", "latest"]);
+    s.tmux(&["new-window", "-d", "-t", "main:1"]);
+    let a = s.client().await;
+    let b = s.client().await;
+    let Response::TmuxTopology(t) = a
+        .call(Request::TmuxTopology(api::TopologyParams::default()))
+        .await
+        .expect("topology")
+    else {
+        panic!("topology")
+    };
+    let (first, second) = (t.windows[0].id, t.windows[1].id);
+    for w in [first, second] {
+        let r = size(&a, w, 1, 110, 33).await;
+        assert!(r.owner && r.applied, "{r:?}");
+    }
+    // A follower's size is kept too, and is not the one that comes back.
+    assert!(!size(&b, first, 2, 90, 28).await.applied);
+    settle_to(&s, (110, 33)).await;
+
+    // tmux drops the daemon's clients, as when its link breaks.
+    let before = control_clients(&s);
+    assert!(!before.is_empty(), "the daemon has no tmux client");
+    for c in &before {
+        s.tmux(&["detach-client", "-t", c]);
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !control_clients(&s).is_empty() {
+        assert!(Instant::now() < deadline, "the clients never left");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // The next request attaches again: the view sizes the second window
+    // anew, and nobody asks for the first.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while control_clients(&s).is_empty() {
+        assert!(Instant::now() < deadline, "the daemon never attached again");
+        let _ = a
+            .call(Request::TmuxTopology(api::TopologyParams::default()))
+            .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(size(&a, second, 1, 100, 30).await.applied);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while size_of(&s, "main:1") != (100, 30) {
+        assert!(Instant::now() < deadline, "the second window was not sized");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for _ in 0..10 {
+        assert_eq!(window_size(&s), (110, 33), "the first window lost its size");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Ownership is as it was: the follower still follows.
+    let r = size(&b, first, 2, 90, 28).await;
+    assert!(!r.applied && r.owner_client == Some(1), "{r:?}");
+    assert_eq!(window_size(&s), (110, 33));
+}
+
+/// What became of the last size `feed` asked for `window`, once the
+/// daemon has answered.
+async fn answered(feed: &replica::topology::TopologyFeed, window: u32) -> SizeAnswer {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(a) = feed.size_answer(window) {
+            return a;
+        }
+        assert!(Instant::now() < deadline, "no answer for window @{window}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The size the newest topology `feed` holds shows for `window`, once it
+/// shows `want`; `shown` is what the view saw last.
+async fn feed_shows(
+    feed: &replica::topology::TopologyFeed,
+    shown: &mut Option<(u32, u32)>,
+    window: u32,
+    want: impl Fn(Option<(u32, u32)>) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(t) = feed.take().and_then(|u| u.topology) {
+            *shown = t
+                .windows
+                .iter()
+                .find(|w| w.id == window)
+                .map(|w| (w.width, w.height));
+        }
+        if want(*shown) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the view's topology shows {shown:?} for window @{window}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A view's size request made while the daemon cannot reach tmux is
+/// answered as failed, which is what has the view ask again; the same
+/// request made again once tmux is back is applied, and the view's
+/// topology shows the size.
+#[tokio::test]
+async fn a_view_s_size_request_that_fails_is_known_to_have_failed_and_succeeds_when_made_again() {
+    let s = Setup::new();
+    drop(s.client().await);
+    let view = replica::topology::TopologyFeed::start(s.socket(), None).expect("feed");
+    let mut shown = None;
+    feed_shows(&view, &mut shown, 0, |w| w.is_some()).await;
+    assert_ne!(shown, Some((90, 28)));
+
+    // tmux is gone: the request goes nowhere, and the view is told so.
+    s.tmux(&["kill-server"]);
+    view.size_window(0, 90, 28, false);
+    assert_eq!(answered(&view, 0).await, SizeAnswer::Failed);
+
+    // A tmux server is there again (`kill-server` returns before the old
+    // one has gone, so starting one is tried until it works).
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while let Err(e) = s.tmux.run_checked(&[
+        "new-session",
+        "-d",
+        "-s",
+        "main",
+        "-x",
+        "100",
+        "-y",
+        "30",
+        "/bin/sh",
+    ]) {
+        assert!(Instant::now() < deadline, "no new tmux server: {e}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    s.tmux(&["set-option", "-g", "window-size", "latest"]);
+    assert_eq!(window_size(&s), (100, 30));
+
+    // The request is made again as it was, and tmux shows the size.
+    view.size_window(0, 90, 28, false);
+    assert_eq!(
+        view.size_answer(0),
+        None,
+        "the old answer outlived the new request"
+    );
+    assert_eq!(answered(&view, 0).await, SizeAnswer::Applied);
+    settle_to(&s, (90, 28)).await;
+    feed_shows(&view, &mut shown, 0, |w| w == Some((90, 28))).await;
+}
+
+/// A restarted daemon knows nothing of who sized what, and its control
+/// client counts for a session's windows, at 80x24, from the first size
+/// it is given. So when one view sizes its window, the window another
+/// view owned loses its size. That view still holds the answer "applied"
+/// and sees another size, which is when it asks again: the one request,
+/// not a claim, gets the size back. A view that followed still holds
+/// "follows" for the window, so it does not ask, and nothing sets the
+/// two against each other.
+#[tokio::test]
+async fn after_a_daemon_restart_the_owner_asking_again_gets_the_window_s_size_back() {
+    let mut s = Setup::new();
+    s.tmux(&["set-option", "-g", "window-size", "latest"]);
+    s.tmux(&["new-window", "-d", "-t", "main:1"]);
+    drop(s.client().await);
+    // One view owns the first window's size; the other follows there and
+    // owns the second window's.
+    let owner = replica::topology::TopologyFeed::start(s.socket(), None).expect("feed");
+    let other = replica::topology::TopologyFeed::start(s.socket(), None).expect("feed");
+    let (mut seen, mut seen_by_other) = (None, None);
+    feed_shows(&owner, &mut seen, 0, |w| w.is_some()).await;
+    owner.size_window(0, 110, 33, false);
+    assert_eq!(answered(&owner, 0).await, SizeAnswer::Applied);
+    other.size_window(0, 90, 28, false);
+    assert_eq!(answered(&other, 0).await, SizeAnswer::Follows);
+    other.size_window(1, 90, 28, false);
+    assert_eq!(answered(&other, 1).await, SizeAnswer::Applied);
+    feed_shows(&owner, &mut seen, 0, |w| w == Some((110, 33))).await;
+
+    s.restart_daemon().await;
+    // The other view's area changes, so it sizes its own window anew.
+    feed_shows(&other, &mut seen_by_other, 1, |w| w.is_some()).await;
+    other.size_window(1, 100, 30, false);
+    assert_eq!(answered(&other, 1).await, SizeAnswer::Applied);
+    // The first window is no longer at its owner's size, and each view
+    // holds the answer it had.
+    feed_shows(&owner, &mut seen, 0, |w| w.is_some_and(|w| w != (110, 33))).await;
+    feed_shows(&other, &mut seen_by_other, 0, |w| {
+        w.is_some_and(|w| w != (110, 33))
+    })
+    .await;
+    assert_eq!(owner.size_answer(0), Some(SizeAnswer::Applied));
+    assert_eq!(other.size_answer(0), Some(SizeAnswer::Follows));
+
+    // The owner's one request is enough, and takes nothing from the other.
+    owner.size_window(0, 110, 33, false);
+    assert_eq!(answered(&owner, 0).await, SizeAnswer::Applied);
+    feed_shows(&owner, &mut seen, 0, |w| w == Some((110, 33))).await;
+    settle_to(&s, (110, 33)).await;
+    assert_eq!(size_of(&s, "main:1"), (100, 30));
+    // Had the follower asked all the same, it would change nothing.
+    other.size_window(0, 90, 28, false);
+    assert_eq!(answered(&other, 0).await, SizeAnswer::Follows);
+    assert_eq!(window_size(&s), (110, 33));
 }

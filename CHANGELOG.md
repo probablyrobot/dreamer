@@ -37,6 +37,24 @@ benchmarks, and the release process that do not change what Dreamer does.
   `Pane.last` marks a window's previously active pane. `drawer.toggle`
   and `drawer.status` remain and always fail with `precondition`;
   `Session.holding` and `Pane.drawer_of` remain and are never set (#889).
+- A tmux window that had the desktop's size and lost it gets it back. A
+  daemon that had restarted, or had attached to tmux again, could leave a
+  window at 80x24 as soon as another window of its session was sized,
+  and nothing asked for the size again until the desktop's window was
+  resized or showed another tmux window. Now the daemon gives every
+  window its owner's size again when it attaches to the same tmux server
+  anew, and the desktop that owns a window's size asks for it again when
+  tmux shows another: a second later, and less and less often, up to
+  twice a minute, if the size keeps being lost. A desktop that does not
+  own the size never does, so two desktops showing one window still
+  cannot take it from each other (#891).
+
+Internal:
+
+- Tests with a real daemon and tmux cover a pane's feed that gives up
+  resynchronizing and follows again (`DREAMER_TEST_LOSE_FEEDS` makes the
+  daemon lose each subscription before its checkpoint), and a view's
+  size request that fails and is applied when made again (#891).
 
 ## 0.29.1 (2026-12-25)
 

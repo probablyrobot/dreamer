@@ -315,6 +315,13 @@ pub(crate) struct Workspace {
     /// Counts the size requests followed up ([`Workspace::check_size`]):
     /// only the latest is.
     size_checks: u64,
+    /// Whether the latest is still being followed up. Not once tmux has
+    /// shown the size or another view turned out to own it; from then on
+    /// a topology that shows another size starts it again
+    /// ([`Workspace::regain_size`]).
+    size_followed: bool,
+    /// How often tmux lost a size it had shown, for the waits.
+    size_losses: SizeLosses,
     /// When a person last turned to this window or pressed a key or a
     /// button in it: the view in use takes a tmux window's size over from
     /// another desktop showing it.
@@ -470,6 +477,64 @@ fn size_again(
         Some(SizeAnswer::Applied) | None => shown.is_some(),
     }
 }
+/// Whether a size this view asked for, and no longer follows up, is
+/// asked for again because the topology shows another (`shown`) for the
+/// window: only when the daemon's last answer was that this view's size
+/// was given to tmux, so the view owns the window's size and tmux showed
+/// it and lost it (the daemon restarted and forgot who sized what, or
+/// its host attached a fresh client). A view that follows another's size
+/// sees sizes that are not its own all the time, and must not answer
+/// them: that is two views taking a window from each other. A view whose
+/// "applied" is out of date, because another has claimed the window
+/// since, asks once without a claim, is answered that it follows, and
+/// stops ([`size_again`]).
+fn size_lost(
+    shown: Option<(u32, u32)>,
+    asked: (u32, u32),
+    answer: Option<replica::topology::SizeAnswer>,
+) -> bool {
+    answer == Some(replica::topology::SizeAnswer::Applied) && shown.is_some_and(|s| s != asked)
+}
+
+/// How long a size tmux lost again within this time of the last loss
+/// keeps the longer waits.
+const SIZE_SETTLED: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The losses of a size tmux had shown, for where in [`size_wait`]'s
+/// waits the requests for it start: the first a second later, as a new
+/// request's follow-up; one lost again within [`SIZE_SETTLED`] of the
+/// last after waits that double from two seconds, up to
+/// [`SIZE_CHECK_MAX`]. The daemon's client holds the owner's size while
+/// the daemon runs, so asking again tells tmux nothing new and takes the
+/// window from no tmux client. Should something take the size away each
+/// time it comes back all the same, it is contested at most twice a
+/// minute, not as often as it is taken.
+#[derive(Debug, Default)]
+struct SizeLosses {
+    /// Losses in a row, each within [`SIZE_SETTLED`] of the one before.
+    row: u32,
+    last: Option<std::time::Instant>,
+}
+
+impl SizeLosses {
+    /// A size was lost at `now`: the `tries` its requests start from.
+    fn lost(&mut self, now: std::time::Instant) -> u32 {
+        if self
+            .last
+            .is_none_or(|t| now.saturating_duration_since(t) >= SIZE_SETTLED)
+        {
+            self.row = 0;
+        }
+        self.last = Some(now);
+        let tries = match self.row {
+            0 => 0,
+            n => SIZE_RETRIES.saturating_add(n),
+        };
+        self.row = self.row.saturating_add(1);
+        tries
+    }
+}
+
 /// How long after a key, a click, or turning to the window its view counts
 /// as the one in use.
 const IN_USE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -507,6 +572,8 @@ impl Workspace {
             requested: None,
             size_pending: false,
             size_checks: 0,
+            size_followed: false,
+            size_losses: SizeLosses::default(),
             used: None,
             origin: None,
             cell: None,
@@ -824,10 +891,6 @@ impl Workspace {
         }
     }
 
-    /// The pane area was painted at `cols` x `rows` cells. When that, or
-    /// the window shown, differs from the last request, ask tmux for it
-    /// after the size has been still for a moment. Never in reaction to a
-    /// topology change: only this view's own size decides.
     /// A person turned to this window: it sizes the tmux window it shows
     /// from now on, whichever desktop sized it before. Another desktop
     /// showing the window keeps its own size and draws what fits.
@@ -848,6 +911,12 @@ impl Workspace {
         self.used.is_some_and(|t| t.elapsed() < IN_USE)
     }
 
+    /// The pane area was painted at `cols` x `rows` cells. When that, or
+    /// the window shown, differs from the last request, ask tmux for it
+    /// after the size has been still for a moment. Only this view's own
+    /// size decides what is asked for; a topology change never does, and
+    /// at most has the size this view was granted asked for again
+    /// ([`Workspace::regain_size`]).
     fn area_painted(&mut self, cols: u32, rows: u32, cx: &mut Context<Self>) {
         self.area = Some((cols, rows));
         if self.size_pending {
@@ -891,7 +960,36 @@ impl Workspace {
     /// size ([`size_again`]).
     fn check_size(&mut self, window: u32, cols: u32, rows: u32, cx: &mut Context<Self>) {
         self.size_checks += 1;
+        self.size_followed = true;
         self.check_size_after(window, cols, rows, 0, self.size_checks, cx);
+    }
+
+    /// A newer topology arrived. When the size last asked for is no
+    /// longer followed up (tmux showed it) and the topology shows another
+    /// for the window, the follow-ups start again if this view owns the
+    /// window's size ([`size_lost`]): the size is asked for again as it
+    /// was, never as a claim, a moment later and then as
+    /// [`Workspace::check_size`] goes on. A size lost over and over is
+    /// asked for less often ([`SizeLosses`]).
+    fn regain_size(&mut self, cx: &mut Context<Self>) {
+        if self.size_followed {
+            return;
+        }
+        let Some((window, cols, rows)) = self.requested else {
+            return;
+        };
+        let shown = self
+            .current
+            .as_ref()
+            .and_then(|t| t.windows.iter().find(|w| w.id == window))
+            .map(|w| (w.width, w.height));
+        if !size_lost(shown, (cols, rows), self.topology.size_answer(window)) {
+            return;
+        }
+        let tries = self.size_losses.lost(std::time::Instant::now());
+        self.size_checks += 1;
+        self.size_followed = true;
+        self.check_size_after(window, cols, rows, tries, self.size_checks, cx);
     }
 
     /// [`Workspace::check_size`]'s follow-up numbered `tries`, of the
@@ -908,7 +1006,12 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(size_wait(tries)).await;
             let _ = this.update(cx, |ws, cx| {
-                if ws.size_checks != check || ws.requested != Some((window, cols, rows)) {
+                // A later request has its own follow-ups.
+                if ws.size_checks != check {
+                    return;
+                }
+                if ws.requested != Some((window, cols, rows)) {
+                    ws.size_followed = false;
                     return;
                 }
                 let shown = ws
@@ -918,6 +1021,7 @@ impl Workspace {
                     .map(|w| (w.width, w.height));
                 let answer = ws.topology.size_answer(window);
                 if !size_again(shown, (cols, rows), answer) {
+                    ws.size_followed = false;
                     return;
                 }
                 // Said while it is news; the later requests are quiet.
@@ -2775,6 +2879,7 @@ impl Workspace {
             }
         }
         self.current = Some(t);
+        self.regain_size(cx);
         self.sync_panes(window, cx);
         self.follow_active(window, cx);
         self.follow_decorations(window, cx);
@@ -7372,6 +7477,45 @@ mod tests {
         assert!(!size_again(None, asked, None));
         // Another view sizes the window: this one stops asking.
         assert!(!size_again(other, asked, Some(Follows)));
+    }
+
+    #[test]
+    fn only_the_view_that_owns_a_window_s_size_asks_again_when_tmux_loses_it() {
+        use replica::topology::SizeAnswer::{Applied, Failed, Follows};
+        let (asked, other) = ((608, 117), Some((80, 24)));
+        // This view's size was given to tmux, and tmux shows another now.
+        assert!(size_lost(other, asked, Some(Applied)));
+        // Another view sizes the window: its sizes are not answered.
+        assert!(!size_lost(other, asked, Some(Follows)));
+        // tmux shows the size, or the window is gone: nothing was lost.
+        assert!(!size_lost(Some(asked), asked, Some(Applied)));
+        assert!(!size_lost(None, asked, Some(Applied)));
+        // A request that failed or has no answer owns nothing. (One that
+        // failed is followed up until tmux shows the size anyway.)
+        assert!(!size_lost(other, asked, Some(Failed)));
+        assert!(!size_lost(other, asked, None));
+        // The request a loss starts is the one a follower stops at: a
+        // view whose "applied" is out of date asks once, is answered that
+        // it follows, and from then on loses nothing.
+        assert!(!size_again(other, asked, Some(Follows)));
+    }
+
+    #[test]
+    fn a_size_lost_again_and_again_is_asked_for_less_and_less_often() {
+        let start = std::time::Instant::now();
+        let at = |s: u64| start + std::time::Duration::from_secs(s);
+        let mut l = SizeLosses::default();
+        // The first loss: asked for a second later, like a new request.
+        assert_eq!(size_wait(l.lost(start)), SIZE_CHECK);
+        // Taken again each time it comes back: 2, 4, 8, 16 seconds, then
+        // twice a minute for as long as that goes on.
+        let waits: Vec<u64> = (1..=7)
+            .map(|n| size_wait(l.lost(at(n * 10))).as_secs())
+            .collect();
+        assert_eq!(waits, [2, 4, 8, 16, 30, 30, 30]);
+        // Held for a minute and lost again: a second later once more.
+        assert_eq!(size_wait(l.lost(at(70 + 60))), SIZE_CHECK);
+        assert_eq!(size_wait(l.lost(at(70 + 61))), SIZE_CHECK * 2);
     }
 
     #[test]
