@@ -494,6 +494,76 @@ async fn a_feed_publishes_on_change_coalesces_and_never_wakes_when_idle() {
     assert!(feed.wake.try_recv().is_err());
 }
 
+/// A daemon that loses tmux and then keeps losing each new subscription
+/// before its checkpoint: the feed resynchronizes five times, gives up,
+/// and says so. It is started over after a wait, and once the daemon
+/// serves the pane again it follows, showing what the pane printed while
+/// it was not followed.
+#[tokio::test]
+async fn a_feed_that_gave_up_catching_up_follows_again_once_the_daemon_serves_the_pane() {
+    use replica::feed::FeedStatus;
+    let lose = PathBuf::from(format!("/tmp/drm-rep-lose-{}", std::process::id()));
+    let _ = std::fs::remove_file(&lose);
+    let s = Setup::new(&[(
+        "DREAMER_TEST_LOSE_FEEDS",
+        lose.to_str().expect("a plain path"),
+    )]);
+    drop(s.client().await);
+    let feed = replica::feed::Feed::start(s.socket(), Some(0), None).expect("feed");
+    s.type_line("echo BE''FORE");
+    feed_until(&feed, |t| t.contains("\nBEFORE")).await;
+
+    // From here every subscription is lost as soon as it is granted; then
+    // tmux drops the daemon's clients, which ends the one the feed has.
+    std::fs::write(&lose, b"").expect("the switch");
+    let clients = s
+        .tmux
+        .run_checked(&["list-clients", "-F", "#{client_name}"])
+        .expect("clients");
+    assert!(!clients.trim().is_empty(), "the daemon has no tmux client");
+    for c in clients.lines() {
+        s.tmux
+            .run_checked(&["detach-client", "-t", c])
+            .expect("detach");
+    }
+    let started = Instant::now();
+    loop {
+        match feed.status() {
+            FeedStatus::UnableToCatchUp(why) => {
+                assert!(why.contains("lost tmux"), "{why}");
+                break;
+            }
+            other => assert!(
+                started.elapsed() < Duration::from_secs(8),
+                "the feed never gave up: {other:?}"
+            ),
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Five resnapshots with their waits came first: not at the first loss.
+    assert!(
+        started.elapsed() >= Duration::from_millis(1500),
+        "gave up after {:?}",
+        started.elapsed()
+    );
+
+    // The pane goes on meanwhile; the view is stale and does not show it.
+    s.type_line("echo WHILE''-AWAY");
+    s.wait_tmux("WHILE-AWAY");
+    if let Some(f) = feed.take() {
+        assert!(!f.text_dump().contains("\nWHILE-AWAY"));
+    }
+
+    // The daemon behaves again: the feed's next start over works.
+    std::fs::remove_file(&lose).expect("the switch");
+    let text = feed_until(&feed, |t| t.contains("\nWHILE-AWAY")).await;
+    assert!(text.contains("\nBEFORE"), "{text}");
+    assert_eq!(feed.status(), FeedStatus::Following);
+    // And it follows live output from there.
+    s.type_line("echo AF''TER");
+    feed_until(&feed, |t| t.contains("\nAFTER")).await;
+}
+
 #[tokio::test]
 async fn a_streaming_pane_builds_frames_only_as_the_view_takes_them() {
     use std::sync::atomic::Ordering::Relaxed;

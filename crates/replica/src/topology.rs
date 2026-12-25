@@ -205,10 +205,14 @@ impl TopologyFeed {
     }
 
     /// Ask for a tmux window's size in cells. Applied only while this view
-    /// owns the window's size; call it when the view's own size changes,
-    /// never in reaction to a topology change. With `claim`, this view
-    /// takes the size over from the view that owns it: only for the view
-    /// a person is using.
+    /// owns the window's size; call it with the view's own size, when
+    /// that changes. A topology change is no reason to ask, with one
+    /// exception: the view whose last request was answered
+    /// [`SizeAnswer::Applied`] may ask for that size again when the
+    /// topology shows another. A view answered [`SizeAnswer::Follows`]
+    /// never does, or two views would take the window from each other.
+    /// With `claim`, this view takes the size over from the view that
+    /// owns it: only for the view a person is using.
     pub fn size_window(&self, window: u32, cols: u32, rows: u32, claim: bool) {
         if let Ok(mut sizes) = self.sizes.lock() {
             sizes.remove(&window);

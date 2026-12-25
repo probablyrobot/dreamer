@@ -140,11 +140,34 @@ from at most one Dreamer client, its **sizing owner**:
   click there. So a window opened on a large screen and then on a small
   one fits the screen you are at; the other desktop keeps its own size
   and shows the smaller layout.
-- **When clients ask.** Clients ask only when their own view changes size
-  or shows another window, never in reaction to a topology change, and
-  claim only for a person's own action. The daemon never re-applies a
-  size by itself. That is why two desktops of different sizes cannot make
-  a window oscillate.
+- **When clients ask.** Clients ask with their own view's size, when it
+  changes or the view shows another window, and claim only for a person's
+  own action. A size another client gave the window is never a reason to
+  ask. That is why two desktops of different sizes cannot make a window
+  oscillate.
+- **A size tmux lost.** A window can lose its owner's size with no view
+  changing: a control client the daemon attaches anew has no window
+  sizes, tmux leaves it out until it is given one, and from then on it
+  counts for its session's other windows at the default 80x24. Two things
+  give the size back, and both act only for the owner:
+  - When the daemon attaches to the same tmux server again, it applies
+    each window's owner's last size again. Ownership does not change, and
+    a follower's size is not applied.
+  - A restarted daemon has forgotten who sized what. The desktop whose
+    last request for a window was answered as applied (`owner: true`)
+    asks for that size again, without `claim`, when the topology shows
+    another: a second later, and then as it follows up any request (see
+    [desktop.md](desktop.md#workspace)). A desktop answered as a follower does not,
+    so it never answers the owner's sizes with its own. If another
+    desktop has claimed the window since, the one request is answered as
+    a follower and is the last. While the daemon runs, its client holds
+    the owner's size, so asking again tells tmux nothing new: a tmux
+    client that wins under `window-size` goes on winning. A size lost
+    again within a minute is asked for after 2, 4, 8, 16, and then 30
+    seconds, so whatever took it is contested at most twice a minute.
+
+  After a daemon restart the windows have no followers on record until
+  those desktops ask again, which they do when their own size changes.
 - **Handover.** When the owner's connection closes (or it asks with
   `release`, for that window alone), the most recent other requester
   becomes the owner, and its last request is applied once.
@@ -189,7 +212,7 @@ that size for the window it shows, once the area has been still for
   - a second client with another size is a follower;
   - the size holds over time;
   - another tmux client attached at 70x20 makes the window settle (at
-    70x20) and stay put;
+    70x20) and stay put, also when the owner asks for its size again;
   - when the owner disconnects, the follower's last size is applied.
 - `the_desktop_a_person_turns_to_takes_a_window_s_size_over`: a second
   client's claim is applied over the first owner's size, its later
@@ -202,6 +225,19 @@ that size for the window it shows, once the area has been still for
 
   Before the fix it stayed at 110x33, and with only the size cleared, at
   80x24.
+- `windows_get_their_owner_s_size_back_when_the_daemon_attaches_to_tmux_again`:
+  one client owns two windows at 110x33 and tmux drops the daemon's
+  clients. The daemon attaches again and the client sizes the second
+  window anew; the first stays at 110x33 (it went to 80x24 before), and a
+  follower is still a follower.
+- `after_a_daemon_restart_the_owner_asking_again_gets_the_window_s_size_back`
+  uses two desktop topology feeds. After the restart one sizes its own
+  window, the other's window loses its size, and each still holds its old
+  answer (applied, follows). The owner's one request without a claim
+  brings 110x33 back; the follower's changes nothing.
+- `a_view_s_size_request_that_fails_is_known_to_have_failed_and_succeeds_when_made_again`:
+  with tmux gone a feed's request is answered as failed; with a tmux
+  server back, the same request is applied and the topology shows it.
 - The workspace smoke requires tmux to size the shown window to the
   workspace's area when the display refreshes.
 

@@ -42,6 +42,14 @@ fn queues() -> (usize, usize) {
     }
 }
 
+/// `DREAMER_TEST_LOSE_FEEDS` names a file: while it exists, every pane
+/// subscription is granted and then ended as "the daemon lost tmux"
+/// before its checkpoint, so tests can make a view give up catching up
+/// and see it follow again once the file is gone.
+fn loses_feeds() -> bool {
+    std::env::var_os("DREAMER_TEST_LOSE_FEEDS").is_some_and(|f| std::path::Path::new(&f).exists())
+}
+
 pub const TOPIC_RECORDS: &str = api::topic::TERMINAL_RECORDS;
 pub const TOPIC_END: &str = api::topic::TERMINAL_END;
 pub const TOPIC_CHECKPOINT: &str = api::topic::TERMINAL_CHECKPOINT;
@@ -2197,6 +2205,21 @@ async fn subscribe(service: &DaemonService, conn: &Conn, req: wire::Request) {
     conn.feeds.lock().await.insert(sub, ctl_tx);
     conn.subs.lock().await.insert(sub, task);
     reply(ok(id, s.encode_to_vec())).await;
+    if loses_feeds() {
+        // Granted, then lost before its starting data, as when the link
+        // to tmux drops between the two.
+        if let Some(task) = conn.subs.lock().await.remove(&sub) {
+            task.abort();
+        }
+        conn.feeds.lock().await.remove(&sub);
+        let end = api::SubscriptionEnd {
+            subscription: sub,
+            reason: api::EndReason::ConnectionLost as i32,
+            detail: None,
+        };
+        conn.event(TOPIC_END, end.encode_to_vec()).await;
+        return;
+    }
     let pending = match started.start {
         mirror::Start::Checkpoint {
             sequence, snapshot, ..

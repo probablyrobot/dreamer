@@ -145,7 +145,13 @@ in tmux), so those are not typed.
 
 - **Window size.** The workspace asks tmux to size the window it shows to
   its pane area. That takes effect only while this window owns the tmux
-  window's size; see [topology.md](topology.md#window-size).
+  window's size; see [topology.md](topology.md#window-size). A size tmux
+  does not show a second later is asked for again: three times a second
+  apart, then less and less often, up to twice a minute, until tmux shows
+  it or another window turns out to own the size. If tmux showed the
+  size and later shows another (the daemon restarted, or attached to
+  tmux anew), the window that owns the size asks for it again the same
+  way; one that does not own it leaves it alone.
 - **Dragging splits.** The gaps between panes are drag handles (a thin
   gap can be taken hold of a few pixels to either side). Dragging shows
   a preview line at once and resizes the pane on the left of (or above)

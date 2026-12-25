@@ -367,6 +367,9 @@ impl State {
             .as_ref()
             .is_some_and(|e| !matches!(e.conn.state(), LinkState::Failed));
         if !live {
+            // The tmux server the lost link was to: window ids, and so the
+            // sizes kept for them, mean something only there.
+            let before = guard.as_ref().map(|e| e.tracker.inventory().server.clone());
             *guard = None;
             let cfg = &self.endpoint_config;
             // Test harnesses set this so no test can reach the user's own
@@ -478,6 +481,9 @@ impl State {
                 // app's panes find their instance.
                 crate::record::restore(self, ep).await;
                 crate::pins::sync(self, ep, true).await;
+                if before.as_ref() == Some(&ep.tracker.inventory().server) {
+                    reapply_sizes(self, ep).await;
+                }
             }
         }
         Ok(guard)
@@ -736,6 +742,41 @@ async fn release_sizes(state: &State, clients: &[u64], only: Option<u32>) {
     }
     if stop_sizing {
         let _ = tmux_backend::ops::set_ignore_size(&ep.conn, true).await;
+    }
+}
+
+/// The daemon attached to the same tmux server again. Its new control
+/// clients have no window sizes, so tmux has sized every window Dreamer
+/// was sizing from what is left: the new client's default 80x24, or
+/// another client. Each window's owner gets its size back, as its last
+/// request recorded it. Only the owner's: this changes no ownership and
+/// applies nothing a request did not already apply, so it can no more set
+/// two views against each other than the request itself did.
+async fn reapply_sizes(state: &State, ep: &Endpoint) {
+    let owned: Vec<(u32, u16, u16)> = state
+        .sizing
+        .lock()
+        .await
+        .iter()
+        .filter_map(|(window, s)| {
+            let owner = s.owner?;
+            let (_, cols, rows) = s.requests.iter().rev().find(|(c, _, _)| *c == owner)?;
+            Some((*window, *cols, *rows))
+        })
+        .collect();
+    for (window, cols, rows) in owned {
+        let id = domain::TmuxWindowId(window);
+        if !ep.tracker.inventory().windows.contains_key(&id) {
+            continue;
+        }
+        let (conn, _) = sizer(state, ep, window).await;
+        let _ = tmux_backend::ops::set_ignore_size(&conn, false).await;
+        if let Err(e) = tmux_backend::ops::size_window(&conn, id, cols, rows).await {
+            log::warn(format!(
+                "window @{window} did not get its {cols}x{rows} back after attaching to tmux again: {}",
+                tmux_backend::ops::failure_message(&e)
+            ));
+        }
     }
 }
 
