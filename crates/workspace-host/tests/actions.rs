@@ -729,3 +729,56 @@ async fn a_new_session_runs_the_default_shell_and_reports_its_first_pane() {
     assert_eq!(h.ep.tracker.inventory().sessions.len(), before + 1);
     drop(h.server);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sent_input_and_keys_reach_the_program_of_a_pane_in_tmux_view_mode() {
+    let mut h = start("view-mode").await;
+    let mut actions = h.actions(Hooks::default());
+    let pane = h.first_pane();
+    let target = format!("%{pane}");
+    let failed_command = |h: &Harness| {
+        // tmux shows a failed command's status in the pane, in view mode,
+        // and gives the pane's keys to that mode.
+        let _ = h.server.run(&["run-shell", "-t", &target, "exit 1"]);
+        assert_eq!(
+            h.server.format(&target, "#{pane_mode}").expect("mode"),
+            "view-mode"
+        );
+    };
+
+    h.server.wait_prompt(&target).expect("prompt");
+    failed_command(&h);
+    let r = actions
+        .submit(
+            &mut h.ep,
+            submit(Kind::SendInput(SendInput {
+                pane,
+                data: b"echo IN''PUT\n".to_vec(),
+                generation: None,
+                lease: None,
+            })),
+        )
+        .await
+        .expect("send input");
+    completed(&r);
+    h.wait_for_text(pane, "\nINPUT").await;
+
+    h.server.wait_prompt(&target).expect("prompt");
+    failed_command(&h);
+    let r = actions
+        .submit(
+            &mut h.ep,
+            submit(Kind::SendKeys(SendKeys {
+                pane,
+                keys: ["e", "c", "h", "o", "Space", "K", "'", "'", "EYS", "Enter"]
+                    .map(String::from)
+                    .to_vec(),
+                generation: None,
+                lease: None,
+            })),
+        )
+        .await
+        .expect("send keys");
+    completed(&r);
+    h.wait_for_text(pane, "\nKEYS").await;
+}

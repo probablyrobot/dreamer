@@ -328,6 +328,35 @@ fn unavailable(msg: String) -> RpcError {
     RpcError::new(code::UNAVAILABLE, msg)
 }
 
+/// Typing is about to go to `pane`: if tmux has it in view mode (to show
+/// that a hook's command failed, for example), leave the mode first.
+/// tmux would give the keys to the mode, and no Dreamer view draws it, so
+/// the pane would look as usual and take no typing. What tmux was showing
+/// goes to the log, since leaving the mode discards it.
+async fn left_view_mode(
+    conn: &tmux_backend::Connection,
+    pane: domain::TmuxPaneId,
+) -> Result<(), RpcError> {
+    let shown = tmux_backend::ops::leave_view_mode(conn, pane)
+        .await
+        .map_err(|e| unavailable(tmux_backend::ops::failure_message(&e)))?;
+    if let Some(lines) = shown {
+        // The end of it: a failed command's status is its last line.
+        const KEPT: usize = 8;
+        let from = lines.len().saturating_sub(KEPT);
+        log::info(format!(
+            "pane %{} was in tmux's view mode, which takes the pane's keys; left it to type. tmux showed: {}",
+            pane.0,
+            if lines.is_empty() {
+                "nothing".to_owned()
+            } else {
+                lines[from..].join(" | ")
+            }
+        ));
+    }
+    Ok(())
+}
+
 impl State {
     /// The endpoint, connecting on first use and after its link dropped.
     pub(crate) async fn endpoint(
@@ -1517,6 +1546,9 @@ impl api::Service for DaemonService {
                 perf::finish(perf::Stage::Input, received);
             }
             host.note_input(pane);
+            if typed {
+                left_view_mode(&conn, pane).await?;
+            }
             tmux_backend::ops::send_bytes(&conn, pane, &bytes)
                 .await
                 .map_err(|e| {

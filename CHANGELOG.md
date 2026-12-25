@@ -18,7 +18,6 @@ benchmarks, and the release process that do not change what Dreamer does.
   could not pass through AppKit. That work now runs between GPUI's
   events, and while Dreamer quits, where it must run inside GPUI, such
   events are not delivered (#888).
-
 - A pane whose view could not resynchronize is started over, after a
   second and then after longer waits, up to half a minute, until it
   follows again. It used to stop for good after five tries in a row (a
@@ -32,6 +31,16 @@ benchmarks, and the release process that do not change what Dreamer does.
   size tmux gave it (80x24 on a host whose daemon had just attached)
   until the desktop's window was resized. A view that does not own the
   window's size still stops asking (#888).
+- Typing reaches the program of a pane that tmux has put in its view
+  mode. tmux uses that mode to show that a hook's command failed
+  (`'…' returned 1`) and gives the pane's keys to it; the desktop drew
+  the program's screen as usual, so the pane looked fine and took no
+  typing, and some keys opened a tmux prompt nobody could see, which held
+  up the daemon's other tmux commands. Now a key, text, or a paste, and
+  the `send_input` and `send_keys` actions, leave view mode first, and
+  the daemon's log says what tmux was showing. Copy mode started from
+  another tmux client is left as it is (#887).
+
 Internal:
 
 - The gate runs nothing with `TMUX` or `TMUX_PANE` set, so no tmux command

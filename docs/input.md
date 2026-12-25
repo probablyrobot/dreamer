@@ -371,6 +371,26 @@ With `generation` set, input is refused (`-32002`) if the pane's process
 was replaced since the client read that generation. Typed text can never
 reach a respawned program by accident.
 
+### A pane tmux has put in view mode
+
+tmux shows some messages of its own in a pane, in its view mode: the
+output of `run-shell`, and `'command' returned 1` when a command it ran
+for a hook failed. While a pane is in a mode, tmux gives the pane's keys
+to the mode and not to the program. Dreamer draws the program's screen,
+not the mode's, so such a pane would look as usual and take no typing.
+
+So before a key, text, or a paste is delivered, the daemon asks tmux for
+the pane's mode, and leaves the mode if it is `view-mode`. The input then
+reaches the program. What tmux was showing is written to the daemon's
+log ([daemon.md](daemon.md)), up to its last eight lines, because leaving
+the mode discards it. The `send_input` and `send_keys` actions leave view mode the
+same way, without the log line.
+
+Only view mode is left. Copy mode, or a chooser, that another tmux client
+started on the pane stays, also when view mode was opened on top of it,
+and keys sent to the pane go to that mode, as tmux has it. Focus reports
+and the mouse do not leave view mode.
+
 ## Automation and interaction leases
 
 Automation that types into a pane (an agent, a script acting for one)
