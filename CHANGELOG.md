@@ -69,6 +69,9 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 Internal:
 
+- A scene's desktop (`cargo xtask screenshot`, the gates' web runs) is not
+  reopened after the scene ends. Each web run of the Linux desktop gate
+  left a desktop, its daemon and its Dreamer Web processes running (#899).
 - Tests with a real daemon and tmux cover a pane's feed that gives up
   resynchronizing and follows again (`DREAMER_TEST_LOSE_FEEDS` makes the
   daemon lose each subscription before its checkpoint), and a view's
