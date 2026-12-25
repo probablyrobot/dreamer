@@ -528,9 +528,7 @@ struct PlacedGlyphs {
 /// `DREAMER_RENDER_ASCII`: `off` shapes every run; `learned` lets runs
 /// skip shaping where that was learned to be exact ([`AsciiFont`]);
 /// `all` places every run of the font's own glyphs, to compare the two
-/// paths pixel for pixel. Unset is `learned` on macOS and `off` on Linux,
-/// where it has not been measured since the glyphs are painted in a layer
-/// (before that, placing them was slower than shaping on both).
+/// paths pixel for pixel. Unset is `learned`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AsciiMode {
     Learned,
@@ -544,8 +542,7 @@ fn ascii_mode() -> AsciiMode {
         Ok("learned") => AsciiMode::Learned,
         Ok("all") => AsciiMode::All,
         Ok("off") => AsciiMode::Off,
-        _ if cfg!(target_os = "macos") => AsciiMode::Learned,
-        _ => AsciiMode::Off,
+        _ => AsciiMode::Learned,
     })
 }
 
@@ -615,8 +612,8 @@ const WINDOWS_MAX: usize = 1 << 18;
 /// Code), so a window is five symbols. Windows of five found no case
 /// drawn differently in the shipped ligature fonts (JetBrains Mono, Fira
 /// Code, Cascadia Code), where windows of four did. A font whose rules
-/// reach further could still be drawn differently here; the fast path is
-/// off unless `DREAMER_RENDER_ASCII` asks for it.
+/// reach further could still be drawn differently here;
+/// `DREAMER_RENDER_ASCII=off` shapes every run.
 struct AsciiFont {
     font_id: gpui::FontId,
     ascent: Pixels,

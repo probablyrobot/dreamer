@@ -123,10 +123,8 @@ font are always shaped. The placed glyphs of a run are painted in one
 layer, as the text system paints a shaped line, and an underlined or
 struck-through run gets its line where a shaped line would draw it.
 
-The fast path is on by default on macOS and off on Linux, where it has not
-been measured since the glyphs are painted in a layer. `DREAMER_RENDER_ASCII`
-sets it: `learned` is the behaviour described, `off` shapes every run, and
-`all` places every run of the font's own glyphs, for comparing the two
+The fast path is on by default. `DREAMER_RENDER_ASCII` sets it: `learned`
+is the behaviour described, `off` shapes every run, and `all` places every run of the font's own glyphs, for comparing the two
 paths.
 
 ## Checks

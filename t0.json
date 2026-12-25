@@ -1,0 +1,240 @@
+{
+  "workload": "gui",
+  "panes": 16,
+  "visible": 16,
+  "load": {
+    "bytes": 2097184,
+    "corpus": "text",
+    "file": "/tmp/drm-bgui-2044656/load.bin",
+    "fnv1a64": "913aa84bd4b9b277",
+    "name": "text",
+    "what": "plain text: log lines, some wrapping, no escapes"
+  },
+  "backend": "Wayland",
+  "hardware": {
+    "model": "",
+    "cpu": "AMD Ryzen 9 3900X 12-Core Processor",
+    "cores": 24,
+    "memory": "65773516 kB",
+    "os": "Linux 7.3.10-6-omarchy x86_64"
+  },
+  "revision": {
+    "branch": "main",
+    "commit": "3911d1d2bcb3030e0718dff8b0f14dec5a7347c8",
+    "dirty": false,
+    "pins": {
+      "libghostty_vt": "vt-1.0.1",
+      "libghostty_vt_commit": "108cacb17ed8990840cd14abfce43d8ed8503ca1",
+      "tmux": "3.8"
+    },
+    "profile": "release",
+    "tmux": "tmux 3.8",
+    "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+  },
+  "not_measured": [
+    "GPU submission and present: GPUI times them only with its `profiler` feature, which this build does not enable; each frame's time ends when its last element has painted"
+  ],
+  "window_focused": false,
+  "results": [
+    {
+      "measure": "launch: the window's first update",
+      "value": 376.5959,
+      "unit": "ms"
+    },
+    {
+      "measure": "launch: the topology shown",
+      "value": 376.628882,
+      "unit": "ms"
+    },
+    {
+      "measure": "launch: a pane's first frame",
+      "value": 376.64491300000003,
+      "unit": "ms"
+    },
+    {
+      "measure": "launch: every visible pane's content received (not yet painted)",
+      "value": 376.732358,
+      "unit": "ms"
+    },
+    {
+      "measure": "visible panes",
+      "value": 16.0,
+      "unit": "panes"
+    },
+    {
+      "measure": "launch: frames drawn",
+      "value": 5.0,
+      "unit": "frames"
+    },
+    {
+      "measure": "launch: frame build, total",
+      "value": 37.094535,
+      "unit": "ms"
+    },
+    {
+      "measure": "launch: terminal paint, total",
+      "value": 2.429736,
+      "unit": "ms"
+    },
+    {
+      "measure": "launch: shaping, total",
+      "value": 0.614048,
+      "unit": "ms"
+    },
+    {
+      "measure": "launch: slowest frame build",
+      "value": 32.841142,
+      "unit": "ms"
+    },
+    {
+      "measure": "launch to every visible pane painted (daemon running)",
+      "value": 441.48054199999996,
+      "unit": "ms"
+    },
+    {
+      "measure": "terminal paints over 3 s idle",
+      "value": 0.0,
+      "unit": "paints"
+    },
+    {
+      "measure": "key to echo incl. paint, idle, p50",
+      "value": 2.783445,
+      "unit": "ms"
+    },
+    {
+      "measure": "key to echo incl. paint, idle, p95",
+      "value": 3.425612,
+      "unit": "ms"
+    },
+    {
+      "measure": "frames in 5 s with 15 busy panes",
+      "value": 173.0,
+      "unit": "frames"
+    },
+    {
+      "measure": "frame build per frame, p50",
+      "value": 23.6224,
+      "unit": "ms"
+    },
+    {
+      "measure": "frame build per frame, p95",
+      "value": 35.623875,
+      "unit": "ms"
+    },
+    {
+      "measure": "frame build per frame, max",
+      "value": 40.611648,
+      "unit": "ms"
+    },
+    {
+      "measure": "terminal paint time per frame, p50",
+      "value": 22.841883,
+      "unit": "ms"
+    },
+    {
+      "measure": "terminal paint time per frame, p95",
+      "value": 34.750752,
+      "unit": "ms"
+    },
+    {
+      "measure": "terminal paint time per frame, max",
+      "value": 39.837121,
+      "unit": "ms"
+    },
+    {
+      "measure": "shaping per frame, p50",
+      "value": 18.495531,
+      "unit": "ms"
+    },
+    {
+      "measure": "shaping per frame, p95",
+      "value": 20.832179,
+      "unit": "ms"
+    },
+    {
+      "measure": "image conversion per frame, p50",
+      "value": 0.0,
+      "unit": "ms"
+    },
+    {
+      "measure": "image conversion per frame, p95",
+      "value": 0.0,
+      "unit": "ms"
+    },
+    {
+      "measure": "other frame work per frame, p50",
+      "value": 0.787965,
+      "unit": "ms"
+    },
+    {
+      "measure": "other frame work per frame, p95",
+      "value": 1.163113,
+      "unit": "ms"
+    },
+    {
+      "measure": "time between frames, p50",
+      "value": 27.654761999999998,
+      "unit": "ms"
+    },
+    {
+      "measure": "time between frames, p95",
+      "value": 40.458287000000006,
+      "unit": "ms"
+    },
+    {
+      "measure": "runs drawn without shaping (ASCII glyphs placed), 5 s under load",
+      "value": 0.0,
+      "unit": "runs"
+    },
+    {
+      "measure": "key to echo incl. paint, 15 busy panes, p50",
+      "value": 52.171106,
+      "unit": "ms"
+    },
+    {
+      "measure": "key to echo incl. paint, 15 busy panes, p95",
+      "value": 70.947751,
+      "unit": "ms"
+    },
+    {
+      "measure": "transcript: panel renders while 500 deltas stream over 5 s",
+      "value": 502.0,
+      "unit": "renders"
+    },
+    {
+      "measure": "transcript: deltas drawn",
+      "value": 500.0,
+      "unit": "deltas"
+    },
+    {
+      "measure": "transcript: render time, p50",
+      "value": 0.1105,
+      "unit": "ms"
+    },
+    {
+      "measure": "transcript: render time, p95",
+      "value": 0.17443,
+      "unit": "ms"
+    },
+    {
+      "measure": "transcript: render time, max",
+      "value": 1.08197,
+      "unit": "ms"
+    },
+    {
+      "measure": "transcript: time between renders, p95",
+      "value": 16.136863,
+      "unit": "ms"
+    },
+    {
+      "measure": "transcript: delta to drawn, p50",
+      "value": 0.463027,
+      "unit": "ms"
+    },
+    {
+      "measure": "transcript: delta to drawn, p95",
+      "value": 7.126246,
+      "unit": "ms"
+    }
+  ]
+}
