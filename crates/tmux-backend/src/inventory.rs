@@ -66,6 +66,10 @@ pub struct PaneInfo {
     pub command: String,
     pub title: String,
     pub mode: Option<String>,
+    /// For a pane in tmux's view mode: the end of what tmux shows there
+    /// ([`crate::ops::view_mode_excerpt`]). A snapshot leaves it empty;
+    /// [`InventoryTracker`] reads it.
+    pub mode_text: Vec<String>,
     /// The window's active pane before the one active now (tmux's
     /// `{last}` pane).
     pub last: bool,
@@ -373,6 +377,7 @@ impl Inventory {
                     // A tmux-drawn mode (copy, choose, ...): its screen is not
                     // the program's output, so mirrors do not show it.
                     mode: (f[8] == "1").then_some(mode).filter(|m| !m.is_empty()),
+                    mode_text: Vec::new(),
                     last: last.trim() == "1",
                     surface: Some(surface).filter(|s| !s.is_empty()),
                     web_scroll: crate::ops::web_scroll(&scroll),
@@ -449,7 +454,8 @@ impl InventoryTracker {
         conn.execute(TmuxCommand::new("refresh-client").opt("-f", "new-layouts"))
             .await?;
         let endpoint = endpoint.into();
-        let current = Inventory::snapshot(&conn, server.clone(), &endpoint).await?;
+        let mut current = Inventory::snapshot(&conn, server.clone(), &endpoint).await?;
+        read_mode_text(&conn, &mut current, None).await?;
         let empty = Inventory {
             server: current.server.clone(),
             sessions: BTreeMap::new(),
@@ -478,10 +484,11 @@ impl InventoryTracker {
 
     /// Re-read tmux and report what changed.
     pub async fn refresh(&mut self) -> Result<Vec<BackendEvent>, InventoryError> {
-        let next = Inventory::snapshot(&self.conn, self.server.clone(), &self.endpoint).await?;
+        let mut next = Inventory::snapshot(&self.conn, self.server.clone(), &self.endpoint).await?;
         if next.server != self.current.server {
             return Err(InventoryError::ServerChanged);
         }
+        read_mode_text(&self.conn, &mut next, Some(&self.current)).await?;
         Ok(self.apply(next))
     }
 
@@ -490,6 +497,41 @@ impl InventoryTracker {
         self.current = next;
         events
     }
+}
+
+/// Fill in what tmux shows in the panes `next` has in view mode. Nothing
+/// is asked of tmux when no pane is in that mode, which is nearly always.
+/// It is read again at each re-read while the mode lasts, because tmux
+/// adds the next message to a view mode that is already open. A pane
+/// whose text could not be read keeps what `before` had for it.
+async fn read_mode_text(
+    conn: &Connection,
+    next: &mut Inventory,
+    before: Option<&Inventory>,
+) -> Result<(), InventoryError> {
+    let viewing: Vec<TmuxPaneId> = next
+        .panes
+        .iter()
+        .filter(|(_, p)| p.mode.as_deref() == Some(crate::ops::VIEW_MODE))
+        .map(|(id, _)| *id)
+        .collect();
+    let texts = crate::ops::view_mode_text(conn, &viewing).await?;
+    for (id, text) in viewing.iter().zip(texts) {
+        let kept = || {
+            before
+                .and_then(|b| b.panes.get(id))
+                .filter(|p| p.mode.as_deref() == Some(crate::ops::VIEW_MODE))
+                .map(|p| p.mode_text.clone())
+                .unwrap_or_default()
+        };
+        if let Some(p) = next.panes.get_mut(id) {
+            p.mode_text = match text {
+                Some(lines) => crate::ops::view_mode_excerpt(&lines),
+                None => kept(),
+            };
+        }
+    }
+    Ok(())
 }
 
 /// Events that turn `old` into `new`, in a stable order: sessions, then

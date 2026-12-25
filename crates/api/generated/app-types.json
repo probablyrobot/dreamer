@@ -4328,6 +4328,10 @@
           "repeated": false,
           "type": "string"
         },
+        "mode_text": {
+          "repeated": true,
+          "type": "string"
+        },
         "pid": {
           "repeated": false,
           "type": "u32"
@@ -7127,5 +7131,5 @@
       }
     }
   },
-  "version": "1.94"
+  "version": "1.95"
 }

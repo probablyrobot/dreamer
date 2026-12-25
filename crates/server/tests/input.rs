@@ -606,3 +606,164 @@ async fn typing_leaves_a_pane_in_tmux_copy_mode_there() {
         .expect("text");
     assert_eq!(pane_mode(&s), "copy-mode");
 }
+
+/// Pane 0 as the daemon's topology has it, once `done` holds for it.
+async fn wait_pane(c: &Client, what: &str, done: impl Fn(&api::Pane) -> bool) -> api::Pane {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let Response::TmuxTopology(t) = c
+            .call(Request::TmuxTopology(api::TopologyParams::default()))
+            .await
+            .expect("topology")
+        else {
+            panic!("topology")
+        };
+        let pane = t.panes.into_iter().find(|p| p.id == 0).expect("pane 0");
+        if done(&pane) {
+            return pane;
+        }
+        assert!(Instant::now() < deadline, "never: {what}: {pane:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_topology_has_what_tmux_shows_in_view_mode_until_typing_leaves_it() {
+    let s = Setup::new();
+    let c = s.client().await;
+    s.tmux.wait_prompt("main").expect("prompt");
+    s.type_line("echo RE''ADY");
+    s.wait_mirror(&c, "READY").await;
+    s.tmux.wait_prompt("main").expect("prompt");
+    let before = wait_pane(&c, "the pane", |_| true).await;
+    assert_eq!((before.mode, before.mode_text), (None, Vec::new()));
+    // A command tmux runs fails, as a hook's does: its output and its
+    // status are over the pane, in view mode, where no Dreamer view draws
+    // them. The topology has both the mode and the text.
+    let _ = s
+        .tmux
+        .run(&["run-shell", "-b", "-t", "main", "echo relayout; exit 1"]);
+    let shown = wait_pane(&c, "view mode with its text", |p| {
+        p.mode.as_deref() == Some("view-mode") && p.mode_text.len() == 2
+    })
+    .await;
+    assert_eq!(shown.mode_text[0], "relayout");
+    assert!(
+        shown.mode_text[1].ends_with("returned 1"),
+        "{:?}",
+        shown.mode_text
+    );
+    // tmux adds the next message to the open mode. The topology keeps to
+    // the end of it: the last eight lines, the failed command's status
+    // last.
+    let _ = s.tmux.run(&[
+        "run-shell",
+        "-b",
+        "-t",
+        "main",
+        "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo line-$i; done; exit 3",
+    ]);
+    // The mode was open already, so tmux reports no change: something
+    // else makes the daemon read tmux again.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let long = loop {
+        s.tmux
+            .run_checked(&["rename-window", "-t", "main", "again"])
+            .expect("rename");
+        s.tmux
+            .run_checked(&["rename-window", "-t", "main", "more"])
+            .expect("rename");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let p = wait_pane(&c, "the pane", |_| true).await;
+        if p.mode_text
+            .last()
+            .is_some_and(|l| l.ends_with("returned 3"))
+        {
+            break p;
+        }
+        assert!(Instant::now() < deadline, "never the later message: {p:?}");
+    };
+    assert_eq!(long.mode.as_deref(), Some("view-mode"));
+    assert_eq!(long.mode_text.len(), 8, "{:?}", long.mode_text);
+    assert_eq!(long.mode_text[0], "line-6");
+    assert_eq!(long.mode_text[6], "line-12");
+
+    // Typing leaves the mode, and the topology has neither any more.
+    let text = |t: &str| Event::Text(api::TextInput { text: t.into() });
+    input(&c, text("echo TY''PED"), None).await.expect("text");
+    input(&c, key("Enter"), None).await.expect("enter");
+    s.wait_line("TYPED");
+    let after = wait_pane(&c, "no mode", |p| p.mode.is_none()).await;
+    assert_eq!(after.mode_text, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn focus_and_mouse_reports_neither_reach_a_mode_nor_leave_it() {
+    use api::{MouseAction as A, MouseButton as B};
+    let s = Setup::new();
+    let c = s.client().await;
+    // tmux's default keys for modes unless the editor is vi: with them
+    // Escape, the first byte of every report, leaves a mode.
+    s.tmux
+        .run_checked(&["set-option", "-g", "mode-keys", "emacs"])
+        .expect("mode keys");
+    s.tmux.wait_prompt("main").expect("prompt");
+    // The mirror follows the pane before the program asks for anything: a
+    // mirror attached later reads the screen and the mouse modes from
+    // tmux, which does not tell whether focus reports were asked for.
+    s.type_line("echo RE''ADY");
+    s.wait_mirror(&c, "READY").await;
+    s.tmux.wait_prompt("main").expect("prompt");
+    // A program that asked for focus reports and for the mouse, and shows
+    // what it reads. A report is encoded only for a program that asked: a
+    // shell's pane gets none.
+    s.type_line(
+        "printf '\\033[?1004h\\033[?1000h\\033[?1006h'; stty raw -echo; printf 'F''1\\r\\n'; cat -v",
+    );
+    s.wait_mirror(&c, "F1").await;
+    let focus = |gained| Event::Focus(api::FocusInput { gained });
+    let r = input(&c, focus(false), None).await.expect("focus");
+    assert_eq!(r.bytes, 3, "the program asked for focus reports");
+
+    let _ = s
+        .tmux
+        .run(&["run-shell", "-b", "-t", "main", "echo relayout; exit 1"]);
+    wait_pane(&c, "view mode", |p| p.mode.as_deref() == Some("view-mode")).await;
+    // In the mode tmux would take a report's bytes for keys. None is sent.
+    for event in [
+        focus(false),
+        focus(true),
+        mouse(A::Press, B::Left, 7, 7),
+        mouse(A::Release, B::Left, 7, 7),
+        mouse(A::Press, B::WheelDown, 0, 0),
+    ] {
+        let r = input(&c, event, None).await.expect("report");
+        assert_eq!((r.bytes, r.batches), (0, 0));
+    }
+    assert_eq!(pane_mode(&s), "view-mode");
+
+    // The mode ends (as `q` in a tmux client ends it): reports arrive
+    // again, and the program has read none of those made meanwhile.
+    s.tmux
+        .run_checked(&["send-keys", "-X", "-t", "main", "cancel"])
+        .expect("cancel");
+    wait_pane(&c, "no mode", |p| p.mode.is_none()).await;
+    let r = input(&c, mouse(A::Press, B::Left, 3, 1), None)
+        .await
+        .expect("press");
+    assert_eq!(r.bytes, 9);
+    // The focus report from before the mode, then this press, with
+    // nothing in between.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let screen = s.screen();
+        if screen
+            .lines()
+            .any(|l| l.trim_end().ends_with("^[[O^[[<0;4;2M"))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the program read:\n{screen}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}

@@ -11,6 +11,24 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+- A message tmux puts over a pane is shown. tmux shows the output of
+  `run-shell`, and `'…' returned 1` when a command it ran for a hook
+  failed, in the window's active pane, in its view mode, which the
+  desktop does not draw: the pane looked as usual, and since 0.29.1 the
+  first key typed removed a message nobody had seen. Now a banner across
+  the top of the pane has the end of the message (its last eight lines)
+  and says that typing in the pane dismisses it, in a host's window as
+  in this machine's. Once it is dismissed, the tab strip says its last
+  line ("tmux showed: …") for half a minute (#890).
+- A pane in tmux's copy mode or choose tree, started by another tmux
+  client, is marked with a banner in a host's window too; only the
+  attach command is left out there (#890).
+- A focus change or a mouse event in a pane that tmux has in a mode no
+  longer goes to tmux as keys of that mode. With tmux's emacs mode keys
+  the first byte of such a report, Escape, ended the mode, and other
+  bytes could run the mode's bindings (#890).
+- The API is 1.95: `Pane.mode_text` has what tmux shows in a pane whose
+  `mode` is `view-mode` (#890).
 - The harness drawer is removed, with Cmd-J and Cmd-Shift-J
   (Ctrl-Shift-J and Ctrl-Alt-Shift-J on Linux), the View menu's Harness
   Drawer item, and `dream drawer`. A harness is an ordinary pane: the

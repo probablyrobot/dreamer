@@ -299,6 +299,10 @@ pub(crate) struct Workspace {
     /// topology reports it active or `SELECT_GRACE` passes. tmux stays
     /// authoritative: whatever it reports then is what the window shows.
     selecting: Option<(u32, std::time::Instant)>,
+    /// The last line tmux showed over a pane of this window, in its view
+    /// mode, which has ended (typing leaves it): said in the status strip
+    /// for [`TMUX_SAID`], because tmux discards it with the mode.
+    tmux_said: Option<(String, std::time::Instant)>,
     /// The pane keyboard input goes to (local; tmux is told on a click).
     focused: Option<u32>,
     /// tmux's active pane of the shown window as last seen: when tmux
@@ -423,6 +427,80 @@ struct Drag {
 const SIZE_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
 const SIZE_RETRIES: u32 = 3;
 const SIZE_CHECK_MAX: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// tmux's name for the mode it shows a message of its own in: the output
+/// of `run-shell`, or `'command' returned 1` for a hook's failed command.
+const VIEW_MODE: &str = "view-mode";
+
+/// How long the status strip keeps what a view mode showed after the mode
+/// ended.
+const TMUX_SAID: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The banner across the top of a pane tmux has in a mode.
+#[derive(Debug, PartialEq, Eq)]
+struct ModeBanner {
+    says: String,
+    /// What tmux shows in the mode, when Dreamer shows it here.
+    shown: Vec<String>,
+    /// Whether the attach command follows, to use the mode in tmux.
+    attach: bool,
+}
+
+/// What is said over a pane in tmux mode `mode`, of which the topology
+/// gave `text`. A view mode is a message: it is shown here, and typing
+/// leaves it. Any other mode is a screen to work in, in a tmux client:
+/// the command for one is offered where there is one (`attachable`: this
+/// machine's tmux, not a host's).
+fn mode_banner(mode: &str, text: &[String], attachable: bool) -> ModeBanner {
+    let (says, attach) = match (mode == VIEW_MODE, text.is_empty(), attachable) {
+        (true, false, _) => (
+            "tmux is showing this over the pane, where Dreamer does not draw it. Typing in the pane dismisses it:".to_owned(),
+            false,
+        ),
+        (true, true, _) => (
+            "tmux is showing a message over this pane, where Dreamer does not draw it. Typing in the pane dismisses it.".to_owned(),
+            false,
+        ),
+        (false, _, true) => (
+            format!("tmux {mode} is open in this pane; Dreamer does not draw tmux's own screens. To use it:"),
+            true,
+        ),
+        (false, _, false) => (
+            format!("tmux {mode} is open in this pane; Dreamer does not draw tmux's own screens."),
+            false,
+        ),
+    };
+    ModeBanner {
+        says,
+        shown: if mode == VIEW_MODE {
+            text.to_vec()
+        } else {
+            Vec::new()
+        },
+        attach,
+    }
+}
+
+/// What the status strip says once a view mode has ended: the last line
+/// tmux showed in a pane of `shown` (the panes drawn until now) that `now`
+/// no longer has in view mode. A failed command's status is its last line.
+fn tmux_said(shown: &[api::Pane], now: &api::Topology) -> Option<String> {
+    const CHARS: usize = 100;
+    shown
+        .iter()
+        .filter(|p| p.mode.as_deref() == Some(VIEW_MODE))
+        .filter(|p| {
+            now.panes
+                .iter()
+                .any(|n| n.id == p.id && n.mode.as_deref() != Some(VIEW_MODE))
+        })
+        .filter_map(|p| p.mode_text.last())
+        .next_back()
+        .map(|l| match l.char_indices().nth(CHARS) {
+            Some((at, _)) => format!("tmux showed: {}…", &l[..at]),
+            None => format!("tmux showed: {l}"),
+        })
+}
 
 /// The status strip's words for panes whose view is not current: `behind`
 /// are resynchronizing, `gave_up` could not and are tried again now and
@@ -564,6 +642,7 @@ impl Workspace {
             hidden: HashMap::new(),
             known: None,
             selecting: None,
+            tmux_said: None,
             focused: None,
             tmux_active: None,
             focus: cx.focus_handle(),
@@ -2833,6 +2912,22 @@ impl Workspace {
         if self.hosts.is_none() {
             self.follow_hosts(cx);
         }
+        // A message of tmux's that was over a pane and is gone (typing
+        // leaves its mode): its last line stays in the strip for a while.
+        if let Some(said) = tmux_said(&self.visible(), &t) {
+            let at = std::time::Instant::now();
+            self.tmux_said = Some((said, at));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TMUX_SAID).await;
+                let _ = this.update(cx, |ws, cx| {
+                    if ws.tmux_said.as_ref().is_some_and(|(_, since)| *since == at) {
+                        ws.tmux_said = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         if let Opening::Pane(pane, since) = self.opening {
             // A new window: the new session, once the topology has it.
             if let Some(s) = session_of_pane(&t, pane) {
@@ -3691,6 +3786,15 @@ impl Render for Workspace {
                     .text_color(c(t.warning))
                     .child(s)
             }))
+            // What tmux showed over a pane until its view mode ended.
+            .children(self.tmux_said.as_ref().map(|(said, _)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .text_color(c(t.muted))
+                    .child(said.clone())
+            }))
             // A daemon from another version of Dreamer, still running.
             .children(server_age(&self.topology.age(), &t, entity.clone()))
             // An agent's action waiting for an answer.
@@ -3885,17 +3989,17 @@ impl Render for Workspace {
         let (_, place_frame) = t.place(self.via.host());
         // Zooming means something only with more than one pane.
         let zoomable = zoomed || self.visible().len() > 1;
-        // Panes in a tmux-drawn mode: marked, with the attach command.
+        // Panes in a tmux-drawn mode: marked. A view mode's message is
+        // shown; for another mode, the attach command where there is one.
         let mut mode_banners: HashMap<u32, gpui::Div> = self
             .visible()
-            .iter()
-            .filter_map(|p| Some((p.id, self.pane_mode(p.id)?)))
-            .collect::<Vec<_>>()
             .into_iter()
-            .filter_map(|(id, mode)| {
-                let attach = self.attach_for(w.as_ref().map(|w| w.id))?;
+            .filter_map(|p| {
+                let attach = self.attach_for(w.as_ref().map(|w| w.id));
+                let banner = mode_banner(p.mode.as_deref()?, &p.mode_text, attach.is_some());
+                let attach = attach.filter(|_| banner.attach);
                 Some((
-                    id,
+                    p.id,
                     div()
                         .absolute()
                         .top_0()
@@ -3908,10 +4012,15 @@ impl Render for Workspace {
                         .bg(c(t.warning_surface))
                         .text_size(px(12.0))
                         .text_color(c(t.warning_text))
-                        .child(format!(
-                            "tmux {mode} is open in this pane; Dreamer does not draw tmux's own screens. To use it:"
-                        ))
-                        .child(self.fallback_ui(t, id as usize + 1, attach, cx)),
+                        .child(banner.says)
+                        .children((!banner.shown.is_empty()).then(|| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .font_family(term_font().family)
+                                .children(banner.shown.into_iter().map(|l| div().child(l)))
+                        }))
+                        .children(attach.map(|a| self.fallback_ui(t, p.id as usize + 1, a, cx))),
                 ))
             })
             .collect();
@@ -7460,6 +7569,93 @@ fn server_age(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn moded(id: u32, mode: Option<&str>, text: &[&str]) -> api::Pane {
+        api::Pane {
+            id,
+            mode: mode.map(str::to_owned),
+            mode_text: text.iter().map(|l| (*l).to_owned()).collect(),
+            ..api::Pane::default()
+        }
+    }
+
+    #[test]
+    fn a_view_mode_s_message_is_shown_and_another_mode_gets_the_command_where_there_is_one() {
+        let failed = ["'layout.sh' returned 1".to_owned()];
+        // tmux's own message: shown, on this machine and on a host alike,
+        // with how to dismiss it and no command.
+        for attachable in [true, false] {
+            let b = mode_banner("view-mode", &failed, attachable);
+            assert_eq!(b.shown, failed);
+            assert!(!b.attach);
+            assert!(
+                b.says.contains("Typing in the pane dismisses it"),
+                "{}",
+                b.says
+            );
+        }
+        // A daemon from before API 1.95 gives no text: still marked.
+        let b = mode_banner("view-mode", &[], false);
+        assert!(b.shown.is_empty());
+        assert!(
+            b.says.contains("Typing in the pane dismisses it"),
+            "{}",
+            b.says
+        );
+        // A mode to work in: named, with the attach command only where a
+        // local tmux command reaches the server. Never told to type.
+        let local = mode_banner("copy-mode", &[], true);
+        assert!(
+            local.attach && local.says.ends_with("To use it:"),
+            "{}",
+            local.says
+        );
+        let host = mode_banner("copy-mode", &[], false);
+        assert!(
+            !host.attach && host.says.contains("tmux copy-mode"),
+            "{}",
+            host.says
+        );
+        assert!(!host.says.contains("To use it") && !host.says.contains("Typing"));
+        // Text is a view mode's only.
+        assert!(mode_banner("copy-mode", &failed, true).shown.is_empty());
+    }
+
+    #[test]
+    fn what_a_view_mode_showed_is_said_once_the_mode_has_ended() {
+        let shown = [
+            moded(
+                0,
+                Some("view-mode"),
+                &["relayout", "'layout.sh' returned 1"],
+            ),
+            moded(1, Some("copy-mode"), &[]),
+            moded(2, None, &[]),
+        ];
+        let now = |panes: Vec<api::Pane>| api::Topology {
+            panes,
+            ..api::Topology::default()
+        };
+        // Still in the mode: the banner has it.
+        assert_eq!(tmux_said(&shown, &now(shown.to_vec())), None);
+        // Left (typing does that): its last line, the command's status.
+        let left = now(vec![
+            moded(0, None, &[]),
+            moded(1, None, &[]),
+            moded(2, None, &[]),
+        ]);
+        assert_eq!(
+            tmux_said(&shown, &left).as_deref(),
+            Some("tmux showed: 'layout.sh' returned 1")
+        );
+        // A pane that closed had nobody left to tell; copy mode ending
+        // says nothing.
+        assert_eq!(tmux_said(&shown, &now(vec![moded(1, None, &[])])), None);
+        // A long line is cut.
+        let long = [moded(0, Some("view-mode"), &[&"x".repeat(300)])];
+        let said = tmux_said(&long, &left).expect("said");
+        assert_eq!(said.chars().count(), "tmux showed: ".len() + 101, "{said}");
+    }
 
     #[test]
     fn a_size_tmux_does_not_show_is_asked_for_again_unless_another_view_owns_it() {

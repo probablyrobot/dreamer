@@ -109,6 +109,7 @@ applications that adapt to the background will guess wrong.
 | --- | --- | --- |
 | Floating panes (tmux 3.8) | The window is marked unsupported; no partial layout is drawn | Copyable `tmux attach-session -t '$S:@W'`, and an optional terminal launch |
 | Copy mode, choose tree, other `pane_in_mode` screens | The pane gets a banner naming the mode; its program's output stays shown underneath | The same attach command |
+| View mode (`run-shell` output, a hook's `'command' returned 1`) | The pane gets a banner with the end of tmux's message; typing in the pane leaves the mode | None needed |
 
 Evidence: the workspace smoke marks copy mode started with the plain
 `tmux` command, and resolves the attach target to that exact window. The

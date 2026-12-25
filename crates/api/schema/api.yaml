@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 94 }
+version: { major: 1, minor: 95 }
 package: dreamer.v1
 
 types:
@@ -169,6 +169,7 @@ types:
       - { n: 19, name: pin, type: string, optional: true, doc: "This pane is the pinned pane of that name (`pinned:` in the settings): one of the panes the daemon adds across a side of each new window. Since API 1.68." }
       - { n: 20, name: shows_view, type: string, optional: true, doc: "This pane is a view pane: it shows the view of an app instance, as INSTANCE/VIEW (the pane option @dreamer_view). Since API 1.71." }
       - { n: 21, name: last, type: bool, doc: "This pane was its window's active pane before the one that is active now (tmux's `{last}` pane). Since API 1.94." }
+      - { n: 22, name: mode_text, type: string, repeated: true, doc: "For a pane whose mode is view-mode (tmux's own message over the pane: the output of run-shell, or 'command' returned 1 when a command tmux ran for a hook failed): the end of what tmux shows there, at most its last 8 lines that are not empty, each cut to 200 characters. Empty for a pane in no mode or another one. Typed input leaves view mode (terminal.input), and this empties with it. Since API 1.95." }
 
   - message: PaneApp
     fields:

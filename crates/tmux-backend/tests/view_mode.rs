@@ -125,3 +125,51 @@ async fn a_pane_in_copy_mode_is_not_taken_out_of_it() {
     );
     assert_eq!(mode(&server), "copy-mode");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_tmux_shows_in_view_mode_is_read_for_the_panes_in_it_only() {
+    let server = TmuxServer::start(80, 24, "sh").expect("tmux");
+    server.wait_prompt("main").expect("prompt");
+    let pane = pane_id(&server);
+    let conn = connect(&server).await;
+    // Not in a mode: the program's screen is not taken for a mode's.
+    assert_eq!(
+        ops::view_mode_text(&conn, &[pane]).await.expect("read"),
+        [None]
+    );
+    assert_eq!(
+        ops::view_mode_text(&conn, &[]).await.expect("read"),
+        Vec::<Option<Vec<String>>>::new()
+    );
+    // Copy mode is a mode someone works in, not a message.
+    server
+        .run_checked(&["copy-mode", "-t", "main:"])
+        .expect("copy mode");
+    assert_eq!(
+        ops::view_mode_text(&conn, &[pane]).await.expect("read"),
+        [None]
+    );
+    server
+        .run_checked(&["send-keys", "-X", "-t", "main:", "cancel"])
+        .expect("cancel");
+
+    let _ = server.run(&["run-shell", "-b", "-t", "main:", "echo relayout; exit 1"]);
+    wait_for("view mode", || mode(&server) == "view-mode");
+    let shown = ops::view_mode_text(&conn, &[pane])
+        .await
+        .expect("read")
+        .remove(0)
+        .expect("the pane is in view mode");
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!(shown[0], "relayout");
+    assert!(shown[1].ends_with("returned 1"), "{shown:?}");
+    // Reading it leaves the mode as it is.
+    assert_eq!(mode(&server), "view-mode");
+    assert_eq!(
+        ops::view_mode_text(&conn, &[TmuxPaneId(999), pane])
+            .await
+            .expect("read"),
+        [None, None],
+        "a pane that closed meanwhile: nothing read, and no error"
+    );
+}
