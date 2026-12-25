@@ -11,6 +11,8 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+## 0.29.1 (2026-12-25)
+
 - On macOS the desktop no longer ends with `uncaught foreign exception`
   when Chromium hands an event back to the application, as it does with a
   key a web page left for the menu bar. Chromium's work ran inside a GPUI
