@@ -11,6 +11,33 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+- The harness drawer is removed, with Cmd-J and Cmd-Shift-J
+  (Ctrl-Shift-J and Ctrl-Alt-Shift-J on Linux), the View menu's Harness
+  Drawer item, and `dream drawer`. A harness is an ordinary pane: the
+  palette's "Open harness beside this pane" and "Open harness in a new
+  window", or `dream agents open [--pane %N | --session $N|NAME]
+  [--harness NAME]`, start the configured harness (or a named one)
+  wherever you want it, more than one at a time, and in a host's window
+  the host's own. Neither palette command has a shortcut (#889).
+- `drawer:` in `dreamer.yaml` no longer does anything. A file that still
+  has it is accepted; `dream config check` notes the key, and `dream
+  config schema` no longer lists it (#889).
+- Harness panes an older version parked in the tmux session
+  `_dreamer_drawers` are moved, still running, into a new window of the
+  session each belonged to when the daemon connects, and that session is
+  removed. One whose session is gone stays in an ordinary session named
+  `harness` (#889).
+- A harness pane is no longer special: one that nothing shows goes Cold
+  when quiet, under the tier policy, like any pane, and `dream workspace
+  save` saves it like any pane (#889).
+- In pi, `@pane` and `/pane` attach the pane that was active in pi's
+  window before pi's own (tmux's last pane) instead of the pane the
+  drawer came from. `DREAMER_DRAWER` is no longer set (#889).
+- The API is 1.94: `agents.open` starts a harness in a new pane, and
+  `Pane.last` marks a window's previously active pane. `drawer.toggle`
+  and `drawer.status` remain and always fail with `precondition`;
+  `Session.holding` and `Pane.drawer_of` remain and are never set (#889).
+
 ## 0.29.1 (2026-12-25)
 
 - On macOS the desktop no longer ends with `uncaught foreign exception`

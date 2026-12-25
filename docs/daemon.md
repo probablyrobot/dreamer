@@ -66,8 +66,9 @@ The daemon drives tmux through a main control client, attached to one
 session. Every command goes through it. It chooses that session each time
 it connects:
 
-1. never a session of Dreamer's own (names starting with `_dreamer_`, such
-   as the drawer holding session) while any other session exists;
+1. never a session of Dreamer's own (names starting with `_dreamer_`:
+   the holding session an older version's harness drawer left, until
+   its panes are moved out) while any other session exists;
 2. then a session a client is attached to;
 3. then the most recently active session;
 4. then the lowest session id.
@@ -200,7 +201,7 @@ rest:
 | App instances that have a view pane open (window apps, pinned apps) | Started again, as the installed version; their view panes reconnect by themselves ([termapp.md](termapp.md#after-a-restart)) |
 | A pane app | Keeps running; it reconnects by itself with the grant it had, its last screen marked stale until then ([termapp.md](termapp.md#after-a-restart)) |
 | Pinned panes | Kept; new windows get them as before |
-| The harness drawer | Its pane is found again by its tmux tag |
+| A harness in a pane | Untouched, as any pane's program |
 | Agent sessions | The transcript is kept; a session resumes when it is next sent a prompt ([agent-sessions.md](agent-sessions.md#transcripts-and-restarts)) |
 | Collectors and their rows | Kept; collecting goes on |
 | Jobs | Still running; their state is read again |

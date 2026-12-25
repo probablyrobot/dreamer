@@ -58,7 +58,7 @@ enum Command {
         rows: u32,
         claim: bool,
     },
-    Drawer(api::DrawerRequest),
+    AgentOpen(api::AgentOpen),
     WebOpen(api::WebOpen),
     WebState(api::WebState),
     /// Stop the daemon and start this version's.
@@ -183,10 +183,10 @@ impl TopologyFeed {
         rx
     }
 
-    /// Show, focus, hide, or restart a session's harness drawer
-    /// (`drawer.toggle`). Its result shows up as a newer topology.
-    pub fn drawer(&self, request: api::DrawerRequest) {
-        let _ = self.actions.send(Command::Drawer(request));
+    /// Start an agent harness in a new pane (`agents.open`). The pane
+    /// shows up as a newer topology.
+    pub fn agent_open(&self, request: api::AgentOpen) {
+        let _ = self.actions.send(Command::AgentOpen(request));
     }
 
     /// Open a web page in a new placeholder pane (`web.open`). The pane
@@ -434,9 +434,10 @@ impl Owner {
                             Ok(_) => {}
                         }
                     }
-                    Some(Command::Drawer(request)) => {
-                        // The outcome arrives as a topology change.
-                        let _ = self.via.call(&c, Request::DrawerToggle(request)).await;
+                    Some(Command::AgentOpen(request)) => {
+                        if let Err(e) = self.via.call(&c, Request::AgentsOpen(request)).await {
+                            eprintln!("dreamer: the harness did not open: {e}");
+                        }
                     }
                     Some(Command::WebOpen(request)) => {
                         if let Err(e) = self.via.call(&c, Request::WebOpen(request)).await {

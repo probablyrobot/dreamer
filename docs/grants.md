@@ -59,7 +59,7 @@ authority (for example `dream mcp --pane %3`), never gain it.
 | Metadata and the caller's own state (`tmux.topology`, `tmux.watch`, `terminal.list`, `daemon.version`, `actions.get`, `terminal.unsubscribe`, …) | Only the method |
 | `approvals.list`, `approvals.answer` | The owner grant: an agent never answers its own approvals |
 | `env.status`, `env.init`, `env.save`, `env.log`, `env.restore`, `env.held`, `env.approve`, `env.revoke` | The owner grant: the [environment](environment.md) is the user's to save, restore and approve |
-| `drawer.toggle` | The owner grant: it starts the user's harness with the user's authority. `drawer.status` needs only the method |
+| `agents.open` | The owner grant: it starts the user's harness with the user's authority |
 | `apps.start`, `apps.open_window`, `apps.stop`, `apps.restart` | The owner grant: an instance runs a program the daemon starts, and a window app's window runs what its layout names. `apps.instances` needs only the method |
 | `apps.open_view` | With `beside`, that pane in scope; else the owner grant. A view pane's own connection may call only `apps.tree` and `apps.input`, for its own view |
 | `pins.show`, `pins.hide` | The owner grant: pins run the user's configured programs in any window. `pins.list` needs only the method |

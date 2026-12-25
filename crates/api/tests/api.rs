@@ -254,6 +254,9 @@ impl Service for Fixed {
     async fn drawer_status(&self, _: api::DrawerRequest) -> Result<api::DrawerStatus, RpcError> {
         Ok(api::DrawerStatus::default())
     }
+    async fn agents_open(&self, _: api::AgentOpen) -> Result<api::AgentOpened, RpcError> {
+        Ok(api::AgentOpened::default())
+    }
     async fn apps_start(&self, _: api::StartApp) -> Result<api::AppInstance, RpcError> {
         Ok(api::AppInstance::default())
     }

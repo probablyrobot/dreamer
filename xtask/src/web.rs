@@ -919,7 +919,8 @@ const CAPTURES: [&str; 8] = [
 
 /// The input checks the web smoke reports passing (`smoke: web input:`):
 /// a click focuses the page, typing and an input method composition reach
-/// a field, Cmd+J shows the drawer from the page and hides it again,
+/// a field, Cmd+D splits the page's pane from inside the page and the
+/// page has the keys again once the new pane is closed,
 /// Cmd+A is Chromium's select all, and another tab takes the keys from
 /// the page it hides. Copy, cut, and paste are not checked: they would
 /// use the system clipboard, which the gate never touches.
@@ -1090,16 +1091,13 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
         let _ = std::fs::remove_dir_all(&root);
         return Err(e);
     }
-    // The drawer Cmd+J shows from inside the page runs a plain shell: the
-    // check is about the shortcut, not about any agent. Dreamer Web is
-    // offered, as by default. Downloads go to a folder of the smoke's own,
-    // never the user's.
+    // Dreamer Web is offered, as by default. Downloads go to a folder of
+    // the smoke's own, never the user's.
     let downloads = root.join("downloads");
     std::fs::write(
         root.join("config/dreamer.yaml"),
         format!(
-            "agents:\n  pi:\n    command: [env, 'PS1=$ ', /bin/sh]\n\
-             web:\n  component: ask\n  downloads:\n    folder: {:?}\n",
+            "web:\n  component: ask\n  downloads:\n    folder: {:?}\n",
             downloads.display().to_string()
         ),
     )

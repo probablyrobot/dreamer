@@ -712,8 +712,9 @@ fn refuse(state: &State, conn: &Conn, req: &wire::Request) -> Option<wire::Respo
         api::method::ENV_RESTORE,
         api::method::APPROVALS_LIST,
         api::method::APPROVALS_ANSWER,
-        // The drawer starts the user's harness with the user's authority.
-        api::method::DRAWER_TOGGLE,
+        // A harness in a pane is the user's, started with the user's
+        // authority.
+        api::method::AGENTS_OPEN,
         // App panes are the user's to see and type into.
         api::method::APPS_VIEW,
         api::method::APPS_INPUT,

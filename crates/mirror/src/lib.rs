@@ -552,14 +552,9 @@ impl MirrorHost {
     /// Cold, quietest first, while they are quiet for longer than
     /// `cold_after`, there are more than `warm_limit` of them, or all
     /// mirrors together hold more than `warm_memory`. A pane that gains a
-    /// follower meanwhile is refused and stays Warm. Panes in `keep` count
-    /// as followed (a harness drawer while it is hidden), as do panes with
-    /// a [`Watch`].
-    pub async fn apply_policy(
-        &self,
-        policy: TierPolicy,
-        keep: &std::collections::HashSet<TmuxPaneId>,
-    ) -> Demoted {
+    /// follower meanwhile is refused and stays Warm. Panes with a
+    /// [`Watch`] count as followed.
+    pub async fn apply_policy(&self, policy: TierPolicy) -> Demoted {
         let live: Vec<MirrorStatus> = self
             .status()
             .await
@@ -573,7 +568,7 @@ impl MirrorHost {
             .sum();
         let mut unfollowed: Vec<(TmuxPaneId, Duration, u64)> = live
             .into_iter()
-            .filter(|m| !keep.contains(&m.pane) && self.watchers(m.pane) == 0)
+            .filter(|m| self.watchers(m.pane) == 0)
             .filter_map(|m| {
                 m.live
                     .filter(|l| l.followers == 0 && l.tier == Tier::Warm && l.error.is_none())

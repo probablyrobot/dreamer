@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 93 }
+version: { major: 1, minor: 94 }
 package: dreamer.v1
 
 types:
@@ -131,7 +131,7 @@ types:
       - { n: 2, name: name, type: string }
       - { n: 3, name: windows, type: u32, repeated: true, doc: Window ids in index order. }
       - { n: 4, name: active_window, type: u32, optional: true }
-      - { n: 5, name: holding, type: bool, doc: "Dreamer's holding session for hidden harness drawers. Clients leave it out of tabs, sidebars, and session lists." }
+      - { n: 5, name: holding, type: bool, doc: "Reserved. Marked the session hidden harness drawers were kept in. The drawer was removed in API 1.94: there is no such session, and nothing sets this." }
 
   - message: Window
     fields:
@@ -161,13 +161,14 @@ types:
       - { n: 11, name: dead, type: bool }
       - { n: 12, name: generation, type: u64, doc: Process generation; changes when the pane is respawned. }
       - { n: 13, name: mode, type: string, optional: true, doc: "A tmux-drawn mode the pane is in (copy-mode, tree-mode, ...). Its screen is tmux's, not the program's, and Dreamer does not draw it." }
-      - { n: 14, name: drawer_of, type: u32, optional: true, doc: "This pane is the harness drawer of that tmux session (drawer.toggle)." }
+      - { n: 14, name: drawer_of, type: u32, optional: true, doc: "Reserved. Marked a session's harness drawer pane. The drawer was removed in API 1.94: a harness runs in an ordinary pane (agents.open), and nothing sets this." }
       - { n: 15, name: app, type: PaneApp, doc: "The registered app whose host is this pane's program, if any: desktops draw its view (apps.view) in the pane's rectangle instead of the terminal." }
       - { n: 16, name: web, type: string, optional: true, doc: "This pane is a placeholder for a web page at this URL (web.open): desktops that can draw web pages show the page in the pane's rectangle instead of the terminal; other clients see the placeholder's text." }
       - { n: 17, name: web_scroll_x, type: i32, doc: "A web pane's scroll position in CSS pixels as the desktop drawing it last reported it (web.state), kept in the placeholder for the page to open there again; 0 before a report." }
       - { n: 18, name: web_scroll_y, type: i32 }
       - { n: 19, name: pin, type: string, optional: true, doc: "This pane is the pinned pane of that name (`pinned:` in the settings): one of the panes the daemon adds across a side of each new window. Since API 1.68." }
       - { n: 20, name: shows_view, type: string, optional: true, doc: "This pane is a view pane: it shows the view of an app instance, as INSTANCE/VIEW (the pane option @dreamer_view). Since API 1.71." }
+      - { n: 21, name: last, type: bool, doc: "This pane was its window's active pane before the one that is active now (tmux's `{last}` pane). Since API 1.94." }
 
   - message: PaneApp
     fields:
@@ -2297,40 +2298,65 @@ types:
       - { n: 1, name: name, type: string }
       - { n: 2, name: delete, type: bool, doc: "Also delete its definition and rows." }
 
-  # ---- the harness drawer -------------------------------------------------
+  # ---- harnesses in panes -------------------------------------------------
+
+  - message: AgentOpen
+    doc: >-
+      Start an agent harness in a new tmux pane: the configured default
+      harness (`agents.default`) or a named one, run as its own terminal
+      interface on its own login. With pane, that pane is split and the
+      harness opens beside it; otherwise it opens in a new window of
+      session. The settings read are those of the daemon that answers, so
+      through a host the harness is the host's.
+    fields:
+      - { n: 1, name: session, type: u32, optional: true, doc: "The session to open a new window in." }
+      - { n: 2, name: pane, type: u32, optional: true, doc: "The pane to split (side by side) instead. The harness starts in that pane's working directory." }
+      - { n: 3, name: harness, type: string, optional: true, doc: "A harness name from the settings (pi, claude, codex, opencode, or a configured one). Default: agents.default." }
+      - { n: 4, name: endpoint, type: string, optional: true }
+
+  - message: AgentOpened
+    fields:
+      - { n: 1, name: pane, type: u32, doc: "The new pane." }
+      - { n: 2, name: harness, type: string, doc: "The harness the pane was started with." }
+      - { n: 3, name: command, type: string, repeated: true, doc: "The program and arguments it was started with; empty when it could not start." }
+      - { n: 4, name: problem, type: string, optional: true, doc: "Why the harness could not start; the pane says the same and closes on Enter." }
+
+  # ---- the harness drawer (retired) ---------------------------------------
 
   - enum: DrawerWant
+    doc: "Reserved. The harness drawer was removed in API 1.94; see drawer.toggle."
     values:
-      - { n: 0, name: unspecified, doc: Same as toggle. }
-      - { n: 1, name: toggle, doc: "Show and focus it when hidden or in another window; focus it when shown and not focused; hide it when focused." }
-      - { n: 2, name: show, doc: "Show it in the window and focus it, starting the harness first if the session has no drawer." }
-      - { n: 3, name: hide, doc: "Move it to the holding session; focus returns to the pane that had it before the drawer was shown." }
-      - { n: 4, name: new, doc: "Close the session's drawer pane if there is one, and start a fresh harness, shown and focused." }
+      - { n: 0, name: unspecified }
+      - { n: 1, name: toggle }
+      - { n: 2, name: show }
+      - { n: 3, name: hide }
+      - { n: 4, name: new }
 
   - message: DrawerRequest
     doc: >-
-      Which session's drawer, and where to show it. With none of session,
-      window, or pane given the request is refused.
+      Reserved. The harness drawer was removed in API 1.94; drawer.toggle
+      and drawer.status answer with an error.
     fields:
-      - { n: 1, name: session, type: u32, optional: true, doc: "The tmux session whose drawer this is." }
-      - { n: 2, name: window, type: u32, optional: true, doc: "The window to show it in; names the session when `session` is absent. Default: the session's active window." }
-      - { n: 3, name: pane, type: u32, optional: true, doc: "The pane asking (a shell's TMUX_PANE): names the window and session when they are absent. The drawer pane itself names its own session." }
+      - { n: 1, name: session, type: u32, optional: true }
+      - { n: 2, name: window, type: u32, optional: true }
+      - { n: 3, name: pane, type: u32, optional: true }
       - { n: 4, name: want, type: DrawerWant }
       - { n: 5, name: endpoint, type: string, optional: true }
 
   - message: DrawerStatus
+    doc: "Reserved. The harness drawer was removed in API 1.94; nothing returns this."
     fields:
       - { n: 1, name: session, type: u32 }
-      - { n: 2, name: pane, type: u32, optional: true, doc: "The drawer's pane; absent while the session has none." }
-      - { n: 3, name: shown, type: bool, doc: "In a window of the session (not the holding session)." }
-      - { n: 4, name: window, type: u32, optional: true, doc: "The window the pane is in, the holding session's while hidden." }
-      - { n: 5, name: focused, type: bool, doc: "The active pane of its window, and that window the session's active one." }
-      - { n: 6, name: zoomed, type: bool, doc: "Shown zoomed, because the window was too small to dock it." }
-      - { n: 7, name: created, type: bool, doc: "This call started the harness." }
-      - { n: 8, name: harness, type: string, doc: "The harness the pane was started with." }
-      - { n: 9, name: command, type: string, repeated: true, doc: "The program and arguments it was started with; empty unless this call started it." }
-      - { n: 10, name: problem, type: string, optional: true, doc: "Why the harness could not start; the pane says the same." }
-      - { n: 11, name: from_pane, type: u32, optional: true, doc: "The pane that had focus before the drawer was last shown or focused, while it exists: where hiding returns focus, and the pane the harness's context commands read." }
+      - { n: 2, name: pane, type: u32, optional: true }
+      - { n: 3, name: shown, type: bool }
+      - { n: 4, name: window, type: u32, optional: true }
+      - { n: 5, name: focused, type: bool }
+      - { n: 6, name: zoomed, type: bool }
+      - { n: 7, name: created, type: bool }
+      - { n: 8, name: harness, type: string }
+      - { n: 9, name: command, type: string, repeated: true }
+      - { n: 10, name: problem, type: string, optional: true }
+      - { n: 11, name: from_pane, type: u32, optional: true }
 
   # ---- pinned panes -------------------------------------------------------
 
@@ -2919,12 +2945,12 @@ methods:
   - { method: collect.list, params: Empty, result: CollectList }
   - { method: collect.query, params: CollectQuery, result: CollectResult, doc: "A collector's rows, filtered, or counts grouped by a field." }
   - { method: collect.stop, params: CollectRef, result: CollectorStatus, mutation: true, doc: "Stop a collector; its rows stay queryable unless delete is set." }
-  - { method: drawer.toggle, params: DrawerRequest, result: DrawerStatus, mutation: true, doc: "Show, focus, hide, or restart a tmux session's harness drawer: a pane running the configured agent harness, kept in a holding session while hidden (owner only)." }
+  - { method: drawer.toggle, params: DrawerRequest, result: DrawerStatus, mutation: true, doc: "Retired. The harness drawer was removed in API 1.94: this always fails with PRECONDITION. Open a harness in a pane with agents.open." }
   - { method: pins.list, params: PinsRequest, result: PinList, doc: "The pinned panes configured (`pinned:`), with the windows each is in now and the windows it was closed in." }
   - { method: pins.show, params: PinsRequest, result: PinChange, mutation: true, doc: "Add a pin to a window now, even one it was closed in or that was open before the pin came into force (owner only)." }
   - { method: pins.hide, params: PinsRequest, result: PinChange, mutation: true, doc: "Close a pin's pane in a window; it is not added there again until shown (owner only)." }
   - { method: system.usage, params: SystemUsageRequest, result: SystemUsage, doc: "The CPU, memory, load, and uptime of this daemon's host, read from the system without starting a program. One sampler serves every caller, once a second while anyone is listening." }
-  - { method: drawer.status, params: DrawerRequest, result: DrawerStatus, doc: "A session's harness drawer: whether it exists, where it is, and whether it is shown and focused." }
+  - { method: drawer.status, params: DrawerRequest, result: DrawerStatus, doc: "Retired. The harness drawer was removed in API 1.94: this always fails with PRECONDITION. A harness is an ordinary pane (agents.open)." }
   - { method: agent.sessions.create, params: AgentSessionCreate, result: AgentSession, mutation: true, doc: "Start an agent session: a harness process of the daemon, bound to a grant within the caller's." }
   - { method: agent.sessions.send, params: AgentSessionSend, result: AgentSession, mutation: true, doc: "Send a prompt; events follow on agent.sessions.events. A detached session is resumed first." }
   - { method: agent.sessions.events, params: AgentSessionEventsQuery, result: AgentSessionEvents, doc: "A session's normalised events from its transcript, and with follow every later one as it happens." }
@@ -2960,6 +2986,7 @@ methods:
   - { method: web.click, params: WebClick, result: Empty, mutation: true, doc: "Click an element of a page, by node or CSS selector (needs web.inspect; an agent acts on the pane, under its act level)." }
   - { method: web.usage, params: WebUsage, result: WebPageUsage, doc: "What a page's process uses (processor time, memory) and whether the page runs, from the desktop showing it (needs web.inspect). Since API 1.91." }
   - { method: web.type, params: WebType, result: Empty, mutation: true, doc: "Type text into a page, into an element focused first if named, then optionally press Enter (needs web.inspect; an agent acts on the pane, under its act level)." }
+  - { method: agents.open, params: AgentOpen, result: AgentOpened, mutation: true, doc: "Start an agent harness (the configured default, or a named one) in a new pane beside a pane, or in a new window of a session (owner only). Since API 1.94." }
 
 # What the daemon pushes on a connection, by topic. JSON-RPC clients receive
 # each as a notification whose method is the topic and whose params is the

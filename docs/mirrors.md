@@ -31,8 +31,8 @@ tmux sends a control client output only for panes in its own session, so
 the daemon keeps one control client per tmux session (see
 [daemon.md](daemon.md#control-clients)): its main client, and one more for
 every other session, started and stopped as sessions come and go. Panes in
-your own second session, in sessions made by `dream workspace up`, and in
-hidden harness drawers stream like any other.
+your own second session and in sessions made by `dream workspace up`
+stream like any other.
 
 - **One source per pane.** Each pane's output is taken from exactly one
   client: that of the lowest session id whose session holds the pane's
@@ -45,7 +45,7 @@ hidden harness drawers stream like any other.
   client but the source has every pane off, and a pane that outruns the
   daemon is held back by tmux as with a single client.
 - **A new source means a fresh attach.** When a pane's source changes (its
-  window is moved, linked, or unlinked, a drawer is hidden or shown, or the
+  window is moved, linked, or unlinked, or the
   source's session is killed), the mirror is attached again from a capture
   through the new client, as for a respawned pane. Output written
   meanwhile is in that capture; the two streams are never spliced.

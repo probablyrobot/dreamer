@@ -70,9 +70,6 @@ tiers:
   cold_after: 30m                        # default; a wait (90s, 30m, 2h) or never
   warm_limit: 128                        # default; a number of panes or none
   warm_memory: 1GiB                      # default; a size (512MiB, 2GiB) or none
-drawer:
-  side: bottom                           # bottom (default), right, or left
-  size: 35                               # default; percent of the window, 10 to 90
 pinned:                                  # panes added to every new window
   - run: btop                            # or exec: [...], shell: ..., web: URL
     side: bottom                         # left, right (default), top, or bottom
@@ -330,17 +327,6 @@ agents:
 window it did not create, closing included
 ([grants.md](grants.md#working-without-approvals)). It applies when
 saved.
-
-## Harness drawer
-
-`drawer:` places the [harness drawer](desktop.md#the-harness-drawer) in
-the window it is shown in. A change applies the next time it is shown.
-
-```yaml
-drawer:
-  side: bottom     # bottom (default), right, or left; always the whole window's width or height
-  size: 35         # percent of the window's height (bottom) or width (sides), 10 to 90; `35%` also reads
-```
 
 ## Pinned panes
 

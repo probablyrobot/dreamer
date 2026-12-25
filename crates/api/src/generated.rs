@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 93;
+pub const PROTOCOL_MINOR: u32 = 94;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -1155,18 +1155,14 @@ mod collector_state_json {
     }
 }
 
+/// Reserved. The harness drawer was removed in API 1.94; see drawer.toggle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum DrawerWant {
-    /// Same as toggle.
     Unspecified = 0,
-    /// Show and focus it when hidden or in another window; focus it when shown and not focused; hide it when focused.
     Toggle = 1,
-    /// Show it in the window and focus it, starting the harness first if the session has no drawer.
     Show = 2,
-    /// Move it to the holding session; focus returns to the pane that had it before the drawer was shown.
     Hide = 3,
-    /// Close the session's drawer pane if there is one, and start a fresh harness, shown and focused.
     New = 4,
 }
 
@@ -1762,7 +1758,7 @@ pub struct Session {
     #[prost(uint32, optional, tag = "4")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_window: Option<u32>,
-    /// Dreamer's holding session for hidden harness drawers. Clients leave it out of tabs, sidebars, and session lists.
+    /// Reserved. Marked the session hidden harness drawers were kept in. The drawer was removed in API 1.94: there is no such session, and nothing sets this.
     #[prost(bool, tag = "5")]
     pub holding: bool,
 }
@@ -1830,7 +1826,7 @@ pub struct Pane {
     #[prost(string, optional, tag = "13")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
-    /// This pane is the harness drawer of that tmux session (drawer.toggle).
+    /// Reserved. Marked a session's harness drawer pane. The drawer was removed in API 1.94: a harness runs in an ordinary pane (agents.open), and nothing sets this.
     #[prost(uint32, optional, tag = "14")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drawer_of: Option<u32>,
@@ -1855,6 +1851,9 @@ pub struct Pane {
     #[prost(string, optional, tag = "20")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shows_view: Option<String>,
+    /// This pane was its window's active pane before the one that is active now (tmux's `{last}` pane). Since API 1.94.
+    #[prost(bool, tag = "21")]
+    pub last: bool,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -5991,19 +5990,55 @@ pub struct CollectRef {
     pub delete: bool,
 }
 
-/// Which session's drawer, and where to show it. With none of session, window, or pane given the request is refused.
+/// Start an agent harness in a new tmux pane: the configured default harness (`agents.default`) or a named one, run as its own terminal interface on its own login. With pane, that pane is split and the harness opens beside it; otherwise it opens in a new window of session. The settings read are those of the daemon that answers, so through a host the harness is the host's.
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
-pub struct DrawerRequest {
-    /// The tmux session whose drawer this is.
+pub struct AgentOpen {
+    /// The session to open a new window in.
     #[prost(uint32, optional, tag = "1")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<u32>,
-    /// The window to show it in; names the session when `session` is absent. Default: the session's active window.
+    /// The pane to split (side by side) instead. The harness starts in that pane's working directory.
+    #[prost(uint32, optional, tag = "2")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane: Option<u32>,
+    /// A harness name from the settings (pi, claude, codex, opencode, or a configured one). Default: agents.default.
+    #[prost(string, optional, tag = "3")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[prost(string, optional, tag = "4")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentOpened {
+    /// The new pane.
+    #[prost(uint32, tag = "1")]
+    pub pane: u32,
+    /// The harness the pane was started with.
+    #[prost(string, tag = "2")]
+    pub harness: String,
+    /// The program and arguments it was started with; empty when it could not start.
+    #[prost(string, repeated, tag = "3")]
+    pub command: Vec<String>,
+    /// Why the harness could not start; the pane says the same and closes on Enter.
+    #[prost(string, optional, tag = "4")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+/// Reserved. The harness drawer was removed in API 1.94; drawer.toggle and drawer.status answer with an error.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawerRequest {
+    #[prost(uint32, optional, tag = "1")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<u32>,
     #[prost(uint32, optional, tag = "2")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<u32>,
-    /// The pane asking (a shell's TMUX_PANE): names the window and session when they are absent. The drawer pane itself names its own session.
     #[prost(uint32, optional, tag = "3")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane: Option<u32>,
@@ -6015,42 +6050,33 @@ pub struct DrawerRequest {
     pub endpoint: Option<String>,
 }
 
+/// Reserved. The harness drawer was removed in API 1.94; nothing returns this.
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DrawerStatus {
     #[prost(uint32, tag = "1")]
     pub session: u32,
-    /// The drawer's pane; absent while the session has none.
     #[prost(uint32, optional, tag = "2")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pane: Option<u32>,
-    /// In a window of the session (not the holding session).
     #[prost(bool, tag = "3")]
     pub shown: bool,
-    /// The window the pane is in, the holding session's while hidden.
     #[prost(uint32, optional, tag = "4")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<u32>,
-    /// The active pane of its window, and that window the session's active one.
     #[prost(bool, tag = "5")]
     pub focused: bool,
-    /// Shown zoomed, because the window was too small to dock it.
     #[prost(bool, tag = "6")]
     pub zoomed: bool,
-    /// This call started the harness.
     #[prost(bool, tag = "7")]
     pub created: bool,
-    /// The harness the pane was started with.
     #[prost(string, tag = "8")]
     pub harness: String,
-    /// The program and arguments it was started with; empty unless this call started it.
     #[prost(string, repeated, tag = "9")]
     pub command: Vec<String>,
-    /// Why the harness could not start; the pane says the same.
     #[prost(string, optional, tag = "10")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
-    /// The pane that had focus before the drawer was last shown or focused, while it exists: where hiding returns focus, and the pane the harness's context commands read.
     #[prost(uint32, optional, tag = "11")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from_pane: Option<u32>,
@@ -7099,6 +7125,7 @@ pub mod method {
     pub const WEB_CLICK: &str = "web.click";
     pub const WEB_USAGE: &str = "web.usage";
     pub const WEB_TYPE: &str = "web.type";
+    pub const AGENTS_OPEN: &str = "agents.open";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7844,7 +7871,7 @@ pub const METHODS: &[MethodInfo] = &[
         params: "DrawerRequest",
         result: "DrawerStatus",
         mutation: true,
-        doc: "Show, focus, hide, or restart a tmux session's harness drawer: a pane running the configured agent harness, kept in a holding session while hidden (owner only).",
+        doc: "Retired. The harness drawer was removed in API 1.94: this always fails with PRECONDITION. Open a harness in a pane with agents.open.",
     },
     MethodInfo {
         name: "pins.list",
@@ -7879,7 +7906,7 @@ pub const METHODS: &[MethodInfo] = &[
         params: "DrawerRequest",
         result: "DrawerStatus",
         mutation: false,
-        doc: "A session's harness drawer: whether it exists, where it is, and whether it is shown and focused.",
+        doc: "Retired. The harness drawer was removed in API 1.94: this always fails with PRECONDITION. A harness is an ordinary pane (agents.open).",
     },
     MethodInfo {
         name: "agent.sessions.create",
@@ -8126,6 +8153,13 @@ pub const METHODS: &[MethodInfo] = &[
         mutation: true,
         doc: "Type text into a page, into an element focused first if named, then optionally press Enter (needs web.inspect; an agent acts on the pane, under its act level).",
     },
+    MethodInfo {
+        name: "agents.open",
+        params: "AgentOpen",
+        result: "AgentOpened",
+        mutation: true,
+        doc: "Start an agent harness (the configured default, or a named one) in a new pane beside a pane, or in a new window of a session (owner only). Since API 1.94.",
+    },
 ];
 
 /// A typed request for one method.
@@ -8276,6 +8310,7 @@ pub enum Request {
     WebClick(WebClick),
     WebUsage(WebUsage),
     WebType(WebType),
+    AgentsOpen(AgentOpen),
 }
 
 impl Request {
@@ -8426,6 +8461,7 @@ impl Request {
             Self::WebClick(_) => "web.click",
             Self::WebUsage(_) => "web.usage",
             Self::WebType(_) => "web.type",
+            Self::AgentsOpen(_) => "agents.open",
         }
     }
 
@@ -8577,6 +8613,7 @@ impl Request {
             Self::WebClick(v) => ::prost::Message::encode_to_vec(v),
             Self::WebUsage(v) => ::prost::Message::encode_to_vec(v),
             Self::WebType(v) => ::prost::Message::encode_to_vec(v),
+            Self::AgentsOpen(v) => ::prost::Message::encode_to_vec(v),
         }
     }
 
@@ -8755,6 +8792,7 @@ impl Request {
             "web.click" => Ok(Self::WebClick(::prost::Message::decode(bytes)?)),
             "web.usage" => Ok(Self::WebUsage(::prost::Message::decode(bytes)?)),
             "web.type" => Ok(Self::WebType(::prost::Message::decode(bytes)?)),
+            "agents.open" => Ok(Self::AgentsOpen(::prost::Message::decode(bytes)?)),
             other => Err(crate::CallError::UnknownMethod(other.to_owned())),
         }
     }
@@ -8906,6 +8944,7 @@ impl Request {
             Self::WebClick(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::WebUsage(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::WebType(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AgentsOpen(v) => serde_json::to_value(v).unwrap_or_default(),
         }
     }
 
@@ -9076,6 +9115,7 @@ impl Request {
             "web.click" => Ok(Self::WebClick(serde_json::from_value(value)?)),
             "web.usage" => Ok(Self::WebUsage(serde_json::from_value(value)?)),
             "web.type" => Ok(Self::WebType(serde_json::from_value(value)?)),
+            "agents.open" => Ok(Self::AgentsOpen(serde_json::from_value(value)?)),
             other => Err(crate::CallError::UnknownMethod(other.to_owned())),
         }
     }
@@ -9229,6 +9269,7 @@ pub enum Response {
     WebClick(Empty),
     WebUsage(WebPageUsage),
     WebType(Empty),
+    AgentsOpen(AgentOpened),
 }
 
 impl Response {
@@ -9379,6 +9420,7 @@ impl Response {
             Self::WebClick(_) => "web.click",
             Self::WebUsage(_) => "web.usage",
             Self::WebType(_) => "web.type",
+            Self::AgentsOpen(_) => "agents.open",
         }
     }
 
@@ -9530,6 +9572,7 @@ impl Response {
             Self::WebClick(v) => ::prost::Message::encode_to_vec(v),
             Self::WebUsage(v) => ::prost::Message::encode_to_vec(v),
             Self::WebType(v) => ::prost::Message::encode_to_vec(v),
+            Self::AgentsOpen(v) => ::prost::Message::encode_to_vec(v),
         }
     }
 
@@ -9708,6 +9751,7 @@ impl Response {
             "web.click" => Ok(Self::WebClick(::prost::Message::decode(bytes)?)),
             "web.usage" => Ok(Self::WebUsage(::prost::Message::decode(bytes)?)),
             "web.type" => Ok(Self::WebType(::prost::Message::decode(bytes)?)),
+            "agents.open" => Ok(Self::AgentsOpen(::prost::Message::decode(bytes)?)),
             other => Err(crate::CallError::UnknownMethod(other.to_owned())),
         }
     }
@@ -9859,6 +9903,7 @@ impl Response {
             Self::WebClick(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::WebUsage(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::WebType(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::AgentsOpen(v) => serde_json::to_value(v).unwrap_or_default(),
         }
     }
 
@@ -10029,6 +10074,7 @@ impl Response {
             "web.click" => Ok(Self::WebClick(serde_json::from_value(value)?)),
             "web.usage" => Ok(Self::WebUsage(serde_json::from_value(value)?)),
             "web.type" => Ok(Self::WebType(serde_json::from_value(value)?)),
+            "agents.open" => Ok(Self::AgentsOpen(serde_json::from_value(value)?)),
             other => Err(crate::CallError::UnknownMethod(other.to_owned())),
         }
     }
@@ -10545,7 +10591,7 @@ pub trait Service: Sync {
         &self,
         params: CollectRef,
     ) -> impl ::core::future::Future<Output = Result<CollectorStatus, RpcError>> + Send;
-    /// Show, focus, hide, or restart a tmux session's harness drawer: a pane running the configured agent harness, kept in a holding session while hidden (owner only).
+    /// Retired. The harness drawer was removed in API 1.94: this always fails with PRECONDITION. Open a harness in a pane with agents.open.
     fn drawer_toggle(
         &self,
         params: DrawerRequest,
@@ -10570,7 +10616,7 @@ pub trait Service: Sync {
         &self,
         params: SystemUsageRequest,
     ) -> impl ::core::future::Future<Output = Result<SystemUsage, RpcError>> + Send;
-    /// A session's harness drawer: whether it exists, where it is, and whether it is shown and focused.
+    /// Retired. The harness drawer was removed in API 1.94: this always fails with PRECONDITION. A harness is an ordinary pane (agents.open).
     fn drawer_status(
         &self,
         params: DrawerRequest,
@@ -10748,6 +10794,11 @@ pub trait Service: Sync {
         &self,
         params: WebType,
     ) -> impl ::core::future::Future<Output = Result<Empty, RpcError>> + Send;
+    /// Start an agent harness (the configured default, or a named one) in a new pane beside a pane, or in a new window of a session (owner only). Since API 1.94.
+    fn agents_open(
+        &self,
+        params: AgentOpen,
+    ) -> impl ::core::future::Future<Output = Result<AgentOpened, RpcError>> + Send;
 }
 
 /// Route a typed request to its method.
@@ -11045,6 +11096,7 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
         Request::WebClick(p) => service.web_click(p).await.map(Response::WebClick),
         Request::WebUsage(p) => service.web_usage(p).await.map(Response::WebUsage),
         Request::WebType(p) => service.web_type(p).await.map(Response::WebType),
+        Request::AgentsOpen(p) => service.agents_open(p).await.map(Response::AgentsOpen),
     }
 }
 

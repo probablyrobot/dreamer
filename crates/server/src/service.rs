@@ -471,6 +471,9 @@ impl State {
             // Dreamer started, `existing: true` pins); later windows come
             // through `reconcile`.
             if let Some(ep) = guard.as_mut() {
+                // What an older Dreamer's harness drawer parked becomes
+                // ordinary windows before anything is drawn.
+                crate::harness::adopt_drawers(ep).await;
                 // What the last daemon ran comes back first, so a pinned
                 // app's panes find their instance.
                 crate::record::restore(self, ep).await;
@@ -489,7 +492,8 @@ const NAMED: &str = "@dreamer_named";
 /// seconds), then the name, which may hold spaces and so comes last.
 const ATTACH_FORMAT: &str = "#{session_id} #{session_attached} #{session_activity} #{session_name}";
 
-/// Sessions Dreamer keeps for itself, such as the drawer holding session.
+/// Sessions Dreamer made for itself: the holding session an older
+/// Dreamer's harness drawer left, until its panes are moved out of it.
 const OWN_SESSION_PREFIX: &str = "_dreamer_";
 
 /// The session the daemon's main control client (the one commands go
@@ -2357,14 +2361,17 @@ impl api::Service for DaemonService {
         self.0.approvals.answer(&self.0, &p.id, decision)
     }
 
-    async fn drawer_toggle(&self, p: api::DrawerRequest) -> Result<api::DrawerStatus, RpcError> {
-        self.check_endpoint(p.endpoint.as_deref())?;
-        crate::drawer::run(&self.0, p, true).await
+    async fn drawer_toggle(&self, _: api::DrawerRequest) -> Result<api::DrawerStatus, RpcError> {
+        Err(crate::harness::drawer_retired())
     }
 
-    async fn drawer_status(&self, p: api::DrawerRequest) -> Result<api::DrawerStatus, RpcError> {
+    async fn drawer_status(&self, _: api::DrawerRequest) -> Result<api::DrawerStatus, RpcError> {
+        Err(crate::harness::drawer_retired())
+    }
+
+    async fn agents_open(&self, p: api::AgentOpen) -> Result<api::AgentOpened, RpcError> {
         self.check_endpoint(p.endpoint.as_deref())?;
-        crate::drawer::run(&self.0, p, false).await
+        crate::harness::open(&self.0, p).await
     }
 
     async fn system_usage(&self, p: api::SystemUsageRequest) -> Result<api::SystemUsage, RpcError> {

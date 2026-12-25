@@ -310,6 +310,54 @@
         },
         "type": "object"
       },
+      "AgentOpen": {
+        "description": "Start an agent harness in a new tmux pane: the configured default harness (`agents.default`) or a named one, run as its own terminal interface on its own login. With pane, that pane is split and the harness opens beside it; otherwise it opens in a new window of session. The settings read are those of the daemon that answers, so through a host the harness is the host's.",
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          },
+          "harness": {
+            "description": "A harness name from the settings (pi, claude, codex, opencode, or a configured one). Default: agents.default.",
+            "type": "string"
+          },
+          "pane": {
+            "description": "The pane to split (side by side) instead. The harness starts in that pane's working directory.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "session": {
+            "description": "The session to open a new window in.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentOpened": {
+        "properties": {
+          "command": {
+            "description": "The program and arguments it was started with; empty when it could not start.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "harness": {
+            "description": "The harness the pane was started with.",
+            "type": "string"
+          },
+          "pane": {
+            "description": "The new pane.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "problem": {
+            "description": "Why the harness could not start; the pane says the same and closes on Enter.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentPlan": {
         "properties": {
           "entries": {
@@ -2153,18 +2201,16 @@
         "type": "object"
       },
       "DrawerRequest": {
-        "description": "Which session's drawer, and where to show it. With none of session, window, or pane given the request is refused.",
+        "description": "Reserved. The harness drawer was removed in API 1.94; drawer.toggle and drawer.status answer with an error.",
         "properties": {
           "endpoint": {
             "type": "string"
           },
           "pane": {
-            "description": "The pane asking (a shell's TMUX_PANE): names the window and session when they are absent. The drawer pane itself names its own session.",
             "minimum": 0,
             "type": "integer"
           },
           "session": {
-            "description": "The tmux session whose drawer this is.",
             "minimum": 0,
             "type": "integer"
           },
@@ -2172,7 +2218,6 @@
             "$ref": "#/components/schemas/DrawerWant"
           },
           "window": {
-            "description": "The window to show it in; names the session when `session` is absent. Default: the session's active window.",
             "minimum": 0,
             "type": "integer"
           }
@@ -2180,38 +2225,32 @@
         "type": "object"
       },
       "DrawerStatus": {
+        "description": "Reserved. The harness drawer was removed in API 1.94; nothing returns this.",
         "properties": {
           "command": {
-            "description": "The program and arguments it was started with; empty unless this call started it.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "created": {
-            "description": "This call started the harness.",
             "type": "boolean"
           },
           "focused": {
-            "description": "The active pane of its window, and that window the session's active one.",
             "type": "boolean"
           },
           "from_pane": {
-            "description": "The pane that had focus before the drawer was last shown or focused, while it exists: where hiding returns focus, and the pane the harness's context commands read.",
             "minimum": 0,
             "type": "integer"
           },
           "harness": {
-            "description": "The harness the pane was started with.",
             "type": "string"
           },
           "pane": {
-            "description": "The drawer's pane; absent while the session has none.",
             "minimum": 0,
             "type": "integer"
           },
           "problem": {
-            "description": "Why the harness could not start; the pane says the same.",
             "type": "string"
           },
           "session": {
@@ -2219,22 +2258,20 @@
             "type": "integer"
           },
           "shown": {
-            "description": "In a window of the session (not the holding session).",
             "type": "boolean"
           },
           "window": {
-            "description": "The window the pane is in, the holding session's while hidden.",
             "minimum": 0,
             "type": "integer"
           },
           "zoomed": {
-            "description": "Shown zoomed, because the window was too small to dock it.",
             "type": "boolean"
           }
         },
         "type": "object"
       },
       "DrawerWant": {
+        "description": "Reserved. The harness drawer was removed in API 1.94; see drawer.toggle.",
         "enum": [
           "unspecified",
           "toggle",
@@ -4771,7 +4808,7 @@
             "type": "boolean"
           },
           "drawer_of": {
-            "description": "This pane is the harness drawer of that tmux session (drawer.toggle).",
+            "description": "Reserved. Marked a session's harness drawer pane. The drawer was removed in API 1.94: a harness runs in an ordinary pane (agents.open), and nothing sets this.",
             "minimum": 0,
             "type": "integer"
           },
@@ -4788,6 +4825,10 @@
             "description": "tmux pane id (%N).",
             "minimum": 0,
             "type": "integer"
+          },
+          "last": {
+            "description": "This pane was its window's active pane before the one that is active now (tmux's `{last}` pane). Since API 1.94.",
+            "type": "boolean"
           },
           "left": {
             "minimum": 0,
@@ -5824,7 +5865,7 @@
             "type": "integer"
           },
           "holding": {
-            "description": "Dreamer's holding session for hidden harness drawers. Clients leave it out of tabs, sidebars, and session lists.",
+            "description": "Reserved. Marked the session hidden harness drawers were kept in. The drawer was removed in API 1.94: there is no such session, and nothing sets this.",
             "type": "boolean"
           },
           "id": {
@@ -7545,7 +7586,7 @@
   "info": {
     "description": "Generated by tools/api-gen from crates/api/schema/api.yaml. Do not edit. Package dreamer.v1. Errors are JSON-RPC 2.0 error objects (RpcError).",
     "title": "Dreamer API",
-    "version": "1.93"
+    "version": "1.94"
   },
   "methods": [
     {
@@ -10948,7 +10989,6 @@
       "paramStructure": "by-name",
       "params": [
         {
-          "description": "The tmux session whose drawer this is.",
           "name": "session",
           "schema": {
             "minimum": 0,
@@ -10956,7 +10996,6 @@
           }
         },
         {
-          "description": "The window to show it in; names the session when `session` is absent. Default: the session's active window.",
           "name": "window",
           "schema": {
             "minimum": 0,
@@ -10964,7 +11003,6 @@
           }
         },
         {
-          "description": "The pane asking (a shell's TMUX_PANE): names the window and session when they are absent. The drawer pane itself names its own session.",
           "name": "pane",
           "schema": {
             "minimum": 0,
@@ -10990,7 +11028,7 @@
           "$ref": "#/components/schemas/DrawerStatus"
         }
       },
-      "summary": "Show, focus, hide, or restart a tmux session's harness drawer: a pane running the configured agent harness, kept in a holding session while hidden (owner only).",
+      "summary": "Retired. The harness drawer was removed in API 1.94: this always fails with PRECONDITION. Open a harness in a pane with agents.open.",
       "x-mutation": true
     },
     {
@@ -11153,7 +11191,6 @@
       "paramStructure": "by-name",
       "params": [
         {
-          "description": "The tmux session whose drawer this is.",
           "name": "session",
           "schema": {
             "minimum": 0,
@@ -11161,7 +11198,6 @@
           }
         },
         {
-          "description": "The window to show it in; names the session when `session` is absent. Default: the session's active window.",
           "name": "window",
           "schema": {
             "minimum": 0,
@@ -11169,7 +11205,6 @@
           }
         },
         {
-          "description": "The pane asking (a shell's TMUX_PANE): names the window and session when they are absent. The drawer pane itself names its own session.",
           "name": "pane",
           "schema": {
             "minimum": 0,
@@ -11195,7 +11230,7 @@
           "$ref": "#/components/schemas/DrawerStatus"
         }
       },
-      "summary": "A session's harness drawer: whether it exists, where it is, and whether it is shown and focused.",
+      "summary": "Retired. The harness drawer was removed in API 1.94: this always fails with PRECONDITION. A harness is an ordinary pane (agents.open).",
       "x-mutation": false
     },
     {
@@ -12542,6 +12577,49 @@
         }
       },
       "summary": "Type text into a page, into an element focused first if named, then optionally press Enter (needs web.inspect; an agent acts on the pane, under its act level).",
+      "x-mutation": true
+    },
+    {
+      "name": "agents.open",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "description": "The session to open a new window in.",
+          "name": "session",
+          "schema": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "The pane to split (side by side) instead. The harness starts in that pane's working directory.",
+          "name": "pane",
+          "schema": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "A harness name from the settings (pi, claude, codex, opencode, or a configured one). Default: agents.default.",
+          "name": "harness",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "endpoint",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/AgentOpened"
+        }
+      },
+      "summary": "Start an agent harness (the configured default, or a named one) in a new pane beside a pane, or in a new window of a session (owner only). Since API 1.94.",
       "x-mutation": true
     }
   ],

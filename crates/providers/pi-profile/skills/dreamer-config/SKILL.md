@@ -1,6 +1,6 @@
 ---
 name: dreamer-config
-description: "Configure the Dreamer terminal for the user: themes and color schemes, fonts, appearance, links, clipboard, agent providers and harnesses, pinned panes, the harness drawer, window decorations and the gap between panes, the tmux server and Dreamer's own tmux.conf, web-pane settings, the memory provider, pane tier budgets (how many panes keep a live mirror), remote host profiles, and workspace layouts. Use when the user asks to change how Dreamer looks or behaves, to add a theme, or to set up a host or workspace. Edits the configuration files, checks them, and the running Dreamer applies them live."
+description: "Configure the Dreamer terminal for the user: themes and color schemes, fonts, appearance, links, clipboard, agent providers and harnesses, pinned panes, window decorations and the gap between panes, the tmux server and Dreamer's own tmux.conf, web-pane settings, the memory provider, pane tier budgets (how many panes keep a live mirror), remote host profiles, and workspace layouts. Use when the user asks to change how Dreamer looks or behaves, to add a theme, or to set up a host or workspace. Edits the configuration files, checks them, and the running Dreamer applies them live."
 ---
 
 # Configuring Dreamer
@@ -11,7 +11,7 @@ the directory (usually `~/.config/dreamer`).
 
 | File | What it holds |
 | --- | --- |
-| `dreamer.yaml` | Appearance, terminal theme and cursor, font, links, clipboard, fallback terminal, agent providers, agent harnesses (`agents:`), pane tiers, pinned panes (`pinned:`), the harness drawer, window decorations and pane gap, screen frames, the tmux server, Dreamer Web, memory, the app catalog |
+| `dreamer.yaml` | Appearance, terminal theme and cursor, font, links, clipboard, fallback terminal, agent providers, agent harnesses (`agents:`), pane tiers, pinned panes (`pinned:`), window decorations and pane gap, screen frames, the tmux server, Dreamer Web, memory, the app catalog |
 | `tmux.conf` | What Dreamer's own tmux server reads. Dreamer writes it when missing and never overwrites it; saving it applies it to the running server |
 | `themes/` | The user's own color schemes, one file each |
 | `windows/<app id>.yaml` | The user's layout of a window app (`dream app window edit NAME`) |

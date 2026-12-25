@@ -336,11 +336,12 @@ async fn panes_in_a_session_the_daemon_did_not_attach_to_stream_live() {
     streams(&s, &c, other, "WORK").await;
 }
 
-/// After the harness drawer was used once, its holding session sorts before
-/// `main`; a restarted daemon must still stream the user's own panes.
+/// The holding session an older Dreamer's harness drawer left sorts
+/// before `main`; the daemon must still stream the user's own panes, and
+/// it removes that session.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_drawer_holding_session_does_not_take_the_user_s_panes_offline() {
-    let s = Setup::new(&[tmux_backend::ops::DRAWER_HOLDING]);
+async fn an_old_drawer_holding_session_does_not_take_the_user_s_panes_offline() {
+    let s = Setup::new(&[tmux_backend::ops::RETIRED_DRAWER_HOLDING]);
     let c = s.client().await;
     let main = s.pane_of("main:");
     streams(&s, &c, main, "MAIN").await;

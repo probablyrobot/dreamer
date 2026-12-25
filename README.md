@@ -128,9 +128,10 @@ Dreamer Web, the Chromium component. Linux ARM64 has no web panes yet.
 open -a Dreamer             # macOS; on Linux run: dreamer
 ```
 
-Open the harness drawer with Cmd-J (Linux: Ctrl-Shift-J). For the default
-pi harness, first run `dream agents update`, then follow its login in the
-drawer. To use a harness you already have, follow the
+Open your harness in a pane: run "Open harness beside this pane" from the
+command palette (Cmd-Shift-P, Linux: Ctrl-Shift-P), or `dream agents open`
+in a shell. For the default pi harness, first run `dream agents update`,
+then follow its login in that pane. To use a harness you already have, follow the
 [harness setup](docs/agents.md#use-claude-code-codex-or-opencode).
 
 With Dreamer's tools connected, try:

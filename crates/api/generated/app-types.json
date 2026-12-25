@@ -447,6 +447,46 @@
         }
       }
     },
+    "AgentOpen": {
+      "fields": {
+        "endpoint": {
+          "repeated": false,
+          "type": "string"
+        },
+        "harness": {
+          "repeated": false,
+          "type": "string"
+        },
+        "pane": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "session": {
+          "repeated": false,
+          "type": "u32"
+        }
+      }
+    },
+    "AgentOpened": {
+      "fields": {
+        "command": {
+          "repeated": true,
+          "type": "string"
+        },
+        "harness": {
+          "repeated": false,
+          "type": "string"
+        },
+        "pane": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "problem": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
     "AgentPlan": {
       "fields": {
         "entries": {
@@ -4276,6 +4316,10 @@
           "repeated": false,
           "type": "u32"
         },
+        "last": {
+          "repeated": false,
+          "type": "bool"
+        },
         "left": {
           "repeated": false,
           "type": "u32"
@@ -6673,6 +6717,7 @@
     "agents.clear_notifications": "AgentNotificationClear",
     "agents.event": "AgentEvent",
     "agents.notifications": "AgentNotificationQuery",
+    "agents.open": "AgentOpen",
     "agents.runs": "AgentRunQuery",
     "approvals.answer": "ApprovalAnswer",
     "approvals.list": "Empty",
@@ -7082,5 +7127,5 @@
       }
     }
   },
-  "version": "1.93"
+  "version": "1.94"
 }

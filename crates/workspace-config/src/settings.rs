@@ -27,7 +27,9 @@ pub struct Settings {
     pub providers: ProviderSettings,
     pub tiers: TierSettings,
     pub agents: crate::agents::AgentSettings,
-    pub drawer: DrawerSettings,
+    /// What should change though the file works: keys that are no longer
+    /// used.
+    pub notes: Vec<String>,
     pub memory: MemorySettings,
     pub window: WindowSettings,
     pub web: WebSettings,
@@ -396,33 +398,6 @@ pub const OPENAI_URL: &str = "https://api.openai.com/v1";
 /// or one request to an API), by default.
 pub const DEFAULT_EMBEDDER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Where the harness drawer docks in a window, and how much of it it takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DrawerSettings {
-    pub side: DrawerSide,
-    /// Percent of the window's height (bottom) or width (left, right).
-    pub size: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DrawerSide {
-    Bottom,
-    Right,
-    Left,
-}
-
-pub const DEFAULT_DRAWER_SIZE: u32 = 35;
-
-impl Default for DrawerSettings {
-    fn default() -> Self {
-        DrawerSettings {
-            side: DrawerSide::Bottom,
-            size: DEFAULT_DRAWER_SIZE,
-        }
-    }
-}
-
 /// When panes that nothing follows (no view, tap, or filter) go Cold on
 /// their own. The defaults come from measurements: a Warm pane holds about 1 KiB per line of
 /// history (about 2 MiB at tmux's default 2,000 lines), a Cold one about
@@ -709,7 +684,7 @@ impl Default for Settings {
             providers: ProviderSettings::default(),
             tiers: TierSettings::default(),
             agents: crate::agents::AgentSettings::default(),
-            drawer: DrawerSettings::default(),
+            notes: Vec::new(),
             memory: MemorySettings::default(),
             window: WindowSettings::default(),
             web: WebSettings::default(),
@@ -742,8 +717,8 @@ struct File {
     #[serde(default)]
     tiers: TiersFile,
     agents: Option<serde_norway::Value>,
-    #[serde(default)]
-    drawer: DrawerFile,
+    /// Retired with the harness drawer: accepted, and noted.
+    drawer: Option<serde_norway::Value>,
     #[serde(default)]
     memory: MemoryFile,
     #[serde(default)]
@@ -1198,13 +1173,6 @@ fn api_base(u: &str) -> Result<String, String> {
         )),
         _ => Err(format!("`{u}` is not an http or https URL")),
     }
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DrawerFile {
-    side: Option<DrawerSide>,
-    size: Option<serde_norway::Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1677,25 +1645,11 @@ pub fn parse_settings(text: &str, origin: Option<&Path>) -> Result<Settings, Con
     if let Some(v) = &file.agents {
         s.agents = crate::agents::parse(v).map_err(|(at, m)| error(origin, &at, m))?;
     }
-    if let Some(side) = file.drawer.side {
-        s.drawer.side = side;
-    }
-    if let Some(v) = &file.drawer.size {
-        let text = match v {
-            serde_norway::Value::String(t) => t.trim().trim_end_matches('%').trim().to_owned(),
-            serde_norway::Value::Number(n) => n.to_string(),
-            _ => String::new(),
-        };
-        s.drawer.size = match text.parse::<u32>() {
-            Ok(n) if (10..=90).contains(&n) => n,
-            _ => {
-                return Err(error(
-                    origin,
-                    "drawer.size",
-                    format!("{text:?} is not a percent from 10 to 90"),
-                ));
-            }
-        };
+    if file.drawer.is_some() {
+        s.notes.push(
+            "`drawer:` is no longer used: the harness drawer was removed, and a harness runs in an ordinary pane (`dream agents open`). Remove the key"
+                .to_owned(),
+        );
     }
     s.memory = parse_memory(&file.memory).map_err(|(at, m)| error(origin, &at, m))?;
     if let Some(d) = file.window.decorations {
@@ -2241,31 +2195,20 @@ mod tests {
     }
 
     #[test]
-    fn the_drawer_docks_at_the_bottom_at_35_percent_unless_configured() {
-        let s = parse_settings("", None).expect("empty");
-        assert_eq!(s.drawer.side, DrawerSide::Bottom);
-        assert_eq!(s.drawer.size, 35);
-        let s = parse_settings("drawer:\n  side: right\n  size: 40\n", None).expect("valid");
-        assert_eq!(
-            s.drawer,
-            DrawerSettings {
-                side: DrawerSide::Right,
-                size: 40
-            }
-        );
-        let s = parse_settings("drawer: {size: 50%}\n", None).expect("percent sign");
-        assert_eq!(s.drawer.size, 50);
-        for (bad, at) in [
-            ("drawer: {side: top}", "drawer"),
-            ("drawer: {size: 5}", "drawer.size"),
-            ("drawer: {size: 95}", "drawer.size"),
-            ("drawer: {size: half}", "drawer.size"),
-            ("drawer: {width: 30}", "drawer"),
+    fn a_file_that_still_has_the_drawer_key_is_accepted_with_a_note() {
+        assert!(parse_settings("", None).expect("empty").notes.is_empty());
+        for text in [
+            "drawer:\n  side: right\n  size: 40\n",
+            "drawer: {size: 50%}\n",
+            "drawer: {}\n",
         ] {
-            let e = parse_settings(bad, None).expect_err(bad);
+            let s = parse_settings(text, None).expect(text);
             assert!(
-                e.at.starts_with(at) || e.message.contains("drawer"),
-                "{bad}: {e:?}"
+                s.notes
+                    .iter()
+                    .any(|n| n.contains("`drawer:` is no longer used")),
+                "{text}: {:?}",
+                s.notes
             );
         }
     }

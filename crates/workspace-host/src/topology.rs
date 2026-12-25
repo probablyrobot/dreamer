@@ -14,7 +14,8 @@ pub fn topology(endpoint: &str, tracker: &InventoryTracker) -> api::Topology {
             name: s.name.clone(),
             windows: s.windows.values().map(|w| w.0).collect(),
             active_window: s.active_window.map(|w| w.0),
-            holding: s.name == tmux_backend::ops::DRAWER_HOLDING,
+            // Retired with the harness drawer: never set.
+            holding: false,
         })
         .collect();
     let windows = inv
@@ -86,7 +87,9 @@ pub fn topology(endpoint: &str, tracker: &InventoryTracker) -> api::Topology {
                 title: p.title.clone(),
                 dead: p.dead,
                 mode: p.mode.clone(),
-                drawer_of: p.drawer_for.map(|s| s.0),
+                // Retired with the harness drawer: never set.
+                drawer_of: None,
+                last: p.last,
                 generation: tracker.generation(*id).map_or(0, |g| g.0),
                 // The daemon marks app panes (it knows their hosts).
                 app: None,

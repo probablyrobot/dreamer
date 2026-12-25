@@ -13,7 +13,7 @@ human workflow.
 
 An [agent session](agent-sessions.md) that Dreamer starts gets this
 server by itself. Register it yourself for a Claude Code, Codex, or
-opencode that you start, in a pane or in the [harness drawer](agents.md#the-harness-drawer).
+opencode that you start, in a shell or with [`dream agents open`](agents.md#a-harness-in-a-pane).
 
 ## Connect Claude Code, Codex, or opencode
 

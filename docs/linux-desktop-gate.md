@@ -40,8 +40,8 @@ on Linux, and before a release.
    evidence is incomplete: wake the monitor and run it again.
 6. Runs the clipboard smoke (`dreamer --smoke-clipboard`, see
    [desktop.md](desktop-internals.md#clipboard-check)) on each backend: copy and
-   paste in a terminal pane, through tmux's buffers, in the harness
-   drawer, and in a native app pane, with an in-memory clipboard. On X11
+   paste in a terminal pane, through tmux's buffers, in a harness pane
+   opened from the palette, and in a native app pane, with an in-memory clipboard. On X11
    the run must also show that a finished selection became the primary
    selection. A window that does not refresh is reported as NOT RUN, as
    for the workspace smoke.

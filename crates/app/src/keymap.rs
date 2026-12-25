@@ -62,10 +62,6 @@ gpui::actions!(
         ToggleSidebar,
         /// Find in the focused pane's history and screen.
         Find,
-        /// The harness drawer: show and focus it, focus it, or hide it.
-        ToggleDrawer,
-        /// Start a fresh harness in the drawer.
-        NewDrawer,
         /// The terminal text one point bigger or smaller, or back to the
         /// configured size, in every window (the file is not changed).
         FontBigger,
@@ -150,8 +146,6 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut!(ZoomPane, Some("cmd-shift-enter"), Some("ctrl-shift-enter")),
     shortcut!(ToggleSidebar, Some("cmd-shift-s"), Some("ctrl-shift-s")),
     shortcut!(Find, Some("cmd-f"), Some("ctrl-shift-f")),
-    shortcut!(ToggleDrawer, Some("cmd-j"), Some("ctrl-shift-j")),
-    shortcut!(NewDrawer, Some("cmd-shift-j"), Some("ctrl-alt-shift-j")),
     shortcut!(FontBigger, Some("cmd-="), None),
     shortcut!(FontSmaller, Some("cmd--"), None),
     shortcut!(FontReset, Some("cmd-0"), None),
@@ -270,7 +264,6 @@ fn menus() -> Vec<Menu> {
         Menu::new("View").items([
             MenuItem::action("Command Palette", CommandPalette),
             MenuItem::action("Sidebar", ToggleSidebar),
-            MenuItem::action("Harness Drawer", ToggleDrawer),
             MenuItem::action("Zoom Pane", ZoomPane),
             MenuItem::separator(),
             MenuItem::action("Bigger", FontBigger),
@@ -300,8 +293,8 @@ pub(crate) struct Opener(pub Box<dyn Fn(&mut App)>);
 impl gpui::Global for Opener {}
 
 /// Bind the shortcuts, set the menu bar, and handle the app-wide commands.
-/// View commands (copy, paste, tabs, splits, palette, zoom, sidebar,
-/// drawer) are handled by the focused view; without one they do nothing.
+/// View commands (copy, paste, tabs, splits, palette, zoom, sidebar)
+/// are handled by the focused view; without one they do nothing.
 pub(crate) fn install(cx: &mut App, open_window: impl Fn(&mut App) + 'static) {
     cx.set_global(Opener(Box::new(open_window)));
     cx.bind_keys(bindings());
@@ -435,21 +428,21 @@ mod tests {
 
     #[test]
     fn a_page_gets_every_key_but_dreamers_shortcuts_and_edits_with_chromium() {
-        let (copy, paste, cut, all, drawer) = if cfg!(target_os = "macos") {
-            ("cmd-c", "cmd-v", "cmd-x", "cmd-a", "cmd-j")
+        let (copy, paste, cut, all, sidebar) = if cfg!(target_os = "macos") {
+            ("cmd-c", "cmd-v", "cmd-x", "cmd-a", "cmd-shift-s")
         } else {
             (
                 "ctrl-shift-c",
                 "ctrl-shift-v",
                 "ctrl-shift-x",
                 "ctrl-shift-a",
-                "ctrl-shift-j",
+                "ctrl-shift-s",
             )
         };
         // Dreamer's own shortcuts work from inside a page.
         assert_eq!(
-            command(drawer, true).as_deref(),
-            Some("dreamer::ToggleDrawer")
+            command(sidebar, true).as_deref(),
+            Some("dreamer::ToggleSidebar")
         );
         // The edit shortcuts become Chromium's edit commands there.
         for (keys, action) in [

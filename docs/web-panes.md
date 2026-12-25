@@ -57,12 +57,12 @@ web panes yet.
   management, so there pages, like terminals, are drawn as sRGB.
 - **Focus.** Clicking the page focuses its pane, here and in tmux; keys
   then go to the page. Focusing another pane (a click, the palette, the
-  find bar, the drawer, tmux's prefix keys) takes the keys back, and
+  find bar, tmux's prefix keys) takes the keys back, and
   focusing the web pane again gives them to the page.
 - **Input.** The mouse, the wheel, trackpad gestures, keys, and input
   methods go to Chromium as in Chrome. Dreamer's own shortcuts still
   work while a page
-  has the keys: Cmd+J shows the drawer from inside a page, for example.
+  has the keys: Cmd+D splits the pane from inside a page, for example.
   See [Menus and shortcuts](desktop.md#menus-and-shortcuts). On Wayland the page's
   surface takes no input itself: the pane passes the mouse buttons, the
   pointer's moves, the wheel, and keys on to Chromium (a key of one of

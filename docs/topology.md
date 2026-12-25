@@ -11,10 +11,10 @@ daemon last read them from tmux:
   whether Dreamer can draw their layout (`layout_supported`, false for
   floating panes);
 - panes have their cell rectangle in the window, process, title, and
-  process generation, and `drawer_of` names the session whose
-  [harness drawer](desktop.md#the-harness-drawer) a pane is;
-- the session `_dreamer_drawers`, where hidden drawers wait, has
-  `holding` set. Clients leave it out of tabs and session lists;
+  process generation; `active` marks the window's active pane and `last`
+  the one that was active before it (tmux's last pane);
+- `Session.holding` and `Pane.drawer_of` are reserved: they described
+  the harness drawer, which was removed, and are never set;
 - a pane whose program is a registered app host (a package started with
   `dream app launch` or `dream app run`) has `app`: the app's `instance`
   and `app_id`, and `live`, false once the host's connection closed;

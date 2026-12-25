@@ -68,7 +68,7 @@ split's share, and for each pane:
 What is not saved: the text on screen and the scrollback, a shell's own
 state (variables, history, jobs in the background), and arguments that
 `ps` does not show as typed (quoting is lost, and of a pipeline only its
-first program is seen). Pinned panes, view panes and the drawer are
+first program is seen). Pinned panes and view panes are
 Dreamer's and come back by themselves. A web pane is saved with its
 address (`web:`), not with where the page was scrolled to or what was
 typed into it. A window tmux names after its program keeps no name.
