@@ -557,3 +557,52 @@ async fn modified_keys_reach_a_program_in_the_xterm_form_whatever_tmux_s_format(
         assert!(got.contains(&want), "with {format}:\n{screen}");
     }
 }
+
+/// tmux's mode on the pane (`view-mode`, `copy-mode`), or nothing.
+fn pane_mode(s: &Setup) -> String {
+    s.tmux.format("main", "#{pane_mode}").expect("mode")
+}
+
+#[tokio::test]
+async fn typing_reaches_the_program_of_a_pane_tmux_put_in_view_mode() {
+    let s = Setup::new();
+    let c = s.client().await;
+    s.tmux.wait_prompt("main").expect("prompt");
+    s.type_line("echo RE''ADY");
+    s.wait_mirror(&c, "READY").await;
+    s.tmux.wait_prompt("main").expect("prompt");
+    // A command tmux runs for a hook fails: tmux shows `'...' returned 1`
+    // in the pane, in view mode, which takes the pane's keys. No Dreamer
+    // view draws that mode, so the pane would look as usual and be dead.
+    let _ = s
+        .tmux
+        .run(&["run-shell", "-b", "-t", "main", "echo relayout; exit 1"]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while pane_mode(&s) != "view-mode" {
+        assert!(Instant::now() < deadline, "tmux never entered view mode");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let text = |t: &str| Event::Text(api::TextInput { text: t.into() });
+    input(&c, text("echo TY''PED"), None).await.expect("text");
+    input(&c, key("Enter"), None).await.expect("enter");
+    s.wait_line("TYPED");
+    assert_eq!(pane_mode(&s), "");
+}
+
+#[tokio::test]
+async fn typing_leaves_a_pane_in_tmux_copy_mode_there() {
+    let s = Setup::new();
+    let c = s.client().await;
+    s.tmux.wait_prompt("main").expect("prompt");
+    s.type_line("echo RE''ADY");
+    s.wait_mirror(&c, "READY").await;
+    // Copy mode started on purpose, by another tmux client.
+    s.tmux
+        .run_checked(&["copy-mode", "-t", "main"])
+        .expect("copy mode");
+    assert_eq!(pane_mode(&s), "copy-mode");
+    input(&c, Event::Text(api::TextInput { text: "j".into() }), None)
+        .await
+        .expect("text");
+    assert_eq!(pane_mode(&s), "copy-mode");
+}

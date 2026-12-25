@@ -411,12 +411,20 @@ async fn dispatch(conn: &Connection, kind: &Kind) -> Result<Option<u32>, Command
         Kind::RenameSession(a) => ops::rename_session(conn, TmuxSessionId(a.session), &a.name)
             .await
             .map(|()| None),
-        Kind::SendInput(a) => ops::send_bytes(conn, TmuxPaneId(a.pane), &a.data)
-            .await
-            .map(|_| None),
-        Kind::SendKeys(a) => ops::send_keys(conn, TmuxPaneId(a.pane), &a.keys)
-            .await
-            .map(|()| None),
+        // A pane tmux has put in view mode gives its keys to the mode, not
+        // to its program: the mode is left first.
+        Kind::SendInput(a) => {
+            ops::leave_view_mode(conn, TmuxPaneId(a.pane)).await?;
+            ops::send_bytes(conn, TmuxPaneId(a.pane), &a.data)
+                .await
+                .map(|_| None)
+        }
+        Kind::SendKeys(a) => {
+            ops::leave_view_mode(conn, TmuxPaneId(a.pane)).await?;
+            ops::send_keys(conn, TmuxPaneId(a.pane), &a.keys)
+                .await
+                .map(|()| None)
+        }
         Kind::KillPane(a) => ops::kill_pane(conn, TmuxPaneId(a.pane))
             .await
             .map(|()| None),

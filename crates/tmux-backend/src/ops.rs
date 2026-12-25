@@ -583,6 +583,68 @@ pub async fn type_text(
     .map(drop)
 }
 
+/// The mode tmux puts a pane in to show a message of its own: the output
+/// of `run-shell`, or `'command' returned 1` when a hook's command fails.
+const VIEW_MODE: &str = "view-mode";
+
+/// Leave tmux's view mode on a pane, if the pane is in it, so that what
+/// is sent next reaches the pane's program: tmux gives a pane's keys to
+/// its mode, and a Dreamer view draws the program's screen, not the
+/// mode's. Returns the lines tmux was showing there, or `None` for a pane
+/// that was not in view mode. Any other mode (copy mode, a chooser) was
+/// started by someone and is left alone, as is one beneath the view mode.
+pub async fn leave_view_mode(
+    conn: &Connection,
+    target: TmuxPaneId,
+) -> Result<Option<Vec<String>>, CommandError> {
+    let mode = conn
+        .execute(
+            TmuxCommand::new("display-message")
+                .flag("-p")
+                .opt("-t", pane(target))
+                .format("#{pane_mode}"),
+        )
+        .await?;
+    if mode.first().map(first_line).as_deref() != Some(VIEW_MODE) {
+        return Ok(None);
+    }
+    // The mode can end between these commands (another client's `q`):
+    // tmux then refuses them, and there is nothing left to leave.
+    let gone = |r: Result<Vec<tmux_protocol::Response>, CommandError>| match r {
+        Err(CommandError::Failed { .. }) => Ok(None),
+        other => other.map(Some),
+    };
+    let shown = gone(
+        conn.execute(
+            TmuxCommand::new("capture-pane")
+                .flag("-p")
+                .flag("-M")
+                .opt("-t", pane(target)),
+        )
+        .await,
+    )?
+    .and_then(|r| {
+        r.first().map(|r| {
+            r.body
+                .iter()
+                .map(|l| String::from_utf8_lossy(l).trim_end().to_owned())
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+        })
+    })
+    .unwrap_or_default();
+    gone(
+        conn.execute(
+            TmuxCommand::new("send-keys")
+                .flag("-X")
+                .opt("-t", pane(target))
+                .arg("cancel"),
+        )
+        .await,
+    )?;
+    Ok(Some(shown))
+}
+
 /// Move a pane into window `target`, beside that window's active pane.
 /// Focus stays where it was. A window left with no panes closes.
 pub async fn join_pane(
