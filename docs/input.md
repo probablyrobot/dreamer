@@ -386,10 +386,24 @@ log ([daemon.md](daemon.md)), up to its last eight lines, because leaving
 the mode discards it. The `send_input` and `send_keys` actions leave view mode the
 same way, without the log line.
 
+Until then the message is not lost on the person at the desktop: the
+topology has the pane's `mode` and, for view mode, the same last lines
+as `mode_text` ([topology.md](topology.md)), and the desktop shows them
+in a banner over the pane, then the last of them in the tab strip for
+half a minute after the mode has ended
+([desktop.md](desktop.md#what-the-workspace-does-not-draw)).
+
 Only view mode is left. Copy mode, or a chooser, that another tmux client
 started on the pane stays, also when view mode was opened on top of it,
-and keys sent to the pane go to that mode, as tmux has it. Focus reports
-and the mouse do not leave view mode.
+and keys sent to the pane go to that mode, as tmux has it.
+
+Focus reports and the mouse do not leave a mode, and do not reach it
+either: while the topology has a pane in any mode, `terminal.input`
+sends nothing for a focus or mouse event and answers with 0 bytes. tmux
+would read a report's bytes as keys of the mode (its first, Escape,
+leaves a mode with tmux's emacs keys), and the program would not get the
+report in any case. A program that asked for focus reports is not told
+of a focus change made while its pane was in a mode.
 
 ## Automation and interaction leases
 

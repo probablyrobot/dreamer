@@ -171,13 +171,34 @@ in tmux), so those are not typed.
 Two things are tmux's own screens, not a program's output, so independent
 panes do not draw them:
 - windows with floating panes (`layout_supported: false`);
-- panes in a tmux-drawn mode such as copy mode or the choose tree,
-  started by another tmux client. The topology reports these as the pane's
-  `mode`.
+- panes in a tmux-drawn mode: copy mode or the choose tree, started by
+  another tmux client, or view mode, which tmux opens itself to show a
+  message. The topology reports these as the pane's `mode`.
 
 They are never hidden. An unsupported window shows a notice instead of a
-partial layout, and a pane in a mode gets a banner across its top. Both
-offer the fallback:
+partial layout, and a pane in a mode gets a banner across its top, over
+the program's screen, in this machine's windows and a host's alike.
+
+**A message from tmux (view mode).** tmux shows the output of
+`run-shell`, and `'command' returned 1` when a command it ran for a hook
+failed, over the window's active pane. The banner says "tmux is showing
+this over the pane, where Dreamer does not draw it. Typing in the pane
+dismisses it:" and then the end of what tmux shows: at most its last
+eight lines that are not empty. Typing in the pane leaves the mode and
+reaches the program ([input.md](input.md#a-pane-tmux-has-put-in-view-mode));
+tmux discards the message then, and the tab strip says its last line
+("tmux showed: …") for half a minute; the daemon's log has the same
+eight lines. With a daemon older than API 1.95 (a host
+not yet updated), the banner says only that tmux is showing a message.
+
+**Any other mode** is named in the banner ("tmux copy-mode is open in
+this pane; Dreamer does not draw tmux's own screens."). Keys typed in
+the pane go to that mode, as tmux has it.
+
+An unsupported window, and a pane in a mode other than view mode, offer
+the fallback, in a window of this machine. A host's tmux is not reached
+by a command run here, so a host's window has the notice or the banner
+without it:
 - **The attach command.** It targets the same tmux server and window, as
   an ordinary tmux client. It is built from the daemon's tmux options
   (`--tmux`, `-L`, or `--tmux-socket-path`). It uses ids (`'$SESSION:@WINDOW'`),
@@ -230,6 +251,9 @@ the coordinator show none: the host's events are not relayed.
   while panes resynchronize, or "N panes not updating; trying again"
   for panes that could not: each is started over after a second, then
   after longer waits, up to half a minute, until it follows again.
+  After a message tmux had put over a pane is gone
+  ([below](#what-the-workspace-does-not-draw)), the strip says its last
+  line, "tmux showed: 'layout.sh' returned 1", for half a minute.
 - **An agent asks.** When an agent wants to act in a pane or window it did
   not create, every window's tab strip shows the question, for example
   "pi asks to close window @3", with **Allow**, **Always here** (later

@@ -87,6 +87,7 @@ pub fn topology(endpoint: &str, tracker: &InventoryTracker) -> api::Topology {
                 title: p.title.clone(),
                 dead: p.dead,
                 mode: p.mode.clone(),
+                mode_text: p.mode_text.clone(),
                 // Retired with the harness drawer: never set.
                 drawer_of: None,
                 last: p.last,

@@ -585,7 +585,76 @@ pub async fn type_text(
 
 /// The mode tmux puts a pane in to show a message of its own: the output
 /// of `run-shell`, or `'command' returned 1` when a hook's command fails.
-const VIEW_MODE: &str = "view-mode";
+pub const VIEW_MODE: &str = "view-mode";
+
+/// How much of a view mode's text is kept to show a person: its last
+/// lines, since a failed command's status is the last one, each cut to a
+/// length a banner can hold.
+pub const VIEW_MODE_LINES: usize = 8;
+pub const VIEW_MODE_LINE_CHARS: usize = 200;
+
+/// The end of what a view mode shows ([`VIEW_MODE_LINES`] lines of at
+/// most [`VIEW_MODE_LINE_CHARS`] characters), from all its lines.
+pub fn view_mode_excerpt(lines: &[String]) -> Vec<String> {
+    lines[lines.len().saturating_sub(VIEW_MODE_LINES)..]
+        .iter()
+        .map(|l| match l.char_indices().nth(VIEW_MODE_LINE_CHARS) {
+            Some((at, _)) => format!("{}…", &l[..at]),
+            None => l.clone(),
+        })
+        .collect()
+}
+
+/// The lines a mode's screen shows, without the empty ones.
+fn mode_lines(r: &tmux_protocol::Response) -> Vec<String> {
+    r.body
+        .iter()
+        .map(|l| String::from_utf8_lossy(l).trim_end().to_owned())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+fn capture_mode(target: TmuxPaneId) -> TmuxCommand {
+    TmuxCommand::new("capture-pane")
+        .flag("-p")
+        .flag("-M")
+        .opt("-t", pane(target))
+}
+
+fn mode_of(target: TmuxPaneId) -> TmuxCommand {
+    TmuxCommand::new("display-message")
+        .flag("-p")
+        .opt("-t", pane(target))
+        .format("#{pane_mode}")
+}
+
+/// What tmux shows in the view mode of each of `panes`: the lines that
+/// are not empty, or `None` for a pane that is not in view mode (any
+/// more). Read in one batch, each pane's mode with its text, so that the
+/// text is never the program's screen taken for the mode's.
+pub async fn view_mode_text(
+    conn: &Connection,
+    panes: &[TmuxPaneId],
+) -> Result<Vec<Option<Vec<String>>>, CommandError> {
+    if panes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let batch = panes.iter().fold(Batch::new(), |b, p| {
+        b.push(mode_of(*p)).push(capture_mode(*p))
+    });
+    let r = match conn.execute(batch).await {
+        Ok(r) => r,
+        // A pane closed meanwhile: its command fails, and so the batch.
+        Err(CommandError::Failed { .. }) => return Ok(vec![None; panes.len()]),
+        Err(e) => return Err(e),
+    };
+    Ok(r.chunks(2)
+        .map(|pair| match pair {
+            [mode, text] if first_line(mode) == VIEW_MODE => Some(mode_lines(text)),
+            _ => None,
+        })
+        .collect())
+}
 
 /// Leave tmux's view mode on a pane, if the pane is in it, so that what
 /// is sent next reaches the pane's program: tmux gives a pane's keys to
@@ -597,14 +666,7 @@ pub async fn leave_view_mode(
     conn: &Connection,
     target: TmuxPaneId,
 ) -> Result<Option<Vec<String>>, CommandError> {
-    let mode = conn
-        .execute(
-            TmuxCommand::new("display-message")
-                .flag("-p")
-                .opt("-t", pane(target))
-                .format("#{pane_mode}"),
-        )
-        .await?;
+    let mode = conn.execute(mode_of(target)).await?;
     if mode.first().map(first_line).as_deref() != Some(VIEW_MODE) {
         return Ok(None);
     }
@@ -614,25 +676,9 @@ pub async fn leave_view_mode(
         Err(CommandError::Failed { .. }) => Ok(None),
         other => other.map(Some),
     };
-    let shown = gone(
-        conn.execute(
-            TmuxCommand::new("capture-pane")
-                .flag("-p")
-                .flag("-M")
-                .opt("-t", pane(target)),
-        )
-        .await,
-    )?
-    .and_then(|r| {
-        r.first().map(|r| {
-            r.body
-                .iter()
-                .map(|l| String::from_utf8_lossy(l).trim_end().to_owned())
-                .filter(|l| !l.is_empty())
-                .collect::<Vec<_>>()
-        })
-    })
-    .unwrap_or_default();
+    let shown = gone(conn.execute(capture_mode(target)).await)?
+        .and_then(|r| r.first().map(mode_lines))
+        .unwrap_or_default();
     gone(
         conn.execute(
             TmuxCommand::new("send-keys")
@@ -1679,7 +1725,21 @@ mod prefix_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{web_surface, web_url_allowed};
+    use super::{view_mode_excerpt, web_surface, web_url_allowed};
+
+    #[test]
+    fn a_view_mode_s_excerpt_is_its_last_lines_each_of_bounded_length() {
+        let lines: Vec<String> = (1..=20).map(|i| format!("line {i}")).collect();
+        let kept = view_mode_excerpt(&lines);
+        assert_eq!(kept.len(), 8);
+        assert_eq!((kept[0].as_str(), kept[7].as_str()), ("line 13", "line 20"));
+        assert_eq!(view_mode_excerpt(&lines[..2]), &lines[..2]);
+        assert!(view_mode_excerpt(&[]).is_empty());
+        // Cut by characters, never inside one.
+        let long = view_mode_excerpt(&["é".repeat(300), "é".repeat(200)]);
+        assert_eq!(long[0], format!("{}…", "é".repeat(200)));
+        assert_eq!(long[1], "é".repeat(200));
+    }
 
     #[test]
     fn a_web_pane_shows_only_page_urls() {

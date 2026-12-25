@@ -342,15 +342,14 @@ async fn left_view_mode(
         .map_err(|e| unavailable(tmux_backend::ops::failure_message(&e)))?;
     if let Some(lines) = shown {
         // The end of it: a failed command's status is its last line.
-        const KEPT: usize = 8;
-        let from = lines.len().saturating_sub(KEPT);
+        let lines = tmux_backend::ops::view_mode_excerpt(&lines);
         log::info(format!(
             "pane %{} was in tmux's view mode, which takes the pane's keys; left it to type. tmux showed: {}",
             pane.0,
             if lines.is_empty() {
                 "nothing".to_owned()
             } else {
-                lines[from..].join(" | ")
+                lines.join(" | ")
             }
         ));
     }
@@ -1576,14 +1575,27 @@ impl api::Service for DaemonService {
                 };
                 RpcError::new(c, e)
             })?;
-        let conn = self
+        let (conn, in_mode) = self
             .0
             .endpoint
             .lock()
             .await
             .as_ref()
-            .map(|e| e.conn.clone())
+            .map(|e| {
+                let mode = e.tracker.inventory().panes.get(&pane);
+                (e.conn.clone(), mode.is_some_and(|p| p.mode.is_some()))
+            })
             .ok_or_else(|| unavailable("endpoint not connected".into()))?;
+        // A focus or mouse report for a pane tmux has in a mode is not
+        // sent: tmux would read its bytes as keys of the mode (Escape
+        // leaves a mode with emacs keys, a digit opens a prompt on this
+        // client with vi keys), and the program would not get it anyway.
+        if !typed && in_mode {
+            return Ok(api::InputResult {
+                bytes: 0,
+                batches: 0,
+            });
+        }
         let batches = if bytes.is_empty() {
             0
         } else {

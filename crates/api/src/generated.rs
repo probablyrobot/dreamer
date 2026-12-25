@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 94;
+pub const PROTOCOL_MINOR: u32 = 95;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -1854,6 +1854,9 @@ pub struct Pane {
     /// This pane was its window's active pane before the one that is active now (tmux's `{last}` pane). Since API 1.94.
     #[prost(bool, tag = "21")]
     pub last: bool,
+    /// For a pane whose mode is view-mode (tmux's own message over the pane: the output of run-shell, or 'command' returned 1 when a command tmux ran for a hook failed): the end of what tmux shows there, at most its last 8 lines that are not empty, each cut to 200 characters. Empty for a pane in no mode or another one. Typed input leaves view mode (terminal.input), and this empties with it. Since API 1.95.
+    #[prost(string, repeated, tag = "22")]
+    pub mode_text: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]

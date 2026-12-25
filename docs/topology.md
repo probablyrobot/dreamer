@@ -13,6 +13,16 @@ daemon last read them from tmux:
 - panes have their cell rectangle in the window, process, title, and
   process generation; `active` marks the window's active pane and `last`
   the one that was active before it (tmux's last pane);
+- a pane tmux has in a mode of its own (copy mode, the choose tree, view
+  mode) has `mode`, tmux's name for it. For `view-mode`, in which tmux
+  shows the output of `run-shell` or that a hook's command failed
+  (`'command' returned 1`), `mode_text` has the end of what tmux shows:
+  at most its last 8 lines that are not empty, each cut to 200
+  characters (API 1.95). It is read when the daemon re-reads tmux, so a
+  line tmux adds to a mode that is already open appears with the next
+  change. Typing leaves view mode
+  ([input.md](input.md#a-pane-tmux-has-put-in-view-mode)), and both
+  fields empty;
 - `Session.holding` and `Pane.drawer_of` are reserved: they described
   the harness drawer, which was removed, and are never set;
 - a pane whose program is a registered app host (a package started with
