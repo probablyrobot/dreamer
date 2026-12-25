@@ -413,6 +413,9 @@ pub(crate) fn launch_on(
         .env("DREAMER_DESKTOP_STATE_DIR", dir.join("desktop"))
         .env("DREAMER_CONFIG_DIR", &config)
         .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+        // A scene's desktop is killed when the scene ends: nothing opens
+        // it again.
+        .env("DREAMER_NO_REOPEN", "1")
         .spawn()
         .map_err(|e| format!("dreamer: {e}"))?;
     if !scene.after.is_empty() {

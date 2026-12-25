@@ -11,6 +11,12 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+- On Linux the renderer places runs of plain text without shaping them, as
+  it has on macOS since 0.27.0. On a Ryzen 9 3900X with an RTX 2070 at
+  5120x2160, with 15 of 16 panes printing text, the terminal's paint per
+  frame (p95) went from 34 to 23 ms on Wayland and from 19 to 13 ms on
+  X11, and a key's echo from 73 to 45 ms and from 43 to 34 ms.
+  `DREAMER_RENDER_ASCII=off` shapes every run as before (#488).
 - A message tmux puts over a pane is shown. tmux shows the output of
   `run-shell`, and `'…' returned 1` when a command it ran for a hook
   failed, in the window's active pane, in its view mode, which the
@@ -71,12 +77,14 @@ Internal:
 
 - `cargo xtask gate linux-desktop --headless` runs the Linux desktop gate
   on a display of its own: a headless sway with its own Xwayland, drawn
-  by the machine's GPU. The session can be locked or in use, and nobody
-  needs to be logged in. Its report is `<commit>-headless.json`, and says
-  so. `cargo xtask headless-display -- COMMAND` runs any command there,
+  by the machine's GPU, so the session can be locked or in use. Its
+  report is `<commit>-headless.json`, and says so. `cargo xtask headless-display -- COMMAND` runs any command there,
   such as the GUI bench, whose result then names the display.
   `cargo xtask screenshot` and the gate's web runs capture under sway as
   well as Hyprland (#898).
+- A scene's desktop (`cargo xtask screenshot`, the gates' web runs) is not
+  reopened after the scene ends. Each web run of the Linux desktop gate
+  left a desktop, its daemon and its Dreamer Web processes running (#899).
 - Tests with a real daemon and tmux cover a pane's feed that gives up
   resynchronizing and follows again (`DREAMER_TEST_LOSE_FEEDS` makes the
   daemon lose each subscription before its checkpoint), and a view's
