@@ -55,8 +55,8 @@ on Linux, and before a release.
    color. On X11 the page is Chromium's own child window; on Wayland it is
    a subsurface the compositor draws. The captures are
    `target/gate/linux-desktop/web-pane-wayland.png` and
-   `web-pane-x11.png`. Without CEF, outside Hyprland (captures use
-   `hyprctl` and `grim`), with the display asleep, or with the session
+   `web-pane-x11.png`. Without CEF, outside Hyprland and sway (captures
+   use `hyprctl` or `swaymsg`, and `grim`), with the display asleep, or with the session
    locked (a capture would show the lock screen), the `web` runs are
    reported as NOT RUN. `cargo xtask screenshot --scene web-pane [--x11]`
    makes the same capture alone.
@@ -102,6 +102,43 @@ cargo xtask gate linux-desktop
 
 The windows open on the machine's own screen. The report records
 `"remote": true` and the compositor found from the running processes.
+
+### On a headless display
+
+```sh
+cargo xtask gate linux-desktop --headless
+```
+
+runs every check on a display of the gate's own. Nothing opens in your
+session, so it can be locked, its monitor asleep, or in use. The same
+command works from a shell with none of the session's variables, such as
+an SSH login, as long as `XDG_RUNTIME_DIR` is set (sway puts its sockets
+there).
+
+- **What draws.** The gate starts [sway](https://swaywm.org) on wlroots'
+  headless backend (`WLR_BACKENDS=headless`): one 1920x1200 output at
+  scale 1 with no monitor behind it, no input device, its own Wayland
+  socket, and its own Xwayland for the X11 runs. The machine's GPU draws,
+  through its Vulkan driver, as in a session. The gate stops sway at the
+  end.
+- **What it needs.** `sway`, `Xwayland`, and for the web runs `grim`
+  (Arch: `sway xorg-xwayland grim`). It does not matter which desktop the
+  machine itself runs.
+- **Captures.** The web runs find Dreamer's window in sway's tree
+  (`swaymsg -t get_tree`) where a Hyprland session uses `hyprctl`. The
+  lock and sleep checks do not apply: a headless output has neither.
+- **The report** is `target/gate/linux-desktop/<commit>-headless.json`,
+  beside a real display's and never over it, with
+  `"headless": "sway version 1.12, headless"` (null in a session's
+  report) and `"compositor": "sway"`. The captures are
+  `web-pane-wayland-headless.png` and `web-pane-x11-headless.png`.
+
+A headless run is its own kind of evidence. It shows that the app
+presents frames, takes input, and draws pages under a Wayland compositor
+and under Xwayland on this machine's GPU. It does not show a monitor:
+scaling other than 1, a display's refresh, the session's own compositor,
+or what a person sees. Before a release, run the gate once in a session
+too.
 
 ## Build packages
 

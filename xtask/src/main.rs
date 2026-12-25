@@ -13,6 +13,7 @@ mod fresh;
 mod gate;
 mod guest;
 mod headless;
+mod headless_display;
 mod hooks;
 mod icons;
 mod manifest;
@@ -74,7 +75,7 @@ commands:
   scenes [NAME]                open the design review's reference scenes in both skins, to capture
   screenshot [--scene NAME] [--skin dark|light] [--settings YAML] [--x11]
                                capture Dreamer's own window in a reference scene (macOS; Linux under Hyprland)
-  gate linux-desktop [--allow-missing wayland|x11]
+  gate linux-desktop [--headless] [--allow-missing wayland|x11]
                                real-display smoke on a Linux desktop (second machine)
   gate [mac|linux] [--staged|--full]
                                run the local verification gate (pre-commit: --staged)
