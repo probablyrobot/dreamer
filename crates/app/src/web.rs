@@ -2876,7 +2876,10 @@ mod engine {
         })
         .detach();
         // CEF asks for its work (with a delay) from any thread; it runs
-        // here, on the main thread, between GPUI's own events.
+        // here, on the main thread, between GPUI's own events, and
+        // outside any update: Chromium's work can send an event to the
+        // application (a key the page left for the menu bar), and GPUI
+        // must be free to be called back for it (#888).
         cx.spawn(async move |cx| {
             let ex = cx.background_executor().clone();
             loop {
@@ -2890,7 +2893,7 @@ mod engine {
                     ex.timer(Duration::from_millis(d as u64).min(MAX_PUMP_DELAY))
                         .await;
                 }
-                cx.update(|_| web_engine::do_work());
+                web_engine::do_work();
                 if !web_engine::started() {
                     return;
                 }

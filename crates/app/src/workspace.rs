@@ -312,6 +312,9 @@ pub(crate) struct Workspace {
     area: Option<(u32, u32)>,
     requested: Option<(u32, u32, u32)>,
     size_pending: bool,
+    /// Counts the size requests followed up ([`Workspace::check_size`]):
+    /// only the latest is.
+    size_checks: u64,
     /// When a person last turned to this window or pressed a key or a
     /// button in it: the view in use takes a tmux window's size over from
     /// another desktop showing it.
@@ -416,10 +419,66 @@ struct Drag {
     throttling: bool,
 }
 
-/// How long after a size request tmux's answer is looked at, and how many
-/// times an unanswered request is sent again.
+/// How long after a size request tmux's answer is looked at, how many
+/// times a request tmux has not honored is sent again at that pace (and
+/// said in the log), and the longest wait between the later ones.
 const SIZE_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
-const SIZE_RETRIES: u8 = 3;
+const SIZE_RETRIES: u32 = 3;
+const SIZE_CHECK_MAX: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The status strip's words for panes whose view is not current: `behind`
+/// are resynchronizing, `gave_up` could not and are tried again now and
+/// then. `None` when every pane follows.
+fn panes_behind(behind: usize, gave_up: usize) -> Option<String> {
+    let panes = |n: usize| match n {
+        1 => "1 pane".to_owned(),
+        n => format!("{n} panes"),
+    };
+    match (behind, gave_up) {
+        (0, 0) => None,
+        (b, 0) => Some(format!("{} catching up", panes(b))),
+        (0, g) => Some(format!("{} not updating; trying again", panes(g))),
+        (b, g) => Some(format!(
+            "{} catching up, {} not updating; trying again",
+            panes(b),
+            panes(g)
+        )),
+    }
+}
+
+/// How long after the size request numbered `tries` (from 0) tmux's
+/// answer is looked at: [`SIZE_CHECK`] for the first and its
+/// [`SIZE_RETRIES`] repeats, then twice as long each time, up to
+/// [`SIZE_CHECK_MAX`]. A host that keeps failing the request is asked
+/// twice a minute, not every second.
+fn size_wait(tries: u32) -> std::time::Duration {
+    let doubled = tries.saturating_sub(SIZE_RETRIES).min(16);
+    SIZE_CHECK.saturating_mul(1 << doubled).min(SIZE_CHECK_MAX)
+}
+
+/// Whether the size `asked` of a tmux window is asked for again, given
+/// the size the topology shows for the window (`None`: it shows no such
+/// window) and the daemon's answer to the last request (`None`: none yet).
+///
+/// Not when tmux shows the size, and not when another view owns the
+/// window's size: this view then asks in vain, and the daemon keeps its
+/// size for when the owner lets go. A request that failed is repeated,
+/// since nothing remembers it; so is one tmux was given but does not show.
+fn size_again(
+    shown: Option<(u32, u32)>,
+    asked: (u32, u32),
+    answer: Option<replica::topology::SizeAnswer>,
+) -> bool {
+    use replica::topology::SizeAnswer;
+    if shown == Some(asked) {
+        return false;
+    }
+    match answer {
+        Some(SizeAnswer::Follows) => false,
+        Some(SizeAnswer::Failed) => true,
+        Some(SizeAnswer::Applied) | None => shown.is_some(),
+    }
+}
 /// How long after a key, a click, or turning to the window its view counts
 /// as the one in use.
 const IN_USE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -456,6 +515,7 @@ impl Workspace {
             area: None,
             requested: None,
             size_pending: false,
+            size_checks: 0,
             used: None,
             origin: None,
             cell: None,
@@ -533,7 +593,7 @@ impl Workspace {
         ws._activation = Some(cx.observe_window_activation(window, |ws, window, cx| {
             if window.is_window_active() {
                 crate::prefix::refresh(cx, &ws.via);
-                ws.turned_to();
+                ws.turned_to(cx);
             }
         }));
         if window.is_window_active() {
@@ -782,12 +842,13 @@ impl Workspace {
     /// A person turned to this window: it sizes the tmux window it shows
     /// from now on, whichever desktop sized it before. Another desktop
     /// showing the window keeps its own size and draws what fits.
-    fn turned_to(&mut self) {
+    fn turned_to(&mut self, cx: &mut Context<Self>) {
         self.used = Some(std::time::Instant::now());
         if let (Some((cols, rows)), Some(window)) = (self.area, self.active_window().map(|w| w.id))
         {
             self.requested = Some((window, cols, rows));
             self.topology.size_window(window, cols, rows, true);
+            self.check_size(window, cols, rows, cx);
         }
     }
 
@@ -824,7 +885,7 @@ impl Workspace {
                 if ws.requested != Some((window, cols, rows)) {
                     ws.requested = Some((window, cols, rows));
                     ws.topology.size_window(window, cols, rows, ws.in_use());
-                    ws.check_size(window, cols, rows, SIZE_RETRIES, cx);
+                    ws.check_size(window, cols, rows, cx);
                 }
             });
         })
@@ -835,29 +896,58 @@ impl Workspace {
     /// view keeps it, so a request that tmux never applied (it failed, or
     /// came before tmux knew the window) would leave the window at the
     /// size it was made with. A moment later, if this is still the size
-    /// wanted and tmux still shows another, ask again, at most `left`
-    /// times: a view that does not own the window's size asks in vain,
-    /// and must not keep asking.
-    fn check_size(&mut self, window: u32, cols: u32, rows: u32, left: u8, cx: &mut Context<Self>) {
-        if left == 0 {
-            return;
-        }
+    /// wanted and tmux still shows another, ask again, and go on asking,
+    /// less and less often ([`size_wait`]), until tmux shows the size, the
+    /// view wants another, or another view turns out to own the window's
+    /// size ([`size_again`]).
+    fn check_size(&mut self, window: u32, cols: u32, rows: u32, cx: &mut Context<Self>) {
+        self.size_checks += 1;
+        self.check_size_after(window, cols, rows, 0, self.size_checks, cx);
+    }
+
+    /// [`Workspace::check_size`]'s follow-up numbered `tries`, of the
+    /// request counted `check`.
+    fn check_size_after(
+        &mut self,
+        window: u32,
+        cols: u32,
+        rows: u32,
+        tries: u32,
+        check: u64,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SIZE_CHECK).await;
+            cx.background_executor().timer(size_wait(tries)).await;
             let _ = this.update(cx, |ws, cx| {
+                if ws.size_checks != check || ws.requested != Some((window, cols, rows)) {
+                    return;
+                }
                 let shown = ws
                     .current
                     .as_ref()
                     .and_then(|t| t.windows.iter().find(|w| w.id == window))
                     .map(|w| (w.width, w.height));
-                let wanted = ws.requested == Some((window, cols, rows));
-                if wanted && shown.is_some_and(|s| s != (cols, rows)) {
+                let answer = ws.topology.size_answer(window);
+                if !size_again(shown, (cols, rows), answer) {
+                    return;
+                }
+                // Said while it is news; the later requests are quiet.
+                if tries < SIZE_RETRIES {
                     eprintln!(
                         "dreamer: tmux window @{window} is still {shown:?}, not the {cols}x{rows} asked for; asking again"
                     );
-                    ws.topology.size_window(window, cols, rows, false);
-                    ws.check_size(window, cols, rows, left - 1, cx);
+                } else if tries == SIZE_RETRIES {
+                    eprintln!(
+                        "dreamer: tmux window @{window} is still {shown:?}, not the {cols}x{rows} asked for; asking again, less often from now on"
+                    );
                 }
+                // A request that failed took nothing over, so it is made
+                // again as it was; any other must not take the window
+                // from the view that has it since.
+                let claim =
+                    answer == Some(replica::topology::SizeAnswer::Failed) && ws.in_use();
+                ws.topology.size_window(window, cols, rows, claim);
+                ws.check_size_after(window, cols, rows, tries + 1, check, cx);
             });
         })
         .detach();
@@ -3495,21 +3585,15 @@ impl Render for Workspace {
                 TopologyStatus::CannotStart(why) => Some(why),
                 TopologyStatus::Connecting => Some("connecting…".to_owned()),
                 TopologyStatus::Following => {
-                    let behind = self
-                        .panes
-                        .values()
-                        .filter_map(PaneView::shell)
-                        .filter(|s| {
-                            s.read(cx)
-                                .feed
-                                .as_ref()
-                                .is_some_and(|f| f.status() != FeedStatus::Following)
-                        })
-                        .count();
-                    (behind > 0).then(|| match behind {
-                        1 => "1 pane catching up".to_owned(),
-                        n => format!("{n} panes catching up"),
-                    })
+                    let (mut behind, mut gave_up) = (0, 0);
+                    for s in self.panes.values().filter_map(PaneView::shell) {
+                        match s.read(cx).feed.as_ref().map(|f| f.status()) {
+                            None | Some(FeedStatus::Following) => {}
+                            Some(FeedStatus::UnableToCatchUp(_)) => gave_up += 1,
+                            Some(_) => behind += 1,
+                        }
+                    }
+                    panes_behind(behind, gave_up)
                 }
             }
         };
@@ -7371,6 +7455,50 @@ fn server_age(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_size_tmux_does_not_show_is_asked_for_again_unless_another_view_owns_it() {
+        use replica::topology::SizeAnswer::{Applied, Failed, Follows};
+        let (asked, other) = ((608, 117), Some((80, 24)));
+        // tmux shows it: done, whatever was answered.
+        assert!(!size_again(Some(asked), asked, Some(Failed)));
+        // A request that failed is made again, even for a window the
+        // topology does not show (yet).
+        assert!(size_again(other, asked, Some(Failed)));
+        assert!(size_again(None, asked, Some(Failed)));
+        // Given to tmux, or not answered yet, and tmux shows another size.
+        assert!(size_again(other, asked, Some(Applied)));
+        assert!(size_again(other, asked, None));
+        assert!(!size_again(None, asked, None));
+        // Another view sizes the window: this one stops asking.
+        assert!(!size_again(other, asked, Some(Follows)));
+    }
+
+    #[test]
+    fn size_requests_never_stop_but_come_at_most_twice_a_minute_in_the_end() {
+        for tries in 0..=SIZE_RETRIES {
+            assert_eq!(size_wait(tries), SIZE_CHECK);
+        }
+        assert_eq!(size_wait(SIZE_RETRIES + 1), SIZE_CHECK * 2);
+        assert_eq!(size_wait(SIZE_RETRIES + 2), SIZE_CHECK * 4);
+        assert_eq!(size_wait(SIZE_RETRIES + 5), SIZE_CHECK_MAX);
+        assert_eq!(size_wait(u32::MAX), SIZE_CHECK_MAX);
+    }
+
+    #[test]
+    fn the_strip_tells_panes_that_gave_up_from_panes_catching_up() {
+        assert_eq!(panes_behind(0, 0), None);
+        assert_eq!(panes_behind(1, 0).as_deref(), Some("1 pane catching up"));
+        assert_eq!(panes_behind(2, 0).as_deref(), Some("2 panes catching up"));
+        assert_eq!(
+            panes_behind(0, 2).as_deref(),
+            Some("2 panes not updating; trying again")
+        );
+        assert_eq!(
+            panes_behind(1, 1).as_deref(),
+            Some("1 pane catching up, 1 pane not updating; trying again")
+        );
+    }
 
     #[test]
     fn a_topology_from_another_run_of_the_tmux_server_ends_what_a_window_shows() {
