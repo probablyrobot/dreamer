@@ -129,9 +129,17 @@ there).
   lock and sleep checks do not apply: a headless output has neither.
 - **The report** is `target/gate/linux-desktop/<commit>-headless.json`,
   beside a real display's and never over it, with
-  `"headless": "sway version 1.12, headless"` (null in a session's
+  `"headless": "sway version 1.12, headless, 1920x1200"` (null in a session's
   report) and `"compositor": "sway"`. The captures are
   `web-pane-wayland-headless.png` and `web-pane-x11-headless.png`.
+
+`cargo xtask headless-display -- COMMAND [ARGS]` runs any other command
+on such a display, for example `cargo xtask headless-display -- cargo
+xtask screenshot --scene web-pane` or `... -- cargo xtask bench gui
+--load text`. A bench result from it says so (`"headless"` under
+`hardware`): the output is 1920x1200, and on Wayland the window has no
+keyboard focus there, so its numbers compare only with other headless
+runs on the same machine.
 
 A headless run is its own kind of evidence. It shows that the app
 presents frames, takes input, and draws pages under a Wayland compositor

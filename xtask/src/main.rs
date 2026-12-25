@@ -77,6 +77,8 @@ commands:
                                capture Dreamer's own window in a reference scene (macOS; Linux under Hyprland)
   gate linux-desktop [--headless] [--allow-missing wayland|x11]
                                real-display smoke on a Linux desktop (second machine)
+  headless-display -- COMMAND [ARGS]
+                               run a command on a headless display of its own (Linux: sway, its own Xwayland)
   gate [mac|linux] [--staged|--full]
                                run the local verification gate (pre-commit: --staged)
 ";
@@ -91,6 +93,7 @@ fn main() -> ExitCode {
         Some("deps") => deps::run(&args[1..]),
         Some("web") => web::run(&args[1..]),
         Some("headless") => headless::run(&args[1..]),
+        Some("headless-display") => headless_display::run(&args[1..]),
         Some("hooks") => hooks::run(&args[1..]),
         Some("gate") if args.get(1).map(String::as_str) == Some("linux-desktop") => {
             desktop::run(&args[2..])

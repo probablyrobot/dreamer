@@ -21,12 +21,46 @@ const MODE: &str = "1920x1200";
 
 /// The gate, with `args`, inside a headless sway started for it.
 pub(crate) fn run_inside(args: &[String]) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut inner = vec!["gate".to_owned(), "linux-desktop".to_owned()];
+    inner.extend(args.iter().cloned());
+    if with_display(exe.as_os_str(), &inner)? {
+        Ok(())
+    } else {
+        // The inner run printed its problems.
+        Err("linux-desktop --headless: not every run passed".into())
+    }
+}
+
+/// `cargo xtask headless-display -- COMMAND [ARGS]`: any command on a
+/// headless display of its own, such as `cargo xtask bench gui` or
+/// `cargo xtask screenshot`. Exits 1 when the command did not succeed.
+pub fn run(args: &[String]) -> Result<(), String> {
+    const USAGE: &str = "usage: cargo xtask headless-display -- COMMAND [ARGS]";
+    let command = match args {
+        [sep, command @ ..] if sep == "--" && !command.is_empty() => command,
+        _ => return Err(USAGE.into()),
+    };
+    if !cfg!(target_os = "linux") {
+        return Err("headless-display runs on Linux".into());
+    }
+    if !with_display(std::ffi::OsStr::new(&command[0]), &command[1..])? {
+        // The command said why itself.
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// `program` with `args` inside a headless sway started for it and
+/// stopped afterwards. Whether the command succeeded; an error is the
+/// display's, or that the command could not be started.
+fn with_display(program: &std::ffi::OsStr, args: &[String]) -> Result<bool, String> {
     if std::env::var_os(NAMED).is_some_and(|v| !v.is_empty()) {
-        return Err("linux-desktop: already inside a headless display".into());
+        return Err("already inside a headless display".into());
     }
     let version = capture("sway", &["--version"]).ok_or(
-        "linux-desktop --headless needs sway (and Xwayland, grim) installed: \
-         it draws the gate's windows on a display of its own",
+        "a headless display needs sway (and Xwayland, grim) installed: \
+         it draws the windows on a display of its own",
     )?;
     let dir = crate::util::cargo_target(&repo_root()).join("gate/linux-desktop/headless");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -62,9 +96,13 @@ pub(crate) fn run_inside(args: &[String]) -> Result<(), String> {
         sway.env_remove(name);
     }
     let mut sway = sway.spawn().map_err(|e| format!("sway: {e}"))?;
-    let result = started(&mut sway, &ready, &dir).and_then(|at| gate(args, &at, &version));
-    stop(&mut sway, result.as_ref().ok().map(|at| at.sock.as_str()));
-    result.and_then(|at| at.result)
+    let at = started(&mut sway, &ready, &dir);
+    let result = at
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|at| command(program, args, at, &version));
+    stop(&mut sway, at.as_ref().ok().map(|at| at.sock.as_str()));
+    result
 }
 
 /// The session's own display and compositor, which nothing inside the
@@ -81,7 +119,6 @@ struct At {
     wayland: String,
     x11: String,
     sock: String,
-    result: Result<(), String>,
 }
 
 /// Wait for sway to say where it listens.
@@ -101,12 +138,7 @@ fn started(sway: &mut Child, ready: &Path, dir: &Path) -> Result<At, String> {
             if x11.is_empty() {
                 return Err("sway started without Xwayland: is Xwayland installed?".into());
             }
-            return Ok(At {
-                wayland,
-                x11,
-                sock,
-                result: Ok(()),
-            });
+            return Ok(At { wayland, x11, sock });
         }
         let ended = sway.try_wait().ok().flatten();
         if ended.is_some() || Instant::now() > deadline {
@@ -122,38 +154,32 @@ fn started(sway: &mut Child, ready: &Path, dir: &Path) -> Result<At, String> {
     }
 }
 
-/// The gate itself, with the headless display as its session.
-fn gate(args: &[String], at: &At, version: &str) -> Result<At, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(exe);
-    cmd.args(["gate", "linux-desktop"]).args(args);
+/// The command, with the headless display as its session. Whether it
+/// succeeded.
+fn command(
+    program: &std::ffi::OsStr,
+    args: &[String],
+    at: &At,
+    version: &str,
+) -> Result<bool, String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
     for name in SESSION {
         cmd.env_remove(name);
     }
     println!(
-        "linux-desktop: headless: {version}, Wayland {}, X11 {}",
+        "headless display: {version}, Wayland {}, X11 {}",
         at.wayland, at.x11
     );
-    let status = cmd
-        .env("WAYLAND_DISPLAY", &at.wayland)
+    cmd.env("WAYLAND_DISPLAY", &at.wayland)
         .env("DISPLAY", &at.x11)
         .env("SWAYSOCK", &at.sock)
         .env("XDG_CURRENT_DESKTOP", "sway")
         .env("XDG_SESSION_TYPE", "wayland")
-        .env(NAMED, format!("{version}, headless"))
+        .env(NAMED, format!("{version}, headless, {MODE}"))
         .status()
-        .map_err(|e| format!("xtask: {e}"))?;
-    Ok(At {
-        wayland: at.wayland.clone(),
-        x11: at.x11.clone(),
-        sock: at.sock.clone(),
-        result: if status.success() {
-            Ok(())
-        } else {
-            // The inner run printed its problems.
-            Err("linux-desktop --headless: not every run passed".into())
-        },
-    })
+        .map(|s| s.success())
+        .map_err(|e| format!("{}: {e}", program.to_string_lossy()))
 }
 
 /// Ask sway to exit; end it if it does not.

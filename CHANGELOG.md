@@ -73,8 +73,10 @@ Internal:
   on a display of its own: a headless sway with its own Xwayland, drawn
   by the machine's GPU. The session can be locked or in use, and nobody
   needs to be logged in. Its report is `<commit>-headless.json`, and says
-  so. `cargo xtask screenshot` and the gate's web runs capture under sway
-  as well as Hyprland (#898).
+  so. `cargo xtask headless-display -- COMMAND` runs any command there,
+  such as the GUI bench, whose result then names the display.
+  `cargo xtask screenshot` and the gate's web runs capture under sway as
+  well as Hyprland (#898).
 - Tests with a real daemon and tmux cover a pane's feed that gives up
   resynchronizing and follows again (`DREAMER_TEST_LOSE_FEEDS` makes the
   daemon lose each subscription before its checkpoint), and a view's
