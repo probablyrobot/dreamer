@@ -63,18 +63,46 @@ on Linux, and before a release.
 8. Last, when `cargo xtask deps web` has provisioned the pinned CEF,
    builds the app with web panes and the Dreamer Web component
    (`cargo xtask web bundle`, which also checks that the component draws
-   a page offscreen), adds the component to the scene's own data
-   directory, and, on each backend, opens a one-color
-   page in a pane beside a terminal (the `web-pane` scene) and captures
-   Dreamer's window: the run passes only if the capture shows the page's
-   color. On X11 the page is Chromium's own child window; on Wayland it is
-   a subsurface the compositor draws. The captures are
-   `target/gate/linux-desktop/web-pane-wayland.png` and
-   `web-pane-x11.png`. Without CEF, outside Hyprland and sway (captures
-   use `hyprctl` or `swaymsg`, and `grim`), with the display asleep, or with the session
-   locked (a capture would show the lock screen), the `web` runs are
-   reported as NOT RUN. `cargo xtask screenshot --scene web-pane [--x11]`
-   makes the same capture alone.
+   a page offscreen) and runs, on each backend, the web smoke the macOS
+   gate runs ([desktop-internals.md](desktop-internals.md#web-pane-check)),
+   with Linux's shortcuts: Dreamer Web added the five ways
+   (`--smoke-web-install`), a page drawn and moved with its pane, input
+   in the page, a web app, the browser, an agent's page tools, a
+   WebAssembly page, a page that ends or stops responding, pages through
+   a host, and `web.color`. On X11 the page is Chromium's own child
+   window, and the smoke moves the pointer and presses buttons and keys
+   through the X server's XTEST extension; on Wayland the page is a
+   subsurface the compositor draws, and the mouse and keys are given to
+   Dreamer's window, which passes them on. Each group of checks is a run
+   of its own (`web install`, `web page`, `web input`, `web app`,
+   `web browser`, `web inspect`, `web wasm`, `web recovery`, `web host`,
+   `web color`), printed with the number of checks that passed. A check
+   that cannot be made on a backend is printed under its group as
+   `NOT RUN:` with what it is and why, and is in the group's output in
+   the report; it does not fail the gate. These are not made:
+   - on both backends, an input method's composition, and Display P3's
+     red beyond sRGB (Linux draws windows without color management);
+   - on Wayland, back and forward by the mouse's side buttons, which the
+     pane does not pass on to the page;
+   - on X11, Dreamer's shortcuts from inside a page, which are not
+     passed on from the page's own window, and with them the browser's
+     checks, which are driven by those shortcuts; a click in the page
+     focusing its pane, when the X server's keyboard focus stays with
+     Dreamer's window after the click (the pane is then focused as a
+     click on a pane does, and typing is still checked); and a frozen
+     page's timer going on at its pace once the page runs again, when it
+     stays slowed;
+   - the WebAssembly page, on a machine without the Rust target
+     `wasm32-unknown-unknown`.
+
+   The captures and `checks.txt` are kept in
+   `target/gate/linux-desktop/web-wayland/` and `web-x11/`. Without CEF,
+   outside Hyprland and sway (captures use `hyprctl` or `swaymsg`, and
+   `grim`), with the display asleep, or with the session locked (a
+   capture would show the lock screen), one `web` run is reported as NOT
+   RUN, which leaves the evidence incomplete as a window that does not
+   refresh does. `cargo xtask web smoke [--x11]` runs the smoke alone,
+   keeping its captures in `target/web-smoke/`.
 9. Writes `target/gate/linux-desktop/<commit>.json` (the commit's first
    12 characters) with distribution,
    kernel, desktop, session type, compositor, which X server answered the
@@ -143,13 +171,15 @@ there).
 - **Captures.** The web runs find Dreamer's window in sway's tree
   (`swaymsg -t get_tree`) where a Hyprland session uses `hyprctl`. The
   lock and sleep checks do not apply: a headless output has neither.
+- **Input.** The display has no pointer or keyboard, so the web smoke's
+  clicks and keys are what a session's are made of too: events given to
+  Dreamer's window on Wayland, and XTEST's on the display's Xwayland.
 - **The report** is `target/gate/linux-desktop/<commit>-headless.json`,
   beside a real display's and never over it, with
   `"headless": "sway version 1.12, headless, 1920x1200"` (null in a session's
-  report) and `"compositor": "sway"`. The captures are
-  `web-pane-wayland-headless.png` and `web-pane-x11-headless.png`, and
-  the preview images are in `preview-wayland-headless/` and
-  `preview-x11-headless/`.
+  report) and `"compositor": "sway"`. The web smoke's captures are in
+  `web-wayland-headless/` and `web-x11-headless/`, and the preview
+  images are in `preview-wayland-headless/` and `preview-x11-headless/`.
 
 `cargo xtask headless-display -- COMMAND [ARGS]` runs any other command
 on such a display, for example `cargo xtask headless-display -- cargo

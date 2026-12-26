@@ -17,7 +17,7 @@ path = "src/main.rs"
 # install` puts it (see crates/web-component). On macOS the build needs
 # `cargo xtask deps web`; on Linux it needs nothing more (libcef.so is not
 # linked).
-web = ["web-engine/engine", "dep:futures-lite"]
+web = ["web-engine/engine", "dep:futures-lite", "dep:x11rb"]
 
 [dependencies]
 environment.workspace = true
@@ -47,6 +47,9 @@ objc2-foundation = { version = "0.3.2", features = ["NSDictionary", "NSString", 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 raw-window-handle = "0.6.2"
+# The web smoke's clicks and keys on X11, through the X server (XTEST).
+# Already in the lock: the toolkit and the web engine use it.
+x11rb = { version = "0.13.2", features = ["xtest"], optional = true }
 
 [lints]
 workspace = true

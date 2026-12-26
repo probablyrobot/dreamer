@@ -11,7 +11,9 @@
 //!   web install`, into `web/` of your Dreamer data directory.
 //! - `cargo xtask web smoke` builds both and runs the gate's web pane
 //!   check ([`smoke`]) alone, with the component added from a web pane
-//!   into a private data directory.
+//!   into a private data directory. On Linux it runs the same check
+//!   ([`smoke_on`]) on the session's Wayland display, or with `--x11` on
+//!   its X server, as `cargo xtask gate linux-desktop` does.
 //!
 //! `cargo xtask package` makes the same two things for a release, as two
 //! artifacts: the base zip and [`zip_component`]'s. The pinned CEF
@@ -46,7 +48,7 @@ pub const LINUX_TARGET: &str = "x86_64-unknown-linux-gnu";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     const USAGE: &str =
-        "usage: cargo xtask web bundle [--release] [--install] | web smoke [--packaged]";
+        "usage: cargo xtask web bundle [--release] [--install] | web smoke [--packaged] [--x11]";
     let mut profile = Profile::Debug;
     let mut install = false;
     let smoke_too = match args {
@@ -61,20 +63,37 @@ pub fn run(args: &[String]) -> Result<(), String> {
             false
         }
         [cmd] if cmd == "smoke" => true,
+        [cmd, flag] if cmd == "smoke" && flag == "--x11" && cfg!(target_os = "linux") => true,
         [cmd, flag] if cmd == "smoke" && flag == "--packaged" => {
             return smoke_packaged(false);
         }
         _ => return Err(USAGE.into()),
     };
     if cfg!(target_os = "linux") {
-        if smoke_too {
-            return Err(
-                "on Linux, web panes are checked by `cargo xtask gate linux-desktop`".into(),
-            );
-        }
         let (bin, component) = linux_bundle(&repo_root(), profile)?;
         println!("web: {}", bin.join("dreamer").display());
         println!("web: {}", component.display());
+        if smoke_too {
+            // The gate's web checks by themselves, on the session's
+            // Wayland display or (`--x11`) its X server; the captures in
+            // `<target>/web-smoke`.
+            let remove: &[&str] = if args.len() > 1 {
+                &["WAYLAND_DISPLAY"]
+            } else {
+                &[]
+            };
+            let out = cargo_target(&repo_root()).join("web-smoke");
+            return match smoke_on(&bin, &component, &out, remove)? {
+                Smoke::Passed(lines) => {
+                    println!("{}\nweb: smoke passed", lines.join("\n"));
+                    Ok(())
+                }
+                Smoke::NotRun(lines) => {
+                    println!("{lines}\nweb: smoke not run: nothing was drawn");
+                    Ok(())
+                }
+            };
+        }
         if install {
             print!(
                 "{}",
@@ -896,6 +915,18 @@ pub fn check_install(app: &Path, from: &Path, data: &Path) -> Result<Vec<String>
     Ok(lines)
 }
 
+/// The directory of the executables in `app`: a macOS bundle's
+/// `Contents/MacOS`; on Linux, where the executables are built into one
+/// directory, `app` is that directory.
+fn programs(app: &Path) -> PathBuf {
+    let inside = app.join("Contents/MacOS");
+    if inside.is_dir() {
+        inside
+    } else {
+        app.to_path_buf()
+    }
+}
+
 /// What the web smoke saw, or why it could not judge.
 pub enum Smoke {
     Passed(Vec<String>),
@@ -1005,7 +1036,7 @@ fn wasm_example(app: &Path) -> Result<PathBuf, String> {
         };
     }
     let dir = crate::util::repo_root().join("examples/apps/particles");
-    let mut build = Command::new(app.join("Contents/MacOS/dream"));
+    let mut build = Command::new(programs(app).join("dream"));
     build.args(["app", "build"]).arg(&dir);
     if std::env::var_os("DREAMER_WASM_BINDGEN").is_none()
         && let Some(tool) = crate::manifest::Manifest::load()
@@ -1075,7 +1106,23 @@ fn with_color(config: &Path, mode: &str) -> Result<(), String> {
 /// really on the Mac are never looked at. The other runs use what the
 /// first one installed.
 pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> {
+    smoke_on(app, component, out, &[])
+}
+
+/// [`smoke`] with `env_remove` taken out of the desktop's environment:
+/// on Linux, `WAYLAND_DISPLAY` for a run on X11. There `app` is the
+/// directory of the executables, the component is packed as the release's
+/// tarball ([`linux_component_archive`]), and the desktop captures its
+/// window with this program's `capture-window` (the compositor's own
+/// tools; see [`crate::scenes::capture_window_now`]).
+pub fn smoke_on(
+    app: &Path,
+    component: &Path,
+    out: &Path,
+    env_remove: &[&str],
+) -> Result<Smoke, String> {
     use std::os::unix::fs::PermissionsExt as _;
+    let bin = programs(app);
     let tmux = std::env::var("DREAMER_TMUX").unwrap_or_else(|_| "tmux".into());
     let pid = std::process::id();
     let socket = format!("dreamer-gate-web-{pid}");
@@ -1088,10 +1135,36 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
         .and_then(|()| std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)))
         .and_then(|()| std::fs::create_dir_all(&zips))
         .map_err(|e| format!("{}: {e}", root.display()))
-        .and_then(|()| zip_component(component, &zips, web_component::VERSION));
+        .and_then(|()| {
+            if cfg!(target_os = "macos") {
+                zip_component(component, &zips, web_component::VERSION)
+            } else {
+                linux_component_archive(component, &zips, web_component::VERSION)
+            }
+        });
     if let Err(e) = made {
         let _ = std::fs::remove_dir_all(&root);
         return Err(e);
+    }
+    // Linux: what the desktop captures its window with, as `PROGRAM PID
+    // FILE`. It is given the Wayland display by name: a run on X11 has
+    // none in its environment, and `grim` asks the compositor.
+    let capture = root.join("capture");
+    if cfg!(target_os = "linux") {
+        let quoted =
+            |s: &std::ffi::OsStr| format!("'{}'", s.to_string_lossy().replace('\'', "'\\''"));
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let display = std::env::var_os("WAYLAND_DISPLAY").unwrap_or_default();
+        std::fs::write(
+            &capture,
+            format!(
+                "#!/bin/sh\nWAYLAND_DISPLAY={} exec {} capture-window \"$@\"\n",
+                quoted(&display),
+                quoted(exe.as_os_str())
+            ),
+        )
+        .and_then(|()| std::fs::set_permissions(&capture, std::fs::Permissions::from_mode(0o755)))
+        .map_err(|e| format!("{}: {e}", capture.display()))?;
     }
     // Dreamer Web is offered, as by default. Downloads go to a folder of
     // the smoke's own, never the user's.
@@ -1139,7 +1212,7 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
                     st = root.join("far/st").display(),
                     config = root.join("far/config").display(),
                     data = root.join("far/data").display(),
-                    daemon = app.join("Contents/MacOS/dreamerd").display(),
+                    daemon = bin.join("dreamerd").display(),
                 ),
             )
         })
@@ -1167,14 +1240,20 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
     let tmux_path = crate::util::which(&tmux).unwrap_or_else(|| PathBuf::from(&tmux));
     let hosts_yaml = format!(
         "hosts:\n  - name: devbox\n    destination: devbox\n    dream: '{}'\n    tmux: '{}'\n    tmux_socket: '{far}'\n    pages: host\n",
-        app.join("Contents/MacOS/dream").display(),
+        bin.join("dream").display(),
         tmux_path.display(),
     );
     let host = site::start()?;
     let wasm = wasm_example(app);
     let wasm_dir = wasm.clone().unwrap_or_default();
     let dreamer = |first: &[&std::ffi::OsStr]| {
-        let mut c = Command::new(app.join("Contents/MacOS/dreamer"));
+        let mut c = Command::new(bin.join("dreamer"));
+        for name in env_remove {
+            c.env_remove(name);
+        }
+        if cfg!(target_os = "linux") {
+            c.env("DREAMER_SMOKE_CAPTURE", &capture);
+        }
         c.args(first)
             .env("DREAMER_SMOKE_WEB_SITE", &host)
             .env("DREAMER_SMOKE_WASM_APP", &wasm_dir)
@@ -1399,50 +1478,35 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
     if let Some(missing) = CAPTURES.iter().find(|c| !checked.contains(**c)) {
         return Err(format!("the web smoke checked nothing in {missing}"));
     }
-    let installs = lines
-        .iter()
-        .filter(|l| l.starts_with("smoke: web install:"))
-        .count();
+    let installs = counted(&lines, "install");
     if installs < INSTALL_CHECKS {
         return Err(format!(
             "the web smoke passed {installs} of {INSTALL_CHECKS} install checks\n{}",
             lines.join("\n")
         ));
     }
-    let inputs = lines
-        .iter()
-        .filter(|l| l.starts_with("smoke: web input:"))
-        .count();
+    let inputs = counted(&lines, "input");
     if inputs < INPUT_CHECKS {
         return Err(format!(
             "the web smoke passed {inputs} of {INPUT_CHECKS} input checks\n{}",
             lines.join("\n")
         ));
     }
-    let apps = lines
-        .iter()
-        .filter(|l| l.starts_with("smoke: web app:"))
-        .count();
+    let apps = counted(&lines, "app");
     if apps < APP_CHECKS {
         return Err(format!(
             "the web smoke passed {apps} of {APP_CHECKS} web app checks\n{}",
             lines.join("\n")
         ));
     }
-    let browser = lines
-        .iter()
-        .filter(|l| l.starts_with("smoke: web browser:"))
-        .count();
+    let browser = counted(&lines, "browser");
     if browser < BROWSER_CHECKS {
         return Err(format!(
             "the web smoke passed {browser} of {BROWSER_CHECKS} browser checks\n{}",
             lines.join("\n")
         ));
     }
-    let through = lines
-        .iter()
-        .filter(|l| l.starts_with("smoke: web host:"))
-        .count();
+    let through = counted(&lines, "host");
     if through < HOST_CHECKS {
         return Err(format!(
             "the web smoke passed {through} of {HOST_CHECKS} checks of pages through a host\n{}",
@@ -1463,10 +1527,7 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
             lines.join("\n")
         ));
     }
-    let inspect = lines
-        .iter()
-        .filter(|l| l.starts_with("smoke: web inspect:"))
-        .count();
+    let inspect = counted(&lines, "inspect");
     if inspect < INSPECT_CHECKS {
         return Err(format!(
             "the web smoke passed {inspect} of {INSPECT_CHECKS} agent checks\n{}",
@@ -1475,10 +1536,7 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
     }
     match &wasm {
         Ok(_) => {
-            let passed = lines
-                .iter()
-                .filter(|l| l.starts_with("smoke: web wasm:"))
-                .count();
+            let passed = counted(&lines, "wasm");
             if passed < WASM_CHECKS {
                 return Err(format!(
                     "the web smoke passed {passed} of {WASM_CHECKS} WebAssembly checks\n{}",
@@ -1523,6 +1581,92 @@ pub fn smoke(app: &Path, component: &Path, out: &Path) -> Result<Smoke, String> 
         lines.push(said);
     }
     Ok(Smoke::Passed(lines))
+}
+
+/// How many of the smoke's `group` checks are accounted for in its output:
+/// each one passed is a `smoke: web GROUP:` line. On Linux a check that
+/// cannot be made there is a `smoke: web GROUP not run:` line with its
+/// reason, and counts too ([`checks`] reports them apart).
+fn counted(lines: &[String], group: &str) -> usize {
+    let passed = format!("smoke: web {group}:");
+    let not_run = format!("smoke: web {group} not run:");
+    lines
+        .iter()
+        .filter(|l| {
+            l.starts_with(&passed) || (cfg!(target_os = "linux") && l.starts_with(&not_run))
+        })
+        .count()
+}
+
+/// One group of the web smoke's checks, as its output shows it.
+pub struct Checks {
+    pub name: &'static str,
+    /// How many checks the group has; 0 when the smoke itself judges it.
+    pub expected: usize,
+    /// The lines of the checks that passed.
+    pub passed: Vec<String>,
+    /// The checks not run, each with its reason.
+    pub not_run: Vec<String>,
+}
+
+impl Checks {
+    /// Every check of the group passed, or was reported as not run.
+    pub fn complete(&self) -> bool {
+        self.passed.len() + self.not_run.len() >= self.expected.max(1)
+    }
+}
+
+/// The web smoke's checks by group, from its output (the lines of a run
+/// that passed, or the text of a failure): Dreamer Web added, the page
+/// drawn where its pane is (the captures), input, the web app, the
+/// browser, an agent's tools, WebAssembly, a page that ends or stops
+/// responding, pages through a host, and `web.color`.
+pub fn checks(output: &str) -> Vec<Checks> {
+    const GROUPS: [(&str, &[&str], usize); 10] = [
+        ("install", &["install"], INSTALL_CHECKS),
+        ("page", &[], CAPTURES.len()),
+        ("input", &["input"], INPUT_CHECKS),
+        ("app", &["app"], APP_CHECKS),
+        ("browser", &["browser"], BROWSER_CHECKS),
+        ("inspect", &["inspect"], INSPECT_CHECKS),
+        ("wasm", &["wasm"], WASM_CHECKS),
+        ("recovery", &["recovery", "load"], 0),
+        ("host", &["host"], HOST_CHECKS),
+        ("color", &["color"], COLOR_CHECKS),
+    ];
+    GROUPS
+        .iter()
+        .map(|(name, prefixes, expected)| {
+            let mut group = Checks {
+                name,
+                expected: *expected,
+                passed: Vec::new(),
+                not_run: Vec::new(),
+            };
+            for line in output.lines() {
+                // The captures are judged here, one line for each
+                // rectangle looked at.
+                if prefixes.is_empty() {
+                    if line.contains(".png: #") && line.contains(" covers ") {
+                        group.passed.push(line.to_owned());
+                    }
+                    continue;
+                }
+                for p in *prefixes {
+                    let skipped = [
+                        format!("smoke: web {p} not run: "),
+                        format!("web {p}: not run: "),
+                    ];
+                    if let Some(why) = skipped.iter().find_map(|s| line.strip_prefix(s.as_str())) {
+                        group.not_run.push(why.to_owned());
+                    } else if line.starts_with(&format!("smoke: web {p}: ")) {
+                        group.passed.push(line.to_owned());
+                    }
+                }
+            }
+            group
+        })
+        .collect()
 }
 
 /// The copies of Dreamer's bundle that Chromium has made in the user's
