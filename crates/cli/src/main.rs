@@ -6,7 +6,8 @@
 //! dream config-dir                      print the configuration directory
 //! dream themes                        built-in terminal color schemes, the configured one marked
 //! dream workspace list                  list workspace files and whether they are valid
-//! dream workspace check <name|path>     validate a workspace and show its plan
+//! dream workspace check <name|path>     validate a workspace, show its plan and
+//!                                       what it names that this machine lacks
 //! dream workspace up <name|path> [-L socket] [--tmux PATH]
 //!                                       create the workspace's tmux session
 //! dream workspace save [SESSION]...     write the running sessions as workspace files
@@ -78,6 +79,7 @@ mod verify;
 mod wasm;
 mod webcomp;
 mod workspace_apps;
+mod workspace_preflight;
 mod workspace_save;
 
 use std::process::ExitCode;
@@ -742,9 +744,13 @@ fn list() -> Result<(), String> {
     Ok(())
 }
 
+/// `dream workspace check`: the plan, then what it needs that this machine
+/// lacks and what could not be told (see [`workspace_preflight`]). Nothing
+/// is run or created. It fails when the file is invalid or an app cannot
+/// be opened, as `up` would.
 fn check(target: &str) -> Result<(), String> {
     let plan = load_plan(target)?;
-    let apps = workspace_apps::find(&plan, &resolve(target)?)?;
+    let apps = workspace_apps::survey(&plan, &resolve(target)?)?;
     println!("session {}  (root {})", plan.session, plan.root.display());
     for (i, w) in plan.windows.iter().enumerate() {
         let focus = if plan.focus_window == Some(i) {
@@ -760,6 +766,10 @@ fn check(target: &str) -> Result<(), String> {
             println!("    {line}");
             continue;
         }
+        if let Some(name) = &w.app {
+            println!("    window app {name} (cannot be opened here)");
+            continue;
+        }
         for r in &w.declared {
             let p = &w.panes[r.0];
             let what = match &p.start {
@@ -768,7 +778,11 @@ fn check(target: &str) -> Result<(), String> {
                 Start::ShellCommand(c) => format!("sh -c {c:?}"),
                 Start::Run(c) => format!("run {c:?}"),
             };
-            let what = apps.pane_line(i, *r).unwrap_or(what);
+            let what = match (apps.pane_line(i, *r), w.apps.get(r)) {
+                (Some(line), _) => line,
+                (None, Some(name)) => format!("app {name} (cannot be opened here)"),
+                (None, None) => what,
+            };
             println!(
                 "    pane {:<14} {what}{}",
                 p.title.as_deref().unwrap_or("-"),
@@ -776,13 +790,35 @@ fn check(target: &str) -> Result<(), String> {
             );
         }
     }
-    Ok(())
+    let report = workspace_preflight::survey(
+        &plan,
+        &workspace_preflight::Machine::local(),
+        &apps.problems,
+    );
+    print!("{}", report.text());
+    if apps.problems.is_empty() {
+        Ok(())
+    } else {
+        Err(apps.problems.join("\n"))
+    }
 }
 
 fn up(target: &str, rest: &[&str]) -> Result<(), String> {
     let plan = load_plan(target)?;
-    // Apps are checked before anything is created.
-    let apps = workspace_apps::find(&plan, &resolve(target)?)?;
+    // Apps are checked before anything is created, and what else the
+    // workspace names that this machine lacks is said first.
+    let apps = workspace_apps::survey(&plan, &resolve(target)?)?;
+    let report = workspace_preflight::survey(
+        &plan,
+        &workspace_preflight::Machine::local(),
+        &apps.problems,
+    );
+    if let Some(warning) = report.warning(&plan.session) {
+        eprint!("dream: {warning}");
+    }
+    if !apps.problems.is_empty() {
+        return Err(apps.problems.join("\n"));
+    }
     let mut socket = None;
     let mut tmux = std::env::var_os("DREAMER_TMUX")
         .map(std::path::PathBuf::from)

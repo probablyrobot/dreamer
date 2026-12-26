@@ -36,6 +36,8 @@ pub struct Apps {
     panes: Vec<PaneApp>,
     windows: Vec<WindowApp>,
     webs: Vec<WebPane>,
+    /// The apps that cannot be opened, each with the file and the line.
+    pub problems: Vec<String>,
 }
 
 /// What a grant lets an app do, in one line.
@@ -61,9 +63,10 @@ fn grant_line(g: Option<&api::Grant>) -> String {
 }
 
 /// Find the apps `plan` (read from `file`) names: each must be installed,
-/// a pane's as a pane app and a window's as a window app. An error names
-/// the file and the line.
-pub fn find(plan: &Plan, file: &Path) -> Result<Apps, String> {
+/// a pane's as a pane app and a window's as a window app. One that cannot
+/// be opened is a line of [`Apps::problems`], naming the file and the
+/// line, and stops `up` before anything is created.
+pub fn survey(plan: &Plan, file: &Path) -> Result<Apps, String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let at = |name: &str| match workspace_config::window_app::line_of(&text, "app", name) {
         Some(line) => format!("{}:{line}", file.display()),
@@ -137,11 +140,8 @@ pub fn find(plan: &Plan, file: &Path) -> Result<Apps, String> {
             }
         }
     }
-    if errors.is_empty() {
-        Ok(apps)
-    } else {
-        Err(errors.join("\n"))
-    }
+    apps.problems = errors;
+    Ok(apps)
 }
 
 impl Apps {

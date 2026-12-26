@@ -25,6 +25,15 @@ benchmarks, and the release process that do not change what Dreamer does.
   Anything else, a custom agent included, is "not verified". The check
   starts no model turn, reads no credentials, and changes no harness's
   settings. `dream config check` points to it (#882).
+- `dream workspace check` says what a workspace needs that the machine it
+  runs on does not have, without running or creating anything: the
+  directories its panes start in, the programs `exec`, `shell`, and `run`
+  name, the apps it opens, and the pages that cannot be drawn until
+  Dreamer Web is installed. A command a shell has to interpret (a
+  pipeline, a variable, a substitution, a builtin) is listed as not
+  checked. The report names the machine. `dream workspace up` and
+  `restore` print the missing directories, programs, and pages before
+  they create the session, and create it as before (#883).
 
 - The frame around the focused pane no longer covers the edge of the
   pane's last column. It was the pane's border: it moved the rows a pixel

@@ -27,7 +27,7 @@ to override). Workspaces are YAML files in its `workspaces/` folder:
 ```sh
 dream config-dir                  # print the directory
 dream workspace list              # every workspace and whether it is valid
-dream workspace check dreamer-dev # validate and show what would be created
+dream workspace check dreamer-dev # validate, show what would be created and what is missing here
 dream workspace up dreamer-dev    # create the session
 dream workspace up ./other.yaml   # a file anywhere
 dream workspace up ops -L work    # on the tmux server named "work"
@@ -81,6 +81,65 @@ Saving again replaces the files `save` wrote, and never one you wrote
 (`--force` does); a saved file says so in its first lines, and removing
 them makes it yours. `restore` leaves a session that is running as it is,
 and with no names brings up only the files `save` wrote.
+
+## Before you bring one up on another machine
+
+A workspace file names things of the machine it was written on: folders,
+programs, apps, and pages. `dream workspace check` shows the plan and then
+what the file needs that this machine does not have. It runs nothing and
+creates nothing.
+
+```text
+$ dream workspace check bench
+session bench  (root /home/you/src/proj)
+  window code
+    pane tool           exec ["./tool.sh", "serve"]
+    pane count          run "ls | wc -l"
+    pane jobs           app local.jobs-monitor (cannot be opened here)
+    pane docs           web page localhost:3000
+checked on this machine (laptop); nothing was run or created
+  missing directories (tmux starts a pane whose directory is missing in your home directory):
+    /home/you/src/proj does not exist  (window code, pane tool; window code, pane count; ...)
+  missing programs (not found on PATH, or not an executable file):
+    ./tool.sh  (window code, pane tool, exec)
+  apps that cannot be opened (`up` stops at these, before it creates anything):
+    bench.yaml:12: app `local.jobs-monitor` is not installed (see `dream app list`)
+  web pages that cannot be drawn yet (each pane is created, and shows its page once Dreamer Web is there: `dream web install`):
+    localhost:3000  (window code, pane docs): Dreamer Web is not installed
+  not checked (for a shell to interpret, so what they need is not known):
+    window code, pane count: run "ls | wc -l": a pipeline or a choice between commands
+```
+
+The report covers the machine `dream` runs on, and names it. A workspace
+file names no host; to check one for a remote host, run `dream workspace
+check` there.
+
+- **Directories.** Each pane's folder (`root`, `cwd`) must exist. tmux
+  starts a pane whose folder is missing in your home directory.
+- **Programs.** The first argument of `exec`, and the first word of a
+  `shell` or `run` command that is one simple command, is looked for on
+  `PATH` (the `PATH` the file's `env` sets for the pane, else the one
+  `dream` was started with), or as a file when it has a `/` in it. Only
+  that first word is looked for: with `sudo make` it is `sudo`. A `run`
+  command is typed into your shell, so a missing name may still be an
+  alias or a function there; the report says so.
+- **Not checked.** A command with a pipeline, `;`, `&`, a variable, a
+  substitution, a redirection, a leading assignment, or a shell builtin
+  such as `cd` is for a shell to interpret. Dreamer does not expand or run
+  it to find out what it needs, and lists it as not checked.
+- **Apps.** Each app must be installed, as described under
+  [Apps](#apps). This is the one finding that makes `check` fail and stops
+  `up`.
+- **Web pages.** A web pane needs Dreamer Web on the machine whose desktop
+  draws it. Without it `up` still creates the pane; the page shows once
+  Dreamer Web is added.
+
+`check` exits with status 1 for an invalid file or an app that cannot be
+opened, and 0 otherwise, whatever else is missing. `dream workspace up`
+and `restore` print the missing directories, programs, and pages on
+standard error before they create the session, then create it as they
+always have. Nothing is copied to make up for what is missing: put the
+project, the programs, and the apps there yourself, or edit the file.
 
 ## Example
 
