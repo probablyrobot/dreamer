@@ -481,11 +481,7 @@ fn live_smoke(dir: &Path) -> Result<Done, String> {
             return Ok(Done::NotRun);
         }
         if !out.status.success() {
-            return Err(format!(
-                "{name} smoke failed ({}): {}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
+            return Err(smoke_failure(name, &out));
         }
         if (frames == "always") != stdout.contains("smoke: render frames Always") {
             return Err(format!("{name}: the run did not follow the pane as asked"));
@@ -527,11 +523,7 @@ fn input_smoke(dir: &Path) -> Result<Done, String> {
     if out.status.success() {
         Ok(Done::Passed)
     } else {
-        Err(format!(
-            "input smoke failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
+        Err(smoke_failure("input", &out))
     }
 }
 
@@ -560,6 +552,9 @@ pub fn workspace_smoke_output(
 ) -> Result<std::process::Output, String> {
     const SH: &str = "env PS1='$ ' /bin/sh";
     const READY: &str = "echo READY-$TMUX_PANE";
+    // The smoke starts an app package in a pane: its host runs beside the
+    // app, and no earlier stage is relied on to have built it.
+    build(dir, &["dreamer-termapp"])?;
     isolated_app_output(
         dir,
         "workspace",
@@ -676,11 +671,7 @@ fn clipboard_smoke(dir: &Path) -> Result<Done, String> {
             );
             Ok(Done::NotRun)
         }
-        _ => Err(format!(
-            "clipboard smoke failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        )),
+        _ => Err(smoke_failure("clipboard", &out)),
     }
 }
 
@@ -708,11 +699,7 @@ fn remote_smoke(dir: &Path) -> Result<Done, String> {
     if out.status.success() {
         Ok(Done::Passed)
     } else {
-        Err(format!(
-            "remote smoke failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
+        Err(smoke_failure("remote", &out))
     }
 }
 
@@ -832,6 +819,7 @@ pub fn remote_smoke_output(
     for socket in [&near, &far] {
         kill_server(&tmux, socket);
     }
+    let out = out.map(|out| with_desktop_log(out, &root.join("st")));
     let _ = std::fs::remove_dir_all(&root);
     out.map_err(|e| format!("dreamer: {e}"))
 }
@@ -1044,11 +1032,7 @@ fn workspace_smoke(dir: &Path) -> Result<Done, String> {
         }
         _ => {
             let _ = std::fs::remove_dir_all(&state);
-            return Err(format!(
-                "workspace smoke failed ({}): {}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
+            return Err(smoke_failure("workspace", &out));
         }
     };
     // A second launch on a new tmux server restores the arrangement.
@@ -1068,11 +1052,7 @@ fn workspace_smoke(dir: &Path) -> Result<Done, String> {
             );
             Ok(Done::NotRun)
         }
-        _ => Err(format!(
-            "workspace restore smoke failed ({}): {}",
-            again.status,
-            String::from_utf8_lossy(&again.stderr).trim()
-        )),
+        _ => Err(smoke_failure("workspace restore", &again)),
     }
 }
 
@@ -1174,8 +1154,70 @@ fn isolated_app_output(
         let _ = Command::new("kill").arg(pid.to_string()).status();
     }
     kill_server(&tmux, &socket);
+    let out = out.map(|out| with_desktop_log(out, &root.join("st")));
     let _ = std::fs::remove_dir_all(&root);
     out.map_err(|e| format!("dreamer: {e}"))
+}
+
+/// `out` with the desktop's log from `state` added to its standard error.
+///
+/// The desktop sends its standard error to `dreamer.log` in its state
+/// directory when no terminal reads it, as here, where a pipe does: a
+/// smoke's reason for stopping is written there, and the run's folder is
+/// removed after it.
+fn with_desktop_log(mut out: std::process::Output, state: &Path) -> std::process::Output {
+    if let Ok(log) = std::fs::read(state.join("dreamer.log")) {
+        if !out.stderr.is_empty() && !out.stderr.ends_with(b"\n") {
+            out.stderr.push(b'\n');
+        }
+        out.stderr.extend_from_slice(&log);
+    }
+    out
+}
+
+/// How many of a failed smoke's last lines its failure quotes.
+const FAILURE_LINES: usize = 12;
+
+/// The last `n` lines of `text` with anything on them.
+fn last_lines(text: &str, n: usize) -> Vec<&str> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(n)..].to_vec()
+}
+
+/// Why the `what` smoke failed, for the stage's result: how it exited and
+/// the last lines it wrote, to standard error (and the desktop's log, see
+/// [`with_desktop_log`]) and to standard output. A smoke says why it
+/// stopped on either, and its last progress line says how far it came.
+pub(crate) fn smoke_failure(what: &str, out: &std::process::Output) -> String {
+    let (stderr, stdout) = (
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout),
+    );
+    let said = last_lines(&stderr, FAILURE_LINES);
+    let printed = last_lines(&stdout, FAILURE_LINES);
+    let mut message = format!("{what} smoke failed ({})", out.status);
+    match (said.is_empty(), printed.is_empty()) {
+        (true, true) => message.push_str(", and it wrote nothing"),
+        (false, true) => {
+            let _ = write!(message, ":\n{}", said.join("\n"));
+        }
+        (true, false) => {
+            let _ = write!(message, "; its output ended:\n{}", printed.join("\n"));
+        }
+        (false, false) => {
+            let _ = write!(
+                message,
+                ":\n{}\nits output ended:\n{}",
+                said.join("\n"),
+                printed.join("\n")
+            );
+        }
+    }
+    message
 }
 
 /// Stop the isolated tmux server on `socket`, if it still runs.
@@ -1999,6 +2041,70 @@ fn run_teed(mut cmd: Command, log: &Path) -> std::io::Result<bool> {
     Ok(status.success())
 }
 
+/// Run `cmd`, passing on each line of its output as it arrives, and return
+/// how it ended with the last `keep` lines it wrote, to either stream, in
+/// the order they came.
+pub(crate) fn run_keeping_tail(
+    mut cmd: Command,
+    keep: usize,
+) -> std::io::Result<(std::process::ExitStatus, Vec<String>)> {
+    use std::collections::VecDeque;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::Stdio;
+    use std::sync::{Arc, Mutex};
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let last = Arc::new(Mutex::new(VecDeque::<String>::new()));
+    fn pump<R: Read + Send + 'static>(
+        from: R,
+        to_stderr: bool,
+        keep: usize,
+        last: Arc<Mutex<VecDeque<String>>>,
+    ) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            let mut from = BufReader::new(from);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                match from.read_until(b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                if to_stderr {
+                    let _ = std::io::stderr().write_all(&line);
+                } else {
+                    let mut out = std::io::stdout();
+                    let _ = out.write_all(&line);
+                    let _ = out.flush();
+                }
+                let text = String::from_utf8_lossy(&line).trim_end().to_owned();
+                if text.is_empty() {
+                    continue;
+                }
+                if let Ok(mut last) = last.lock() {
+                    if last.len() == keep {
+                        last.pop_front();
+                    }
+                    last.push_back(text);
+                }
+            }
+        })
+    }
+    let out = child
+        .stdout
+        .take()
+        .map(|o| pump(o, false, keep, last.clone()));
+    let err = child
+        .stderr
+        .take()
+        .map(|e| pump(e, true, keep, last.clone()));
+    let status = child.wait()?;
+    for t in [out, err].into_iter().flatten() {
+        let _ = t.join();
+    }
+    let last = last.lock().map(|l| l.iter().cloned().collect());
+    Ok((status, last.unwrap_or_default()))
+}
+
 /// The paths a push or a pull request may change without the builds and
 /// tests running: the project's own documentation, which no build reads.
 /// Narrower than [`scope_for`]: a Markdown file inside a crate or a plugin
@@ -2279,6 +2385,95 @@ mod tests {
                 "no line is {want:?} in:\n{screen}"
             );
         }
+    }
+
+    /// A stand-in for a smoke: a shell that writes and exits as told.
+    fn fake_smoke(script: &str) -> std::process::Output {
+        Command::new("/bin/sh")
+            .args(["-c", script])
+            .output()
+            .expect("sh runs")
+    }
+
+    #[test]
+    fn a_failed_smoke_s_message_ends_with_what_it_wrote_to_either_stream() {
+        let on_stdout = smoke_failure(
+            "input",
+            &fake_smoke("echo 'smoke: typed'; echo 'smoke: stopped on stdout'; exit 2"),
+        );
+        assert!(
+            on_stdout.starts_with("input smoke failed (exit status: 2)"),
+            "{on_stdout}"
+        );
+        assert!(
+            on_stdout.ends_with("smoke: typed\nsmoke: stopped on stdout"),
+            "{on_stdout}"
+        );
+        let on_stderr = smoke_failure(
+            "workspace",
+            &fake_smoke("echo 'smoke: never saw: the panel' >&2; exit 3"),
+        );
+        assert_eq!(
+            on_stderr,
+            "workspace smoke failed (exit status: 3):\nsmoke: never saw: the panel"
+        );
+        let on_both = smoke_failure(
+            "input",
+            &fake_smoke("echo 'smoke: came this far'; echo 'smoke: why' >&2; exit 3"),
+        );
+        assert!(on_both.contains("smoke: why"), "{on_both}");
+        assert!(on_both.ends_with("smoke: came this far"), "{on_both}");
+        // Only the end of a long output is quoted.
+        let long = smoke_failure("input", &fake_smoke("seq 1 100 >&2; exit 3"));
+        assert!(long.ends_with("\n99\n100"), "{long}");
+        assert!(!long.contains("\n50\n"), "{long}");
+        let silent = smoke_failure("input", &fake_smoke("exit 2"));
+        assert_eq!(
+            silent,
+            "input smoke failed (exit status: 2), and it wrote nothing"
+        );
+    }
+
+    /// The desktop writes its standard error to its log when a pipe reads
+    /// it: what a smoke said there is in the failure.
+    #[test]
+    fn a_failed_smoke_s_message_has_what_the_desktop_wrote_to_its_log() {
+        let state = std::env::temp_dir().join(format!("dreamer-gate-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        std::fs::create_dir_all(&state).expect("state directory");
+        std::fs::write(
+            state.join("dreamer.log"),
+            "1.000 dreamer started, pid 1\nsmoke: stopped after 20s, still waiting for the prompt\n",
+        )
+        .expect("log written");
+        let out = with_desktop_log(fake_smoke("echo 'smoke: typed'; exit 2"), &state);
+        let _ = std::fs::remove_dir_all(&state);
+        let message = smoke_failure("input", &out);
+        assert!(
+            message.contains("smoke: stopped after 20s, still waiting for the prompt"),
+            "{message}"
+        );
+        // No log (the desktop wrote to the pipe): the output is as it was.
+        let out = with_desktop_log(fake_smoke("echo why >&2; exit 3"), &state);
+        assert_eq!(out.stderr, b"why\n");
+    }
+
+    #[test]
+    fn a_command_s_last_lines_are_kept_from_both_streams_as_it_runs() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "seq 1 6; echo 'error: input smoke failed' >&2; exit 1",
+        ]);
+        let (status, last) = run_keeping_tail(cmd, 4).expect("sh runs");
+        assert_eq!(status.code(), Some(1));
+        assert_eq!(last.len(), 4, "{last:?}");
+        assert!(last.contains(&"6".to_owned()), "{last:?}");
+        assert!(!last.contains(&"1".to_owned()), "{last:?}");
+        assert!(
+            last.contains(&"error: input smoke failed".to_owned()),
+            "{last:?}"
+        );
     }
 
     #[test]

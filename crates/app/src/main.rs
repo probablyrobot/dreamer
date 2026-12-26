@@ -2504,7 +2504,12 @@ fn main() -> ExitCode {
         if smoke != Smoke::Off {
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(SMOKE_TIMEOUT).await;
-                eprintln!("smoke: no matching frame presented within {SMOKE_TIMEOUT:?}");
+                let wait = window
+                    .update(cx, |shell, _, _| {
+                        smoke_wait(&shell.smoke, shell.frame_seen, shell.input_phase)
+                    })
+                    .unwrap_or_else(|_| "its window, which is gone".into());
+                eprintln!("smoke: stopped after {SMOKE_TIMEOUT:?}, still waiting for {wait}");
                 std::process::exit(2);
             })
             .detach();
@@ -2512,6 +2517,34 @@ fn main() -> ExitCode {
         cx.activate(true);
     });
     ExitCode::SUCCESS
+}
+
+/// What a smoke is waiting for, for the message of one that ran out of
+/// time: the frame it starts from, or the step of the input smoke it has
+/// reached (`phase`, see the feed's loop in `main`).
+fn smoke_wait(smoke: &Smoke, frame_seen: bool, phase: u8) -> String {
+    match smoke {
+        Smoke::Off | Smoke::First | Smoke::Repaint => "a first frame presented".into(),
+        Smoke::Expect(want) if !frame_seen => format!("a frame of the pane with {want:?}"),
+        Smoke::Expect(_) => "the idle check to end".into(),
+        Smoke::Input(want) if !frame_seen => {
+            format!("a frame of the pane with {want:?} and the shell's prompt after it")
+        }
+        Smoke::Input(_) => match phase {
+            0 => "the typed and composed text as a line of the pane (hi日本) and the prompt".into(),
+            1 => "the mouse probe's line (MOUSE-READY)".into(),
+            2 => format!("the click, release, and wheel as the pane read them ({MOUSE_EXPECTED})"),
+            3 => "200 lines of output ending in SCROLL-READY and the prompt".into(),
+            4 => format!("the wheel to scroll {WHEEL_LINES} lines into local history"),
+            5 => format!("a cleared screen with {SELECT_TEXT} and the prompt"),
+            6 => format!("the drag's selection of {SELECT_TEXT} in a frame"),
+            7 => "the selected text read back from the pane".into(),
+            8 => format!("the link's line ({LINK_LINE}) and the prompt"),
+            9 => "the link's hover, click, and modifier-click".into(),
+            10 => format!("the title {SMOKE_TITLE} and a bell at the window"),
+            _ => "the line CLIPPED after a program's clipboard write".into(),
+        },
+    }
 }
 
 /// Type through the window as a person would: plain keys go through the
@@ -2995,6 +3028,27 @@ async fn idle_check(feed: Arc<Feed>, cx: &mut gpui::AsyncApp) {
 #[cfg(test)]
 mod tests {
     use super::parse;
+
+    /// A smoke that runs out of time names what it was waiting for: the
+    /// frame it starts from, then a different wait at every step.
+    #[test]
+    fn a_smoke_out_of_time_names_its_wait() {
+        use super::{Smoke, smoke_wait};
+        let input = Smoke::Input("READY-FOR-INPUT".into());
+        assert_eq!(
+            smoke_wait(&input, false, 0),
+            "a frame of the pane with \"READY-FOR-INPUT\" and the shell's prompt after it"
+        );
+        let steps: std::collections::BTreeSet<String> = (0..=11)
+            .map(|phase| smoke_wait(&input, true, phase))
+            .collect();
+        assert_eq!(steps.len(), 12, "{steps:?}");
+        assert!(!steps.contains(&smoke_wait(&input, false, 0)));
+        assert_ne!(
+            smoke_wait(&Smoke::Expect("x".into()), false, 0),
+            smoke_wait(&Smoke::Expect("x".into()), true, 0)
+        );
+    }
 
     #[test]
     fn attach_arguments_pass_tmux_options_to_the_daemon() {

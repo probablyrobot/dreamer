@@ -111,6 +111,12 @@ Internal:
   resynchronizing and follows again (`DREAMER_TEST_LOSE_FEEDS` makes the
   daemon lose each subscription before its checkpoint), and a view's
   size request that fails and is applied when made again (#891).
+- A failed on-screen smoke's last lines are in the gate's failure
+  message, from standard error, standard output, and the desktop's log,
+  where the desktop sends its standard error when a pipe reads it. A stage
+  that failed in a guest says what it wrote last there. The input smoke
+  that runs out of time names the step it was waiting for, and the
+  workspace stage builds `dreamer-termapp` itself (#871).
 
 ## 0.29.1 (2026-12-25)
 
