@@ -254,6 +254,25 @@ pub struct Started {
     pub start: Start,
 }
 
+/// The largest paste the owner encodes itself. Encoding takes time in
+/// proportion to the text (20 to 43 ms for 8 MiB on a 24-core x86-64
+/// machine), and every pane of the owner waits for it: the echo of a
+/// keystroke into another pane, and the keystroke's own encoding.
+pub const PASTE_ON_OWNER: usize = 64 << 10;
+
+/// The owner's answer to [`WorkerMsg::Encode`].
+#[derive(Debug)]
+pub enum Encoded {
+    Bytes(Vec<u8>),
+    /// A paste over [`PASTE_ON_OWNER`], handed back with the one thing its
+    /// encoding takes from the pane: whether bracketed paste is on. The
+    /// caller encodes it on a thread that owns no pane.
+    Paste {
+        data: Vec<u8>,
+        bracketed: bool,
+    },
+}
+
 /// Input to encode against a pane's canonical engine.
 #[derive(Debug, Clone)]
 pub enum InputEvent {
@@ -443,7 +462,7 @@ pub enum WorkerMsg {
         generation: Option<PaneGeneration>,
         event: InputEvent,
         client: Option<u64>,
-        reply: oneshot::Sender<Result<Vec<u8>, String>>,
+        reply: oneshot::Sender<Result<Encoded, String>>,
     },
     Read {
         pane: TmuxPaneId,
@@ -1355,7 +1374,14 @@ pub fn spawn(
                                 m.generation.0,
                                 generation.map_or(0, |g| g.0)
                             )),
-                            Some(m) => encode(&m.engine, event),
+                            Some(m) => match event {
+                                InputEvent::Paste(data) if data.len() > PASTE_ON_OWNER => m
+                                    .engine
+                                    .bracketed_paste()
+                                    .map(|bracketed| Encoded::Paste { data, bracketed })
+                                    .map_err(|e| e.to_string()),
+                                event => encode(&m.engine, event).map(Encoded::Bytes),
+                            },
                         };
                         let _ = reply.send(r);
                     }

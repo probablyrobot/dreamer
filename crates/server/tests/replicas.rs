@@ -467,7 +467,7 @@ async fn a_feed_publishes_on_change_coalesces_and_never_wakes_when_idle() {
     feed_until(&feed, |t| t.contains("\nFEED-OK")).await;
 
     // A burst coalesces: the view is woken at most once per frame built.
-    s.type_line("seq 1 5000; echo BURST-DONE");
+    s.type_line("seq 1 5000; echo BURST''-DONE");
     feed_until(&feed, |t| t.contains("BURST-DONE")).await;
     let frames = feed.stats.frames.load(Relaxed);
     let wakes = feed.stats.view_wakeups.load(Relaxed);

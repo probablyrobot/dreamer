@@ -4217,7 +4217,8 @@ columns = ["argv", "state"]
         preview.status.success() && drawn.contains("fixture-build") && drawn.contains("preview"),
         "{preview:?}"
     );
-    assert!(cli.run(&["app", "install", &path]).status.success());
+    let installed = cli.run(&["app", "install", &path]);
+    assert!(installed.status.success(), "{installed:?}");
 
     // A broken update: refused, and the installed version is untouched.
     let broken = cli.root.join("broken");
@@ -4241,11 +4242,12 @@ columns = ["argv", "state"]
         manifest
     );
     // The same files again are the same version.
-    assert!(cli.run(&["app", "install", &path]).status.success());
-    let listed = String::from_utf8_lossy(&cli.run(&["app", "list"]).stdout).into_owned();
+    let again = cli.run(&["app", "install", &path]);
+    assert!(again.status.success(), "{again:?}");
+    let listed = cli.run(&["app", "list"]);
     assert!(
-        listed.contains("local.jobs-monitor 0.1.0  Jobs"),
-        "{listed}"
+        String::from_utf8_lossy(&listed.stdout).contains("local.jobs-monitor 0.1.0  Jobs"),
+        "{listed:?}"
     );
 
     let out = cli.ok(&["app", "launch", "local.jobs-monitor"]);

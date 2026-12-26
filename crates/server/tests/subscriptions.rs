@@ -314,7 +314,7 @@ async fn a_checkpoint_plus_records_matches_the_mirror_and_resume_replays() {
     // Disconnect, let the pane move on, and come back.
     drop(pushed);
     drop(c);
-    d.type_line("seq 1 300; echo RESUMED");
+    d.type_line("seq 1 300; echo RES''UMED");
     let deadline = Instant::now() + Duration::from_secs(10);
     while !d
         .tmux
@@ -398,8 +398,11 @@ async fn a_subscriber_that_stops_reading_is_ended_as_lagged() {
         },
     )
     .await;
-    // Heavy output while this client reads nothing.
-    d.type_line("seq 1 400000; echo FLOOD-DONE");
+    // Heavy output while this client reads nothing. The marker is split
+    // in the typed line: the echo of the command is on the screen before
+    // the first number, and a wait it ended had this client reading along
+    // with the output, fast enough never to fall behind (#636).
+    d.type_line("seq 1 400000; echo FLOOD''-DONE");
     let deadline = Instant::now() + Duration::from_secs(60);
     while !d
         .tmux

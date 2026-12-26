@@ -291,7 +291,11 @@ One busy pane must not slow down another:
   has its own lane: a large paste into one pane never holds up typing in
   another. tmux itself runs one command line at a time, so a paste goes
   to it 2 KiB at a time ([input.md](input.md#delivery)), and typing in
-  another pane waits for at most one such line.
+  another pane waits for at most one such line. Encoding a paste takes
+  time in proportion to its text, so a paste over 64 KiB is not encoded
+  by the pane's worker: the worker says whether the pane has bracketed
+  paste on, and the paste is encoded on a thread of its own while the
+  worker serves its other panes.
 - **Stalled subscribers.** A subscriber that stops reading is ended as
   `lagged` when its queue fills. The pane's owner never waits for it (see
   [mirrors.md](mirrors.md)).
@@ -343,6 +347,12 @@ of a line sets how long typing in another pane can wait, and not how long
 the paste takes: the 8 MiB took 30 to 40 s at 16 KiB to a line and 27 to
 29 s at 2 KiB. On a loaded Linux x86-64 CI machine one round trip took
 257 ms at 16 KiB.
+
+One round trip also waited for the paste to be encoded, while the pane's
+worker did that itself: on an AMD Ryzen 9 3900X (64 GiB, Linux 7.3, debug
+build) the worker took 20 to 43 ms to encode the 8 MiB, and the slowest
+of the twenty round trips took 19 to 52 ms in six runs. With the paste
+encoded on a thread of its own it took 18 to 32 ms in eight runs.
 
 A second test, `a_pane_that_outruns_its_mirror_is_reattached_without_stalling_others`,
 puts %0 and %1 on separate workers. It makes %0's output slow to apply
