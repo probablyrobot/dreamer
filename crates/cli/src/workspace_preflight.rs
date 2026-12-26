@@ -111,17 +111,18 @@ impl Machine {
         } else {
             match web_component::check(&dir) {
                 web_component::State::Ready(_) => None,
-                web_component::State::Missing => {
-                    Some(format!("{} is not installed", web_component::NAME))
-                }
+                web_component::State::Missing => Some(format!(
+                    "{} is not installed; `dream web install` adds it",
+                    web_component::NAME
+                )),
                 web_component::State::Other(m) => Some(format!(
-                    "{} in {} is for Dreamer {}, not this one",
+                    "{} in {} is for Dreamer {}, not this one; `dream web install` replaces it",
                     web_component::NAME,
                     dir.display(),
                     m.version
                 )),
                 web_component::State::Broken(why) => Some(format!(
-                    "{} in {} is not usable ({why})",
+                    "{} in {} is not usable ({why}); `dream web install` replaces it",
                     web_component::NAME,
                     dir.display()
                 )),
@@ -282,8 +283,7 @@ impl Report {
                 apps,
             ),
             (
-                "web pages that cannot be drawn yet (each pane is created, and shows its page once \
-                 Dreamer Web is there: `dream web install`):",
+                "web pages that cannot be drawn on this machine now (each pane is still created):",
                 &self.web,
                 true,
             ),

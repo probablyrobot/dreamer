@@ -104,8 +104,8 @@ checked on this machine (laptop); nothing was run or created
     ./tool.sh  (window code, pane tool, exec)
   apps that cannot be opened (`up` stops at these, before it creates anything):
     bench.yaml:12: app `local.jobs-monitor` is not installed (see `dream app list`)
-  web pages that cannot be drawn yet (each pane is created, and shows its page once Dreamer Web is there: `dream web install`):
-    localhost:3000  (window code, pane docs): Dreamer Web is not installed
+  web pages that cannot be drawn on this machine now (each pane is still created):
+    localhost:3000  (window code, pane docs): Dreamer Web is not installed; `dream web install` adds it
   not checked (for a shell to interpret, so what they need is not known):
     window code, pane count: run "ls | wc -l": a pipeline or a choice between commands
 ```

@@ -5277,8 +5277,9 @@ fn a_workspace_that_lacks_a_folder_a_program_and_dreamer_web_is_still_created_an
         said.contains("drm-absent-883  (window main, pane serve, run; an alias or function"),
         "{said}"
     );
+    // Where Dreamer Web is not built (ARM64 Linux), the reason says that.
     assert!(
-        said.contains("about:blank  (window main, pane page): Dreamer Web is not installed"),
+        said.contains("about:blank  (window main, pane page): Dreamer Web is not "),
         "{said}"
     );
 
