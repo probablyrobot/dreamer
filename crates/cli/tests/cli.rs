@@ -3261,6 +3261,8 @@ struct Mcp {
     child: std::process::Child,
     lines: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
     next: u64,
+    /// What the server told its client when it connected.
+    instructions: String,
 }
 
 impl Mcp {
@@ -3271,6 +3273,7 @@ impl Mcp {
             child,
             lines: std::io::BufReader::new(out).lines(),
             next: 1,
+            instructions: String::new(),
         };
         let init = m.request(
             "initialize",
@@ -3284,6 +3287,10 @@ impl Mcp {
             init["result"]["capabilities"]["tools"].is_object(),
             "{init}"
         );
+        m.instructions = init["result"]["instructions"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         m.send(serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
         m
     }
@@ -3572,6 +3579,271 @@ fn tool_names(m: &mut Mcp) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// The names of the listed tools whose parameters include `param`.
+fn tools_taking(m: &mut Mcp, param: &str) -> Vec<String> {
+    let tools = m.request("tools/list", serde_json::json!({}));
+    let mut names: Vec<String> = tools["result"]["tools"]
+        .as_array()
+        .expect("tools")
+        .iter()
+        .filter(|t| t["inputSchema"]["properties"][param].is_object())
+        .filter_map(|t| t["name"].as_str().map(str::to_owned))
+        .collect();
+    names.sort();
+    names
+}
+
+/// An agent's server at a level does not reach connected hosts, and says
+/// so: which tools take a host, what its grant lacks, and the command that
+/// adds it and keeps the rest. Registered with that command it reads a
+/// host's panes, says what to do about a host that is not connected or not
+/// known, and still opens no page on the host's loopback.
+#[test]
+fn a_harness_is_told_which_tools_reach_a_host_and_how_to_add_what_its_grant_lacks() {
+    let cli = Cli::new();
+    let far = TmuxServer::start(100, 30, "/bin/sh").expect("remote tmux");
+    let far_root = cli.root.join("far");
+    let _far_daemon = DaemonGuard(far_root.join("rt"));
+    let r = |name: &str| cli.root.join(name);
+    std::fs::write(
+        r("ssh"),
+        format!(
+            r#"#!/bin/sh
+[ "$1" = -T ] || exit 90
+while [ "$1" != -- ]; do shift; done
+export DREAMER_RUNTIME_DIR='{rt}' DREAMER_STATE_DIR='{st}'
+export DREAMER_FORBID_DEFAULT_TMUX=1 DREAMER_DAEMON='{daemon}'
+exec /bin/sh -c "exec $3"
+"#,
+            rt = far_root.join("rt").display(),
+            st = far_root.join("st").display(),
+            daemon = Cli::daemon().display(),
+        ),
+    )
+    .expect("stand-in ssh");
+    std::fs::set_permissions(
+        r("ssh"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    std::fs::create_dir_all(r("config")).expect("config dir");
+    // Two profiles: `devbox` is connected below, `offline` never is.
+    std::fs::write(
+        r("config/hosts.yaml"),
+        format!(
+            "hosts:\n  - name: devbox\n    destination: devbox\n    dream: '{}'\n    tmux: '{}'\n    tmux_socket: '{}'\n  - name: offline\n    destination: offline\n",
+            DREAM,
+            tmux_program().display(),
+            far.socket()
+        ),
+    )
+    .expect("hosts.yaml");
+    far.type_line("main", "echo far-marker").expect("type");
+    cli.ok(&["ensure-running"]);
+    cli.ok(&["hosts", "connect", "devbox"]);
+    let said = |r: &serde_json::Value| r["content"][0]["text"].as_str().unwrap_or("").to_owned();
+    const HOST: [&str; 5] = [
+        "check_job",
+        "list_jobs",
+        "list_panes",
+        "read_pane",
+        "start_job",
+    ];
+
+    // No remote grant: a level holds no `hosts.call`.
+    let mut own = Mcp::start(cli.mcp(&["--level", "own"]));
+    assert_eq!(tools_taking(&mut own, "host"), HOST);
+    assert_eq!(tools_taking(&mut own, "hosts"), ["find_lines", "list_runs"]);
+    let told = own.instructions.clone();
+    let refused_line = told
+        .lines()
+        .find(|l| l.starts_with("`host` on "))
+        .unwrap_or_default();
+    assert!(
+        HOST.iter().all(|t| refused_line.contains(t))
+            && refused_line.contains("is refused: this server's grant lacks `hosts.call`"),
+        "{told}"
+    );
+    assert!(told.contains("`dream mcp --level own --hosts`"), "{told}");
+    // No tool that acts only here is named as taking a host.
+    for local in [
+        "terminal_read",
+        "send_input",
+        "layout_split",
+        "browser_open",
+    ] {
+        assert!(!told.contains(local), "{local} in: {told}");
+    }
+    let refused = own.call(
+        "read_pane",
+        serde_json::json!({ "pane": 0, "host": "devbox" }),
+    );
+    assert_eq!(refused["isError"], true, "{refused}");
+    let why = said(&refused);
+    assert!(
+        why.contains("`hosts.call` is not in this connection's grant"),
+        "{why}"
+    );
+    assert!(why.contains("`dream mcp --level own --hosts`"), "{why}");
+    assert!(why.contains("Nothing ran on `devbox`"), "{why}");
+    assert!(why.contains("full authority on that host"), "{why}");
+    // The same call without a host reads this machine's pane.
+    let here = own.call("read_pane", serde_json::json!({ "pane": 0 }));
+    assert_ne!(here["isError"], true, "{here}");
+    let before = tool_names(&mut own);
+    drop(own);
+
+    // What the options give, before registering them.
+    let described: serde_json::Value = serde_json::from_str(&cli.ok(&[
+        "mcp",
+        "--level",
+        "own",
+        "--hosts",
+        "--describe",
+        "--json",
+    ]))
+    .expect("json");
+    assert_eq!(described["command"], "dream mcp --level own --hosts");
+    assert_eq!(described["tools"]["forwards"], true, "{described}");
+    assert_eq!(
+        described["tools"]["host"].as_array().map(Vec::len),
+        Some(HOST.len()),
+        "{described}"
+    );
+    let known = described["hosts"]["known"].as_array().expect("hosts");
+    let state = |name: &str| {
+        known
+            .iter()
+            .find(|h| h["name"] == name)
+            .map(|h| h["state"].as_str().unwrap_or("").to_owned())
+    };
+    assert_eq!(state("devbox").as_deref(), Some("live"), "{described}");
+    assert!(state("offline").is_some_and(|s| s != "live"), "{described}");
+    // Page access is not part of it.
+    assert_eq!(
+        described["pages"],
+        serde_json::json!({ "inspect": false, "forward": false, "proxy": false })
+    );
+    let lacking = cli.ok(&["mcp", "--level", "own", "--describe"]);
+    assert!(
+        lacking.contains("refused, this grant lacks `hosts.call`")
+            && lacking.contains("dream mcp --level own --hosts"),
+        "{lacking}"
+    );
+
+    // Registered with that command: every tool it had, and the hosts.
+    let mut reaching = Mcp::start(cli.mcp(&["--level", "own", "--hosts"]));
+    let mut expected = before.clone();
+    expected.push("list_hosts".into());
+    expected.sort();
+    assert_eq!(tool_names(&mut reaching), expected);
+    assert!(
+        reaching
+            .instructions
+            .contains("sends that one call to a connected host")
+            && !reaching.instructions.contains("refused"),
+        "{}",
+        reaching.instructions
+    );
+    let panes = reaching.call("list_panes", serde_json::json!({ "host": "devbox" }));
+    assert_ne!(panes["isError"], true, "{panes}");
+    assert_eq!(panes["structuredContent"]["host"], "devbox", "{panes}");
+    let pane = panes["structuredContent"]["panes"][0]["id"]
+        .as_u64()
+        .expect("the host's pane");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let read = reaching.call(
+            "read_pane",
+            serde_json::json!({ "pane": pane, "lines": 20, "host": "devbox" }),
+        );
+        assert_ne!(read["isError"], true, "{read}");
+        assert_eq!(read["structuredContent"]["host"], "devbox", "{read}");
+        if read["structuredContent"]["lines"]
+            .to_string()
+            .contains("far-marker")
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the host's pane: {read}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    // The grant that command gives opens no page on the host's loopback
+    // and holds no forward to it: those take `web.forward`.
+    let methods: Vec<String> = described["grant"]["methods"]
+        .as_array()
+        .expect("methods")
+        .iter()
+        .filter_map(|m| m.as_str().map(str::to_owned))
+        .collect();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let c = client::Client::connect(&cli.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        c.call(api::Request::GrantsNarrow(api::Grant {
+            methods,
+            all_panes: true,
+            level: api::ActLevel::Own as i32,
+            ..api::Grant::default()
+        }))
+        .await
+        .expect("narrow");
+        let page = c
+            .call(api::Request::HostsCall(api::HostCall {
+                name: "devbox".into(),
+                method: "web.open".into(),
+                payload: api::Request::WebOpen(api::WebOpen {
+                    url: "localhost:3000".into(),
+                    ..api::WebOpen::default()
+                })
+                .encode(),
+            }))
+            .await
+            .expect_err("no web.forward");
+        assert!(page.to_string().contains("needs `web.forward`"), "{page}");
+        let forward = c
+            .call(api::Request::HostsForward(api::HostForward {
+                name: "devbox".into(),
+                port: 3000,
+            }))
+            .await
+            .expect_err("no web.forward");
+        assert!(
+            forward
+                .to_string()
+                .contains("`hosts.forward` is not in this connection's grant"),
+            "{forward}"
+        );
+    });
+
+    // A name that is no connected host, and a host whose connection has
+    // ended: nothing runs, and the answer says how to see and connect one.
+    let none = reaching.call("list_jobs", serde_json::json!({ "host": "nowhere" }));
+    assert_eq!(none["isError"], true, "{none}");
+    let why = said(&none);
+    assert!(
+        why.contains("no host named `nowhere`") && why.contains("list_hosts"),
+        "{why}"
+    );
+    cli.ok(&["hosts", "disconnect", "devbox"]);
+    let down = reaching.call(
+        "read_pane",
+        serde_json::json!({ "pane": pane, "host": "devbox" }),
+    );
+    assert_eq!(down["isError"], true, "{down}");
+    let why = said(&down);
+    assert!(why.contains("host `devbox` is not connected"), "{why}");
+    assert!(
+        why.contains("list_hosts") && why.contains("`dream hosts connect devbox`"),
+        "{why}"
+    );
 }
 
 /// A narrowed server lists only the tools its grant lets it call, so an

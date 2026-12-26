@@ -192,8 +192,11 @@ struct Held {
     level: Level,
     /// `web.inspect`: reading and driving pages.
     pages: bool,
-    /// `hosts.call`: acting on a connected host.
+    /// `hosts.call` and every pane: a call with `host` reaches a
+    /// connected host.
     hosts: bool,
+    /// Every pane is in scope, which a call to a host needs.
+    every_pane: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,12 +264,11 @@ fn held(command: &[String]) -> Option<Held> {
             .map(|w| w[1].as_str())
     };
     let level = after("--level").find_map(Level::parse);
-    let narrowed = args.iter().any(|a| {
-        matches!(
-            a.as_str(),
-            "--method" | "--pane" | "--all-panes" | "--web-inspect"
-        )
-    });
+    // `--web-inspect` and `--hosts` add to a narrowed grant and narrow
+    // nothing themselves.
+    let narrowed = args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--method" | "--pane" | "--all-panes"));
     let lists = |names: &[&str]| after("--method").any(|m| names.contains(&m));
     let level = match level {
         Some(l) => l,
@@ -274,12 +276,14 @@ fn held(command: &[String]) -> Option<Held> {
         None => Level::Owner,
     };
     let owner = level == Level::Owner;
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    // A level's grant is every pane unless panes are named.
+    let every_pane = owner || has("--all-panes") || (level != Level::Narrowed && !has("--pane"));
     Some(Held {
         level,
-        pages: owner
-            || args.iter().any(|a| a == "--web-inspect")
-            || lists(&["web.inspect", "web.*"]),
-        hosts: owner || lists(&["hosts.call", "hosts.*"]),
+        pages: owner || has("--web-inspect") || lists(&["web.inspect", "web.*"]),
+        hosts: owner || (every_pane && (has("--hosts") || lists(&["hosts.call", "hosts.*"]))),
+        every_pane,
     })
 }
 
@@ -443,7 +447,8 @@ pub struct Tools {
 pub struct Capabilities {
     /// `web.inspect`: reading and driving pages in web panes.
     pub pages: bool,
-    /// `hosts.call`: panes and jobs on connected hosts.
+    /// `hosts.call` with every pane in scope: a tool given `host` reaches
+    /// that connected host.
     pub hosts: bool,
 }
 
@@ -471,7 +476,34 @@ impl Tools {
         self.server = Some(r.name.clone());
         self.command = r.command.clone();
         match held(&r.command) {
-            Some(h) => self = self.holding(h, pages_how),
+            Some(h) => {
+                let (host, _) = crate::mcp::host_tools();
+                let command = r.command.join(" ");
+                let hosts = if h.hosts {
+                    format!(
+                        "hosts: `host` on {} sends that call to the connected host it names, with your full authority on that host. Every tool without `host` or `hosts` acts on this machine only.",
+                        host.join(", ")
+                    )
+                } else {
+                    let mut add = String::new();
+                    if !h.every_pane {
+                        add.push_str(" --all-panes");
+                    }
+                    if !r.command.iter().any(|a| a == "--hosts") {
+                        add.push_str(" --hosts");
+                    }
+                    format!(
+                        "hosts: `host` on {} is refused: reaching a connected host takes {}. To add it and keep the rest of the grant, register `{command}{add}` in place of the current command. A call forwarded to a host runs with your full authority there, and pages stay separate (`web.forward`, `web.proxy`). `{command} --describe` shows the whole grant and which tools act where.",
+                        host.join(", "),
+                        if h.every_pane {
+                            "`hosts.call`, which no level includes"
+                        } else {
+                            "`hosts.call` and every pane in the grant, which this registration does not give"
+                        }
+                    )
+                };
+                self = self.holding(h, pages_how, &hosts);
+            }
             None => self.notes.push(
                 "its command is not `dream mcp`, so the level it runs at is not known here".into(),
             ),
@@ -479,7 +511,8 @@ impl Tools {
         self
     }
 
-    fn holding(mut self, h: Held, pages_how: &str) -> Tools {
+    /// `hosts` says where this harness's tools act.
+    fn holding(mut self, h: Held, pages_how: &str, hosts: &str) -> Tools {
         self.level = Some(h.level.name());
         self.capabilities = Some(Capabilities {
             pages: h.pages,
@@ -491,12 +524,7 @@ impl Tools {
                 "pages: reading or driving a page in a web pane also needs `web.inspect`, which no level includes; {pages_how}."
             ));
         }
-        if !h.hosts {
-            self.notes.push(
-                "hosts: panes and jobs on a remote host also need `hosts.call` in the grant, which no level includes (docs/grants.md)."
-                    .into(),
-            );
-        }
+        self.notes.push(hosts.to_owned());
         self
     }
 }
@@ -741,8 +769,10 @@ fn pi_tools(h: &Harness) -> Tools {
             level,
             pages,
             hosts: false,
+            every_pane: true,
         },
         "set `DREAMER_AGENT_WEB_INSPECT=1` for pi",
+        "hosts: the tools of pi's Dreamer extension act on this machine only; none of them takes a host.",
     )
 }
 
@@ -1012,12 +1042,34 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 .join(", ")
         ));
     }
-    let daemon = tokio::runtime::Builder::new_current_thread()
+    // The daemon, and the hosts it knows: where a tool given `host` can
+    // act.
+    let (daemon, hosts) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?
-        .block_on(client::Client::connect(&platform::socket_path(), "cli"))
-        .is_ok();
+        .block_on(async {
+            let Ok(c) = client::Client::connect(&platform::socket_path(), "cli").await else {
+                return (false, None);
+            };
+            let hosts = match c.call(api::Request::HostsList(api::Empty {})).await {
+                Ok(api::Response::HostsList(l)) => Some(
+                    l.hosts
+                        .iter()
+                        .map(|h| {
+                            let state = match api::LinkState::try_from(h.state) {
+                                Ok(api::LinkState::Unspecified) => "not connected",
+                                Ok(s) => s.name(),
+                                Err(_) => "unknown",
+                            };
+                            (h.name.clone(), state)
+                        })
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            };
+            (true, hosts)
+        });
     let cx = Context {
         daemon,
         dream: match providers::locate_in_path("dream") {
@@ -1039,10 +1091,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
             report(c, &h, &cx)
         })
         .collect();
+    let host_tools = crate::mcp::host_tools();
     if json_out {
         let v = json!({
             "default": settings.default_harness(),
             "daemon": { "running": daemon },
+            "hosts": hosts.as_ref().map(|hosts| {
+                hosts
+                    .iter()
+                    .map(|(name, state)| json!({ "name": name, "state": state }))
+                    .collect::<Vec<_>>()
+            }),
+            "host_tools": { "host": host_tools.0, "hosts": host_tools.1 },
             "harnesses": reports,
         });
         println!(
@@ -1059,6 +1119,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "not running (start it with `dream ensure-running`)"
         }
     );
+    if let Some(hosts) = &hosts {
+        let known = if hosts.is_empty() {
+            "none known; every tool acts on this machine".to_owned()
+        } else {
+            hosts
+                .iter()
+                .map(|(name, state)| format!("{name} ({state})"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        println!("{}", wrapped(&format!("Remote hosts: {known}"), 2, 100));
+    }
     for r in &reports {
         println!();
         print(r);
@@ -1155,11 +1227,21 @@ mod tests {
             (owner.level, owner.pages, owner.hosts),
             (Level::Owner, true, true)
         );
+        // Reaching a host takes `hosts.call` and every pane.
         let narrow = h("dream mcp --method terminal.read --method hosts.call --pane %3");
         assert_eq!(
             (narrow.level, narrow.pages, narrow.hosts),
-            (Level::Narrowed, false, true)
+            (Level::Narrowed, false, false)
         );
+        assert!(h("dream mcp --method terminal.read --method hosts.call --all-panes").hosts);
+        let reaching = h("dream mcp --level observe --hosts");
+        assert_eq!(
+            (reaching.level, reaching.pages, reaching.hosts),
+            (Level::Observe, false, true)
+        );
+        assert!(!h("dream mcp --level own --pane %3 --hosts").hosts);
+        // `--hosts` alone narrows nothing.
+        assert_eq!(h("dream mcp --hosts").level, Level::Owner);
         // Another program's level is not guessed.
         assert_eq!(held(&words("wrapper mcp --level own")), None);
     }

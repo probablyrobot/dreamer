@@ -240,6 +240,17 @@ fn each_setup_of_a_harness_gets_its_own_answer() {
     let notes = strings(&observe["pane"]["notes"]).join("\n");
     assert!(notes.contains("--web-inspect"), "{notes}");
     assert!(notes.contains("hosts.call"), "{notes}");
+    // Which tools take a host, and the command that adds reaching one
+    // to the registration as it is.
+    assert!(
+        notes.contains("`host` on check_job, list_jobs, list_panes, read_pane, start_job")
+            && notes.contains("is refused"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("mcp --level observe --hosts` in place of the current command"),
+        "{notes}"
+    );
 
     // The same at own, with pages: another answer.
     env.fixture(

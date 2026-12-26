@@ -189,7 +189,10 @@ agent's grant: every pane, the methods of its tools, and the level.
 Levels govern what the agent does through the daemon on this host. A
 program it runs has the user's privileges, and `hosts.call` forwards to
 another host's daemon as the owner there, so an agent's grant should not
-include `hosts.call` unless it may act there freely.
+include `hosts.call` unless it may act there freely. No level includes
+it; `dream mcp --hosts` adds it to a server's grant, and
+`dream mcp OPTIONS --describe` shows what a set of options reaches
+([mcp.md](mcp.md#connected-hosts)).
 
 ### Agents and apps
 

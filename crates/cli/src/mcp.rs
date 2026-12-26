@@ -9,6 +9,11 @@
 //! failed call is a tool error the agent can read, never a crash.
 //! `tools/list` holds only the tools that grant lets it call.
 //!
+//! Tools act on this machine. The few that reach a connected host say so
+//! in their parameters (`host`, `hosts`), and everything said about hosts
+//! (`--describe`, the `initialize` instructions, a refusal's advice) is
+//! read from those parameters and the grant, never from a list kept here.
+//!
 //! The app tools (`app_*`) build packages with `dream app` in a directory
 //! inside the apps directory (appdir.rs), which needs no daemon; an image
 //! preview and launching an app are calls on this connection like the
@@ -45,6 +50,17 @@ struct Dreamer {
     /// This connection's grant once narrowed (`grants.current`): the
     /// tools it lists are those it may call.
     grant: api::Grant,
+    /// How it was started: what an explanation of its grant quotes.
+    setup: Setup,
+}
+
+/// How this server was started.
+#[derive(Clone, Default)]
+struct Setup {
+    /// The grant options it was given, as typed.
+    options: Vec<String>,
+    /// Started inside an agent session: the grant is the session's.
+    session: bool,
 }
 
 #[derive(Default)]
@@ -775,8 +791,41 @@ impl Dreamer {
                 Err(e) => failed(format!("{name}: {method}: undecodable reply: {e}")),
             },
             Ok(_) => failed("hosts.call: unexpected answer".into()),
-            Err(e) => failed(format!("{name}: {method}: {e}")),
+            Err(e) => failed(self.host_refusal(&name, method, &e)),
         })
+    }
+
+    /// Why a call for the host `name` failed, with what to do about it
+    /// when the cause is this server's grant or the host's connection.
+    fn host_refusal(&self, name: &str, method: &str, e: &client::ClientError) -> String {
+        let said = format!("{name}: {method}: {e}");
+        let client::ClientError::Rpc(rpc) = e else {
+            return said;
+        };
+        let hosts = if offers(&self.grant, false, "list_hosts") {
+            "list_hosts shows the hosts Dreamer knows, which are connected, and why one is not"
+        } else {
+            "`dream hosts list` shows the user the hosts Dreamer knows, which are connected, and why one is not"
+        };
+        if rpc.code == api::code::FORBIDDEN && !forwards(&self.grant) {
+            format!(
+                "{said}. Nothing ran on `{name}`: a call with `host` is forwarded to that host's daemon, which takes `{}` and every pane in this server's grant. {}",
+                api::method::HOSTS_CALL,
+                how_to_forward(&self.grant, &self.setup)
+            )
+        } else if (rpc.code == api::code::NOT_FOUND
+            && rpc.message == format!("no host named `{name}`"))
+            || (rpc.code == api::code::UNAVAILABLE
+                && rpc.message == format!("host `{name}` is not connected"))
+        {
+            // A profile that was never connected is not a host to the
+            // daemon yet, so both answers get the same advice.
+            format!(
+                "{said}. Nothing ran: `host` takes the name of a connected host. {hosts}; the user connects one with `dream hosts connect {name}`. Without `host` the tool acts on this machine."
+            )
+        } else {
+            said
+        }
     }
 
     /// One layout action; a tool error unless it completed.
@@ -1049,8 +1098,219 @@ fn offers(grant: &api::Grant, install: bool, tool: &str) -> bool {
     }
 }
 
+/// How a tool reaches a connected host, as its own parameters say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// `host`: the call is forwarded to that host's daemon (`hosts.call`).
+    Forwarded,
+    /// `hosts`: the daemon asks those hosts too, in the same call.
+    Asked,
+}
+
+fn reach(tool: &rmcp::model::Tool) -> Option<Reach> {
+    let takes = |name: &str| {
+        tool.input_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .is_some_and(|p| p.contains_key(name))
+    };
+    if takes("host") {
+        Some(Reach::Forwarded)
+    } else if takes("hosts") {
+        Some(Reach::Asked)
+    } else {
+        None
+    }
+}
+
+/// The names of the tools that take `host`, and of those that take
+/// `hosts`, of every tool this server defines.
+pub(crate) fn host_tools() -> (Vec<String>, Vec<String>) {
+    let (mut host, mut hosts) = (Vec::new(), Vec::new());
+    for t in Dreamer::tool_router().list_all() {
+        match reach(&t) {
+            Some(Reach::Forwarded) => host.push(t.name.to_string()),
+            Some(Reach::Asked) => hosts.push(t.name.to_string()),
+            None => {}
+        }
+    }
+    (host, hosts)
+}
+
+/// Whether every pane is in the grant's scope, which every call that
+/// leaves this machine needs.
+fn every_pane(grant: &api::Grant) -> bool {
+    grant.owner || grant.all_panes
+}
+
+/// Whether a call with `host` is forwarded under `grant`.
+fn forwards(grant: &api::Grant) -> bool {
+    every_pane(grant) && may_call(grant, api::method::HOSTS_CALL)
+}
+
+/// The command that starts this server with what `host` needs added to
+/// the grant it has now, if a command can.
+fn forwarding_command(grant: &api::Grant, setup: &Setup) -> Option<String> {
+    if setup.session || forwards(grant) {
+        return None;
+    }
+    let mut words = vec!["dream".to_owned(), "mcp".to_owned()];
+    words.extend(setup.options.iter().cloned());
+    if !every_pane(grant) {
+        words.push("--all-panes".into());
+    }
+    if !may_call(grant, api::method::HOSTS_CALL) {
+        words.push("--hosts".into());
+    }
+    Some(words.join(" "))
+}
+
+/// What to change so that `host` reaches connected hosts, keeping what
+/// the grant holds now. For a grant that does not forward.
+fn how_to_forward(grant: &api::Grant, setup: &Setup) -> String {
+    const THERE: &str = "A call forwarded to a host runs with the user's full authority on that host: this server's act level and approvals do not apply there. Pages stay separate (`web.inspect`, `web.forward`, `web.proxy`).";
+    let Some(command) = forwarding_command(grant, setup) else {
+        return format!(
+            "This server runs in an agent session, whose grant was set when the session was created and is never widened afterwards: ask the user for a session whose grant lists `{}` and every pane. {THERE}",
+            api::method::HOSTS_CALL
+        );
+    };
+    let hosts = format!(
+        "`--hosts` adds `{}` and `{}` and nothing else",
+        api::method::HOSTS_LIST,
+        api::method::HOSTS_CALL
+    );
+    let what = match (every_pane(grant), may_call(grant, api::method::HOSTS_CALL)) {
+        (true, _) => format!("{hosts}."),
+        (false, false) => format!(
+            "{hosts}; `--all-panes` puts every pane of this machine in scope, which every call to a host needs."
+        ),
+        (false, true) => "`--all-panes` puts every pane of this machine in scope, which every call to a host needs.".to_owned(),
+    };
+    format!(
+        "To add it and keep every tool this server has now, the user registers the server with this command in place of the current one: `{command}`. {what} {THERE}"
+    )
+}
+
+/// Where this server's tools act, for whoever reads its grant: the user
+/// (`dream mcp --describe`) and the agent (the `initialize` instructions).
+#[derive(serde::Serialize)]
+struct Scope {
+    /// Listed tools that take `host`.
+    host: Vec<String>,
+    /// Listed tools that take `hosts`.
+    hosts: Vec<String>,
+    /// Listed tools that act on this machine only.
+    local: Vec<String>,
+    /// Whether a call with `host` is forwarded to that host.
+    forwards: bool,
+    /// Whether a call with `hosts` asks those hosts.
+    asks: bool,
+    /// What the grant lacks for `forwards`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing: Vec<&'static str>,
+    /// The command that adds it and keeps the rest of the grant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    add: Option<String>,
+}
+
+impl Scope {
+    fn of(grant: &api::Grant, install: bool, setup: &Setup) -> Scope {
+        let (mut host, mut hosts, mut local) = (Vec::new(), Vec::new(), Vec::new());
+        for t in Dreamer::tool_router().list_all() {
+            if !offers(grant, install, &t.name) {
+                continue;
+            }
+            match reach(&t) {
+                Some(Reach::Forwarded) => host.push(t.name.to_string()),
+                Some(Reach::Asked) => hosts.push(t.name.to_string()),
+                None => local.push(t.name.to_string()),
+            }
+        }
+        let mut missing = Vec::new();
+        if !may_call(grant, api::method::HOSTS_CALL) {
+            missing.push(api::method::HOSTS_CALL);
+        }
+        if !every_pane(grant) {
+            missing.push("every pane");
+        }
+        Scope {
+            host,
+            hosts,
+            local,
+            forwards: forwards(grant),
+            asks: every_pane(grant),
+            missing,
+            add: forwarding_command(grant, setup),
+        }
+    }
+
+    /// What the grant lacks for `host`, in words.
+    fn lacking(&self) -> String {
+        self.missing
+            .iter()
+            .map(|m| {
+                if m.contains('.') {
+                    format!("`{m}`")
+                } else {
+                    (*m).to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" and ")
+    }
+
+    /// What an agent is told when it connects.
+    fn instructions(&self) -> String {
+        let names = |tools: &[String]| tools.join(", ");
+        let mut s = String::from(
+            "Dreamer's tools act on the tmux panes of the machine this server runs on. A pane id means a pane of this machine unless the call names a host.",
+        );
+        if !self.host.is_empty() {
+            if self.forwards {
+                s.push_str(&format!(
+                    "\n`host` on {} sends that one call to a connected host (list_hosts names them), with the user's full authority on that host.",
+                    names(&self.host)
+                ));
+            } else {
+                s.push_str(&format!(
+                    "\n`host` on {} is refused: this server's grant lacks {}. {}",
+                    names(&self.host),
+                    self.lacking(),
+                    match &self.add {
+                        Some(command) => format!(
+                            "The user adds it, and keeps every tool this server has now, by registering `{command}` in place of the current command; the refusal of such a call says what that gives."
+                        ),
+                        None => "The grant is the agent session's and is not widened from here.".to_owned(),
+                    }
+                ));
+            }
+        }
+        if !self.hosts.is_empty() && self.asks {
+            s.push_str(&format!(
+                "\n`hosts` on {} asks connected hosts in the same call.",
+                names(&self.hosts)
+            ));
+        }
+        s.push_str("\nEvery other tool acts on this machine only.");
+        s
+    }
+}
+
 #[rmcp::tool_handler(router = Self::tool_router())]
 impl rmcp::ServerHandler for Dreamer {
+    /// The server, and where its tools act under its grant.
+    fn get_info(&self) -> rmcp::model::ServerConfig {
+        let scope = Scope::of(&self.grant, self.install.is_ok(), &self.setup);
+        rmcp::model::ServerConfig::new(
+            rmcp::model::ServerCapabilities::builder()
+                .enable_tools()
+                .build(),
+        )
+        .with_server_info(rmcp::model::Implementation::from_build_env())
+        .with_instructions(scope.instructions())
+    }
+
     /// Only the tools this server's grant lets it call; a call to another
     /// is still refused, as before.
     async fn list_tools(
@@ -2289,11 +2549,14 @@ pub(crate) async fn as_agent(c: &client::Client) -> Result<(), String> {
 }
 
 /// `dream mcp [--level L] [--method M]... [--pane %N]... [--all-panes]
-/// [--web-inspect] [tmux options]`.
+/// [--web-inspect] [--hosts] [--describe [--json]] [tmux options]`.
 pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
     let mut grant = api::Grant::default();
     let mut narrow = false;
     let mut web = false;
+    let mut hosts = false;
+    let mut describe = false;
+    let mut json = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -2301,6 +2564,22 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
             // owner's has it already.
             "--web-inspect" => {
                 web = true;
+                continue;
+            }
+            // Adds listing and calling connected hosts to a narrowed
+            // grant; the owner's has them already.
+            "--hosts" => {
+                hosts = true;
+                continue;
+            }
+            // Print the grant these options give and where its tools act,
+            // and serve nothing.
+            "--describe" => {
+                describe = true;
+                continue;
+            }
+            "--json" => {
+                json = true;
                 continue;
             }
             "--method" => grant
@@ -2338,6 +2617,21 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
     if web && narrow {
         grant.methods.push(api::INSPECT_WEB.to_owned());
     }
+    if hosts && narrow {
+        for m in [api::method::HOSTS_LIST, api::method::HOSTS_CALL] {
+            if !lists(&grant.methods, m) {
+                grant.methods.push(m.to_owned());
+            }
+        }
+    }
+    if json && !describe {
+        return Err("--json goes with --describe".into());
+    }
+    let options: Vec<String> = args
+        .iter()
+        .filter(|a| !matches!(a.as_str(), "--describe" | "--json"))
+        .cloned()
+        .collect();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -2347,6 +2641,17 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
         // Started by an agent session's harness: take the session's grant
         // first, so nothing here can exceed it.
         let registered = session_registration();
+        let setup = Setup {
+            options,
+            session: registered.is_some(),
+        };
+        // A description names the hosts, which the user who asks for it
+        // may list; the grant described may not hold `hosts.list`.
+        let known = if describe {
+            Some(c.call(api::Request::HostsList(api::Empty {})).await)
+        } else {
+            None
+        };
         // Installing writes no pane, so the daemon does not see it: this
         // server allows it exactly when its grant may launch apps.
         let install = if registered.is_some() {
@@ -2389,6 +2694,15 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                 _ => api::Grant::default(),
             },
         };
+        if let Some(known) = known {
+            let known = match known {
+                Ok(api::Response::HostsList(l)) => Ok(l),
+                Ok(_) => Err("hosts.list: unexpected answer".to_owned()),
+                Err(e) => Err(format!("hosts.list: {e}")),
+            };
+            print_description(&grant, install.is_ok(), &setup, known, json)?;
+            return Ok(());
+        }
         let server = Dreamer {
             client: Arc::new(c),
             leases: Arc::default(),
@@ -2398,6 +2712,7 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                 .ok()
                 .and_then(|p| p.trim_start_matches('%').parse().ok()),
             grant,
+            setup,
         }
         .serve(rmcp::transport::stdio())
         .await
@@ -2408,9 +2723,233 @@ pub fn run(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `dream mcp OPTIONS --describe`: the grant the options give, the hosts
+/// Dreamer knows, and which tools act where.
+fn print_description(
+    grant: &api::Grant,
+    install: bool,
+    setup: &Setup,
+    known: Result<api::HostList, String>,
+    json: bool,
+) -> Result<(), String> {
+    let scope = Scope::of(grant, install, setup);
+    let level = match api::ActLevel::try_from(grant.level) {
+        _ if grant.owner => "owner",
+        Ok(api::ActLevel::Observe) => "observe",
+        Ok(api::ActLevel::Own) => "own",
+        Ok(api::ActLevel::Elsewhere) => "elsewhere",
+        _ => "none",
+    };
+    let holds = |m: &str| grant.owner || lists(&grant.methods, m);
+    let pages = [
+        (
+            "inspect",
+            api::INSPECT_WEB,
+            "reading and driving pages in web panes",
+        ),
+        (
+            "forward",
+            api::FORWARD_WEB,
+            "a page at a host's loopback address",
+        ),
+        ("proxy", api::PROXY_WEB, "pages loaded through a host"),
+    ];
+    let mut command = vec!["dream".to_owned(), "mcp".to_owned()];
+    command.extend(setup.options.iter().cloned());
+    let command = command.join(" ");
+    if json {
+        let v = serde_json::json!({
+            "command": command,
+            "session": setup.session,
+            "grant": {
+                "owner": grant.owner,
+                "level": level,
+                "all_panes": every_pane(grant),
+                "panes": grant.panes,
+                "methods": grant.methods,
+            },
+            "tools": scope,
+            "hosts": match &known {
+                Ok(l) => serde_json::json!({
+                    "known": l.hosts.iter().map(|h| serde_json::json!({
+                        "name": h.name,
+                        "state": api::LinkState::try_from(h.state).map_or("unknown", |s| s.name()),
+                        "detail": h.detail,
+                    })).collect::<Vec<_>>(),
+                }),
+                Err(e) => serde_json::json!({ "error": e }),
+            },
+            "pages": pages
+                .iter()
+                .map(|(key, m, _)| ((*key).to_owned(), Value::Bool(holds(m))))
+                .collect::<serde_json::Map<_, _>>(),
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    let names = |tools: &[String]| tools.join(", ");
+    println!("{command}");
+    if setup.session {
+        println!("  in an agent session: the grant is the session's");
+    }
+    if grant.owner {
+        println!(
+            "  grant:   your full authority: every method, every pane, and nothing asks before it acts"
+        );
+    } else {
+        let panes = if every_pane(grant) {
+            "every pane".to_owned()
+        } else if grant.panes.is_empty() {
+            "no pane".to_owned()
+        } else {
+            format!(
+                "panes {}",
+                grant
+                    .panes
+                    .iter()
+                    .map(|p| format!("%{p}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        println!("  grant:   level {level}; {panes}");
+        println!("  methods: {}", names(&grant.methods));
+    }
+    match &known {
+        Ok(l) if l.hosts.is_empty() => println!("  hosts:   Dreamer knows none"),
+        Ok(l) => println!(
+            "  hosts:   {}",
+            l.hosts
+                .iter()
+                .map(|h| {
+                    let state = match api::LinkState::try_from(h.state) {
+                        Ok(api::LinkState::Unspecified) => "not connected",
+                        Ok(s) => s.name(),
+                        Err(_) => "unknown",
+                    };
+                    format!("{} ({state})", h.name)
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Err(e) => println!("  hosts:   not known ({e})"),
+    }
+    if scope.host.is_empty() {
+        println!("  `host`:  no listed tool takes it");
+    } else if scope.forwards {
+        println!(
+            "  `host`:  {}: each call is forwarded to the host it names, with your full authority on that host",
+            names(&scope.host)
+        );
+    } else {
+        println!(
+            "  `host`:  {}: refused, this grant lacks {}",
+            names(&scope.host),
+            scope.lacking()
+        );
+    }
+    if let Some(add) = &scope.add {
+        println!("           to add it and keep the rest of this grant: {add}");
+        if !every_pane(grant) {
+            println!(
+                "           (`--all-panes` puts every pane of this machine in scope, which every call to a host needs)"
+            );
+        }
+        println!(
+            "           (a call forwarded to a host runs with your full authority there; the act level and approvals do not apply on it)"
+        );
+    }
+    if scope.hosts.is_empty() {
+        println!("  `hosts`: no listed tool takes it");
+    } else {
+        println!(
+            "  `hosts`: {}: {}",
+            names(&scope.hosts),
+            if scope.asks {
+                "the daemon asks the connected hosts named, in the same call"
+            } else {
+                "refused, asking a host needs every pane in the grant"
+            }
+        );
+    }
+    println!(
+        "  local:   the other {} tools act on this machine only",
+        scope.local.len()
+    );
+    for (i, (_, m, what)) in pages.iter().enumerate() {
+        println!(
+            "  {:<9}`{m}` {}: {what}",
+            if i == 0 { "pages:" } else { "" },
+            if holds(m) { "held" } else { "not held" },
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a tool's parameters say about hosts is how it calls them: a
+    /// tool with `host` forwards its call, and no other tool does.
+    #[test]
+    fn a_tool_takes_host_exactly_when_it_forwards_its_call() {
+        for tool in Dreamer::tool_router().list_all() {
+            assert_eq!(
+                reach(&tool) == Some(Reach::Forwarded),
+                matches!(needs(&tool.name), Some(Needs::OnHost(_))),
+                "{}",
+                tool.name
+            );
+        }
+    }
+
+    fn setup(options: &str) -> Setup {
+        Setup {
+            options: options.split_whitespace().map(str::to_owned).collect(),
+            session: false,
+        }
+    }
+
+    #[test]
+    fn the_command_that_adds_hosts_keeps_the_options_it_was_started_with() {
+        let own = agent_grant(api::ActLevel::Own as i32);
+        assert_eq!(
+            forwarding_command(&own, &setup("--level own --web-inspect")).as_deref(),
+            Some("dream mcp --level own --web-inspect --hosts")
+        );
+        // A grant that names panes needs every pane as well.
+        let one = api::Grant {
+            methods: vec!["terminal.read".into()],
+            panes: vec![3],
+            ..api::Grant::default()
+        };
+        assert_eq!(
+            forwarding_command(&one, &setup("--method terminal.read --pane %3")).as_deref(),
+            Some("dream mcp --method terminal.read --pane %3 --all-panes --hosts")
+        );
+        // Nothing to add to a grant that forwards, and no command widens
+        // an agent session's grant.
+        let mut reaching = own.clone();
+        reaching.methods.push("hosts.call".into());
+        assert_eq!(
+            forwarding_command(&reaching, &setup("--level own --hosts")),
+            None
+        );
+        let session = Setup {
+            options: Vec::new(),
+            session: true,
+        };
+        assert_eq!(forwarding_command(&own, &session), None);
+        let said = how_to_forward(&own, &session);
+        assert!(
+            said.contains("agent session") && !said.contains("--hosts"),
+            "{said}"
+        );
+    }
 
     #[test]
     fn every_tool_says_what_it_calls() {
