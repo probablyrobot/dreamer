@@ -11,6 +11,11 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+- A workspace split whose children all have a percentage may total 100%:
+  `size: 70%` beside `size: 30%` is accepted and gives those shares. The
+  check refused every total of 100%, so one child had to be left without
+  a size. A total above 100% is still refused, and so is 100% beside a
+  child with a cell size or without a size (#885).
 - The frame around the focused pane no longer covers the edge of the
   pane's last column. It was the pane's border: it moved the rows a pixel
   right and down and was painted over their last pixel column, so a
