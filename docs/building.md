@@ -105,7 +105,11 @@ everything.
 
 Reports are written to `target/gate/<platform>/<tree>-<mode>.json`. A
 check that needs a display records "not run" when the screen is locked;
-it does not pass silently.
+it does not pass silently. A window check that fails says how the
+desktop exited and quotes the last lines it wrote, to standard error
+(which the desktop keeps in its log when no terminal reads it) and to
+standard output; a check that ran out of time names what it was waiting
+for.
 
 On a Mac, the checks that drive windows can run in a virtual Mac instead
 of on your screen, so that the screen can be locked or in use while they

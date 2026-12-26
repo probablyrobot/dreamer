@@ -193,12 +193,12 @@ impl Guest {
              exit $code\n",
             tmux = quoted(Path::new(&self.tmux)),
         );
-        let status = self
-            .ssh()?
-            .arg(script)
-            .stdin(Stdio::null())
-            .status()
-            .map_err(|e| format!("ssh: {e}"))?;
+        let mut ssh = self.ssh()?;
+        ssh.arg(script).stdin(Stdio::null());
+        // What the stage wrote there is passed on as it comes; its last
+        // lines say why it failed, and go into the stage's result here.
+        let (status, last) =
+            crate::gate::run_keeping_tail(ssh, 12).map_err(|e| format!("ssh: {e}"))?;
         match status.code() {
             Some(0) => Ok(true),
             Some(5) => Ok(false),
@@ -206,7 +206,7 @@ impl Guest {
                 "the connection to {} was lost during `{name}`",
                 self.label()
             )),
-            _ => Err(format!("`{name}` failed in {} ({status})", self.label())),
+            _ => Err(stage_failure(name, &self.label(), status, &last)),
         }
     }
 
@@ -508,6 +508,24 @@ fn fresh(made: &[PathBuf]) -> String {
         .collect()
 }
 
+/// Why `name` failed in the guest `label`: how it exited there and the
+/// last lines it wrote.
+fn stage_failure(
+    name: &str,
+    label: &str,
+    status: std::process::ExitStatus,
+    last: &[String],
+) -> String {
+    let mut message = format!("`{name}` failed in {label} ({status})");
+    if last.is_empty() {
+        message.push_str(", and it wrote nothing");
+    } else {
+        message.push_str("; its output ended:\n");
+        message.push_str(&last.join("\n"));
+    }
+    message
+}
+
 /// `path` as one word of a POSIX shell command.
 fn quoted(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
@@ -522,8 +540,28 @@ fn unix_nanos() -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use super::quoted;
+    use super::{quoted, stage_failure};
     use std::path::Path;
+
+    #[test]
+    fn a_stage_that_failed_in_the_guest_says_what_it_wrote_last() {
+        let status = std::process::Command::new("/bin/sh")
+            .args(["-c", "exit 1"])
+            .status()
+            .expect("sh runs");
+        let last = [
+            "gate:   smoke: typed".to_owned(),
+            "error: input smoke failed (exit status: 2):".to_owned(),
+            "smoke: stopped after 20s, still waiting for the prompt".to_owned(),
+        ];
+        assert_eq!(
+            stage_failure("input", "guest `gate`", status, &last),
+            "`input` failed in guest `gate` (exit status: 1); its output ended:\n\
+             gate:   smoke: typed\n\
+             error: input smoke failed (exit status: 2):\n\
+             smoke: stopped after 20s, still waiting for the prompt"
+        );
+    }
 
     #[test]
     fn a_path_is_one_shell_word_whatever_it_holds() {
