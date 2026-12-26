@@ -377,6 +377,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
         });
     }
 
+    // An app's preview drawn as an image by the desktop, on each backend.
+    for (backend, available) in backends {
+        if available {
+            let run = preview(&root, backend);
+            if !run.passed {
+                problems.push(if run.not_run {
+                    format!("{backend} preview: not run: {}", run.detail)
+                } else {
+                    format!("{backend} preview: {}", run.detail)
+                });
+            }
+            runs.push(run);
+        }
+    }
+
     // A web page in a pane, on each backend: last, because it builds the
     // app with web panes.
     for (backend, available) in backends {
@@ -399,6 +414,59 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Ok(())
     } else {
         Err(problems.join("\n"))
+    }
+}
+
+/// A template app and the charts example previewed on `backend` and drawn
+/// as images by the desktop (`dream app preview --png`) in both schemes,
+/// and a save shown in the pane within a second ([`crate::preview`]). The
+/// images stay in `target/gate/linux-desktop/preview-<backend>/`. Not run
+/// where the desktop cannot capture its window (it says which tool it
+/// needs), or with the display asleep.
+fn preview(root: &std::path::Path, backend: &'static str) -> Run {
+    let started = Instant::now();
+    let done = |passed: bool, not_run: bool, detail: String| {
+        println!(
+            "linux-desktop: {backend:<7} {:<18} {}",
+            "preview",
+            match (passed, not_run) {
+                (true, _) => "passed".to_owned(),
+                (false, true) => format!("NOT RUN ({detail})"),
+                (false, false) => "FAILED".to_owned(),
+            }
+        );
+        if passed {
+            for line in detail.lines() {
+                println!("linux-desktop:   {line}");
+            }
+        }
+        Run {
+            backend,
+            input: "preview".into(),
+            passed,
+            not_run,
+            millis: started.elapsed().as_millis(),
+            detail,
+        }
+    };
+    if crate::scenes::display_asleep() {
+        return done(
+            false,
+            true,
+            "the display is asleep; wake it and run again".into(),
+        );
+    }
+    let headless = std::env::var_os(crate::headless_display::NAMED).is_some_and(|h| !h.is_empty());
+    let out = crate::util::cargo_target(root)
+        .join("gate/linux-desktop")
+        .join(format!(
+            "preview-{backend}{}",
+            if headless { "-headless" } else { "" }
+        ));
+    match crate::preview::check_on(root, &out, backend == "x11") {
+        Ok(crate::preview::Outcome::Passed(lines)) => done(true, false, lines.join("\n")),
+        Ok(crate::preview::Outcome::NotRun(why)) => done(false, true, why),
+        Err(e) => done(false, false, e),
     }
 }
 

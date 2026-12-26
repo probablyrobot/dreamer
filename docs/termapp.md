@@ -270,8 +270,19 @@ it.
   screen. `--open` shows it the same way; it is not reloaded on a save.
 - On macOS the desktop captures its own window with the system's
   `screencapture`, so the first capture may ask to allow Dreamer, or the
-  terminal that started it, to record the screen. Other platforms answer
-  that this desktop captures panes on macOS only.
+  terminal that started it, to record the screen.
+- On Linux the image comes from the display, with tools that must be
+  installed; when one is missing the answer names it.
+  - **A window on X11** (an X server's or Xwayland's): ImageMagick's
+    `import` reads the window's own pixels.
+  - **A window on Wayland:** under Hyprland or sway, which say where a
+    window is (`hyprctl`, `swaymsg`), `grim` captures the window's
+    rectangle of the screen. Whatever is drawn in that rectangle is in
+    the image, so the window must be on a workspace that is shown, with
+    no other window over it. A locked Hyprland session answers that it
+    is locked. Other Wayland compositors answer that they do not say
+    where a window is; start Dreamer on X11 there (with
+    `WAYLAND_DISPLAY` unset it uses Xwayland).
 - An image without a display (a software renderer in the app host) is
   not available.
 

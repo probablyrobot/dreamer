@@ -229,10 +229,16 @@ on a connection of its own ([topology.md](topology.md#images-of-app-panes)).
 For a request, the UI thread only finds the window that shows the pane
 and the pane's rectangle in it, and waits (on a timer, never blocking)
 until the frame drawn has the view tree version asked for, up to 5 s.
-Then, on a thread of its own, it captures the window with the system's
-`screencapture -l` (macOS) and writes the pane's rectangle as a PNG at
-the display's resolution. A desktop that does not show the pane, or a
-platform other than macOS, answers why instead.
+Then, on a thread of its own, it captures the window and writes the
+pane's rectangle as a PNG at the display's resolution. On macOS that is
+the system's `screencapture -l`. On Linux, where the toolkit reads no
+frame back, it is ImageMagick's `import -window` for a window on X11,
+and for a window on Wayland `grim -g` with the window's rectangle from
+`hyprctl clients -j` (Hyprland) or `swaymsg -t get_tree` (sway); of
+several windows of the process there, the one whose size is nearest
+this window's. A desktop that does not show the pane, or a display with
+a tool missing or another Wayland compositor, answers why instead
+([termapp.md](termapp.md#live-preview)).
 
 ### Clipboard check
 
@@ -485,3 +491,12 @@ image after the save must differ from the one before. The images stay
 in `target/gate/screens/`. A locked screen, a window that stops
 repainting, or a terminal without Screen Recording permission records
 the step as not run.
+
+Last in each scheme it previews the charts example
+(`examples/apps/charts`) and checks its image the same way, and that
+both series are drawn (pixels of the first series' blue and of the
+second's yellow).
+
+The Linux desktop gate runs the same check on each backend
+([linux-desktop-gate.md](linux-desktop-gate.md)), with the images in
+`target/gate/linux-desktop/preview-wayland/` and `preview-x11/`.

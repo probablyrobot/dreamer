@@ -1715,6 +1715,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "png 0.18.1",
+ "raw-window-handle",
  "replica",
  "serde_json",
  "terminal-render",

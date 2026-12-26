@@ -1,7 +1,9 @@
-//! The gate's live preview check (`preview` step, macOS): a template app
-//! previewed in the running desktop (`dream app preview --open`), drawn
-//! as an image by the desktop (`--png`) in both of Dreamer's schemes, and
-//! a save to its `app.ts` followed by the pane within a second.
+//! The gate's live preview check (the `preview` step on macOS, the
+//! `preview` runs of `gate linux-desktop`): a template app previewed in
+//! the running desktop (`dream app preview --open`), drawn as an image by
+//! the desktop (`--png`) in both of Dreamer's schemes, a save to its
+//! `app.ts` followed by the pane within a second, and the charts example
+//! drawn as an image.
 //!
 //! Everything runs against an isolated tmux server, private daemon
 //! directories, and a temporary configuration (the reference scenes'
@@ -42,6 +44,11 @@ const RELOAD_BUDGET: Duration = Duration::from_secs(1);
 /// Run the check from the repository (or gate worktree) at `root`, with
 /// the images in `out`.
 pub fn check(root: &Path, out: &Path) -> Result<Outcome, String> {
+    check_on(root, out, false)
+}
+
+/// Like [`check`]; with `x11`, the desktop runs on X11 (Linux).
+pub fn check_on(root: &Path, out: &Path, x11: bool) -> Result<Outcome, String> {
     crate::scenes::build(root)?;
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut said = Vec::new();
@@ -50,7 +57,7 @@ pub fn check(root: &Path, out: &Path) -> Result<Outcome, String> {
         ("dark", 0x14_16_1a, 0x10_1216),
         ("light", 0xf6_f6_f4, 0xec_eb_e7),
     ] {
-        let running = crate::scenes::launch(root, &SCENE, skin, "")?;
+        let running = crate::scenes::launch_on(root, &SCENE, skin, "", x11)?;
         let result = in_scene(
             root,
             &running,
@@ -221,18 +228,25 @@ fn in_scene(
     let shot = out.join(format!("app-preview-{skin}.png"));
     let shot_path = shot.display().to_string();
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut size = None;
     loop {
         match dream.run(&["app", "preview", &app_dir, "--png", &shot_path], true) {
-            Ok(_) => break,
+            Ok(_) if settled(&shot, &mut size, deadline)? => break,
+            Ok(_) => {}
             // The desktop has not connected yet.
             Err(e) if e.contains("no Dreamer window is running") && Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(500));
             }
             Err(e) if e.contains("could not be captured") => {
-                return Ok(Outcome::NotRun(format!(
-                    "screen capture is not allowed for this terminal (System Settings > Privacy \
-                     & Security > Screen & System Audio Recording): {e}"
-                )));
+                // On Linux the desktop says which tool it lacks.
+                return Ok(Outcome::NotRun(if cfg!(target_os = "macos") {
+                    format!(
+                        "screen capture is not allowed for this terminal (System Settings > \
+                         Privacy & Security > Screen & System Audio Recording): {e}"
+                    )
+                } else {
+                    e
+                }));
             }
             Err(e) if e.contains("did not draw version") || e.contains("is not on the screen") => {
                 return Ok(Outcome::NotRun(format!(
@@ -367,9 +381,11 @@ fn charts_shot(
     let shot = out.join(format!("app-charts-{skin}.png"));
     let shot_path = shot.display().to_string();
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut size = None;
     loop {
         match dream.run(&["app", "preview", &charts_dir, "--png", &shot_path], true) {
-            Ok(_) => break,
+            Ok(_) if settled(&shot, &mut size, deadline)? => break,
+            Ok(_) => {}
             Err(e) if e.contains("no Dreamer window is running") && Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(500));
             }
@@ -391,6 +407,15 @@ fn charts_shot(
         themed(&shot, theme)?,
         charted(&shot)?
     )))
+}
+
+/// Whether the image at `shot` has the size of the one before it
+/// (`last`), or `deadline` has passed. A pane just opened takes the
+/// window's size a moment later, so the image kept is the second of two
+/// of one size.
+fn settled(shot: &Path, last: &mut Option<(u32, u32)>, deadline: Instant) -> Result<bool, String> {
+    let (w, h, _) = pixels(shot)?;
+    Ok(last.replace((w, h)) == Some((w, h)) || Instant::now() > deadline)
 }
 
 /// Copy the files of directory `from` (no subdirectories) into `to`.

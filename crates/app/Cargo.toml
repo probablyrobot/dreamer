@@ -46,6 +46,7 @@ objc2-foundation = { version = "0.3.2", features = ["NSDictionary", "NSString", 
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+raw-window-handle = "0.6.2"
 
 [lints]
 workspace = true
