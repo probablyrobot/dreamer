@@ -278,6 +278,22 @@ Without `--pane` or `--session`, the pane the command runs in
 your own can run it (for example `bind j run-shell "dream agents open
 --pane '#{pane_id}'"` in your own tmux configuration).
 
+## Check a harness
+
+`dream agents check [HARNESS] [--json]` reports, for every harness in the
+settings or the one named, whether its program is found, whether it is
+logged in, whether Dreamer's tools are connected to it in a pane and at
+which act level, and the command that takes the next step
+([agents.md](agents.md#check-that-a-harness-can-use-dreamer)). It asks
+each harness with the harness's own status commands, starts no model
+turn, and changes nothing. `--json` prints `default`, `daemon.running`,
+and one entry per harness in `harnesses`: `state` (`missing`,
+`logged_out`, `not_connected`, `connected`, `failed`, or `not_verified`),
+`summary`, `program`, `login`, `pane` (the tools' `state`, the evidence
+in `detail` and `checked_by`, the registered `server` and `command`, the
+`level`, and `capabilities.pages` and `capabilities.hosts`), `session`,
+`next` (commands), and `then` (what to do after them).
+
 ## Web panes
 
 `dream web ps [--json]` lists every web pane's page with what its process

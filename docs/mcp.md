@@ -63,6 +63,10 @@ args = ["mcp", "--level", "elsewhere"]
 server connects to the running daemon and starts it if it is not
 running.
 
+`dream agents check` shows whether the registration works: whether the
+harness connects to the server, and at which level
+([agents.md](agents.md#check-that-a-harness-can-use-dreamer)).
+
 Codex passes an MCP server only a few of its own environment variables.
 If you run Dreamer with `DREAMER_RUNTIME_DIR` or another `DREAMER_*`
 variable set, give it to the server too (`codex mcp add --env

@@ -99,6 +99,88 @@ as it does in any terminal and cannot see your other panes. An
 [agent session](agent-sessions.md) that the daemon runs gets the tools without
 this step.
 
+## Check that a harness can use Dreamer
+
+A harness that starts and is logged in may still have none of Dreamer's
+tools. `dream agents check` tells these apart for every harness in the
+settings, or for the one you name:
+
+```sh
+dream agents check            # every harness
+dream agents check claude     # one
+dream agents check --json
+```
+
+```
+Dreamer's daemon: running
+
+claude (default)
+  Dreamer's tools are connected at own: in a pane it can see your panes and act in the ones it
+  creates.
+  program:       /usr/local/bin/claude
+  login:         ready
+  in a pane:     tools connected at own: Claude Code connected to the server
+                 registered as `dreamer`: dream mcp --level own
+                 own: it may also type, run commands, and change the layout in panes it created.
+                 Acting in your panes takes `elsewhere`.
+                 pages: reading or driving a page in a web pane also needs `web.inspect`, which no
+                 level includes; add `--web-inspect` to the registered command.
+                 hosts: panes and jobs on a remote host also need `hosts.call` in the grant, which
+                 no level includes (docs/grants.md).
+  as a session:  the daemon gives each session Dreamer's tools, with the session's grant (`observe`
+                 unless it is created with another); nothing is registered for it. `dream agents
+                 sessions create --harness claude` starts one
+  next:          dream agents open --harness claude
+  then:          ask it to list your panes: the answer comes from Dreamer's `terminals_list` tool
+```
+
+Each harness gets one of these answers, and the command that takes the
+next step:
+
+| Answer (`state` in `--json`) | Means | Next |
+| --- | --- | --- |
+| `missing` | The program was not found | Install it (`dream agents update` for pi), or set `agents.NAME.command` |
+| `logged_out` | The harness says it has no login | Its own login command (`claude auth login`, `codex login`) |
+| `not_connected` | It runs and has no Dreamer MCP server: in a pane it works as in any terminal | The registration command (`claude mcp add dreamer -- dream mcp --level elsewhere`) |
+| `connected` | A handshake with the registered server succeeded; the line names the act level (`observe`, `own`, `elsewhere`, or your full authority when the server has no option) | `dream agents open --harness NAME`, then ask the harness to list your panes |
+| `failed` | The server is registered and did not answer | `dream status` |
+| `not_verified` | Nothing above could be established | What the line says |
+
+How each part is established:
+
+- **Program and login** as in `dream config check`: the program is looked
+  up, and the harness's own status command is asked (`pi auth check`,
+  `claude auth status`, `codex login status`). opencode and a custom ACP
+  agent have no such command, so their login is "not verified".
+- **Tools in a pane** only from a handshake, never from the harness's
+  name:
+  - Claude Code checks its own servers: `claude mcp get dreamer` (or the
+    server with `dreamer` in its name, such as the plugin's) starts the
+    registered server and says whether it connected.
+  - Codex lists its servers (`codex mcp list --json`) and does not start
+    them outside a session, so `dream agents check` starts the registered
+    `dream mcp` command itself, with the environment the registration
+    gives it, and asks it for its tools. A registration that lacks a
+    `DREAMER_RUNTIME_DIR` this shell has set is "not verified", because
+    from Codex it would reach another daemon.
+  - pi takes the tools from the extension in its profile and connects
+    when it starts, so its line is "not verified" until you open it.
+  - opencode's and a custom agent's list of servers is not read: "not
+    verified", with the registration to add and the harness's own command
+    that shows it.
+- **The act level** is the `--level` of the registered command (for pi,
+  `DREAMER_AGENT_LEVEL`, else `elsewhere`). The lines under it say what
+  the level allows and that pages (`web.inspect`) and remote hosts
+  (`hosts.call`) are outside every level ([grants.md](grants.md)).
+- **As a session,** every harness gets the tools from the daemon, with
+  the session's grant; no registration is involved
+  ([Agent sessions](agent-sessions.md#grants)).
+
+The check starts no model turn, reads no credential store, and changes
+no harness's settings: it prints the command and you run it. When the
+daemon is not running, no server is started to check, and the tools are
+"not verified"; start it with `dream ensure-running`.
+
 ## Logins
 
 - Each harness uses its own login: pi's `/login`, Claude Code's, Codex's,
@@ -220,7 +302,8 @@ harness's own status command (`pi auth check`, `claude auth status`,
 An ACP agent, opencode included, reports its login when a session
 starts; for opencode the line says to log in with `opencode auth login`,
 and no opencode command is run. These lines are information; they do not
-change the exit status.
+change the exit status. Whether a harness has Dreamer's tools is
+shown by [`dream agents check`](#check-that-a-harness-can-use-dreamer).
 
 ## A harness in a pane
 
