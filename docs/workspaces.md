@@ -213,11 +213,17 @@ windows:
 
 `size: 30%` is a share of the parent split; `size: 12` is a number of cells
 (columns in a horizontal split, rows in a vertical one). Children without a
-size share what is left equally. For percentage layouts, leave at least
-one child without a size and keep the explicit percentages below 100%.
-For a 70/30 split, give one child `size: 30%` and let the other take the
-remainder. The current validator rejects explicit percentages totaling
-100%, even when every child has a size.
+size share what is left equally.
+
+A split whose children all have a percentage is filled by them: `size: 70%`
+beside `size: 30%` is a 70/30 split. Their percentages total 100%; a total
+that misses it by rounding, such as three children of `33%`, is accepted,
+and the children keep their proportions. A total above 100% is refused, and
+so is one below it when no child is left to take the rest.
+
+A child with a cell size or without a size needs room of its own, so the
+percentages beside it total less than 100%. `size: 30%`, `size: 12`, and a
+child without a size give 30% of the split, 12 cells, and the rest.
 
 ## Errors
 

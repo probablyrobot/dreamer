@@ -211,6 +211,108 @@ windows:
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Splits whose children all have a percentage fill the window as
+/// written, nested splits too, and cell sizes are exact beside them (#885).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fully_sized_splits_get_their_shares_in_tmux() {
+    let server = TmuxServer::start(100, 30, "sleep 600").expect("tmux");
+    server
+        .run_checked(&["set-option", "-g", "default-shell", "/bin/sh"])
+        .expect("shell");
+    let (conn, _events) = Connection::spawn(config(&server)).await.expect("connect");
+
+    let yaml = r"
+version: 1
+name: sized
+windows:
+  - name: percent
+    layout:
+      split: horizontal
+      panes:
+        - size: 70%
+          title: left
+        - size: 30%
+          split: vertical
+          panes:
+            - size: 25%
+              title: top
+            - size: 75%
+              title: bottom
+  - name: mixed
+    layout:
+      split: horizontal
+      panes:
+        - size: 30%
+          title: share
+        - size: 12
+          title: cells
+        - title: rest
+";
+    let dir = std::env::temp_dir().join(format!("dreamer-ws-sized-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("sized.yaml");
+    std::fs::write(&path, yaml).expect("write");
+    let plan = workspace_config::load(&path).expect("valid workspace");
+    let applied = apply(&conn, &plan).await.expect("apply");
+
+    // Each window's size, then its panes as title → (width, height).
+    let mut windows = Vec::new();
+    for (window, _) in &applied.windows {
+        let size = pane_format(
+            &conn,
+            &window.to_string(),
+            "#{window_width} #{window_height}",
+        )
+        .await;
+        let (width, height) = size.split_once(' ').expect("two numbers");
+        let size: (u32, u32) = (
+            width.parse().expect("width"),
+            height.parse().expect("height"),
+        );
+        let panes = conn
+            .execute(
+                TmuxCommand::new("list-panes")
+                    .opt("-t", window.to_string())
+                    .opt_format("-F", "#{pane_title} #{pane_width} #{pane_height}"),
+            )
+            .await
+            .expect("panes");
+        let panes: std::collections::BTreeMap<String, (u32, u32)> = lines(&panes[0])
+            .iter()
+            .map(|row| {
+                let mut fields = row.split(' ');
+                let title = fields.next().expect("title").to_owned();
+                let width = fields.next().expect("width").parse().expect("width");
+                let height = fields.next().expect("height").parse().expect("height");
+                (title, (width, height))
+            })
+            .collect();
+        windows.push((size, panes));
+    }
+
+    // 70% and 30% of the columns, one of them being the line between.
+    let ((width, height), panes) = &windows[0];
+    assert_eq!(panes["left"], (width * 70 / 100, *height), "{panes:?}");
+    let right = width - panes["left"].0 - 1;
+    assert_eq!(panes["top"], (right, height * 25 / 100), "{panes:?}");
+    assert_eq!(
+        panes["bottom"],
+        (right, height - panes["top"].1 - 1),
+        "{panes:?}"
+    );
+
+    // 30% of the columns, exactly 12 cells, and the rest.
+    let ((width, height), panes) = &windows[1];
+    assert_eq!(panes["share"], (width * 30 / 100, *height), "{panes:?}");
+    assert_eq!(panes["cells"], (12, *height), "{panes:?}");
+    assert_eq!(
+        panes["rest"],
+        (width - panes["share"].0 - 12 - 2, *height),
+        "{panes:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 async fn pane_format(conn: &Connection, pane: &str, format: &str) -> String {
     let r = conn
         .execute(

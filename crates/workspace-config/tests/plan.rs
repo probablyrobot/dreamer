@@ -102,6 +102,97 @@ fn three_way_split_sizes_are_exact_shares_of_the_remaining_region() {
     );
 }
 
+/// The size of each split step of the only window, in plan order.
+fn split_sizes(yaml: &str) -> Vec<Option<SizeArg>> {
+    let dir = std::env::temp_dir().join(format!("dreamer-ws-sizes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = dir.join(format!("s{n}.yaml"));
+    std::fs::write(&path, yaml).expect("write");
+    let plan = load(&path).unwrap_or_else(|e| panic!("{yaml}\n{e:?}"));
+    plan.windows[0].splits.iter().map(|s| s.size).collect()
+}
+
+fn split_of(direction: &str, panes: &[&str]) -> String {
+    let mut yaml =
+        format!("version: 1\nwindows:\n  - layout:\n      split: {direction}\n      panes:\n");
+    for pane in panes {
+        yaml += &format!("        - {pane}\n");
+    }
+    yaml
+}
+
+#[test]
+fn percentages_on_every_child_may_fill_the_split() {
+    assert_eq!(
+        split_sizes(&split_of("horizontal", &["size: 70%", "size: 30%"])),
+        [Some(SizeArg::Percent(70))]
+    );
+    // Whole-number thirds and one-decimal sixths are 100% after rounding.
+    assert_eq!(
+        split_sizes(&split_of("vertical", &["size: 33%"; 3])),
+        [Some(SizeArg::Percent(33)), Some(SizeArg::Percent(50))]
+    );
+    assert_eq!(
+        split_sizes(&split_of("vertical", &["size: 16.7%"; 6])).len(),
+        5
+    );
+    // A split inside a fully sized split is checked on its own.
+    assert_eq!(
+        split_sizes(
+            "version: 1\nwindows:\n  - layout:\n      split: horizontal\n      panes:\n        - size: 70%\n        - size: 30%\n          split: vertical\n          panes:\n            - size: 25%\n            - size: 75%\n"
+        ),
+        [Some(SizeArg::Percent(70)), Some(SizeArg::Percent(25))]
+    );
+}
+
+#[test]
+fn cells_and_percentages_mix_when_a_child_takes_the_rest() {
+    assert_eq!(
+        split_sizes(&split_of("horizontal", &["size: 30%", "size: 12", "{}"])),
+        [Some(SizeArg::Percent(30)), Some(SizeArg::Cells(12))]
+    );
+}
+
+#[test]
+fn percentages_that_do_not_fit_the_split_are_refused() {
+    let cases: [(&[&str], &str); 6] = [
+        // More than the whole.
+        (&["size: 70%", "size: 40%"], "more than the whole split"),
+        (&["size: 70%", "size: 31%"], "more than the whole split"),
+        (
+            &["size: 70%", "size: 40%", "{}"],
+            "more than the whole split",
+        ),
+        // The whole, with a child that still needs room.
+        (&["size: 70%", "size: 30%", "{}"], "leaving no room"),
+        (&["size: 50%", "size: 50%", "size: 12"], "leaving no room"),
+        // Less than the whole, with no child to take the rest.
+        (&["size: 60%", "size: 30%"], "must total 100%"),
+    ];
+    for (panes, expected) in cases {
+        let yaml = split_of("horizontal", panes);
+        let errors = plan_errors(&yaml);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains(expected) && e.contains("windows[0].layout")),
+            "expected `{expected}` for:\n{yaml}\ngot {errors:?}"
+        );
+    }
+    // The refusal names the nested split that is wrong.
+    let errors = plan_errors(
+        "version: 1\nwindows:\n  - layout:\n      split: horizontal\n      panes:\n        - size: 70%\n        - size: 30%\n          split: vertical\n          panes:\n            - size: 80%\n            - size: 30%\n",
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("windows[0].layout.panes[1]") && e.contains("more than")),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn unknown_keys_report_line_and_column() {
     let errors = plan_errors("version: 1\nwindows:\n  - name: a\n    lyout: {}\n");

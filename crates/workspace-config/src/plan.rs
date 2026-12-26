@@ -607,6 +607,15 @@ fn parse_size(ctx: &mut Ctx, at: &str, s: &Size) -> Option<Share> {
     }
 }
 
+/// How far the percentages of a split whose children all have one may
+/// fall short of 100: three children of 33% are thirds.
+const UNDER_TOLERANCE: f64 = 1.0;
+/// How far percentages may pass 100: six children of 16.7% are sixths.
+/// A whole percent too many is refused.
+const OVER_TOLERANCE: f64 = 0.5;
+/// The error of a sum of decimal percentages held as floats.
+const SUM_ERROR: f64 = 1e-6;
+
 #[allow(clippy::too_many_arguments)]
 fn split(
     ctx: &mut Ctx,
@@ -636,25 +645,35 @@ fn split(
             _ => None,
         })
         .sum();
-    if explicit_pct >= 100.0 {
+    // Percentages may fill the split only when every child has one. A
+    // child with a cell size or without a size needs room of its own.
+    let flexible = shares.iter().filter(|s| s.is_none()).count();
+    let all_percent = shares.iter().all(|s| matches!(s, Some(Share::Percent(_))));
+    if explicit_pct > 100.0 + OVER_TOLERANCE {
         ctx.err(
             at,
-            format!("sizes add up to {explicit_pct}%, leaving no room"),
+            format!("sizes add up to {explicit_pct}%, more than the whole split"),
         );
         return;
     }
-    let flexible = shares.iter().filter(|s| s.is_none()).count();
+    if all_percent {
+        if explicit_pct < 100.0 - UNDER_TOLERANCE {
+            ctx.err(at, format!("sizes add up to {explicit_pct}%; they must total 100% or leave a pane without a size"));
+        }
+    } else if explicit_pct > 100.0 - SUM_ERROR {
+        ctx.err(
+            at,
+            format!(
+                "sizes add up to {explicit_pct}%, leaving no room for the panes without a percentage"
+            ),
+        );
+        return;
+    }
     let flexible_pct = if flexible > 0 {
         (100.0 - explicit_pct) / flexible as f64
     } else {
         0.0
     };
-    if flexible == 0
-        && (explicit_pct - 100.0).abs() > 0.5
-        && shares.iter().all(|s| matches!(s, Some(Share::Percent(_))))
-    {
-        ctx.err(at, format!("sizes add up to {explicit_pct}%; they must total 100% or leave a pane without a size"));
-    }
     let pct = |s: &Option<Share>| match s {
         Some(Share::Percent(p)) => Some(*p),
         Some(Share::Cells(_)) => None,
