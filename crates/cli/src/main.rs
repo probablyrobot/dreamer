@@ -64,6 +64,7 @@ mod mcp;
 mod memory;
 mod preview;
 mod profile;
+mod readiness;
 mod registry;
 mod remote;
 mod service;
@@ -127,6 +128,7 @@ const USAGE: &str = "usage:
   dream browser ADDRESS [--pane %N | --session $N|NAME] [--json] | dream browser clear   (the browser: a new pane, or another address in web pane %N)
   dream agents status [--json] | update [--version X.Y.Z] | rollback   (the pi Dreamer installs)
   dream agents open [--pane %N | --session $N|NAME] [--harness NAME] [--json]   (a harness in a new pane)
+  dream agents check [HARNESS] [--json]   (whether each harness is found, logged in, and has Dreamer's tools)
   dream agents pi [ARGS...] | dream agents profile init|status|log|diff|revert|commit|check   (its profile)
   dream agents runs [--host NAME]... [--json] | dream agents hooks [--write FILE]
   dream agents providers [--json]

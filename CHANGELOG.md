@@ -16,6 +16,16 @@ benchmarks, and the release process that do not change what Dreamer does.
   check refused every total of 100%, so one child had to be left without
   a size. A total above 100% is still refused, and so is 100% beside a
   child with a cell size or without a size (#885).
+- `dream agents check [HARNESS] [--json]` shows whether each harness can
+  use Dreamer: its program is found, it is logged in, Dreamer's tools are
+  connected to it in a pane and at which act level, and the command that
+  takes the next step. A connection is reported only from a handshake:
+  Claude Code's own check of its servers (`claude mcp get`), or, for
+  Codex, the registered `dream mcp` started and asked for its tools.
+  Anything else, a custom agent included, is "not verified". The check
+  starts no model turn, reads no credentials, and changes no harness's
+  settings. `dream config check` points to it (#882).
+
 - The frame around the focused pane no longer covers the edge of the
   pane's last column. It was the pane's border: it moved the rows a pixel
   right and down and was painted over their last pixel column, so a

@@ -267,30 +267,53 @@ pub struct HarnessCheck {
     pub looked: String,
     /// Login state in the harness's own words, when it can say.
     pub login: String,
+    /// The same, as an answer: `None` when the harness was not asked or
+    /// did not say.
+    pub logged_in: Option<bool>,
+    /// The arguments a configured command puts before the harness's own.
+    pub pre: Vec<String>,
 }
 
 /// Every harness: built-in ones and configured ones, whether its program
 /// is there, and its login state by its own status command.
 pub fn check(settings: &AgentSettings) -> Vec<HarnessCheck> {
+    check_named(settings, None)
+}
+
+/// [`check`] for one harness, or for all of them.
+pub fn check_named(settings: &AgentSettings, only: Option<&str>) -> Vec<HarnessCheck> {
     let install = Install::default();
     settings
         .all()
         .into_iter()
+        .filter(|(name, _)| only.is_none_or(|o| o == name))
         .map(|(name, h)| {
             let default = name == settings.default_harness();
             let protocol = settings.protocol(&name).map_or("?", |p| p.name());
+            let mut logged_in = None;
+            let mut pre: Vec<String> = h.command.iter().flatten().skip(1).cloned().collect();
             let (program, looked, login) = match protocol {
                 "pi" => {
                     let (program, looked) = pi_program(&h, &install);
                     let login = match &program {
-                        Some(p) => LOGIN_PROVIDERS
-                            .iter()
-                            .map(|prov| {
-                                let l = pi::login(p, &agent_dir(&h), prov);
-                                format!("{} {}", l.provider, l.status)
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", "),
+                        Some(p) => {
+                            let logins: Vec<pi::Login> = LOGIN_PROVIDERS
+                                .iter()
+                                .map(|prov| pi::login(p, &agent_dir(&h), prov))
+                                .collect();
+                            logged_in = if logins.iter().any(|l| l.status == "ready") {
+                                Some(true)
+                            } else if logins.iter().all(|l| l.status == "unknown") {
+                                None
+                            } else {
+                                Some(false)
+                            };
+                            logins
+                                .iter()
+                                .map(|l| format!("{} {}", l.provider, l.status))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        }
                         None => "-".into(),
                     };
                     (program, looked, login)
@@ -298,17 +321,12 @@ pub fn check(settings: &AgentSettings) -> Vec<HarnessCheck> {
                 "claude" | "codex" => {
                     let kind =
                         providers::Kind::parse(protocol).unwrap_or(providers::Kind::ClaudeCli);
-                    let (program, pre, looked) = match &h.command {
+                    let (program, looked) = match &h.command {
                         Some(argv) => (
                             resolve(&argv[0]),
-                            argv[1..].to_vec(),
                             format!("agents.{name}.command {argv:?}"),
                         ),
-                        None => (
-                            providers::locate(kind),
-                            Vec::new(),
-                            format!("`{protocol}` on PATH"),
-                        ),
+                        None => (providers::locate(kind), format!("`{protocol}` on PATH")),
                     };
                     let login = match &program {
                         Some(p) => tokio::runtime::Builder::new_current_thread()
@@ -320,6 +338,12 @@ pub fn check(settings: &AgentSettings) -> Vec<HarnessCheck> {
                                     Some(p.clone()),
                                     pre.clone(),
                                 ));
+                                logged_in = match probe.state {
+                                    providers::State::Ready
+                                    | providers::State::MeteredLogin(_) => Some(true),
+                                    providers::State::LoggedOut => Some(false),
+                                    _ => None,
+                                };
                                 crate::ask::state_text(&probe.state)
                             })
                             .unwrap_or_else(|e| e.to_string()),
@@ -346,6 +370,7 @@ pub fn check(settings: &AgentSettings) -> Vec<HarnessCheck> {
                 }
                 _ => {
                     let argv = h.command.clone().unwrap_or_default();
+                    pre = Vec::new();
                     let program = argv.first().and_then(|p| resolve(p));
                     (
                         program,
@@ -361,6 +386,8 @@ pub fn check(settings: &AgentSettings) -> Vec<HarnessCheck> {
                 program,
                 looked,
                 login,
+                logged_in,
+                pre,
             }
         })
         .collect()
@@ -398,4 +425,5 @@ pub fn print_check(settings: &AgentSettings) {
             }
         }
     }
+    println!("Whether each harness has Dreamer's tools: `dream agents check`");
 }
