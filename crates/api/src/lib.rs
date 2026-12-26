@@ -17,6 +17,11 @@ pub const LUAU_MODULE: &str = include_str!("../generated/dreamer.luau");
 /// the app host's other globals.
 pub const TYPESCRIPT_DECLARATIONS: &str = include_str!("../generated/dreamer.d.ts");
 
+/// The bridge for a page written in Rust and built to WebAssembly: a
+/// module (`dreamer.rs`) with the API's records and one async function
+/// per method, each a call of the page's `window.dreamer.call`.
+pub const RUST_PAGE_BINDINGS: &str = include_str!("../generated/dreamer.rs");
+
 /// What the declarations say, as JSON (`app-types.json`): each method's
 /// parameter record, the records and enums, and the `ui` builders with
 /// their properties (`schema/ui.yaml`). `dream app check` checks an app.ts

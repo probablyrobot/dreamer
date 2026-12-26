@@ -42,6 +42,19 @@ benchmarks, and the release process that do not change what Dreamer does.
   Before, a Linux desktop answered that it captures panes on macOS only
   (#609).
 
+- A page written in Rust calls the API with records of its own: the
+  `web-rust` template writes `wasm/src/dreamer.rs` into the crate, a
+  module generated from the API schema with one async function per
+  method (`dreamer::tmux::topology(&params).await`), each a call of the
+  page's bridge under the app's grant. `dream app types DIR` writes it
+  again for a package built with `rust-wasm`. `examples/apps/particles`
+  uses it, and on an isolated page (`[web] isolated = true`) moves its
+  particles with workers that share memory. `dream app check` says, as
+  advice, what isolation costs when the package also uses `web.allow` or
+  a frame; `dream app publish` checks that a built page is its sources';
+  and a crate's `rust-toolchain.toml` and `.cargo/config.toml` count
+  among the sources a build is checked against. The docs say what a page
+  may use: memory, workers, package size, and how a module starts (#798).
 - The frame around the focused pane no longer covers the edge of the
   pane's last column. It was the pane's border: it moved the rows a pixel
   right and down and was painted over their last pixel column, so a
@@ -121,6 +134,12 @@ Internal:
   template app and the charts example drawn as images by the desktop in
   both schemes, and a save shown in the pane within a second. The images
   stay in `target/gate/linux-desktop/preview-<backend>/` (#609).
+- The web smoke's WebAssembly stage also checks that the example's
+  workers move its particles in shared memory and that its Rust code
+  reaches the bridge, and prints what a page may use in Dreamer's
+  Chromium (`smoke: web wasm limits:`): how far a module's memory grows,
+  how many workers start, and the time to fetch and compile a module of
+  8 MiB (#798).
 - `cargo xtask gate linux-desktop --headless` runs the Linux desktop gate
   on a display of its own: a headless sway with its own Xwayland, drawn
   by the machine's GPU, so the session can be locked or in use. Its

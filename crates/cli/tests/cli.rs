@@ -4680,6 +4680,222 @@ fn each_template_checks_previews_and_passes_its_test_straight_after_new() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A page written in Rust, from the template to a built package, with
+/// stand-ins for `rustc`, `cargo` and `wasm-bindgen` so that nothing is
+/// compiled or fetched: the build names what is missing and installs
+/// nothing, records what it built, and `check` and `pack` refuse built
+/// files that are not the sources' any more. `check` says what isolated
+/// pages give up when the package also reaches other origins.
+#[cfg(unix)]
+#[test]
+fn a_rust_page_is_built_with_the_tools_there_are_and_checked_against_its_sources() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = std::env::temp_dir().join(format!("drm-cli-rust-page-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let tools = root.join("tools");
+    std::fs::create_dir_all(&tools).expect("tools");
+    let tool = |name: &str, script: &str| {
+        let file = tools.join(name);
+        std::fs::write(&file, format!("#!/bin/sh\n{script}")).expect("tool");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    };
+    let dream = |args: &[&str]| {
+        Command::new(DREAM)
+            .args(args)
+            .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
+            .env("TOOLS", &tools)
+            .env_remove("DREAMER_WASM_BINDGEN")
+            .env("DREAMER_RUNTIME_DIR", root.join("rt"))
+            .env("DREAMER_STATE_DIR", root.join("st"))
+            .env("DREAMER_CONFIG_DIR", root.join("config"))
+            .env("DREAMER_FORBID_DEFAULT_TMUX", "1")
+            .output()
+            .expect("dream")
+    };
+    let said = |o: &Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+    };
+    let dir = root.join("app");
+    let path = dir.display().to_string();
+    let made = dream(&[
+        "app",
+        "new",
+        "my-view",
+        "--template",
+        "web-rust",
+        "--dir",
+        &path,
+    ]);
+    assert!(made.status.success(), "{}", said(&made));
+    // The bridge comes with it, as a module of the crate.
+    let bridge = dir.join("wasm/src/dreamer.rs");
+    let module = std::fs::read_to_string(&bridge).expect("dreamer.rs");
+    assert!(
+        module.contains("pub mod tmux {") && module.contains("pub async fn topology("),
+        "the bridge has no tmux::topology"
+    );
+    let lib = std::fs::read_to_string(dir.join("wasm/src/lib.rs")).expect("lib.rs");
+    assert!(
+        lib.contains("mod dreamer;") && lib.contains("dreamer::tmux::topology("),
+        "{lib}"
+    );
+    // `dream app types` writes it again, and no TypeScript beside it.
+    std::fs::remove_file(&bridge).expect("remove");
+    let typed = dream(&["app", "types", &path]);
+    assert!(
+        typed.status.success() && said(&typed).contains("wasm/src/dreamer.rs"),
+        "{}",
+        said(&typed)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&bridge).expect("dreamer.rs"),
+        module
+    );
+    assert!(!dir.join("types").exists());
+
+    // No wasm target: said, with the command that adds it; cargo is not run.
+    tool("rustc", "exit 1\n");
+    tool("cargo", "echo ran >> \"$TOOLS/cargo-ran\"\nexit 1\n");
+    let build = dream(&["app", "build", &path]);
+    assert!(
+        !build.status.success()
+            && said(&build).contains("add it with `rustup target add wasm32-unknown-unknown`"),
+        "{}",
+        said(&build)
+    );
+    assert!(!tools.join("cargo-ran").exists());
+
+    // The target is there and wasm-bindgen is not: cargo builds, and the
+    // build stops with the version the crate needs.
+    tool("rustc", "echo \"$TOOLS\"\n");
+    tool(
+        "cargo",
+        "case \"$1\" in\n\
+         build) mkdir -p target/wasm32-unknown-unknown/release\n\
+         : > target/wasm32-unknown-unknown/release/my_view.wasm\n\
+         printf 'version = 4\\n\\n[[package]]\\nname = \"wasm-bindgen\"\\nversion = \"0.2.130\"\\n' > Cargo.lock;;\n\
+         metadata) printf '{\"target_directory\":\"%s/target\"}' \"$PWD\";;\n\
+         *) echo \"$@\" >> \"$TOOLS/cargo-other\";;\n\
+         esac\n",
+    );
+    let build = dream(&["app", "build", &path]);
+    assert!(
+        !build.status.success()
+            && said(&build).contains("wasm-bindgen is not installed")
+            && said(&build).contains("`cargo install wasm-bindgen-cli --version 0.2.130 --locked`"),
+        "{}",
+        said(&build)
+    );
+
+    // Another version of it is not the crate's.
+    tool(
+        "wasm-bindgen",
+        "if [ \"$1\" = --version ]; then echo \"wasm-bindgen $(cat \"$TOOLS/version\")\"; exit 0; fi\n\
+         mkdir -p \"$4\" && echo 'export default function init() {}' > \"$4/my_view.js\" && : > \"$4/my_view_bg.wasm\"\n",
+    );
+    std::fs::write(tools.join("version"), "0.2.131").expect("version");
+    let build = dream(&["app", "build", &path]);
+    assert!(
+        !build.status.success()
+            && said(&build)
+                .contains("wasm-bindgen 0.2.131 is installed, and the crate uses 0.2.130"),
+        "{}",
+        said(&build)
+    );
+    assert!(!dir.join("web/pkg").exists(), "a refused build left files");
+
+    // Both there: built into web/pkg, with the record of its sources.
+    std::fs::write(tools.join("version"), "0.2.130").expect("version");
+    let build = dream(&["app", "build", &path, "--json"]);
+    assert!(build.status.success(), "{}", said(&build));
+    let built: serde_json::Value = serde_json::from_slice(&build.stdout).expect("json");
+    assert_eq!(built["out"], "web/pkg", "{built}");
+    assert_eq!(built["wasm_bindgen"], "0.2.130", "{built}");
+    assert!(dir.join("web/pkg/my_view.js").is_file());
+    assert!(dir.join("web/pkg/dreamer-build.json").is_file());
+    // Nothing was installed or fetched by the build itself.
+    assert!(!tools.join("cargo-other").exists());
+    let checked = dream(&["app", "check", &path]);
+    assert!(
+        checked.status.success() && !said(&checked).contains("advice:"),
+        "{}",
+        said(&checked)
+    );
+
+    // Isolated pages that also reach other origins: the check says what
+    // that costs, and still passes.
+    let manifest = dir.join("app.toml");
+    let plain = std::fs::read_to_string(&manifest).expect("app.toml");
+    assert!(plain.contains("[web]\n# isolated = true"), "{plain}");
+    std::fs::write(
+        &manifest,
+        plain.replacen(
+            "[web]\n# isolated = true",
+            "[web]\nallow = [\"https://example.com\"]\nisolated = true",
+            1,
+        ),
+    )
+    .expect("app.toml");
+    let checked = dream(&["app", "check", &path]);
+    assert!(
+        checked.status.success()
+            && said(&checked)
+                .contains("advice: web.isolated with web.allow (https://example.com): "),
+        "{}",
+        said(&checked)
+    );
+    std::fs::write(
+        dir.join("web/help.html"),
+        "<iframe src=\"https://example.com/\"></iframe>",
+    )
+    .expect("help.html");
+    let checked = dream(&["app", "check", &path, "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&checked.stdout).expect("json");
+    let advice: Vec<&str> = v["advice"]
+        .as_array()
+        .expect("advice")
+        .iter()
+        .filter_map(|a| a["message"].as_str())
+        .collect();
+    assert!(
+        v["ok"] == true
+            && advice.len() == 2
+            && advice[1].starts_with("web.isolated with a frame (web/help.html): "),
+        "{v}"
+    );
+    std::fs::write(&manifest, &plain).expect("app.toml");
+    std::fs::remove_file(dir.join("web/help.html")).expect("remove");
+
+    // What changes how the crate builds is one of its sources: the built
+    // files are no longer theirs, for check and for pack, until built again.
+    std::fs::create_dir_all(dir.join("wasm/.cargo")).expect(".cargo");
+    std::fs::write(
+        dir.join("wasm/.cargo/config.toml"),
+        "[build]\nrustflags = [\"-C\", \"target-feature=+simd128\"]\n",
+    )
+    .expect("config.toml");
+    for command in ["check", "pack"] {
+        let stale = dream(&["app", command, &path]);
+        assert!(
+            !stale.status.success()
+                && said(&stale).contains(
+                    "build: web/pkg was built from other sources than the crate has now; run `dream app build "
+                ),
+            "{command}: {}",
+            said(&stale)
+        );
+    }
+    let build = dream(&["app", "build", &path]);
+    assert!(build.status.success(), "{}", said(&build));
+    let checked = dream(&["app", "check", &path]);
+    assert!(checked.status.success(), "{}", said(&checked));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_preview_pane_follows_saves_and_an_image_needs_a_desktop() {
     let cli = Cli::new();

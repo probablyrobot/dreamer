@@ -1,6 +1,8 @@
 # A web app whose page is Rust compiled to WebAssembly: a field of
 # particles moved in Rust and drawn with WebGL2, with the frame rate and
-# the number of panes (through the bridge) in its corner.
+# the number of panes (asked through the bridge, from Rust) in its corner.
+# When its pages are isolated (`isolated = true` in the web table),
+# workers move the particles in shared memory. web/limits.html measures what a page may use.
 # Build it with: dream app build examples/apps/particles
 # then: dream app install examples/apps/particles, and dream app launch NAME
 schema_version = 2

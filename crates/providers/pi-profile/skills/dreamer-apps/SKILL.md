@@ -215,10 +215,18 @@ input) or Ctrl-c ends the app.
   unasked. Dreamer's install script adds the target where rustup is
   installed, so usually only `wasm-bindgen` is missing;
   `DREAMER_WASM_BINDGEN` names one that is not on `PATH`.
-  `examples/apps/particles` is a complete one. For threads, add
-  `isolated = true` under `[web]`. There are no fixtures and no text
-  preview for such an app: preview it as an image. See "Pages in Rust:
-  WebAssembly" in `docs/termapp.md`.
+  `examples/apps/particles` is a complete one. Call the API from Rust
+  with the module the template writes into the crate
+  (`wasm/src/dreamer.rs`: `dreamer::tmux::topology(&params).await`, one
+  async function per method, under the app's grant); `dream app types
+  DIR` writes it again after Dreamer is updated. For threads, add
+  `isolated = true` under `[web]` and move the work to workers that
+  share a `SharedArrayBuffer`, each with its own instance of the module,
+  as the example does; `dream app check` then says, as advice, what
+  isolation costs when the package also uses `web.allow` or a frame of
+  another origin. A `.wasm` file is at most 16 MiB in a package. There
+  are no fixtures and no text preview for such an app: preview it as an
+  image. See "Pages in Rust: WebAssembly" in `docs/termapp.md`.
 
 ## Design
 

@@ -2147,7 +2147,11 @@ fn app_publish_runs_its_checks_and_sends_nothing() {
 
     install("me.good", PACKAGE, None);
     let out = e.ok(&["app", "publish", "me.good@1.0.0"]);
-    assert_eq!(out.matches("  ok      ").count(), 5, "{out}");
+    assert_eq!(out.matches("  ok      ").count(), 6, "{out}");
+    assert!(
+        out.contains("ok      what is built is its sources'"),
+        "{out}"
+    );
     assert!(
         out.contains("every check passed. Publishing is not available yet")
             && out.contains("nothing was sent"),

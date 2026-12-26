@@ -577,6 +577,11 @@ crate-type = ["cdylib"]
 
 [dependencies]
 wasm-bindgen = "0.2"
+# What the bridge's module (src/dreamer.rs) needs.
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [profile.release]
 opt-level = 3
@@ -590,8 +595,21 @@ panic = "abort"
 
 const WEB_RUST_LIB: &str = r#"//! The page's program. The page's script (web/index.html) makes a
 //! `Picture`, asks it for each frame's pixels, and puts them on a canvas.
+//! `panes` calls the API through the page's bridge.
+
+// The bridge: the API's records and one async function per method
+// (`dream app types` writes it again for a newer Dreamer).
+mod dreamer;
 
 use wasm_bindgen::prelude::*;
+
+/// The number of panes, asked of the daemon as the app, under its grant
+/// (`capabilities` in app.toml).
+#[wasm_bindgen]
+pub async fn panes() -> Result<u32, JsValue> {
+    let topology = dreamer::tmux::topology(&dreamer::TopologyParams::default()).await?;
+    Ok(topology.panes.len() as u32)
+}
 
 #[wasm_bindgen]
 pub struct Picture {
@@ -643,7 +661,7 @@ const WEB_RUST_HTML: &str = r#"<!doctype html>
 <canvas id="picture" width="320" height="200"></canvas>
 <p id="status">loading</p>
 <script type="module">
-  import init, { Picture } from "./pkg/NAME.js";
+  import init, { Picture, panes } from "./pkg/NAME.js";
 
   const canvas = document.getElementById("picture");
   const status = document.getElementById("status");
@@ -652,14 +670,11 @@ const WEB_RUST_HTML: &str = r#"<!doctype html>
   await init();
   const picture = new Picture(canvas.width, canvas.height);
 
-  // The bridge: API methods under the app's grant (capabilities in app.toml).
-  if (window.dreamer) {
-    window.dreamer.call("tmux.topology", {})
-      .then((t) => { status.textContent = `${t.panes.length} panes`; })
-      .catch((e) => { status.textContent = e.message; });
-  } else {
-    status.textContent = "open in Dreamer for the bridge";
-  }
+  // The bridge, called from Rust (wasm/src/lib.rs): API methods under the
+  // app's grant (capabilities in app.toml).
+  panes()
+    .then((n) => { status.textContent = `${n} panes`; })
+    .catch((e) => { status.textContent = e.message; });
 
   function frame(now) {
     const pixels = new Uint8ClampedArray(picture.frame(now / 1000));
@@ -688,6 +703,7 @@ fn new_web_rust(name: &str, dir: &Path) -> Result<(), String> {
         // The crate keeps the app's name; its library is that with `_`.
         ("wasm/Cargo.toml", WEB_RUST_CARGO.replace("NAME", name)),
         ("wasm/src/lib.rs", WEB_RUST_LIB.to_owned()),
+        ("wasm/src/dreamer.rs", api::RUST_PAGE_BINDINGS.to_owned()),
         ("wasm/.gitignore", WEB_RUST_IGNORE.to_owned()),
         ("web/index.html", fill(WEB_RUST_HTML)),
     ];

@@ -216,10 +216,28 @@ fn checked(path: &str) -> Result<Manifest, String> {
     Ok(m)
 }
 
-/// Design advice (`view_tree::advice`) on the package's main view as its
-/// fixtures draw it. A view that cannot be drawn here gets none: the
-/// preview says why.
+/// What the check advises: what cross-origin isolation costs the
+/// package's pages, and design advice (`view_tree::advice`) on the
+/// package's main view as its fixtures draw it. A view that cannot be
+/// drawn here gets none of the latter: the preview says why.
 fn advised(path: &str, m: &Manifest) -> Vec<view_tree::advice::Advice> {
+    // What isolated pages give up, when the package also reaches other
+    // origins.
+    let dir = std::path::Path::new(path)
+        .parent()
+        .unwrap_or(std::path::Path::new("."));
+    let mut advice: Vec<view_tree::advice::Advice> = app_model::embeds::isolation_costs(dir, m)
+        .into_iter()
+        .map(|message| view_tree::advice::Advice {
+            node: String::new(),
+            message,
+        })
+        .collect();
+    advice.extend(designed(path, m));
+    advice
+}
+
+fn designed(path: &str, m: &Manifest) -> Vec<view_tree::advice::Advice> {
     if m.is_web_app() {
         return Vec::new();
     }

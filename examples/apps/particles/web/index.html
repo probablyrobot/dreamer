@@ -13,20 +13,57 @@
 <canvas id="field"></canvas>
 <p id="status">loading</p>
 <script type="module">
-  import init, { Field } from "./pkg/particles.js";
+  import init, { Field, panes as countPanes } from "./pkg/particles.js";
 
   const canvas = document.getElementById("field");
   const status = document.getElementById("status");
-  const count = Number(new URLSearchParams(location.search).get("n")) || 200000;
+  const query = new URLSearchParams(location.search);
+  const count = Number(query.get("n")) || 200000;
+  // Threads need shared memory, which only an isolated page has
+  // ([web] isolated = true). `?threads=N` asks for a number of them.
+  const threads = crossOriginIsolated
+    ? Math.max(1, Number(query.get("threads")) || Math.min(navigator.hardwareConcurrency || 2, 8))
+    : 0;
+
+  // What a check that reads the page looks at.
+  const state = window.particles = { count, threads, steps: 0, panes: null, webgpu: null };
 
   await init();
-  const field = new Field(canvas, count);
+  const field = new Field(canvas, threads ? 0 : count);
 
+  // The bridge, called from Rust (wasm/src/lib.rs, `panes`).
   let panes = "";
-  if (window.dreamer) {
-    window.dreamer.call("tmux.topology", {})
-      .then((t) => { panes = `, ${t.panes.length} panes`; })
-      .catch((e) => { panes = `, panes: ${e.message}`; });
+  countPanes()
+    .then((n) => { state.panes = n; panes = `, ${n} panes`; })
+    .catch((e) => { state.panes = String(e.message || e); panes = `, panes: ${e.message || e}`; });
+
+  // Whether this Chromium offers WebGPU here; the field is drawn with WebGL2.
+  (navigator.gpu ? navigator.gpu.requestAdapter() : Promise.resolve(null))
+    .then((adapter) => { state.webgpu = Boolean(adapter); }, () => { state.webgpu = false; });
+
+  // On an isolated page: one worker for each part of the particles, each
+  // with its own instance of the module, all writing one shared buffer.
+  let shared = null, idle = 0, stepped = performance.now();
+  const workers = [];
+  if (threads) try {
+    const buffer = new SharedArrayBuffer(count * 3 * 4);
+    const each = Math.ceil(count / threads);
+    await Promise.all(Array.from({ length: threads }, (_, i) => new Promise((ready, failed) => {
+      const start = i * each;
+      const worker = new Worker("./worker.js", { type: "module" });
+      worker.onerror = (e) => failed(new Error(e.message || "a worker did not start"));
+      worker.onmessage = () => {
+        worker.onmessage = () => { idle += 1; };
+        ready();
+      };
+      worker.postMessage({ buffer, start, count: Math.max(0, Math.min(each, count - start)), seed: i + 1 });
+      workers.push(worker);
+    })));
+    shared = new Float32Array(buffer);
+    idle = threads;
+  } catch (e) {
+    status.textContent = `the workers did not start: ${e.message}`;
+    throw e;
   }
 
   let last = performance.now(), since = last, drawn = 0, rate = 0;
@@ -35,15 +72,28 @@
     const w = Math.round(canvas.clientWidth * scale);
     const h = Math.round(canvas.clientHeight * scale);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    field.frame((now - last) / 1000, w, h);
+    if (shared) {
+      // The workers move the particles; this thread only draws them.
+      if (idle === threads) {
+        idle = 0;
+        state.steps += 1;
+        const dt = (now - stepped) / 1000;
+        stepped = now;
+        for (const worker of workers) worker.postMessage({ dt });
+      }
+      field.draw(shared, w, h);
+    } else {
+      field.frame((now - last) / 1000, w, h);
+    }
     last = now;
     drawn += 1;
     if (now - since >= 1000) {
       rate = Math.round(drawn * 1000 / (now - since));
       since = now; drawn = 0;
-      status.textContent = `${field.count()} particles, ${rate} frames a second${panes}`;
+      const how = threads ? `, ${threads} threads` : "";
+      status.textContent = `${count} particles, ${rate} frames a second${how}${panes}`;
       // For a check that reads the page: its title says how it runs.
-      document.title = `particles ${field.count()} ${rate}fps ${field.frames()}`;
+      document.title = `particles ${count} ${rate}fps ${field.frames()}`;
     }
     requestAnimationFrame(frame);
   }

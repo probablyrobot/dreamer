@@ -158,6 +158,61 @@ pub fn check_web(dir: &Path, m: &crate::manifest::Manifest) -> Result<(), String
     Ok(())
 }
 
+/// What cross-origin isolation (`web.isolated`) costs the package at
+/// `dir`, for `--check` to say: nothing unless the pages are isolated and
+/// also reach other origins, through `web.allow` or a frame in a page of
+/// the package. It is advice: the package still checks.
+pub fn isolation_costs(dir: &Path, m: &crate::manifest::Manifest) -> Vec<String> {
+    fn framed(dir: &Path, rel: &str, left: &mut usize, found: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let rel = format!("{rel}/{name}");
+            if path.is_dir() {
+                framed(&path, &rel, left, found);
+            } else if name.ends_with(".html") || name.ends_with(".htm") {
+                if *left == 0 {
+                    return;
+                }
+                *left -= 1;
+                let text = std::fs::read(&path).unwrap_or_default();
+                let text = String::from_utf8_lossy(&text).to_ascii_lowercase();
+                if text.contains("<iframe") || text.contains("<frame ") {
+                    found.push(rel);
+                }
+            }
+        }
+    }
+    let Some(w) = m.web.as_ref().filter(|w| w.isolated) else {
+        return Vec::new();
+    };
+    let mut costs = Vec::new();
+    if !w.allow.is_empty() {
+        costs.push(format!(
+            "web.isolated with web.allow ({}): a page on an allowed origin is that site's, served without Dreamer's headers, so it is isolated (and has shared memory) only if the site sends them; and the app's own pages load from those origins only what the site lets other origins embed (CORS, or `Cross-Origin-Resource-Policy: cross-origin`)",
+            w.allow.join(", ")
+        ));
+    }
+    // The pages of one package: more than this many are not all read.
+    let (mut left, mut pages) = (256, Vec::new());
+    framed(&dir.join("web"), "web", &mut left, &mut pages);
+    if !pages.is_empty() {
+        costs.push(format!(
+            "web.isolated with a frame ({}): an isolated page shows a frame of another origin only when that document is served with `Cross-Origin-Embedder-Policy: require-corp` and `Cross-Origin-Resource-Policy: cross-origin`; most sites send neither, and their frames stay empty. A frame of the app's own pages is not affected",
+            pages.join(", ")
+        ));
+    }
+    costs
+}
+
 /// The package's `web/` directory under `dir`, once `file` is found in
 /// it (and not through a link out of it).
 pub fn web_file(dir: &Path, file: &str) -> Result<PathBuf, String> {
@@ -542,6 +597,47 @@ mod tests {
         let mut h = tree(vec![term("a", 1)]);
         e.mark(&mut h);
         assert_eq!(refused(&h, "a"), "denied");
+    }
+
+    #[test]
+    fn isolation_says_what_it_costs_only_with_other_origins() {
+        let dir = std::env::temp_dir().join(format!("dreamer-isolation-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("web/docs")).expect("web");
+        std::fs::write(dir.join("web/index.html"), "<canvas></canvas>").expect("page");
+        let manifest = |web: &str| {
+            crate::manifest::Manifest::parse(&format!(
+                "schema_version = 2\nid = \"test.page\"\nversion = \"0.1.0\"\ntitle = \"Page\"\n[web]\n{web}"
+            ))
+            .expect("manifest")
+        };
+        // Isolated, and its pages are all its own: nothing to say.
+        assert!(isolation_costs(&dir, &manifest("isolated = true\n")).is_empty());
+
+        let allowed = isolation_costs(
+            &dir,
+            &manifest("isolated = true\nallow = [\"https://example.com\"]\n"),
+        );
+        assert_eq!(allowed.len(), 1, "{allowed:?}");
+        assert!(
+            allowed[0].starts_with("web.isolated with web.allow (https://example.com): "),
+            "{allowed:?}"
+        );
+
+        std::fs::write(
+            dir.join("web/docs/help.html"),
+            "<IFRAME src=\"https://example.com/\"></IFRAME>",
+        )
+        .expect("frame");
+        let framed = isolation_costs(&dir, &manifest("isolated = true\n"));
+        assert_eq!(framed.len(), 1, "{framed:?}");
+        assert!(
+            framed[0].starts_with("web.isolated with a frame (web/docs/help.html): "),
+            "{framed:?}"
+        );
+        // Not isolated: other origins cost nothing.
+        assert!(isolation_costs(&dir, &manifest("allow = [\"https://example.com\"]\n")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

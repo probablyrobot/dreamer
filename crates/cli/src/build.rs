@@ -20,7 +20,8 @@ pub const USAGE: &str = "usage:
                                           a working package to start from
   dream app build PATH [--json]           build what the package's [build] names: its Rust crate to WebAssembly for its pages
   dream app check PATH [--json]           validate a package (a directory or its app.toml); build and check its app.ts
-  dream app types DIR                     write types/dreamer.d.ts (and a tsconfig.json) for editors
+  dream app types DIR                     write types/dreamer.d.ts (and a tsconfig.json) for editors;
+                                          for a page in Rust, the bridge's module (src/dreamer.rs in its crate)
   dream app preview PATH [--text] [--size WxH] [--view NAME]
                                           draw it once from its fixtures as text, no daemon
   dream app preview PATH --open [--session $N]
@@ -266,7 +267,9 @@ const TSCONFIG: &str = r#"{
 "#;
 
 /// `dream app types DIR`: write `types/dreamer.d.ts` into a package, and a
-/// `tsconfig.json` that uses it when the package has none.
+/// `tsconfig.json` that uses it when the package has none. For a package
+/// whose page is a Rust crate (`[build] builder = "rust-wasm"`), write the
+/// bridge's module into the crate instead (`src/dreamer.rs`).
 pub fn types(args: &[String]) -> Result<(), String> {
     let [path] = args else {
         return Err(USAGE.into());
@@ -276,6 +279,23 @@ pub fn types(args: &[String]) -> Result<(), String> {
         return Err(format!("{path} is not a directory"));
     }
     let fail = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    // A page written in Rust: the bridge as a module of its crate.
+    let manifest = dir.join("app.toml");
+    if manifest.is_file()
+        && let Some(module) = crate::wasm::bridge_module(&manifest)?
+    {
+        if let Some(src) = module.parent() {
+            std::fs::create_dir_all(src).map_err(|e| fail(src, e))?;
+        }
+        std::fs::write(&module, api::RUST_PAGE_BINDINGS).map_err(|e| fail(&module, e))?;
+        println!(
+            "wrote {}\n\
+             add `mod dreamer;` to the crate, and these to its dependencies: \
+             wasm-bindgen-futures, js-sys, serde (with `derive`), serde_json",
+            module.display()
+        );
+        return Ok(());
+    }
     let types = dir.join("types");
     std::fs::create_dir_all(&types).map_err(|e| fail(&types, e))?;
     let dts = types.join("dreamer.d.ts");

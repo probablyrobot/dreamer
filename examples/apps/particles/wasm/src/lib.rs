@@ -1,6 +1,17 @@
 //! The page's program: particles moved here, in WebAssembly, and drawn
-//! as points with WebGL2. The page's script calls `Field::new` once and
-//! `Field::frame` from `requestAnimationFrame`.
+//! as points with WebGL2.
+//!
+//! On one thread the page's script makes a `Field` and calls
+//! `Field::frame` from `requestAnimationFrame`. On a cross-origin
+//! isolated page (`[web] isolated = true`) the particles are moved by
+//! workers instead: each has its own instance of this module and a
+//! `Slice` of the particles, and writes its positions into one
+//! `SharedArrayBuffer` that `Field::draw` draws from.
+//!
+//! `panes` asks the daemon for the number of panes through the page's
+//! bridge, with the records of `dreamer.rs`.
+
+mod dreamer;
 
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlProgram, WebGlShader};
@@ -36,19 +47,61 @@ impl Rng {
     }
 }
 
-#[wasm_bindgen]
-pub struct Field {
-    gl: Gl,
+/// Particles and how they move: x, y, speed for each, and its velocity.
+struct Swarm {
     /// x, y, speed for each particle: what the points are drawn from.
     points: Vec<f32>,
     /// vx, vy for each particle.
     velocity: Vec<f32>,
+}
+
+impl Swarm {
+    fn new(count: usize, seed: u32) -> Swarm {
+        let mut rng = Rng(0x9e37_79b9 ^ seed.wrapping_mul(0x85eb_ca6b));
+        let mut points = Vec::with_capacity(count * 3);
+        let mut velocity = Vec::with_capacity(count * 2);
+        for _ in 0..count {
+            points.extend([rng.next() * 2.0 - 1.0, rng.next() * 2.0 - 1.0, 0.0]);
+            velocity.extend([rng.next() - 0.5, rng.next() - 0.5]);
+        }
+        Swarm { points, velocity }
+    }
+
+    /// Move every particle by `dt` seconds, around a centre that pulls
+    /// them.
+    fn step(&mut self, dt: f32) {
+        let dt = dt.min(0.05);
+        for (p, v) in self
+            .points
+            .chunks_exact_mut(3)
+            .zip(self.velocity.chunks_exact_mut(2))
+        {
+            let (x, y) = (p[0], p[1]);
+            let pull = 0.6 / (x * x + y * y + 0.05);
+            v[0] += (-x * pull - y * 0.8) * dt;
+            v[1] += (-y * pull + x * 0.8) * dt;
+            v[0] *= 0.999;
+            v[1] *= 0.999;
+            p[0] = x + v[0] * dt;
+            p[1] = y + v[1] * dt;
+            p[2] = (v[0] * v[0] + v[1] * v[1]).sqrt().min(1.0);
+        }
+    }
+}
+
+/// The canvas and what draws on it, and the particles when this thread
+/// moves them itself.
+#[wasm_bindgen]
+pub struct Field {
+    gl: Gl,
+    swarm: Swarm,
     frames: u32,
 }
 
 #[wasm_bindgen]
 impl Field {
-    /// A field of `count` particles on `canvas`.
+    /// A field of `count` particles on `canvas`; none of its own when
+    /// workers move them (`draw`).
     #[wasm_bindgen(constructor)]
     pub fn new(canvas: HtmlCanvasElement, count: u32) -> Result<Field, JsValue> {
         let gl: Gl = canvas
@@ -67,26 +120,16 @@ impl Field {
         gl.vertex_attrib_pointer_with_i32(at, 2, Gl::FLOAT, false, 12, 0);
         gl.enable_vertex_attrib_array(speed);
         gl.vertex_attrib_pointer_with_i32(speed, 1, Gl::FLOAT, false, 12, 8);
-
-        let mut rng = Rng(0x9e37_79b9);
-        let count = count as usize;
-        let mut points = Vec::with_capacity(count * 3);
-        let mut velocity = Vec::with_capacity(count * 2);
-        for _ in 0..count {
-            points.extend([rng.next() * 2.0 - 1.0, rng.next() * 2.0 - 1.0, 0.0]);
-            velocity.extend([rng.next() - 0.5, rng.next() - 0.5]);
-        }
         Ok(Field {
             gl,
-            points,
-            velocity,
+            swarm: Swarm::new(count as usize, 0),
             frames: 0,
         })
     }
 
-    /// The number of particles.
+    /// The number of particles this thread moves.
     pub fn count(&self) -> u32 {
-        (self.points.len() / 3) as u32
+        (self.swarm.points.len() / 3) as u32
     }
 
     /// Frames drawn so far.
@@ -94,35 +137,59 @@ impl Field {
         self.frames
     }
 
-    /// Move every particle by `dt` seconds, around a centre that pulls
-    /// them, and draw them on a canvas of `width` by `height` pixels.
+    /// Move every particle by `dt` seconds and draw them on a canvas of
+    /// `width` by `height` pixels.
     pub fn frame(&mut self, dt: f32, width: u32, height: u32) {
-        let dt = dt.min(0.05);
-        for (p, v) in self
-            .points
-            .chunks_exact_mut(3)
-            .zip(self.velocity.chunks_exact_mut(2))
-        {
-            let (x, y) = (p[0], p[1]);
-            let pull = 0.6 / (x * x + y * y + 0.05);
-            v[0] += (-x * pull - y * 0.8) * dt;
-            v[1] += (-y * pull + x * 0.8) * dt;
-            v[0] *= 0.999;
-            v[1] *= 0.999;
-            p[0] = x + v[0] * dt;
-            p[1] = y + v[1] * dt;
-            p[2] = (v[0] * v[0] + v[1] * v[1]).sqrt().min(1.0);
-        }
+        self.swarm.step(dt);
+        // One copy of the points into the page's memory, then to the GPU.
+        let points = js_sys::Float32Array::from(self.swarm.points.as_slice());
+        self.draw(&points, width, height);
+    }
+
+    /// Draw `points` (x, y, speed for each particle): the shared memory
+    /// the workers write, on an isolated page.
+    pub fn draw(&mut self, points: &js_sys::Float32Array, width: u32, height: u32) {
         let gl = &self.gl;
         gl.viewport(0, 0, width as i32, height as i32);
         gl.clear_color(0.07, 0.07, 0.09, 1.0);
         gl.clear(Gl::COLOR_BUFFER_BIT);
-        // One copy of the points into the page's memory, then to the GPU.
-        let points = js_sys::Float32Array::from(self.points.as_slice());
-        gl.buffer_data_with_array_buffer_view(Gl::ARRAY_BUFFER, &points, Gl::DYNAMIC_DRAW);
-        gl.draw_arrays(Gl::POINTS, 0, self.count() as i32);
+        gl.buffer_data_with_array_buffer_view(Gl::ARRAY_BUFFER, points, Gl::DYNAMIC_DRAW);
+        gl.draw_arrays(Gl::POINTS, 0, (points.length() / 3) as i32);
         self.frames += 1;
     }
+}
+
+/// A worker's part of the particles: moved in the worker's own instance
+/// of this module, and written into the memory the page shares.
+#[wasm_bindgen]
+pub struct Slice {
+    swarm: Swarm,
+}
+
+#[wasm_bindgen]
+impl Slice {
+    /// `count` particles; `seed` tells one worker's from another's.
+    #[wasm_bindgen(constructor)]
+    pub fn new(count: u32, seed: u32) -> Slice {
+        Slice {
+            swarm: Swarm::new(count as usize, seed),
+        }
+    }
+
+    /// Move the particles by `dt` seconds and write them to `out`, this
+    /// worker's part of the shared memory.
+    pub fn step(&mut self, dt: f32, out: &js_sys::Float32Array) {
+        self.swarm.step(dt);
+        out.copy_from(&self.swarm.points);
+    }
+}
+
+/// The number of panes, asked of the daemon through the page's bridge
+/// under the app's grant (`tmux.topology` in its capabilities).
+#[wasm_bindgen]
+pub async fn panes() -> Result<u32, JsValue> {
+    let topology = dreamer::tmux::topology(&dreamer::TopologyParams::default()).await?;
+    Ok(topology.panes.len() as u32)
 }
 
 fn shader(gl: &Gl, kind: u32, source: &str) -> Result<WebGlShader, JsValue> {

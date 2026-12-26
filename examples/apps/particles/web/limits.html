@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>limits</title>
+<style>
+  body { margin: 16px; background: #121217; color: #c8c8d0; font: 13px/1.5 ui-monospace, Menlo, monospace; }
+  h1 { font-size: 14px; margin: 0 0 8px; }
+</style>
+<h1>What this page may use</h1>
+<pre id="out">measuring</pre>
+<script type="module">
+  // Measures, in the Chromium that shows this page:
+  //   memory   how far one module's memory grows, in 64 KiB pages (wasm32 has 65536, 4 GiB)
+  //   workers  how many of ?workers=N (32) workers start, and in what time
+  //   compile  ?module=FILE fetched and compiled as it streams: twice, and once
+  //            more after a reload (a code cache would show there)
+  // The results are in window.limits, with `done` set at the end.
+  const query = new URLSearchParams(location.search);
+  const shown = document.getElementById("out");
+  const limits = window.limits = { done: false, isolated: crossOriginIsolated };
+  const show = () => { shown.textContent = JSON.stringify(limits, null, 2); };
+
+  // Grow a memory of one page to the most it may hold, 256 MiB at a time.
+  // The pages are never written, so nothing of them is resident.
+  function grown(shared) {
+    const most = 65536, step = 4096;
+    let memory;
+    try {
+      memory = new WebAssembly.Memory({ initial: 1, maximum: most, shared });
+    } catch (e) {
+      return { pages: 0, why: e.message };
+    }
+    let pages = 1, why = null;
+    try {
+      while (pages < most) {
+        const more = Math.min(step, most - pages);
+        memory.grow(more);
+        pages += more;
+      }
+    } catch (e) {
+      why = e.message;
+    }
+    return { pages, mib: pages / 16, why };
+  }
+  limits.memory = grown(false);
+  limits.shared_memory = crossOriginIsolated ? grown(true) : null;
+  show();
+
+  // Workers, all at once: how many say they started within ten seconds.
+  const asked = Number(query.get("workers")) || 32;
+  const began = performance.now();
+  const workers = [];
+  let started = 0, failed = 0;
+  await new Promise((done) => {
+    const settle = () => { if (started + failed === asked) done(); };
+    for (let i = 0; i < asked; i += 1) {
+      try {
+        const worker = new Worker("./limits-worker.js", { type: "module" });
+        worker.onmessage = () => { started += 1; settle(); };
+        worker.onerror = () => { failed += 1; settle(); };
+        workers.push(worker);
+      } catch (e) {
+        failed += 1;
+      }
+    }
+    settle();
+    setTimeout(done, 10000);
+  });
+  limits.workers = {
+    asked, started, ms: Math.round(performance.now() - began),
+    cores: navigator.hardwareConcurrency,
+  };
+  for (const worker of workers) worker.terminate();
+  show();
+
+  // A module fetched from the app's origin and compiled as it streams.
+  const module = query.get("module");
+  if (module) {
+    const once = async () => {
+      const from = performance.now();
+      const response = await fetch(module);
+      if (!response.ok) throw new Error(`${module}: ${response.status}`);
+      const bytes = Number(response.headers.get("content-length")) || 0;
+      await WebAssembly.compileStreaming(response);
+      return { bytes, ms: Math.round(performance.now() - from) };
+    };
+    try {
+      const before = JSON.parse(sessionStorage.getItem("limits.compile") || "null");
+      if (!before) {
+        const first = await once();
+        const second = await once();
+        // Give a code cache the time to be written, then load again.
+        sessionStorage.setItem("limits.compile", JSON.stringify({ bytes: first.bytes, first_ms: first.ms, again_ms: second.ms }));
+        limits.compile = "loading again";
+        show();
+        setTimeout(() => location.reload(), 3000);
+        await new Promise(() => {});
+      }
+      sessionStorage.removeItem("limits.compile");
+      limits.compile = { ...before, reloaded_ms: (await once()).ms };
+    } catch (e) {
+      sessionStorage.removeItem("limits.compile");
+      limits.compile = { why: e.message };
+    }
+  }
+  limits.done = true;
+  show();
+</script>
+</html>

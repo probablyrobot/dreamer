@@ -51,7 +51,8 @@ fn declared(manifest: &Path) -> Result<Option<Build>, String> {
 }
 
 /// The crate's sources, in a fixed order: its manifest, its lock file,
-/// its build script, and everything under `src/`.
+/// its build script, its toolchain and cargo configuration files, and
+/// everything under `src/`.
 fn sources(krate: &Path) -> Result<Vec<PathBuf>, String> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
@@ -66,7 +67,15 @@ fn sources(krate: &Path) -> Result<Vec<PathBuf>, String> {
         Ok(())
     }
     let mut found = Vec::new();
-    for name in ["Cargo.toml", "Cargo.lock", "build.rs"] {
+    for name in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "build.rs",
+        // What changes how cargo builds the crate.
+        "rust-toolchain.toml",
+        "rust-toolchain",
+        ".cargo/config.toml",
+    ] {
         let file = krate.join(name);
         if file.is_file() {
             found.push(file);
@@ -97,19 +106,17 @@ fn digest(krate: &Path) -> Result<String, String> {
 
 /// Whether the package's built files are its sources': `Ok` without a
 /// `[build]`, or when the record beside the built files has the sources'
-/// digest. Otherwise what to do about it.
-pub(crate) fn fresh(manifest: &Path) -> Result<(), String> {
+/// digest. Otherwise what is wrong with them.
+pub(crate) fn built(manifest: &Path) -> Result<(), String> {
     let Some(b) = declared(manifest)? else {
         return Ok(());
     };
-    let dir = manifest.parent().unwrap_or(Path::new(".")).display();
-    let again = format!("run `dream app build {dir}`");
     let record = b.out.join(RECORD);
     let Ok(text) = std::fs::read_to_string(&record) else {
-        return Err(format!("build: {} is not built yet; {again}", b.out_name));
+        return Err(format!("build: {} is not built yet", b.out_name));
     };
     let built: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}; {again}", record.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", record.display()))?;
     if !b.krate.join("Cargo.toml").is_file() {
         // A package that came without its sources: what was built is all
         // there is to go by.
@@ -117,11 +124,27 @@ pub(crate) fn fresh(manifest: &Path) -> Result<(), String> {
     }
     if built["sources"].as_str() != Some(digest(&b.krate)?.as_str()) {
         return Err(format!(
-            "build: {} was built from other sources than the crate has now; {again}",
+            "build: {} was built from other sources than the crate has now",
             b.out_name
         ));
     }
     Ok(())
+}
+
+/// [`built`], for the package in a folder of the user's: what is wrong,
+/// and the command that builds it.
+pub(crate) fn fresh(manifest: &Path) -> Result<(), String> {
+    let dir = manifest.parent().unwrap_or(Path::new(".")).display();
+    built(manifest).map_err(|why| format!("{why}; run `dream app build {dir}`"))
+}
+
+/// Where the bridge's Rust module goes in the package whose manifest is
+/// `manifest`: `src/dreamer.rs` in the crate a `rust-wasm` build names.
+/// `None` for a package that builds no crate.
+pub(crate) fn bridge_module(manifest: &Path) -> Result<Option<PathBuf>, String> {
+    Ok(declared(manifest)?
+        .filter(|b| b.builder == "rust-wasm")
+        .map(|b| b.krate.join("src").join("dreamer.rs")))
 }
 
 /// The crate's library name as cargo writes its `.wasm`: `[lib] name`, or
