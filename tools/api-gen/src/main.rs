@@ -4,6 +4,7 @@
 
 mod compat;
 mod other;
+mod page;
 mod rust;
 mod schema;
 mod ts;
@@ -100,7 +101,8 @@ fn run(check: bool) -> Result<String, Vec<String>> {
         }
     }
 
-    let outputs: [(&str, String); 7] = [
+    let page = rustfmt(&page::generate(&schema)).map_err(|e| vec![e])?;
+    let outputs: [(&str, String); 9] = [
         (
             "crates/api/src/generated.rs",
             rustfmt(&rust::generate(&schema)).map_err(|e| vec![e])?,
@@ -113,6 +115,9 @@ fn run(check: bool) -> Result<String, Vec<String>> {
             "crates/api/generated/app-types.json",
             ts::data(&schema, &ui),
         ),
+        ("crates/api/generated/dreamer.rs", page.clone()),
+        // The example's own copy, as `dream app types` would write it.
+        ("examples/apps/particles/wasm/src/dreamer.rs", page),
         (LOCK, contract.render()),
     ];
     let mut stale = Vec::new();

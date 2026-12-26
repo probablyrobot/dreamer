@@ -981,8 +981,10 @@ const BROWSER_CHECKS: usize = 14;
 
 /// The WebAssembly checks the web smoke reports passing (`smoke: web
 /// wasm:`), when the example could be built: its Rust module draws, its
-/// page is cross-origin isolated, and its bridge answers.
-const WASM_CHECKS: usize = 3;
+/// page is cross-origin isolated, its bridge answers, and its workers
+/// move the particles in shared memory while its Rust code calls the
+/// bridge. What it measures (`smoke: web wasm limits:`) is not counted.
+const WASM_CHECKS: usize = 4;
 
 /// The example whose page is Rust compiled to WebAssembly
 /// (`examples/apps/particles`), built with the bundle's `dream app

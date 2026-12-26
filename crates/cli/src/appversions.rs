@@ -668,6 +668,12 @@ pub fn publish(args: &[String]) -> Result<(), String> {
         let b = app_package::pack(&scratch)?;
         Ok((a.sha256, b.sha256))
     });
+    // A page built from a crate ([build]): the built files in the package
+    // are those of the sources in it.
+    let stale = repacked
+        .is_ok()
+        .then(|| crate::wasm::built(&scratch.join(app_package::MANIFEST)).err())
+        .flatten();
     let _ = std::fs::remove_dir_all(&scratch);
     checks.push(Check {
         what: "the package is reproducible",
@@ -681,6 +687,13 @@ pub fn publish(args: &[String]) -> Result<(), String> {
             )),
             Ok(_) => None,
         },
+    });
+
+    checks.push(Check {
+        what: "what is built is its sources'",
+        failed: stale.map(|why| {
+            format!("{why}; build the package (`dream app build`) and install it again")
+        }),
     });
 
     // Nothing that must not leave this machine, as for the environment.

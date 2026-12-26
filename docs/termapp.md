@@ -189,7 +189,7 @@ lowercase letters, digits, and `-`; the app's id is `local.NAME`.
 | `browse` | A filter, the matches as a list, and the selected one's detail beside it; nothing matching is said in words | `tmux.topology`, `actions.submit`, `all_panes` |
 | `chat` | A transcript (`log`) and a composer (`input`); each message gets an answer from a function in `app.ts` to replace | `daemon.version` |
 | `window` | A [window app](#window-apps): two views and a shell it finds by role, with its `window.yaml` | `terminal.read` |
-| `web-rust` | A web app whose page's program is a Rust crate compiled to WebAssembly: a picture computed in Rust each frame, and the number of panes through the bridge ([pages in Rust](#pages-in-rust-webassembly)) | `tmux.topology` |
+| `web-rust` | A web app whose page's program is a Rust crate compiled to WebAssembly: a picture computed in Rust each frame, and the number of panes asked through the bridge from Rust ([pages in Rust](#pages-in-rust-webassembly)) | `tmux.topology` |
 
 Each template follows the [design guide](app-design.md); `monitor` and
 `browse` are its patterns, to start from and change.
@@ -849,7 +849,18 @@ moves a lot of data every frame (a simulation, a large plot, a canvas of
 its own), with WebGL2 or the 2D canvas to draw. The page stays an
 ordinary page in `web/`; the module is a file it imports.
 `examples/apps/particles/` in the source tree is one: 200,000 particles
-moved in Rust and drawn as points with WebGL2.
+moved in Rust and drawn as points with WebGL2, by workers when its page
+is [isolated](#threads-and-shared-memory).
+
+From nothing to a page in a pane:
+
+```sh
+dream app new my-view --template web-rust   # app.toml, wasm/, web/index.html
+dream app build my-view                     # cargo, then wasm-bindgen, into web/pkg/
+dream app check my-view
+dream app install my-view
+dream app launch my-view
+```
 
 ```toml
 [web]
@@ -866,6 +877,7 @@ local.particles/
   wasm/Cargo.toml      # a cdylib that depends on wasm-bindgen
   wasm/Cargo.lock
   wasm/src/lib.rs
+  wasm/src/dreamer.rs  # the bridge for Rust, written by Dreamer
   web/index.html       # imports ./pkg/<crate>.js
   web/pkg/             # built: <crate>.js, <crate>_bg.wasm, dreamer-build.json
 ```
@@ -894,22 +906,61 @@ The page loads the result as a module:
   install, since its version is the crate's. `DREAMER_WASM_BINDGEN` names
   a `wasm-bindgen` that is not on `PATH`.
 - **Built files and their sources.** The build records a digest of the
-  crate's sources (`Cargo.toml`, `Cargo.lock`, `build.rs`, `src/`) in
+  crate's sources (`Cargo.toml`, `Cargo.lock`, `build.rs`,
+  `rust-toolchain.toml`, `.cargo/config.toml`, `src/`) in
   `dreamer-build.json` beside the built files. `dream app check`, `pack`
   and `install` refuse a package whose page is not built, or was built
   from other sources than the crate has now, and say to run `dream app
-  build`. A package that comes without its crate is taken as built.
+  build`; `dream app publish` checks the same of the package it is given.
+  A package that comes without its crate is taken as built.
 - **In the package.** The built files are part of the package, so
   installing one builds nothing and needs no Rust. The crate's `target/`
   folder is left out.
-- **The bridge from Rust.** `window.dreamer.call` is a JavaScript
-  function that returns a promise: call it from the page's script and
-  hand the result to the module, or bind it with `wasm-bindgen`
-  (`#[wasm_bindgen(js_namespace = ["window", "dreamer"])]`).
+**The bridge from Rust.** `wasm/src/dreamer.rs` is a module Dreamer
+writes into the crate: the API's records as serde types, and one async
+function for each method, named as the method is (`tmux.topology` is
+`dreamer::tmux::topology`). Each is a call of the page's
+`window.dreamer.call`, as the app, under its grant:
 
-**Threads and shared memory.** A page gets `SharedArrayBuffer`, which
-WebAssembly threads need, only when it is cross-origin isolated. Ask for
-that in the manifest:
+```rust
+mod dreamer;
+
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+pub async fn panes() -> Result<u32, JsValue> {
+    let topology = dreamer::tmux::topology(&dreamer::TopologyParams::default()).await?;
+    Ok(topology.panes.len() as u32)
+}
+```
+
+- **Parameters and results.** A method takes its parameter record by
+  reference and returns its result record. Every record has a default
+  (`..Default::default()`), and a field left at its default is the
+  method's default. Enums are by name, bytes are base64 text, and a value
+  a newer Dreamer names is `Unknown`.
+- **Errors.** A refused or failed call is a `dreamer::Error` with the
+  API's `code` and `message` (`-32005` for a method outside the grant).
+  An error made in the page has the code 0: no bridge (the page is not an
+  app's page in Dreamer, or the code runs in a worker, which has none),
+  or a result that is not the method's record. `dreamer::available()`
+  says whether the page has the bridge. An `Error` converts to a
+  `JsValue`, so `?` works in a function exported to the page.
+- **By name.** `dreamer::call(method, &params)` calls a method by name
+  with any serde types of your own.
+- **Where it comes from.** It is generated from the API schema
+  ([api.md](api.md)), as the TypeScript declarations are, so it matches
+  this version of Dreamer. The template writes it; `dream app types DIR`
+  writes it again (after updating Dreamer, or into a crate that has
+  none), and prints what the crate needs in its dependencies:
+  `wasm-bindgen-futures`, `js-sys`, `serde` with `derive`, and
+  `serde_json`. Being one of the crate's sources, a new one means a new
+  build.
+
+#### Threads and shared memory
+
+A page gets `SharedArrayBuffer`, which threads need, only when it is
+cross-origin isolated. Ask for that in the manifest:
 
 ```toml
 [web]
@@ -919,12 +970,103 @@ isolated = true
 The app's pages are then served with `Cross-Origin-Opener-Policy:
 same-origin`, `Cross-Origin-Embedder-Policy: require-corp` and
 `Cross-Origin-Resource-Policy: same-origin`, and `crossOriginIsolated`
-is true in them. The cost: the page can load from another origin only
+is true in them, and in the workers they start. It is off unless asked
+for. With `web.url` the pages come from your own server, which sends
+these headers itself; the check refuses the two together.
+
+**What it costs.** An isolated page can load from another origin only
 what that origin allows to be embedded (CORS, or a
 `Cross-Origin-Resource-Policy` header of its own), so an image or a
-script from a site that sends neither stops loading. It is off unless
-asked for. With `web.url` the pages come from your own server, which
-sends these headers itself; the check refuses the two together.
+script from a site that sends neither stops loading. `dream app check`
+says so, as `advice`, when the package also reaches other origins:
+
+- with `web.allow`: a page on an allowed origin is that site's and is
+  isolated only if the site sends the headers itself;
+- with a frame (`<iframe>`) in a page of the package: a frame of another
+  origin is shown only when its document is served with
+  `Cross-Origin-Embedder-Policy: require-corp` and
+  `Cross-Origin-Resource-Policy: cross-origin`. A frame of the app's own
+  pages is not affected.
+
+**Threads with workers.** The way that builds with stable Rust and the
+`rust-wasm` builder as it is: the page starts workers, each loads the
+same module (its own instance, with its own memory), and they share a
+`SharedArrayBuffer` the page made. `examples/apps/particles/` does this
+when its page is isolated: each worker moves its part of the particles
+and writes them into the shared buffer, and the page draws from it.
+
+```js
+// web/index.html, on an isolated page
+const buffer = new SharedArrayBuffer(count * 3 * 4);
+const worker = new Worker("./worker.js", { type: "module" });
+worker.postMessage({ buffer, start: 0, count, seed: 1 });
+```
+
+```js
+// web/worker.js
+import init, { Slice } from "./pkg/particles.js";
+onmessage = async ({ data }) => {
+  await init();
+  const slice = new Slice(data.count, data.seed);
+  const out = new Float32Array(data.buffer, data.start * 12, data.count * 3);
+  slice.step(1 / 60, out);    // Rust writes its part of the shared buffer
+  postMessage("done");
+};
+```
+
+```rust
+#[wasm_bindgen]
+impl Slice {
+    pub fn step(&mut self, dt: f32, out: &js_sys::Float32Array) {
+        self.swarm.step(dt);
+        out.copy_from(&self.swarm.points);
+    }
+}
+```
+
+A worker has no `window.dreamer`: call the bridge from the page and send
+the worker what it needs.
+
+**Threads inside one module** (Rust's `std::thread`, or rayon through
+`wasm-bindgen-rayon`) need the module itself built with shared memory:
+a nightly toolchain, `-C target-feature=+atomics,+bulk-memory` and a
+rebuilt standard library. `dream app build` runs cargo in the crate's
+folder, so the crate's `rust-toolchain.toml` and `.cargo/config.toml`
+apply and are counted among its sources, and the isolated page gives
+such a module its shared memory. Dreamer's own checks do not build a
+module this way; the example and the web smoke use workers.
+
+#### What a page may use
+
+- **Memory.** One module's memory is at most 4 GiB (65,536 pages of
+  64 KiB), the most `wasm32` can address. Each worker's instance has its
+  own. A page that holds a lot is treated as any other page
+  ([web-panes.md](web-panes.md#pages-that-use-a-lot)): what is counted
+  there is the page's JavaScript memory.
+- **Workers.** A page starts as many as Chromium lets it; the example
+  starts one for each processor core, eight at most. A worker's time is
+  not part of the page's main-thread time that the pane watches.
+- **A page that does not yield.** A script, or a call into the module,
+  that never returns keeps the page from drawing and from answering: its
+  pane says the page is not responding, and a hidden page is frozen or
+  unloaded ([web-panes.md](web-panes.md#pages-that-use-a-lot)). Do long
+  work in steps from `requestAnimationFrame`, or in a worker.
+- **Size.** A package file is at most 16 MiB, so one `.wasm` is; a
+  package is at most 64 MiB and 4,096 files. `dream app pack` refuses
+  more. Build with `opt-level`, `lto` and `panic = "abort"` as the
+  template does.
+- **Start.** The app's files are served with `Cache-Control: no-store`.
+  Compile a module as it arrives (`WebAssembly.compileStreaming`, which
+  `init()` from `wasm-bindgen` uses).
+- **WebGPU.** The example draws with WebGL2 and says whether this
+  Chromium offers WebGPU (`navigator.gpu.requestAdapter()`); nothing of
+  Dreamer's draws with it.
+
+`examples/apps/particles/web/limits.html` measures the first, second and
+fifth of these in the Chromium that shows it: how far a memory grows, how
+many of a number of workers start, and the time to fetch and compile a
+module. The web smoke opens it with a module of 8 MiB and prints what it
+found (`smoke: web wasm limits:`).
 
 ### Agent sessions: `transcript` and `composer`
 
@@ -1668,7 +1810,9 @@ takes them; results with the fields the API always sends as required.
 only the language's own library (no DOM, as in the app host). Run it
 again after updating Dreamer. An editor's TypeScript service then
 completes and checks `app.ts`. The `types` directory and `tsconfig.json`
-are not used at run time.
+are not used at run time. For a package whose page is a Rust crate, it
+writes the bridge's Rust module into the crate instead
+([pages in Rust](#pages-in-rust-webassembly)).
 
 `dream app check` (and `dream app install`, which refuses the package)
 also checks `app.ts` against the same declarations, in Rust, with no
@@ -2033,6 +2177,7 @@ on the package the registry holds, and sends nothing:
 | `[package]` has a description and a license | Either is missing from `app.toml` |
 | The version names one package | The index has this version with other contents |
 | The package is reproducible | Packing its files twice gives two hashes, or not the package's |
+| What is built is its sources' | A page built from a crate ([pages in Rust](#pages-in-rust-webassembly)) is not built, or was built from other sources than the package holds |
 | Nothing private is in the package | A file holds what the environment's [publish check](cli.md#the-environment) stops on: a key or token, a path under your home directory, a host from `hosts.yaml` |
 
 ```text
@@ -2042,6 +2187,7 @@ me.windows 0.2.0 (sha256 9c1f…)
   ok      [package] has a description and a license
   ok      the version names one package
   ok      the package is reproducible
+  ok      what is built is its sources'
   ok      nothing private is in the package
 every check passed. Publishing is not available yet: no registry accepts packages, and nothing was sent
 ```

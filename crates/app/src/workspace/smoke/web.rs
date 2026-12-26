@@ -84,9 +84,12 @@
 //! (`examples/apps/particles` after `dream app build`): it opens with
 //! `web.isolated`, its module loads and draws with WebGL2, its frames
 //! advance, its page is cross-origin isolated with shared memory while the
-//! plain web page is not, and its bridge answers. Each passed check is a
-//! `smoke: web wasm:` line; without a built example it is one
-//! `smoke: web wasm not run:` line.
+//! plain web page is not, its bridge answers, and its workers move the
+//! particles in shared memory while its Rust code calls the bridge. Each
+//! passed check is a `smoke: web wasm:` line; without a built example it
+//! is one `smoke: web wasm not run:` line. What a page may use here
+//! (memory, workers, the time to compile a large module) is then measured
+//! and printed as `smoke: web wasm limits:` lines, which are not checks.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -96,6 +99,8 @@ use web_engine::Rect;
 
 use super::super::{PALETTE_WIDTH, PaneView, TAB_STRIP, Workspace};
 use super::{fail, read, wait_long};
+
+mod wasm;
 
 /// The page: one screen of the top color, then three of the bottom color,
 /// and a small text field that stays at its top left. Its title counts
@@ -1165,11 +1170,19 @@ async fn wasm_page(
         let toml = std::fs::read_to_string(built.join("app.toml"))?;
         // Only the page: the crate stays where it is.
         let toml = toml
-            .split("[build]")
+            .split("\n[build]")
             .next()
             .unwrap_or_default()
-            .replace("[web]", "[web]\nisolated = true");
-        std::fs::write(dir.join("app.toml"), toml)
+            .replace("\n[web]\n", "\n[web]\nisolated = true\n");
+        if !toml.contains("isolated = true\n") {
+            return Err(std::io::Error::other("its app.toml has no [web] table"));
+        }
+        std::fs::write(dir.join("app.toml"), toml)?;
+        // A large module for the example's limits.html to compile.
+        std::fs::write(
+            dir.join("web/big.wasm"),
+            wasm::big_module(wasm::BIG_MODULE_BYTES),
+        )
     });
     if let Err(e) = written {
         fail(&format!(
@@ -1305,6 +1318,8 @@ async fn wasm_page(
     }
     println!("smoke: web wasm: the bridge answers on the isolated page");
     capture(cx, window, &out.join("wasm.png")).await;
+    wasm::threads(any, ws, cx, pane).await;
+    wasm::limits(any, ws, cx, pane).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
