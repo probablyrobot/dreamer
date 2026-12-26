@@ -504,7 +504,9 @@ async fn start_and_connect(launch: &Launch, role: &str) -> Result<(Client, bool)
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            Err(ClientError::NotRunning(_)) => return Err(start_timeout()),
+            Err(ClientError::NotRunning(why)) => {
+                return Err(start_timeout(launch, &mut child, &why));
+            }
             Err(e) => return Err(e),
         }
     }
@@ -533,7 +535,10 @@ pub async fn ensure_running_raw(launch: &Launch) -> Result<(UnixStream, bool), C
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            Err(_) => return Err(start_timeout()),
+            Err(ClientError::NotRunning(why)) => {
+                return Err(start_timeout(launch, &mut child, &why));
+            }
+            Err(e) => return Err(e),
         }
     }
 }
@@ -604,8 +609,19 @@ fn written(stderr: std::process::ChildStderr) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn start_timeout() -> ClientError {
-    ClientError::Timeout("waiting for dreamerd to start; see its log for the reason")
+/// The daemon did not answer in the time allowed. Says what is known from
+/// here, which tells a daemon that never opened its socket from one that
+/// opened it and stopped: the last answer of the socket, and whether the
+/// process started for it still runs.
+fn start_timeout(launch: &Launch, child: &mut std::process::Child, why: &str) -> ClientError {
+    let process = match child.try_wait() {
+        Ok(Some(status)) => format!("the process started for it ended ({status})"),
+        _ => format!("the process started for it (pid {}) still runs", child.id()),
+    };
+    ClientError::Spawn(format!(
+        "nothing answered within {:?} ({why}); {process}; see its log for the reason",
+        launch.wait
+    ))
 }
 
 #[cfg(test)]

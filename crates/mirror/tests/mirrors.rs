@@ -448,3 +448,58 @@ async fn a_busy_pane_that_is_looked_at_all_the_time_keeps_reaching_its_mirror() 
     );
     assert!(last > 0);
 }
+
+/// Encoding a paste takes time in proportion to its text. A large one is
+/// encoded away from the pane's owner, so a key into another pane of the
+/// same owner is encoded meanwhile and never waits for the paste.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_large_paste_into_one_pane_does_not_hold_up_a_key_into_another() {
+    // One owner for both panes, the hard case.
+    let h = start_with(
+        2,
+        MirrorConfig {
+            workers: 1,
+            worker_queue: 256,
+            ..MirrorConfig::default()
+        },
+    )
+    .await;
+    let panes = h.panes();
+    let (pasted, typed) = (panes[0], panes[1]);
+    let size = 32 << 20;
+    let host = h.host.clone();
+    let paste = tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        let bytes = host
+            .encode(
+                pasted,
+                None,
+                mirror::InputEvent::Paste(vec![b'p'; size]),
+                None,
+            )
+            .await;
+        (bytes, started.elapsed())
+    });
+    let (mut keys, mut slowest) = (0u32, Duration::ZERO);
+    while !paste.is_finished() {
+        let started = std::time::Instant::now();
+        let key = h
+            .host
+            .encode(typed, None, mirror::InputEvent::Text("x".into()), None)
+            .await;
+        assert_eq!(key.as_deref(), Ok(&b"x"[..]));
+        slowest = slowest.max(started.elapsed());
+        keys += 1;
+    }
+    let (bytes, took) = paste.await.expect("paste task");
+    assert!(bytes.expect("the paste").len() >= size);
+    println!(
+        "paste: {size} bytes encoded in {took:?}; {keys} keys meanwhile, the slowest {slowest:?}"
+    );
+    // On the owner, the key under way when the paste arrives waits for
+    // all of it.
+    assert!(
+        slowest < took / 2,
+        "a key into another pane waited {slowest:?} of the {took:?} a paste took to encode ({keys} keys)"
+    );
+}

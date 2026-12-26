@@ -476,7 +476,7 @@ async fn a_client_that_did_not_ask_never_gets_a_frame() {
         "{refused}"
     );
     let mut check = Checker::new(&s);
-    d.type_line("seq 1 20000; echo QUIET-DONE");
+    d.type_line("seq 1 20000; echo QUIET''-DONE");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let mut tail = String::new();
     while !tail.contains("QUIET-DONE") {

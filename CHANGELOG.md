@@ -130,6 +130,24 @@ Internal:
   that failed in a guest says what it wrote last there. The input smoke
   that runs out of time names the step it was waiting for, and the
   workspace stage builds `dreamer-termapp` itself (#871).
+- A large paste into one pane no longer holds up the other panes of its
+  mirror worker while it is encoded. Encoding takes time in proportion to
+  the text, 20 to 43 ms for 8 MiB on a Ryzen 9 3900X, and the worker did
+  it itself: the echo of a key typed into another of its panes waited
+  that long, once for each paste. A paste over 64 KiB now takes only the
+  pane's bracketed-paste mode from the worker and is encoded on a thread
+  of its own (#636).
+- When the daemon does not answer in the time allowed after it was
+  started, the error says what the socket last answered and whether the
+  process started for it still runs, which tells a daemon that never
+  opened its socket from one that opened it and stopped (#636).
+- The test of a subscriber that stops reading waits for the end of the
+  output before it reads. It waited for a marker that the typed command
+  line itself showed, so now and then it read along with the output,
+  never fell behind, and failed with no end to its stream. Three other
+  tests had the same marker in the line they typed. The test of a
+  generated monitor package prints what `dream app install` said when it
+  fails (#636).
 
 ## 0.29.1 (2026-12-25)
 

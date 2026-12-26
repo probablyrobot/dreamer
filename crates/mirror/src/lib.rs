@@ -686,7 +686,10 @@ impl MirrorHost {
 
     /// Encode input on the pane's owner against its canonical state. A
     /// focus event from `client` makes it (or stops it being) the pane's
-    /// focused client, the only one clipboard writes are addressed to.
+    /// focused client, the only one clipboard writes are addressed to. A
+    /// large paste takes only the pane's paste mode from the owner and is
+    /// encoded on a blocking thread, so the owner's other panes do not
+    /// wait for it.
     pub async fn encode(
         &self,
         pane: TmuxPaneId,
@@ -705,9 +708,17 @@ impl MirrorHost {
             reply,
         })
         .map_err(|_| "the mirror workers have stopped".to_owned())?;
-        answer
+        match answer
             .await
-            .map_err(|_| "the mirror workers have stopped".to_owned())?
+            .map_err(|_| "the mirror workers have stopped".to_owned())??
+        {
+            worker::Encoded::Bytes(bytes) => Ok(bytes),
+            worker::Encoded::Paste { data, bracketed } => tokio::task::spawn_blocking(move || {
+                terminal_ghostty::input::encode_paste(&data, bracketed).map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|e| format!("the paste was not encoded: {e}"))?,
+        }
     }
 
     /// Set a pane's tier. `false` when the pane has no live mirror.

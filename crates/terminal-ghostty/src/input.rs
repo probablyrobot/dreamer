@@ -343,24 +343,36 @@ impl Engine {
     /// (mode 2004). Ghostty neutralizes control sequences in the pasted
     /// text, so it cannot end the bracket early.
     pub fn encode_paste(&self, text: &[u8]) -> Result<Vec<u8>, EngineError> {
-        let bracketed = self.mode(2004, false)?;
-        // The encoder may rewrite the input in place; give it a copy.
-        let mut data = text.to_vec();
-        encode_into("ghostty_paste_encode", |buf, len, out| {
-            // SAFETY: `data` is a live, writable buffer of `data.len()` bytes;
-            // at most `len` bytes are written into `buf`.
-            unsafe {
-                ghostty_paste_encode(
-                    data.as_mut_ptr().cast(),
-                    data.len(),
-                    bracketed,
-                    buf,
-                    len,
-                    out,
-                )
-            }
-        })
+        encode_paste(text, self.bracketed_paste()?)
     }
+
+    /// Whether the application enabled bracketed paste (mode 2004).
+    pub fn bracketed_paste(&self) -> Result<bool, EngineError> {
+        self.mode(2004, false)
+    }
+}
+
+/// A paste as [`Engine::encode_paste`] encodes it, given whether the
+/// application enabled bracketed paste. It needs no terminal, so a large
+/// paste can be encoded away from the thread that owns one: the time is
+/// in proportion to the text.
+pub fn encode_paste(text: &[u8], bracketed: bool) -> Result<Vec<u8>, EngineError> {
+    // The encoder may rewrite the input in place; give it a copy.
+    let mut data = text.to_vec();
+    encode_into("ghostty_paste_encode", |buf, len, out| {
+        // SAFETY: `data` is a live, writable buffer of `data.len()` bytes;
+        // at most `len` bytes are written into `buf`.
+        unsafe {
+            ghostty_paste_encode(
+                data.as_mut_ptr().cast(),
+                data.len(),
+                bracketed,
+                buf,
+                len,
+                out,
+            )
+        }
+    })
 }
 
 #[cfg(test)]
