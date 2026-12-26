@@ -11,6 +11,13 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+- The frame around the focused pane no longer covers the edge of the
+  pane's last column. It was the pane's border: it moved the rows a pixel
+  right and down and was painted over their last pixel column, so a
+  character in the last column lost its right side, plainly so with a
+  small font on a 1x display. The frame is now drawn in the gap between
+  panes, and a focused pane's rows are where an unfocused one's are (#904).
+
 - On Linux the renderer places runs of plain text without shaping them, as
   it has on macOS since 0.27.0. On a Ryzen 9 3900X with an RTX 2070 at
   5120x2160, with 15 of 16 panes printing text, the terminal's paint per
