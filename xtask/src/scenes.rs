@@ -1166,6 +1166,23 @@ fn grab(rect: &str, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// `cargo xtask capture-window PID FILE`: the window of process PID as
+/// it is on the display now, written to FILE as a PNG. The web smoke's
+/// desktop runs this for each of its captures on Linux.
+pub fn capture_window_now(args: &[String]) -> Result<(), String> {
+    let [pid, path] = args else {
+        return Err("usage: cargo xtask capture-window PID FILE".into());
+    };
+    let pid: u32 = pid
+        .parse()
+        .map_err(|_| format!("`{pid}` is not a process id"))?;
+    if !can_capture() {
+        return Err("captures need Hyprland or sway so far".into());
+    }
+    let window = window_of(pid).ok_or_else(|| format!("process {pid} has no window shown"))?;
+    grab(&window, Path::new(path))
+}
+
 fn capture_window(pid: u32, path: &Path, settle: f64) -> Result<(), String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let id = loop {

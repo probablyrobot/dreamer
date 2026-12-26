@@ -54,7 +54,9 @@ commands:
   web bundle [--release] [--install]
                                the desktop with web panes and the Dreamer Web component beside it
                                (Linux x86-64: also checked by drawing a page offscreen)
-  web smoke [--packaged]       draw web panes in that bundle, or in target/package's app and component
+  web smoke [--packaged] [--x11]
+                               draw web panes in that bundle, or in target/package's app and component
+                               (Linux: on the session's Wayland display, or with --x11 its X server)
   headless [--cargo-args]      list the packages of the headless build
   hooks install|status         use the versioned git hooks in .githooks/
   package --platform macos|arch|linux|deb|rpm|server|web|current [--debug] [--source-only] [--nodeps] [--target T]
@@ -101,6 +103,9 @@ fn main() -> ExitCode {
         Some("gate") => gate::run(&args[1..]),
         // What the gate runs in a guest; not a command for people.
         Some("gate-stage") => gate::stage(&args[1..]),
+        // What the web smoke's desktop captures its own window with on
+        // Linux; not a command for people.
+        Some("capture-window") => scenes::capture_window_now(&args[1..]),
         Some("icons") => icons::run(&args[1..]),
         Some("plugin") => plugin::run(&args[1..]),
         Some("policy") => policy::run(&args[1..]),

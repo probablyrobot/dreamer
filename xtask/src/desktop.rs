@@ -6,8 +6,8 @@
 //! session offers (native Wayland via `WAYLAND_DISPLAY`, X11 via `DISPLAY`
 //! with `WAYLAND_DISPLAY` removed) launches the app's smoke run on the
 //! built-in demo and on every renderer fixture, and last, when `cargo xtask
-//! deps web` provisioned CEF, a web page in a pane on each backend (the
-//! app built with web panes, captured). Writes a report to
+//! deps web` provisioned CEF, the web smoke the macOS gate runs, on each
+//! backend (the app built with web panes). Writes a report to
 //! `target/gate/linux-desktop/<commit>.json`. Both backends are required
 //! unless `--allow-missing wayland|x11` is given for one of them.
 
@@ -392,19 +392,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
 
-    // A web page in a pane, on each backend: last, because it builds the
-    // app with web panes.
+    // Web panes, on each backend: last, because it builds the app with
+    // web panes.
+    let mut bundle = None;
     for (backend, available) in backends {
         if available {
-            let run = web_pane(&root, backend);
-            if !run.passed {
-                problems.push(if run.not_run {
-                    format!("{backend} web: not run: {}", run.detail)
-                } else {
-                    format!("{backend} web: {}", run.detail)
-                });
-            }
-            runs.push(run);
+            runs.extend(web_panes(&root, backend, &mut bundle, &mut problems));
         }
     }
 
@@ -470,20 +463,43 @@ fn preview(root: &std::path::Path, backend: &'static str) -> Run {
     }
 }
 
-/// The same page in a pane on `backend`: Chromium draws it (a child X11
-/// window on X11, a subsurface on Wayland), and a capture of the window
-/// shows the page's color. Not run without the pinned CEF (`cargo xtask
-/// deps web`), outside Hyprland (captures need it), or with the display
-/// asleep.
-fn web_pane(root: &std::path::Path, backend: &'static str) -> Run {
+/// The directory of the executables built with web panes, and the
+/// Dreamer Web component beside them; or why they could not be built.
+type Bundle = Result<(std::path::PathBuf, std::path::PathBuf), String>;
+
+/// The web smoke on `backend`, as the macOS gate runs it
+/// ([`crate::web::smoke`]): Dreamer Web added five ways, a page drawn and
+/// moved with its pane (checked in captures of the window), input in the
+/// page, a web app, the browser, an agent's page tools, WebAssembly, a
+/// page that ends or stops responding, pages through a host, and
+/// `web.color`. One run for each group of checks. A check that cannot be
+/// made here is printed as NOT RUN with its reason, and is in its
+/// group's output; a group with none of its checks made is recorded as
+/// not run (`"passed": false, "not_run": true`). Neither is one of
+/// `problems`, which fail the gate: the reason says what is missing.
+///
+/// Everything is not run without the pinned CEF (`cargo xtask deps web`),
+/// outside Hyprland and sway (captures need one), with the display
+/// asleep, with the session locked, or when the window gets no frames.
+/// Those do fail the gate: the evidence is incomplete.
+fn web_panes(
+    root: &std::path::Path,
+    backend: &'static str,
+    bundle: &mut Option<Bundle>,
+    problems: &mut Vec<String>,
+) -> Vec<Run> {
     let started = Instant::now();
-    let not_run = |why: String| Run {
-        backend,
-        input: "web".into(),
-        passed: false,
-        not_run: true,
-        millis: started.elapsed().as_millis(),
-        detail: why,
+    let not_run = |why: String, problems: &mut Vec<String>| {
+        println!("linux-desktop: {backend:<7} {:<18} NOT RUN ({why})", "web");
+        problems.push(format!("{backend} web: not run: {why}"));
+        vec![Run {
+            backend,
+            input: "web".into(),
+            passed: false,
+            not_run: true,
+            millis: started.elapsed().as_millis(),
+            detail: why,
+        }]
     };
     let provisioned = crate::manifest::Manifest::load()
         .and_then(|m| crate::deps::web_deps(&m))
@@ -491,63 +507,121 @@ fn web_pane(root: &std::path::Path, backend: &'static str) -> Run {
         .flatten()
         .is_some();
     if !provisioned {
-        let r = not_run("the web engine is not provisioned (cargo xtask deps web)".into());
-        println!(
-            "linux-desktop: {backend:<7} {:<18} NOT RUN ({})",
-            "web", r.detail
+        return not_run(
+            "the web engine is not provisioned (cargo xtask deps web)".into(),
+            problems,
         );
-        return r;
     }
     if !crate::scenes::can_capture() {
-        let r = not_run("captures need Hyprland or sway so far".into());
-        println!(
-            "linux-desktop: {backend:<7} {:<18} NOT RUN ({})",
-            "web", r.detail
-        );
-        return r;
+        return not_run("captures need Hyprland or sway so far".into(), problems);
     }
     if crate::scenes::display_asleep() {
-        let r = not_run("the display is asleep; wake it and run again".into());
-        println!(
-            "linux-desktop: {backend:<7} {:<18} NOT RUN ({})",
-            "web", r.detail
+        return not_run(
+            "the display is asleep; wake it and run again".into(),
+            problems,
         );
-        return r;
     }
     if crate::scenes::session_locked() {
-        let r = not_run("the session is locked; unlock it and run again".into());
-        println!(
-            "linux-desktop: {backend:<7} {:<18} NOT RUN ({})",
-            "web", r.detail
+        return not_run(
+            "the session is locked; unlock it and run again".into(),
+            problems,
         );
-        return r;
     }
+    let failed = |why: String, problems: &mut Vec<String>| {
+        println!("linux-desktop: {backend:<7} {:<18} FAILED", "web");
+        problems.push(format!("{backend} web: {why}"));
+        vec![Run {
+            backend,
+            input: "web".into(),
+            passed: false,
+            not_run: false,
+            millis: started.elapsed().as_millis(),
+            detail: why,
+        }]
+    };
+    // Built once, for both backends.
+    let built = bundle
+        .get_or_insert_with(|| crate::web::linux_bundle(root, crate::package::Profile::Debug));
+    let (bin, component) = match built {
+        Ok(built) => built.clone(),
+        Err(e) => return failed(e.clone(), problems),
+    };
     let headless = std::env::var_os(crate::headless_display::NAMED).is_some_and(|h| !h.is_empty());
-    let path = crate::util::cargo_target(root)
+    let out = crate::util::cargo_target(root)
         .join("gate/linux-desktop")
         .join(format!(
-            "web-pane-{backend}{}.png",
+            "web-{backend}{}",
             if headless { "-headless" } else { "" }
         ));
-    let result = crate::scenes::capture_web(root, backend == "x11", &path);
-    let passed = result.is_ok();
-    let detail = match result {
-        Ok(found) => format!("{} ({found})", path.display()),
-        Err(e) => e,
+    let remove: &[&str] = if backend == "x11" {
+        &["WAYLAND_DISPLAY"]
+    } else {
+        &[]
     };
-    println!(
-        "linux-desktop: {backend:<7} {:<18} {}",
-        "web",
-        if passed { "passed" } else { "FAILED" }
-    );
-    Run {
-        backend,
-        input: "web".into(),
-        passed,
-        not_run: false,
-        millis: started.elapsed().as_millis(),
-        detail,
+    let (output, error) = match crate::web::smoke_on(&bin, &component, &out, remove) {
+        Ok(crate::web::Smoke::Passed(lines)) => (lines.join("\n"), None),
+        Ok(crate::web::Smoke::NotRun(lines)) => {
+            let mut runs = not_run(
+                "the window or its page got no frames: monitor asleep or session locked?".into(),
+                problems,
+            );
+            runs[0].detail = format!("{}\n{lines}", runs[0].detail);
+            return runs;
+        }
+        Err(e) => (e.clone(), Some(e)),
+    };
+    let millis = started.elapsed().as_millis();
+    let mut runs = Vec::new();
+    // The first group short of its checks is where a failed smoke
+    // stopped; what comes after it was not reached.
+    let mut stopped = false;
+    for group in crate::web::checks(&output) {
+        let name = format!("web {}", group.name);
+        let complete = group.complete() || (error.is_none() && group.expected == 0);
+        let made = group.passed.len();
+        let (passed, skipped, said) = if complete && made > 0 {
+            (true, false, format!("passed ({made})"))
+        } else if complete || (error.is_none() && made == 0) {
+            (false, true, "NOT RUN".to_owned())
+        } else if stopped {
+            (false, true, "NOT RUN (a check before it failed)".to_owned())
+        } else {
+            stopped = true;
+            (
+                false,
+                false,
+                format!("FAILED ({made} of {} passed)", group.expected),
+            )
+        };
+        println!("linux-desktop: {backend:<7} {name:<18} {said}");
+        for why in &group.not_run {
+            println!("linux-desktop: {backend:<7} {name:<18} NOT RUN: {why}");
+        }
+        let mut detail = group.passed.clone();
+        detail.extend(group.not_run.iter().map(|why| format!("not run: {why}")));
+        if !passed && !skipped {
+            detail.extend(error.clone());
+            problems.push(format!(
+                "{backend} {name}: {}",
+                error.as_deref().unwrap_or("failed")
+            ));
+        }
+        runs.push(Run {
+            backend,
+            input: name,
+            passed,
+            not_run: skipped,
+            millis,
+            detail: detail.join("\n"),
+        });
     }
+    if let Some(e) = error
+        && !stopped
+    {
+        // Every group had its lines: what failed is in none of them.
+        runs.extend(failed(e, problems));
+    }
+    runs
 }
 
 fn json(s: &str) -> String {

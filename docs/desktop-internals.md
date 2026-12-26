@@ -434,7 +434,11 @@ configuration directories:
 
 The captures and `checks.txt` are kept in `target/gate/web/`.
 `cargo xtask web smoke` builds the bundle and runs the same check by
-itself, keeping them in `target/web-smoke/`.
+itself, keeping them in `target/web-smoke/`. On Linux the same check is
+the last step of `cargo xtask gate linux-desktop`
+([linux-desktop-gate.md](linux-desktop-gate.md)), on Wayland and on X11
+(`cargo xtask web smoke --x11` alone), where a check that cannot be made
+is a `not run` line with its reason, counted with its group's.
 Without CEF provisioned, without a display that refreshes, when
 Chromium stops drawing frames, or when the window is not the key window
 (it cannot be typed into), the step is recorded as not run.
