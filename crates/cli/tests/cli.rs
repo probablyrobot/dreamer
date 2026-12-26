@@ -44,6 +44,12 @@ impl Cli {
     /// Run `dream` with private directories, the isolated tmux server, and
     /// the guard that keeps any daemon away from the user's own tmux.
     fn run(&self, args: &[&str]) -> Output {
+        self.run_as(args, &[])
+    }
+
+    /// As [`Cli::run`], with `env` set over it: another home and other
+    /// private directories make another machine of the same test.
+    fn run_as(&self, args: &[&str], env: &[(&str, &std::path::Path)]) -> Output {
         let mut c = Command::new(DREAM);
         c.args(args)
             .env("DREAMER_RUNTIME_DIR", self.root.join("rt"))
@@ -57,6 +63,9 @@ impl Cli {
             .env("DREAMER_TEST_EXTENSION_HEARTBEAT_MS", "300")
             .env("DREAMER_TEST_EXTENSION_BACKOFF_MS", "100")
             .env("DREAMER_TEST_AGENT_STALE_MS", "4000");
+        for (k, v) in env {
+            c.env(k, v);
+        }
         c.output().expect("dream")
     }
 
@@ -5108,6 +5117,193 @@ fn a_workspace_opens_a_page_in_its_pane_and_saving_keeps_the_address() {
         String::from_utf8_lossy(&refused.stderr).contains("a web pane shows the page"),
         "{refused:?}"
     );
+}
+
+/// A workspace copied to a machine without its project, its app, or the
+/// script it starts says so, of that machine, before anything is created;
+/// a command a shell must interpret is not checked on either machine.
+#[test]
+fn a_workspace_copied_to_another_machine_says_what_it_lacks_before_anything_is_created() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let cli = Cli::new();
+    let (a, b) = (cli.root.join("a"), cli.root.join("b"));
+    let machine = |home: &std::path::Path| {
+        [
+            ("HOME", home.to_path_buf()),
+            ("DREAMER_CONFIG_DIR", home.join("config")),
+            ("DREAMER_DATA_DIR", home.join("data")),
+        ]
+    };
+    let (on_a, on_b) = (machine(&a), machine(&b));
+    let env = |m: &[(&'static str, PathBuf); 3]| -> Vec<(&'static str, PathBuf)> { m.to_vec() };
+    let run = |m: &[(&'static str, PathBuf); 3], args: &[&str]| {
+        let e = env(m);
+        let e: Vec<(&str, &std::path::Path)> = e.iter().map(|(k, v)| (*k, v.as_path())).collect();
+        cli.run_as(args, &e)
+    };
+
+    // The first machine has the project, its script, and the app.
+    std::fs::create_dir_all(a.join("src/proj")).expect("project");
+    let tool = a.join("src/proj/tool.sh");
+    std::fs::write(&tool, "#!/bin/sh\n").expect("tool");
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let pkg = cli.root.join("jobs-monitor");
+    std::fs::create_dir_all(&pkg).expect("package");
+    std::fs::write(
+        pkg.join("app.toml"),
+        "schema_version = 1\nid = \"local.jobs-monitor\"\nversion = \"0.1.0\"\ntitle = \"Jobs\"\n\
+         capabilities = [\"jobs.list\"]\nall_panes = true\n\n[data.jobs]\nmethod = \"jobs.list\"\n\
+         path = \"jobs\"\nevents = [\"jobs.state\"]\n\n[view]\ntype = \"table\"\nsource = \"jobs\"\n\
+         row_key = \"id\"\ncolumns = [\"argv\", \"state\"]\n",
+    )
+    .expect("manifest");
+    let installed = run(&on_a, &["app", "install", &pkg.display().to_string()]);
+    assert!(installed.status.success(), "{installed:?}");
+    let workspace = "version: 1\nname: bench\nroot: ~/src/proj\nwindows:\n  - name: code\n    panes:\n      \
+                     - title: tool\n        exec: [./tool.sh, serve]\n      \
+                     - title: logs\n        shell: sh -c true\n      \
+                     - title: count\n        run: ls | wc -l\n      \
+                     - title: jobs\n        app: local.jobs-monitor\n";
+    for home in [&a, &b] {
+        std::fs::create_dir_all(home.join("config/workspaces")).expect("workspaces");
+        std::fs::write(home.join("config/workspaces/bench.yaml"), workspace).expect("workspace");
+    }
+
+    let here = run(&on_a, &["workspace", "check", "bench"]);
+    let said = String::from_utf8_lossy(&here.stdout).into_owned();
+    assert!(here.status.success(), "{here:?}");
+    assert!(said.contains("checked on this machine ("), "{said}");
+    assert!(
+        said.contains("every directory, program, app, and page it names can be used here"),
+        "{said}"
+    );
+    assert!(!said.contains("missing"), "{said}");
+    // The pipeline is not said to work: it is not checked.
+    let unchecked = said.split("not checked").nth(1).unwrap_or_default();
+    assert!(
+        unchecked.contains("window code, pane count: run \"ls | wc -l\""),
+        "{said}"
+    );
+
+    let there = run(&on_b, &["workspace", "check", "bench"]);
+    let said = String::from_utf8_lossy(&there.stdout).into_owned();
+    let errors = String::from_utf8_lossy(&there.stderr).into_owned();
+    assert!(!there.status.success(), "{there:?}");
+    let gone = format!("{} does not exist", b.join("src/proj").display());
+    assert!(
+        said.contains("missing directories") && said.contains(&gone),
+        "{said}"
+    );
+    assert!(
+        said.contains("missing programs")
+            && said.contains("./tool.sh  (window code, pane tool, exec)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("apps that cannot be opened")
+            && said.contains("app `local.jobs-monitor` is not installed"),
+        "{said}"
+    );
+    assert!(!said.contains("sh  (window code, pane logs"), "{said}");
+    assert!(
+        said.split("not checked")
+            .nth(1)
+            .unwrap_or_default()
+            .contains("pane count"),
+        "{said}"
+    );
+    assert!(
+        errors.contains("app `local.jobs-monitor` is not installed"),
+        "{errors}"
+    );
+
+    // `up` says the same first, and creates nothing: no session, no
+    // directory.
+    let program = tmux_program().display().to_string();
+    let up = run(
+        &on_b,
+        &[
+            "workspace",
+            "up",
+            "bench",
+            "-L",
+            cli.tmux.socket(),
+            "--tmux",
+            &program,
+        ],
+    );
+    let errors = String::from_utf8_lossy(&up.stderr).into_owned();
+    assert!(!up.status.success(), "{up:?}");
+    assert!(
+        errors.contains(&gone) && errors.contains("./tool.sh"),
+        "{errors}"
+    );
+    assert!(
+        errors.contains("app `local.jobs-monitor` is not installed"),
+        "{errors}"
+    );
+    assert!(
+        cli.tmux
+            .run_checked(&["has-session", "-t", "=bench"])
+            .is_err(),
+        "a session was created"
+    );
+    assert!(!b.join("src").exists());
+}
+
+/// A workspace whose folder and program are missing, on a machine
+/// without Dreamer Web, is still created as before: `check` passes and
+/// lists them, `up` says them first, and the web pane is made as `check`
+/// said it would be.
+#[test]
+fn a_workspace_that_lacks_a_folder_a_program_and_dreamer_web_is_still_created_and_says_so() {
+    let cli = Cli::new();
+    let file = cli.root.join("lab.yaml");
+    std::fs::write(
+        &file,
+        "version: 1\nname: lab\nroot: gone\nwindows:\n  - name: main\n    layout:\n      split: horizontal\n      panes:\n        \
+         - title: serve\n          run: drm-absent-883 serve\n        \
+         - title: page\n          web: about:blank\n",
+    )
+    .expect("workspace");
+    let path = file.display().to_string();
+    let gone = format!("{} does not exist", cli.root.join("gone").display());
+
+    let checked = cli.run(&["workspace", "check", &path]);
+    let said = String::from_utf8_lossy(&checked.stdout).into_owned();
+    assert!(checked.status.success(), "{checked:?}");
+    assert!(said.contains(&gone), "{said}");
+    assert!(
+        said.contains("drm-absent-883  (window main, pane serve, run; an alias or function"),
+        "{said}"
+    );
+    // Where Dreamer Web is not built (ARM64 Linux), the reason says that.
+    assert!(
+        said.contains("about:blank  (window main, pane page): Dreamer Web is not "),
+        "{said}"
+    );
+
+    let up = cli.on_tmux(&["workspace", "up", &path]);
+    let (out, err) = (
+        String::from_utf8_lossy(&up.stdout).into_owned(),
+        String::from_utf8_lossy(&up.stderr).into_owned(),
+    );
+    assert!(up.status.success(), "{up:?}\n{}", cli.daemon_log());
+    assert!(
+        err.contains(&gone) && err.contains("drm-absent-883") && err.contains("about:blank"),
+        "{err}"
+    );
+    assert!(out.contains("opened about:blank in pane %"), "{out}");
+    assert!(out.contains("created session `lab`"), "{out}");
+    let t = cli.topology();
+    let pages = t["panes"]
+        .as_array()
+        .expect("panes")
+        .iter()
+        .filter(|p| p["web"].as_str() == Some("about:blank"))
+        .count();
+    assert_eq!(pages, 1, "{t}");
+    assert!(!cli.root.join("gone").exists());
 }
 
 /// `dream config check` tells a pin whose app cannot run apart from a
