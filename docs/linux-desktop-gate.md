@@ -45,7 +45,22 @@ on Linux, and before a release.
    the run must also show that a finished selection became the primary
    selection. A window that does not refresh is reported as NOT RUN, as
    for the workspace smoke.
-7. Last, when `cargo xtask deps web` has provisioned the pinned CEF,
+7. Runs the preview check
+   ([desktop-internals.md](desktop-internals.md#preview-check)) on each
+   backend, in both schemes: a template app and the charts example
+   (`examples/apps/charts`) are previewed in the desktop and drawn as
+   images by it (`dream app preview --png`), and a save to the
+   template's `app.ts` must show in the pane within a second. Each image
+   must be mostly the scheme's background with more than a few colors on
+   it, and the chart's must have both of its series. The images are in
+   `target/gate/linux-desktop/preview-wayland/` and `preview-x11/`
+   (`app-charts-dark.png`, `app-charts-light.png`, and the template's),
+   and the run's lines give each one's size and counts. Where the
+   desktop cannot capture its window the run is reported as NOT RUN with
+   the desktop's reason: on Wayland outside Hyprland and sway or without
+   `grim`, on X11 without ImageMagick's `import`
+   ([termapp.md](termapp.md#live-preview)).
+8. Last, when `cargo xtask deps web` has provisioned the pinned CEF,
    builds the app with web panes and the Dreamer Web component
    (`cargo xtask web bundle`, which also checks that the component draws
    a page offscreen), adds the component to the scene's own data
@@ -60,7 +75,7 @@ on Linux, and before a release.
    locked (a capture would show the lock screen), the `web` runs are
    reported as NOT RUN. `cargo xtask screenshot --scene web-pane [--x11]`
    makes the same capture alone.
-8. Writes `target/gate/linux-desktop/<commit>.json` (the commit's first
+9. Writes `target/gate/linux-desktop/<commit>.json` (the commit's first
    12 characters) with distribution,
    kernel, desktop, session type, compositor, which X server answered the
    X11 runs (`xwayland` or `xorg`), whether the run was over SSH, and each
@@ -121,9 +136,10 @@ there).
   socket, and its own Xwayland for the X11 runs. The machine's GPU draws,
   through its Vulkan driver, as in a session. The gate stops sway at the
   end.
-- **What it needs.** `sway`, `Xwayland`, and for the web runs `grim`
-  (Arch: `sway xorg-xwayland grim`). It does not matter which desktop the
-  machine itself runs.
+- **What it needs.** `sway`, `Xwayland`, for the preview and web runs
+  `grim`, and for the X11 preview run ImageMagick's `import` (Arch:
+  `sway xorg-xwayland grim imagemagick`). It does not matter which
+  desktop the machine itself runs.
 - **Captures.** The web runs find Dreamer's window in sway's tree
   (`swaymsg -t get_tree`) where a Hyprland session uses `hyprctl`. The
   lock and sleep checks do not apply: a headless output has neither.
@@ -131,7 +147,9 @@ there).
   beside a real display's and never over it, with
   `"headless": "sway version 1.12, headless, 1920x1200"` (null in a session's
   report) and `"compositor": "sway"`. The captures are
-  `web-pane-wayland-headless.png` and `web-pane-x11-headless.png`.
+  `web-pane-wayland-headless.png` and `web-pane-x11-headless.png`, and
+  the preview images are in `preview-wayland-headless/` and
+  `preview-x11-headless/`.
 
 `cargo xtask headless-display -- COMMAND [ARGS]` runs any other command
 on such a display, for example `cargo xtask headless-display -- cargo

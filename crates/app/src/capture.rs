@@ -8,10 +8,11 @@
 //! the view tree version asked for (it waits for that on a timer, never
 //! blocking). The capture itself runs on a thread of its own: on macOS it
 //! records the window with `screencapture -l` (the same as the gate's
-//! screenshots) and crops the pane's rectangle. A pane that shows a page
-//! (a web pane, or a web app's) is the page's own image instead, from
-//! Chromium (inspect.rs). A window that does not show the pane answers
-//! why, so does a platform with no capture yet.
+//! screenshots), on Linux with what shows the window there (linux.rs), and
+//! crops the pane's rectangle. A pane that shows a page (a web pane, or a
+//! web app's) is the page's own image instead, from Chromium (inspect.rs).
+//! A window that does not show the pane answers why, so does a display
+//! with nothing to capture a window with.
 //!
 //! A request that names a `web.*` method is run on the page of the pane
 //! in the window that shows it (inspect.rs), and answered with its result.
@@ -27,6 +28,9 @@ use std::time::Duration;
 use gpui::{AppContext as _, Bounds, Entity, Pixels};
 
 use crate::workspace::Workspace;
+
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 
 /// How long the pane's tree may take to reach the frame drawn.
 const DRAWN_WAIT: Duration = Duration::from_secs(5);
@@ -84,13 +88,7 @@ pub(crate) fn serve(socket: PathBuf, cx: &mut gpui::App) {
                             height,
                             ..Done::default()
                         }),
-                    Ok((target, _)) => {
-                        match take(r.id, target, PathBuf::from(&r.path), answers.clone()) {
-                            // The capture's thread answers.
-                            Ok(()) => return,
-                            Err(why) => Err(why),
-                        }
-                    }
+                    Ok((target, _)) => shoot(&r, target, cx).await,
                 };
                 let _ = answers.send((r.id, answer));
             })
@@ -187,17 +185,63 @@ async fn report(c: &client::Client, state: api::WebComponentState) {
     let _ = c.call(api::Request::WebComponent(state)).await;
 }
 
-/// Where to capture: the window's bounds on the screen and the pane's
-/// rectangle in it, in points.
+/// A window of this desktop: its bounds on the screen in points, and on
+/// Linux how the display knows it.
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct Place {
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    bounds: Bounds<Pixels>,
+    #[cfg(target_os = "linux")]
+    shown: linux::Shown,
+}
+
+impl Place {
+    fn of(window: &gpui::Window) -> Place {
+        Place {
+            bounds: window.bounds(),
+            #[cfg(target_os = "linux")]
+            shown: linux::Shown::of(window),
+        }
+    }
+}
+
+/// Where to capture: the window, and the pane's rectangle in it, in
+/// points.
+#[derive(Debug, Clone, Copy)]
 struct Target {
-    window: Bounds<Pixels>,
+    window: Place,
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
     pane: Bounds<Pixels>,
 }
 
 /// The page a pane shows, if it shows one (see [`Workspace::page_of`]).
 type Page = Option<Entity<crate::web::WebPane>>;
+
+/// The window that shows `pane` now, with the pane's rectangle in it,
+/// the tree version its frame has, and its page.
+fn look(
+    pane: u32,
+    cx: &mut gpui::AsyncApp,
+) -> Option<(gpui::AnyWindowHandle, Target, Option<u64>, Page)> {
+    for any in cx.update(|cx| cx.windows()) {
+        let Some(handle) = any.downcast::<Workspace>() else {
+            continue;
+        };
+        let shown = handle.update(cx, |ws, window, cx| {
+            ws.pane_shown(pane, cx).map(|(pane_at, painted)| {
+                let target = Target {
+                    window: Place::of(window),
+                    pane: pane_at,
+                };
+                (target, painted, ws.page_of(pane, cx))
+            })
+        });
+        if let Ok(Some((target, painted, page))) = shown {
+            return Some((any, target, painted, page));
+        }
+    }
+    None
+}
 
 /// Find the window showing `r.pane` and wait (on a timer) until its frame
 /// has the tree version asked for; where it is, and its page.
@@ -207,21 +251,7 @@ async fn find(
 ) -> Result<(Target, Page), String> {
     let started = std::time::Instant::now();
     loop {
-        let mut found = None;
-        let windows = cx.update(|cx| cx.windows());
-        for any in windows {
-            let Some(handle) = any.downcast::<Workspace>() else {
-                continue;
-            };
-            let shown = handle.update(cx, |ws, window, cx| {
-                ws.pane_shown(r.pane, cx)
-                    .map(|(pane, painted)| (window.bounds(), pane, painted, ws.page_of(r.pane, cx)))
-            });
-            if let Ok(Some(s)) = shown {
-                found = Some((any, s));
-                break;
-            }
-        }
+        let found = look(r.pane, cx);
         // A page in a tab that is not shown is read and driven where it
         // is: nothing of it is drawn in the window, so there is no frame
         // to wait for.
@@ -231,7 +261,7 @@ async fn find(
                     continue;
                 };
                 let unshown = handle.update(cx, |ws, window, cx| {
-                    ws.unshown_page(r.pane, cx).map(|p| (window.bounds(), p))
+                    ws.unshown_page(r.pane, cx).map(|p| (Place::of(window), p))
                 });
                 if let Ok(Some((window, page))) = unshown {
                     let target = Target {
@@ -244,7 +274,7 @@ async fn find(
         }
         // A window just opened in tmux reaches this window's topology a
         // moment later.
-        let Some((any, (window, pane, painted, page))) = found else {
+        let Some((any, target, painted, page)) = found else {
             if started.elapsed() > DRAWN_WAIT {
                 return Err(format!("pane %{} is not shown in a Dreamer window", r.pane));
             }
@@ -259,7 +289,7 @@ async fn find(
             cx.background_executor()
                 .timer(Duration::from_millis(150))
                 .await;
-            return Ok((Target { window, pane }, page));
+            return Ok((target, page));
         }
         if started.elapsed() > DRAWN_WAIT {
             return Err(format!(
@@ -276,30 +306,58 @@ async fn find(
     }
 }
 
-/// Capture `target` to `path` on a thread of its own; it answers.
-fn take(
-    id: u64,
-    target: Target,
-    path: PathBuf,
-    answers: tokio::sync::mpsc::UnboundedSender<Answer>,
-) -> Result<(), String> {
-    std::thread::Builder::new()
-        .name("dreamer-capture-shot".into())
-        .spawn(move || {
-            let done = capture(target, &path).map(|(width, height)| Done {
+/// Capture the pane of `r`, found at `target`, to the request's path.
+/// The capture runs on a thread of its own. A pane laid out anew while
+/// its window was captured (a tmux window just opened takes the desktop's
+/// size a moment later) is captured again: the rectangle cut out was its
+/// old one, from an image of the new layout.
+async fn shoot(
+    r: &api::AppCaptureRequest,
+    mut target: Target,
+    cx: &mut gpui::AsyncApp,
+) -> Result<Done, String> {
+    let started = std::time::Instant::now();
+    loop {
+        let (done_tx, done) = async_channel::bounded(1);
+        let path = PathBuf::from(&r.path);
+        std::thread::Builder::new()
+            .name("dreamer-capture-shot".into())
+            .spawn(move || {
+                let _ = done_tx.send_blocking(capture(target, &path));
+            })
+            .map_err(|e| format!("could not start the capture: {e}"))?;
+        let (width, height) = done
+            .recv()
+            .await
+            .map_err(|_| "the capture ended early".to_owned())??;
+        let Some((_, now, _, _)) = look(r.pane, cx) else {
+            return Err(format!(
+                "pane %{} left its Dreamer window while it was captured",
+                r.pane
+            ));
+        };
+        if now.pane == target.pane && now.window.bounds.size == target.window.bounds.size {
+            return Ok(Done {
                 width,
                 height,
                 ..Done::default()
             });
-            let _ = answers.send((id, done));
-        })
-        .map(drop)
-        .map_err(|e| format!("could not start the capture: {e}"))
+        }
+        if started.elapsed() > DRAWN_WAIT {
+            let _ = std::fs::remove_file(&r.path);
+            return Err(format!(
+                "pane %{} kept changing its size while it was captured",
+                r.pane
+            ));
+        }
+        // Where it is now, once that is drawn.
+        target = find(r, cx).await?.0;
+    }
 }
 
 #[cfg(target_os = "macos")]
 fn capture(target: Target, path: &Path) -> Result<(u32, u32), String> {
-    let id = window_number(target.window)?;
+    let id = window_number(target.window.bounds)?;
     let shot =
         std::env::temp_dir().join(format!("dreamer-capture-{}-{id}.png", std::process::id()));
     let _ = std::fs::remove_file(&shot);
@@ -318,14 +376,29 @@ fn capture(target: Target, path: &Path) -> Result<(u32, u32), String> {
     }
     let image = std::fs::read(&shot).map_err(|e| format!("{}: {e}", shot.display()));
     let _ = std::fs::remove_file(&shot);
-    let (w, h, px) = crop(&image?, target)?;
+    let (w, h, px) = crop(&image?, target.window.bounds.size.width, target.pane)?;
     write_png(path, w, h, &px)?;
     Ok((w, h))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn capture(target: Target, path: &Path) -> Result<(u32, u32), String> {
+    let shot = std::env::temp_dir().join(format!(
+        "dreamer-capture-{}-{:?}.png",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let taken = linux::shot(target.window.shown, &shot)
+        .and_then(|()| std::fs::read(&shot).map_err(|e| format!("{}: {e}", shot.display())));
+    let _ = std::fs::remove_file(&shot);
+    let (w, h, px) = crop(&taken?, target.window.bounds.size.width, target.pane)?;
+    write_png(path, w, h, &px)?;
+    Ok((w, h))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn capture(_: Target, _: &Path) -> Result<(u32, u32), String> {
-    Err("this desktop captures panes on macOS only".into())
+    Err("this desktop captures panes on macOS and Linux only".into())
 }
 
 /// The number of this process's window at `bounds` (points, top-left
@@ -370,9 +443,14 @@ fn window_number(bounds: Bounds<Pixels>) -> Result<u32, String> {
         .ok_or_else(|| "this desktop's window is not on the screen".to_owned())
 }
 
-/// The pane's rectangle of a capture of its whole window, as RGBA rows.
-#[cfg(any(target_os = "macos", test))]
-fn crop(image: &[u8], target: Target) -> Result<(u32, u32, Vec<u8>), String> {
+/// The rectangle `pane` of a capture of its whole window, which is
+/// `window_width` points wide, as RGBA rows.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+fn crop(
+    image: &[u8],
+    window_width: Pixels,
+    pane: Bounds<Pixels>,
+) -> Result<(u32, u32, Vec<u8>), String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(image));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
@@ -383,13 +461,13 @@ fn crop(image: &[u8], target: Target) -> Result<(u32, u32, Vec<u8>), String> {
         png::ColorType::Rgb => 3,
         other => return Err(format!("unexpected capture format {other:?}")),
     };
-    let window_w = f32::from(target.window.size.width).max(1.0);
+    let window_w = f32::from(window_width).max(1.0);
     let scale = info.width as f32 / window_w;
     let at = |v: Pixels| (f32::from(v) * scale).round().max(0.0) as u32;
-    let x0 = at(target.pane.origin.x).min(info.width);
-    let y0 = at(target.pane.origin.y).min(info.height);
-    let x1 = at(target.pane.origin.x + target.pane.size.width).min(info.width);
-    let y1 = at(target.pane.origin.y + target.pane.size.height).min(info.height);
+    let x0 = at(pane.origin.x).min(info.width);
+    let y0 = at(pane.origin.y).min(info.height);
+    let x1 = at(pane.origin.x + pane.size.width).min(info.width);
+    let y1 = at(pane.origin.y + pane.size.height).min(info.height);
     if x1 <= x0 || y1 <= y0 {
         return Err("the pane is outside its window's capture".into());
     }
@@ -407,7 +485,7 @@ fn crop(image: &[u8], target: Target) -> Result<(u32, u32, Vec<u8>), String> {
 }
 
 /// Write RGBA pixels as a PNG, replacing `path` whole.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
     let tmp = path.with_extension(format!("tmp-{}.png", std::process::id()));
     let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
@@ -442,11 +520,8 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let whole = dir.join("whole.png");
         write_png(&whole, w, h, &rgba).expect("write");
-        let target = Target {
-            window: Bounds::new(point(px(100.), px(50.)), size(px(4.), px(2.))),
-            pane: Bounds::new(point(px(1.), px(1.)), size(px(2.), px(1.))),
-        };
-        let (cw, ch, px) = crop(&std::fs::read(&whole).expect("read"), target).expect("crop");
+        let pane = Bounds::new(point(px(1.), px(1.)), size(px(2.), px(1.)));
+        let (cw, ch, px) = crop(&std::fs::read(&whole).expect("read"), px(4.), pane).expect("crop");
         assert_eq!((cw, ch), (4, 2));
         // Columns 2..6, rows 2..4.
         assert_eq!(&px[..4], &[2, 2, 0, 255]);

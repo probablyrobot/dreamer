@@ -34,6 +34,13 @@ benchmarks, and the release process that do not change what Dreamer does.
   checked. The report names the machine. `dream workspace up` and
   `restore` print the missing directories, programs, and pages before
   they create the session, and create it as before (#883).
+- `dream app preview DIR --png FILE` works on Linux: the desktop writes
+  the image of a pane there too. A window on X11 is read with
+  ImageMagick's `import`; a window on Wayland is captured with `grim`
+  under Hyprland or sway, which say where the window is. When a tool is
+  missing, or the Wayland compositor is another one, the answer says so.
+  Before, a Linux desktop answered that it captures panes on macOS only
+  (#609).
 
 - The frame around the focused pane no longer covers the edge of the
   pane's last column. It was the pane's border: it moved the rows a pixel
@@ -110,6 +117,10 @@ Internal:
   how many clicks that took. The click is made as soon as the page has
   loaded, and the gate's `web` stage failed there three times in eight
   runs with the page unchanged (#636).
+- The Linux desktop gate runs the preview check on Wayland and on X11: a
+  template app and the charts example drawn as images by the desktop in
+  both schemes, and a save shown in the pane within a second. The images
+  stay in `target/gate/linux-desktop/preview-<backend>/` (#609).
 - `cargo xtask gate linux-desktop --headless` runs the Linux desktop gate
   on a display of its own: a headless sway with its own Xwayland, drawn
   by the machine's GPU, so the session can be locked or in use. Its
