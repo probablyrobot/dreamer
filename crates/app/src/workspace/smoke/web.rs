@@ -1864,6 +1864,46 @@ async fn click_element(
     }
 }
 
+/// Click the element `id` until the page's title starts with `title`,
+/// and say how many clicks it took. For a click made as soon as a page
+/// has loaded: Chromium may drop input that reaches a page before its
+/// first frame is shown, so one click there is not sure to arrive. The
+/// element is measured anew for each click.
+async fn click_to_title(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+    id: &str,
+    title: &str,
+    what: &str,
+) -> u32 {
+    let deadline = Instant::now() + TEN;
+    let mut clicks = 0;
+    loop {
+        click_element(any, ws, cx, pane, id).await;
+        clicks += 1;
+        let again = Instant::now() + Duration::from_secs(2);
+        loop {
+            let (now, url) = where_is(any, ws, cx, pane);
+            if now.starts_with(title) {
+                return clicks;
+            }
+            if Instant::now() > deadline {
+                fail(&format!(
+                    "{what}: the page is {now:?} at {url}, not {title:?}, after {clicks} clicks"
+                ));
+            }
+            if Instant::now() > again {
+                break;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+        }
+    }
+}
+
 /// One call to the daemon, from a thread of its own.
 fn daemon_call(socket: std::path::PathBuf, request: api::Request) -> Result<api::Response, String> {
     std::thread::spawn(move || {
@@ -2175,9 +2215,15 @@ async fn browser(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
     );
 
     // A link.
-    click_element(any, ws, cx, pane, "next").await;
-    wait_title(any, ws, cx, pane, "browser b", "a link").await;
-    println!("smoke: web browser: a click on a link loaded its page");
+    let clicks = click_to_title(any, ws, cx, pane, "next", "browser b", "a link").await;
+    if clicks == 1 {
+        println!("smoke: web browser: a click on a link loaded its page");
+    } else {
+        println!(
+            "smoke: web browser: a click on a link loaded its page (the click was made {clicks} \
+             times; the page had only just loaded)"
+        );
+    }
 
     // Back and forward by key, then by the mouse's side buttons.
     press(any, ws, cx, pane, &[(KEY_LEFT_BRACKET, "[", true)]).unwrap_or_else(|e| fail(&e));
