@@ -107,6 +107,8 @@ dream mcp --level observe                        # read, search, and watch; neve
 dream mcp --level own                            # also act in panes the agent created
 dream mcp --level elsewhere                      # also act in your panes, after you approve
 dream mcp --level elsewhere --web-inspect        # also read and drive pages in web panes
+dream mcp --level elsewhere --hosts              # also list connected hosts and send calls to them
+dream mcp --level own --describe                 # print what these options give, and serve nothing
 dream mcp --method terminal.read --pane %3       # only reading pane 3
 dream mcp                                        # no options: your full authority
 ```
@@ -289,14 +291,14 @@ Recall and remember are in an agent's grant at every level; forget from
 
 | Tool | Does | API |
 | --- | --- | --- |
-| `list_panes` | Sessions, windows, and panes | `tmux.topology` |
-| `list_runs` | Agent runs here and on connected hosts, with evidence | `agents.runs` |
-| `read_pane` | A pane's screen and up to 500 lines of history | `terminal.read` |
+| `list_panes` | Sessions, windows, and panes, here or on `host` | `tmux.topology` |
+| `list_runs` | Agent runs here and on connected hosts (`hosts`), with evidence | `agents.runs` |
+| `read_pane` | A pane's screen and up to 500 lines of history, here or on `host` | `terminal.read` |
 | `list_hosts` | The remote hosts Dreamer knows, and whether each is connected | `hosts.list` |
-| `check_job` | A job's record: state, exit status, window | `jobs.get` |
-| `list_jobs` | Every managed job's record: id, program, state (`running`, `succeeded`, `failed`, `killed`, `lost`), exit status or signal, and pane | `jobs.list` |
+| `check_job` | A job's record: state, exit status, window, here or on `host` | `jobs.get` |
+| `list_jobs` | Every managed job's record, here or on `host`: id, program, state (`running`, `succeeded`, `failed`, `killed`, `lost`), exit status or signal, and pane | `jobs.list` |
 | `create_pane` | Split a pane, optionally running an exact program | `actions.submit` |
-| `start_job` | Run an exact program as a job in its own window | `jobs.start` |
+| `start_job` | Run an exact program as a job in its own window, here or on `host` | `jobs.start` |
 | `send_input` | Type text into a pane, exactly as given, under the session's interaction lease on it. Once a person types into that pane, the session refuses to type there again | `leases.acquire`, `terminal.input` |
 | `move_panes` | Gather panes into one window with a given name, existing or new; one action record per move | `tmux.topology`, `actions.submit` |
 | `find_lines` | Which panes' recent lines contain some text, with the lines, here and on connected hosts (`hosts`). Like `terminal_search`, it leaves out the server's own pane unless `panes` names it | `terminal.query` |
@@ -315,14 +317,101 @@ message. Results are JSON, as structured content and as text.
 
 ## Connected hosts
 
-`list_panes`, `read_pane`, `start_job`, `check_job`, and `list_jobs`
-take an optional `host`, the name of a connected host from `list_hosts`. The call is then
-forwarded to that host's daemon as a `hosts.call`, and the result says
-which `host` answered. `find_lines` takes `hosts` (`"*"` for every live
-one). Each host's result is its own. Running a check on two hosts is two
-`start_job` calls and two `check_job` calls, and one can fail while the
-other succeeds; nothing spans hosts atomically. A narrowed server needs
-`hosts.call` (and `hosts.list`) among its methods to reach other hosts.
+Every tool acts on the machine the server runs on, and a pane id means a
+pane of that machine. Seven tools can also reach a
+[connected host](remote.md), in two ways:
+
+| Parameter | Tools | What happens | The grant needs |
+| --- | --- | --- | --- |
+| `host`: one connected host's name | `list_panes`, `read_pane`, `start_job`, `check_job`, `list_jobs` | That one call is forwarded to the host's daemon as a `hosts.call`, and the result says which `host` answered | `hosts.call` and every pane |
+| `hosts`: names, or `"*"` for every live host | `find_lines`, `list_runs` | The daemon asks those hosts in the same call and names the host of each result | The tool's own method and every pane |
+
+No other tool takes a host: typing, running, the layout, collectors,
+filters, apps, the browser, pages, and memory are local. `list_hosts`
+names the hosts and says which are connected; it needs `hosts.list`.
+
+- **A level does not include `hosts.call`.** A server registered with
+  `--level` alone lists the `host` tools, because they work here, and
+  refuses a call that names a host. `find_lines` and `list_runs` do ask
+  hosts at every level, since a level's grant holds every pane.
+- **`--hosts` adds it.** `dream mcp --level own --hosts` holds everything
+  `dream mcp --level own` holds, plus `hosts.list` and `hosts.call`. It
+  adds to whichever methods the other options give, so nothing is
+  restated and no tool is lost. A grant that names panes (`--pane`)
+  needs `--all-panes` as well, which also puts every pane of this
+  machine in scope.
+- **On the host, the call runs with your full authority.** The host's
+  daemon sees its coordinator, not the agent, so the server's act level
+  and approvals do not apply there: with `hosts.call`, `start_job` on a
+  host starts the job without asking
+  ([grants.md](grants.md#act-levels-and-approvals)). Give `--hosts` to an
+  agent that may act on your hosts freely.
+- **Pages stay separate.** `--hosts` gives no page access. Reading and
+  driving pages takes `web.inspect` (`--web-inspect`); a page at a host's
+  loopback address takes `web.forward`, and pages loaded through a host
+  take `web.proxy`, which only `--method` gives
+  ([grants.md](grants.md#reaching-a-hosts-loopback)).
+- **Each host's result is its own.** Running a check on two hosts is two
+  `start_job` calls and two `check_job` calls, and one can fail while
+  the other succeeds; nothing spans hosts atomically.
+
+### See what a registration reaches
+
+`dream mcp OPTIONS --describe` prints what the server would hold with
+those options, and serves nothing. Add `--json` for the same as JSON.
+
+```
+$ dream mcp --level own --describe
+dream mcp --level own
+  grant:   level own; every pane
+  methods: tmux.topology, terminal.list, terminal.read, ...
+  hosts:   devbox (live), buildbox (not connected)
+  `host`:  check_job, list_jobs, list_panes, read_pane, start_job: refused, this grant lacks `hosts.call`
+           to add it and keep the rest of this grant: dream mcp --level own --hosts
+           (a call forwarded to a host runs with your full authority there; the act level and approvals do not apply on it)
+  `hosts`: find_lines, list_runs: the daemon asks the connected hosts named, in the same call
+  local:   the other 37 tools act on this machine only
+  pages:   `web.inspect` not held: reading and driving pages in web panes
+           `web.forward` not held: a page at a host's loopback address
+           `web.proxy` not held: pages loaded through a host
+```
+
+The lists of tools come from the tools' own parameters, and hold only
+the tools the grant lists. `dream agents check` says the same about the
+command a harness has registered
+([agents.md](agents.md#check-that-a-harness-can-use-dreamer)), and the
+server tells its client in the instructions of `initialize`.
+
+### Add hosts to a registration
+
+Register the command `--describe` printed in place of the current one.
+A harness stores the command, so remove the entry and add it again:
+
+```sh
+claude mcp remove dreamer
+claude mcp add dreamer -- dream mcp --level own --hosts
+
+codex mcp remove dreamer
+codex mcp add dreamer -- dream mcp --level own --hosts
+```
+
+For opencode, or an entry written by hand, add `"--hosts"` to the
+entry's arguments. An [agent session](agent-sessions.md#grants) takes its
+grant from whoever creates it, so no option of this server widens it.
+
+### When a call for a host fails
+
+The tool error is the daemon's message and what to do next:
+
+- **The grant does not reach hosts:** ``devbox: terminal.read: `hosts.call`
+  is not in this connection's grant``, then that nothing ran on the
+  host, the command that adds `hosts.call` and keeps the rest of the
+  grant, and that a forwarded call runs with your full authority there.
+- **The host is not connected, or the name is no host:** ``host `devbox`
+  is not connected`` or ``no host named `devbox` ``, then that nothing
+  ran, that `list_hosts` shows the hosts and why one is not connected,
+  and `dream hosts connect devbox`. A profile in `hosts.yaml` that has
+  not been connected since the daemon started gets the second message.
 
 ## Listed tools
 
@@ -363,7 +452,14 @@ those are `tmux.topology`, `terminal.list`, `terminal.read`,
 `jobs.cancel`, `collect.stop`, `memory.update`, `memory.forget`,
 `apps.launch`, `apps.tree`, `apps.capture`, `web.open`, `web.navigate`,
 `daemon.status`, and `daemon.version`. `--web-inspect` adds `web.inspect`, for the
-[page tools](#page-tools), to whichever of these the grant holds.
+[page tools](#page-tools), to whichever of these the grant holds, and
+`--hosts` adds `hosts.list` and `hosts.call`, for
+[connected hosts](#connected-hosts). Neither narrows anything by itself:
+`dream mcp --hosts` holds your full authority, like `dream mcp`.
+
+`--describe` (with `--json` for JSON) prints the grant the other options
+give, the hosts Dreamer knows, and which tools act where, then exits
+([See what a registration reaches](#see-what-a-registration-reaches)).
 
 ## How it works
 

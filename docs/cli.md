@@ -241,8 +241,10 @@ one again now. See [extensions.md](extensions.md).
 ## MCP
 
 `dream mcp [--level observe|own|elsewhere] [--method M]... [--pane %N]...
-[--all-panes] [--web-inspect]` serves Dreamer's tools to an MCP client on
-standard input and output. See [mcp.md](mcp.md).
+[--all-panes] [--web-inspect] [--hosts]` serves Dreamer's tools to an MCP
+client on standard input and output. With `--describe [--json]` it
+prints what those options give and which tools reach a connected host,
+and serves nothing. See [mcp.md](mcp.md).
 
 ## Pinned panes
 

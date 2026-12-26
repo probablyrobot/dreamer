@@ -11,6 +11,22 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+- A harness can tell which of Dreamer's tools reach a remote host and
+  what its registration lacks to use them. `dream mcp OPTIONS --describe`
+  prints the grant the options give, the hosts Dreamer knows, the tools
+  that take `host` or `hosts` (read from the tools' own parameters), and
+  that every other tool acts on this machine; `dream agents check` says
+  the same for the command a harness has registered, and the server
+  tells its client when it connects. A call for a host that the grant
+  does not reach, or for a host that is not connected, now ends with
+  what to do: the command that adds `hosts.call` and keeps the rest of
+  the grant, or `dream hosts connect NAME`. `dream mcp --hosts` adds
+  `hosts.list` and `hosts.call` to whichever methods the other options
+  give, as `--web-inspect` adds pages; no level's methods change, and
+  page access (`web.inspect`, `web.forward`, `web.proxy`) is not part of
+  it. `dream agents check` reports a registration with `hosts.call` and
+  named panes as not reaching hosts, which is what the daemon decides,
+  and no longer calls `dream mcp --web-inspect` narrowed (#884).
 - A workspace split whose children all have a percentage may total 100%:
   `size: 70%` beside `size: 30%` is accepted and gives those shares. The
   check refused every total of 100%, so one child had to be left without
