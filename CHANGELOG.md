@@ -97,6 +97,10 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 Internal:
 
+- The web smoke clicks its first link until the page changes, and says
+  how many clicks that took. The click is made as soon as the page has
+  loaded, and the gate's `web` stage failed there three times in eight
+  runs with the page unchanged (#636).
 - `cargo xtask gate linux-desktop --headless` runs the Linux desktop gate
   on a display of its own: a headless sway with its own Xwayland, drawn
   by the machine's GPU, so the session can be locked or in use. Its
