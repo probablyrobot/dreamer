@@ -282,6 +282,7 @@ fn checked(spec: &api::FilterSpec) -> Result<(Matcher, api::Grant), RpcError> {
         all_panes: g.all_panes,
         expires_unix_ms: None,
         level: 0,
+        hosts: None,
     };
     let checker = crate::grants::Grant(grant.clone());
     let need = |method: &str, why: &str| {

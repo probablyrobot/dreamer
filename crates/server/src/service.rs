@@ -910,7 +910,18 @@ pub fn version_info(identity: &wire::Identity) -> api::VersionInfo {
         build_family: identity.build_family.clone(),
         ghostty_commit: terminal_core::family::GHOSTTY_COMMIT.into(),
         platform: format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
+        api_major: api::PROTOCOL_MAJOR,
+        api_minor: api_minor(),
     }
+}
+
+/// The API's minor version; `DREAMER_TEST_API_MINOR` stands in for an
+/// older daemon's in tests of how a newer one treats it.
+fn api_minor() -> u32 {
+    std::env::var("DREAMER_TEST_API_MINOR")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(api::PROTOCOL_MINOR)
 }
 
 impl api::Service for DaemonService {
@@ -1673,6 +1684,15 @@ impl api::Service for DaemonService {
                 g.level = c.level;
             }
         }
+        // And reaches the agent's hosts at most.
+        if let Ok(Some((mine, _))) = crate::grants::narrow_caller()
+            && mine.0.hosts.is_some()
+        {
+            let g = p.grant.get_or_insert_with(api::Grant::default);
+            if g.hosts.is_none() {
+                g.hosts = mine.0.hosts.clone();
+            }
+        }
         let (id, env, expires) = self.0.apps.prepare(&p).await?;
         let launched = async {
             let guard = self.0.endpoint().await?;
@@ -1979,6 +1999,11 @@ impl api::Service for DaemonService {
             p.hosts.clone()
         };
         for name in hosts {
+            // Only the hosts the caller's grant names (`*` is those of
+            // them that are live).
+            if !crate::grants::caller_asks(&name) {
+                continue;
+            }
             let call = self.0.hosts.call(api::HostCall {
                 name: name.clone(),
                 method: api::method::PROCESSES_LIST.into(),
@@ -2331,6 +2356,10 @@ impl api::Service for DaemonService {
         ))
     }
 
+    async fn grants_call(&self, _: api::GrantedCall) -> Result<api::HostReply, RpcError> {
+        Err(for_a_connection("grants.call"))
+    }
+
     async fn grants_current(&self, _: api::Empty) -> Result<api::Grant, RpcError> {
         Err(RpcError::new(
             code::INVALID_REQUEST,
@@ -2339,7 +2368,19 @@ impl api::Service for DaemonService {
     }
 
     async fn hosts_call(&self, p: api::HostCall) -> Result<api::HostReply, RpcError> {
-        self.0.hosts.call(p).await
+        // The owner's call runs with this daemon's authority on the host.
+        // Any other is checked there against the caller's grant.
+        match crate::grants::narrow_caller()? {
+            None => self.0.hosts.call(p).await,
+            Some((grant, conn)) => {
+                let forwarded = api::Request::HostsCall(p.clone());
+                grant.check_owning(api::method::HOSTS_CALL, &forwarded, |_| false)?;
+                self.0
+                    .hosts
+                    .call_granted(p, crate::grants::for_host(&grant.0), conn)
+                    .await
+            }
+        }
     }
 
     async fn hosts_forward(&self, p: api::HostForward) -> Result<api::HostForwarded, RpcError> {

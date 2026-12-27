@@ -248,7 +248,7 @@ fn each_setup_of_a_harness_gets_its_own_answer() {
         "{notes}"
     );
     assert!(
-        notes.contains("mcp --level observe --hosts` in place of the current command"),
+        notes.contains("mcp --level observe --hosts NAME` in place of the current command"),
         "{notes}"
     );
 

@@ -28,11 +28,14 @@ level allows. Answer a waiting approval with `dream approvals`.
     ([extensions.md](extensions.md#what-differs-per-machine));
   - **an expiry:** after it, every request is refused;
   - **an act level**, for agents: see
-    [Act levels and approvals](#act-levels-and-approvals).
+    [Act levels and approvals](#act-levels-and-approvals);
+  - **hosts:** the remote hosts it reaches, by name, or every host: see
+    [Remote hosts](#remote-hosts).
 
 `grants.current` returns the calling connection's own grant.
 `grants.narrow` replaces it with one within it: a connection may give up
-authority (for example `dream mcp --pane %3`), never gain it.
+authority (for example `dream mcp --pane %3`), never gain it. That holds
+for hosts too: the new grant names no host the current one does not.
 
 ## What the pane scope covers
 
@@ -41,17 +44,20 @@ authority (for example `dream mcp --pane %3`), never gain it.
 | `terminal.read`, `terminal.subscribe`, `terminal.input`, `terminal.set_tier`, `terminal.watch` | The named pane in scope |
 | `terminal.run` | The pane it splits in scope; without one (a new window), `all_panes` |
 | `taps.subscribe` | The listed panes in scope; `every_pane` needs `all_panes` (see [taps.md](taps.md)) |
-| `agents.runs` | `all_panes` |
+| `agents.runs` | `all_panes`; each host in `hosts` is one the grant names |
 | `processes.list` | The listed panes in scope; no panes (every process) needs `all_panes` |
 | `jobs.start`, `jobs.cancel` | `all_panes` (a job gets its own window; cancelling signals a process) |
 | `collect.create` | The listed panes in scope when `from` lists panes; any other `from` needs `all_panes` (see [collectors.md](collectors.md#grants)) |
 | `collect.query` with `panes` | Those panes in scope: it returns rows from them only |
 | `collect.list`, `collect.query` without `panes`, `collect.stop` | `all_panes` |
 | `memory.*` | Only the method; memory touches no pane (see [memory.md](memory.md#grants)) |
-| `terminal.query` | The listed panes in scope; no panes (every pane) or any `hosts` needs `all_panes` |
+| `terminal.query` | The listed panes in scope; no panes (every pane) or any `hosts` needs `all_panes`, and each host in `hosts` is one the grant names |
 | `actions.submit` on a pane (split, resize, select, zoom, input, keys, kill) | That pane in scope |
 | `actions.submit` on a window or session (select, rename, kill, new window) | `all_panes` |
 | `terminal.mirrors`, `daemon.diagnostics`, `daemon.set_diagnostics`, `daemon.shutdown`, `tmux.prefix_key` (it runs whatever the user bound to the key), every `hosts.*` method | `all_panes` |
+| A `hosts.*` method that names a host (`hosts.call`, `hosts.subscribe`, `hosts.watch`, `hosts.connect`, `hosts.forward`, …) | Also that host among those the grant names; see [Remote hosts](#remote-hosts) |
+| `hosts.call` | Also the forwarded method in the grant, as for a call here |
+| `grants.call` | The owner grant: it is the coordinator's, on the host's daemon |
 | `hosts.forward`, `hosts.unforward` | `web.forward` in the grant (never the methods by name) and `all_panes`; see [Reaching a host's loopback](#reaching-a-hosts-loopback) |
 | `hosts.call` of `web.open` or `web.navigate` at a loopback address | Also `web.forward` |
 | `hosts.proxy` | `web.proxy` in the grant (never the method by name) and `all_panes`; see [Loading pages through a host](#loading-pages-through-a-host). `hosts.unforward` gives back its hold too |
@@ -186,13 +192,54 @@ lease at once, and the agent's next input with it fails.
 above `elsewhere`. `dream mcp --level LEVEL` narrows its connection to an
 agent's grant: every pane, the methods of its tools, and the level.
 
-Levels govern what the agent does through the daemon on this host. A
-program it runs has the user's privileges, and `hosts.call` forwards to
-another host's daemon as the owner there, so an agent's grant should not
-include `hosts.call` unless it may act there freely. No level includes
-it; `dream mcp --hosts` adds it to a server's grant, and
-`dream mcp OPTIONS --describe` shows what a set of options reaches
-([mcp.md](mcp.md#connected-hosts)).
+Levels govern what the agent does through a daemon. A program it runs
+has the user's privileges. On a remote host the level holds as it does
+here: a call forwarded with `hosts.call` carries the grant, and the
+host's daemon checks it ([Remote hosts](#remote-hosts)). No level names
+a host or includes `hosts.call`; `dream mcp --hosts NAME` adds both to a
+server's grant, and `dream mcp OPTIONS --describe` shows what a set of
+options reaches ([mcp.md](mcp.md#connected-hosts)).
+
+### Remote hosts
+
+A narrow grant reaches a [remote host](remote.md) only when it names
+it. The grant's `hosts` holds the names, as `hosts.list` shows them, or
+`all` for every host.
+
+- **A host the grant does not name is refused.** That covers
+  `hosts.call` and every other `hosts.*` method that names a host, and
+  each host in `hosts` on `terminal.query` and `agents.runs`, where `*`
+  means the live hosts the grant names. The refusal is ``host `NAME` is
+  not one this connection's grant names``.
+- **`hosts.call` adds no method.** It forwards a call only when the
+  grant allows that method here: a grant without `jobs.start` starts no
+  job on a host.
+- **The host's daemon checks the grant.** The coordinator sends the call
+  with the caller's grant (`grants.call`): its methods, act level, and
+  expiry. The host's daemon checks it as it checks a call from a
+  connection of its own holding that grant, so `observe` reads there and
+  starts or changes nothing, `own` acts in the panes the caller created
+  on that host, and `elsewhere` asks for approval on the host, where the
+  user answers it (`dream approvals` on the host). What a caller created
+  on a host stays its own until this machine's connection to the host
+  closes.
+- **Pane numbers do not travel.** Panes a grant lists are this
+  machine's, so the host is given none of them; `hosts.call` needs
+  `all_panes` here, which is every pane there too.
+- **An older host is not asked.** A host whose daemon is older than API
+  1.96 cannot check a grant. A `hosts.call` for it from a narrow grant
+  is refused before anything is sent, and says the host needs an update
+  (`dream hosts upgrade NAME`).
+- **The owner is as before.** The desktop and the user's own `dream`
+  commands hold the owner grant and act on a host with the user's full
+  authority there.
+- **A grant made without `hosts`.** An app's manifest, an extension, a
+  script, and an agent session's grant do not name hosts yet. Such a
+  grant reaches the hosts it reached before: every host through the
+  `hosts.*` methods it lists, and `hosts` on `terminal.query` and
+  `agents.runs` only when it lists `hosts.call`. What it does on a host
+  is checked there like any other narrow grant's. `dream mcp` always
+  names the hosts of a grant it narrows to.
 
 ### Agents and apps
 

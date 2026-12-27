@@ -187,16 +187,30 @@ fn parse_codex_list(text: &str) -> Result<Option<Registered>, String> {
 /// What the registered command's options give the server
 /// (`docs/mcp.md`): the act level, and the two capabilities a level does
 /// not include.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Held {
     level: Level,
     /// `web.inspect`: reading and driving pages.
     pages: bool,
-    /// `hosts.call` and every pane: a call with `host` reaches a
-    /// connected host.
+    /// `hosts.call`, every pane, and a host named: a call with `host`
+    /// reaches a connected host the grant names.
     hosts: bool,
     /// Every pane is in scope, which a call to a host needs.
     every_pane: bool,
+    /// The hosts the grant names.
+    named: Named,
+}
+
+/// The hosts a registered command's grant names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Named {
+    /// The user's own authority, or `--hosts all`.
+    Every,
+    /// `--hosts` with no value, as registered before hosts were named:
+    /// every host.
+    EveryUnnamed,
+    These(Vec<String>),
+    None,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,11 +293,31 @@ fn held(command: &[String]) -> Option<Held> {
     let has = |flag: &str| args.iter().any(|a| a == flag);
     // A level's grant is every pane unless panes are named.
     let every_pane = owner || has("--all-panes") || (level != Level::Narrowed && !has("--pane"));
+    use crate::mcp::HostsOption;
+    let named = match HostsOption::of(args) {
+        _ if owner => Named::Every,
+        HostsOption::Names(names) => Named::These(names),
+        HostsOption::Absent => Named::None,
+        // With a value it is `all`; without one it is the older form.
+        HostsOption::All => {
+            let bare = args
+                .iter()
+                .enumerate()
+                .any(|(i, a)| a == "--hosts" && args.get(i + 1).is_none_or(|v| v.starts_with('-')));
+            if bare {
+                Named::EveryUnnamed
+            } else {
+                Named::Every
+            }
+        }
+    };
     Some(Held {
         level,
         pages: owner || has("--web-inspect") || lists(&["web.inspect", "web.*"]),
-        hosts: owner || (every_pane && (has("--hosts") || lists(&["hosts.call", "hosts.*"]))),
+        // `--hosts` adds `hosts.call` to a narrowed grant.
+        hosts: owner || (every_pane && named != Named::None),
         every_pane,
+        named,
     })
 }
 
@@ -477,28 +511,56 @@ impl Tools {
         self.command = r.command.clone();
         match held(&r.command) {
             Some(h) => {
-                let (host, _) = crate::mcp::host_tools();
+                let (host, asked) = crate::mcp::host_tools();
                 let command = r.command.join(" ");
                 let hosts = if h.hosts {
+                    let (of, more) = match &h.named {
+                        Named::These(names) => (
+                            format!("the connected host it names, of {}", names.join(", ")),
+                            String::new(),
+                        ),
+                        Named::EveryUnnamed => (
+                            "the connected host it names, any host".to_owned(),
+                            " `--hosts` without names reaches every host; `--hosts NAME[,NAME...]` limits it to the hosts named.".to_owned(),
+                        ),
+                        _ => ("the connected host it names, any host".to_owned(), String::new()),
+                    };
+                    let checked = if h.level == Level::Owner {
+                        "with your full authority on that host"
+                    } else {
+                        "and the host's daemon checks it against this grant: its methods, act level, and approvals apply there as here"
+                    };
                     format!(
-                        "hosts: `host` on {} sends that call to the connected host it names, with your full authority on that host. Every tool without `host` or `hosts` acts on this machine only.",
-                        host.join(", ")
+                        "hosts: `host` on {} sends that call to {of}, {checked}. `hosts` on {} asks the same hosts. Every tool without `host` or `hosts` acts on this machine only.{more}",
+                        host.join(", "),
+                        asked.join(", ")
                     )
                 } else {
+                    // The command with `--hosts NAME` in place of what it
+                    // has, and every pane.
                     let mut add = String::new();
                     if !h.every_pane {
                         add.push_str(" --all-panes");
                     }
-                    if !r.command.iter().any(|a| a == "--hosts") {
-                        add.push_str(" --hosts");
+                    if h.named == Named::None {
+                        add.push_str(" --hosts NAME");
                     }
                     format!(
-                        "hosts: `host` on {} is refused: reaching a connected host takes {}. To add it and keep the rest of the grant, register `{command}{add}` in place of the current command. A call forwarded to a host runs with your full authority there, and pages stay separate (`web.forward`, `web.proxy`). `{command} --describe` shows the whole grant and which tools act where.",
+                        "hosts: `host` on {} is refused, and so is `hosts` on {}: reaching a connected host takes {}. To add it and keep the rest of the grant, register `{command}{add}` in place of the current command{}. A call forwarded to a host is checked by its daemon against the same grant, so the level applies there too, and pages stay separate (`web.forward`, `web.proxy`). `{command} --describe` shows the whole grant and which tools act where.",
                         host.join(", "),
-                        if h.every_pane {
-                            "`hosts.call`, which no level includes"
+                        asked.join(", "),
+                        match (h.every_pane, h.named == Named::None) {
+                            (true, _) =>
+                                "`--hosts NAME[,NAME...]`, which names the hosts the grant reaches and adds `hosts.call`; no level includes either",
+                            (false, true) =>
+                                "hosts named with `--hosts NAME[,NAME...]` and every pane in the grant, which this registration does not give",
+                            (false, false) =>
+                                "every pane in the grant, which this registration does not give",
+                        },
+                        if h.named == Named::None {
+                            " (NAME: a host's name, several with commas, or `all`)"
                         } else {
-                            "`hosts.call` and every pane in the grant, which this registration does not give"
+                            ""
                         }
                     )
                 };
@@ -770,6 +832,7 @@ fn pi_tools(h: &Harness) -> Tools {
             pages,
             hosts: false,
             every_pane: true,
+            named: Named::None,
         },
         "set `DREAMER_AGENT_WEB_INSPECT=1` for pi",
         "hosts: the tools of pi's Dreamer extension act on this machine only; none of them takes a host.",
@@ -1227,19 +1290,32 @@ mod tests {
             (owner.level, owner.pages, owner.hosts),
             (Level::Owner, true, true)
         );
-        // Reaching a host takes `hosts.call` and every pane.
+        // Reaching a host takes hosts named with `--hosts` and every pane;
+        // `hosts.call` alone names none.
         let narrow = h("dream mcp --method terminal.read --method hosts.call --pane %3");
         assert_eq!(
             (narrow.level, narrow.pages, narrow.hosts),
             (Level::Narrowed, false, false)
         );
-        assert!(h("dream mcp --method terminal.read --method hosts.call --all-panes").hosts);
-        let reaching = h("dream mcp --level observe --hosts");
+        assert!(!h("dream mcp --method terminal.read --method hosts.call --all-panes").hosts);
+        let reaching = h("dream mcp --level observe --hosts devbox,build");
         assert_eq!(
             (reaching.level, reaching.pages, reaching.hosts),
             (Level::Observe, false, true)
         );
-        assert!(!h("dream mcp --level own --pane %3 --hosts").hosts);
+        assert_eq!(
+            reaching.named,
+            Named::These(vec!["devbox".into(), "build".into()])
+        );
+        assert_eq!(
+            h("dream mcp --level observe --hosts all").named,
+            Named::Every
+        );
+        // As registered before hosts were named: every host, and said so.
+        let bare = h("dream mcp --level observe --hosts");
+        assert!(bare.hosts);
+        assert_eq!(bare.named, Named::EveryUnnamed);
+        assert!(!h("dream mcp --level own --pane %3 --hosts devbox").hosts);
         // `--hosts` alone narrows nothing.
         assert_eq!(h("dream mcp --hosts").level, Level::Owner);
         // Another program's level is not guessed.

@@ -321,6 +321,7 @@ pub async fn load_as(
         all_panes: g.all_panes,
         expires_unix_ms: None,
         level: 0,
+        hosts: None,
     };
     if !p.events.is_empty()
         && !crate::grants::Grant(grant.clone()).method_allowed(api::method::EVENTS_SUBSCRIBE)

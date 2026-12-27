@@ -2768,6 +2768,10 @@
           "repeated": false,
           "type": "u64"
         },
+        "hosts": {
+          "repeated": false,
+          "type": "HostScope"
+        },
         "level": {
           "repeated": false,
           "type": "ActLevel"
@@ -2783,6 +2787,26 @@
         "panes": {
           "repeated": true,
           "type": "u32"
+        }
+      }
+    },
+    "GrantedCall": {
+      "fields": {
+        "caller": {
+          "repeated": false,
+          "type": "u64"
+        },
+        "grant": {
+          "repeated": false,
+          "type": "Grant"
+        },
+        "method": {
+          "repeated": false,
+          "type": "string"
+        },
+        "payload": {
+          "repeated": false,
+          "type": "bytes"
         }
       }
     },
@@ -2931,6 +2955,18 @@
         "payload": {
           "repeated": false,
           "type": "bytes"
+        }
+      }
+    },
+    "HostScope": {
+      "fields": {
+        "all": {
+          "repeated": false,
+          "type": "bool"
+        },
+        "names": {
+          "repeated": true,
+          "type": "string"
         }
       }
     },
@@ -6294,6 +6330,14 @@
     },
     "VersionInfo": {
       "fields": {
+        "api_major": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "api_minor": {
+          "repeated": false,
+          "type": "u32"
+        },
         "build_family": {
           "repeated": false,
           "type": "string"
@@ -6778,6 +6822,7 @@
     "forward.close": "ForwardStream",
     "forward.open": "ForwardOpen",
     "forward.write": "ForwardData",
+    "grants.call": "GrantedCall",
     "grants.current": "Empty",
     "grants.narrow": "Grant",
     "hosts.call": "HostCall",
@@ -7131,5 +7176,5 @@
       }
     }
   },
-  "version": "1.95"
+  "version": "1.96"
 }

@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 95 }
+version: { major: 1, minor: 96 }
 package: dreamer.v1
 
 types:
@@ -37,6 +37,8 @@ types:
       - { n: 4, name: build_family, type: string, doc: "Engine build family; peers must match exactly." }
       - { n: 5, name: ghostty_commit, type: string }
       - { n: 6, name: platform, type: string, doc: "For example aarch64-apple-darwin." }
+      - { n: 7, name: api_major, type: u32, doc: "The API version this daemon answers (this schema's). 0 from a daemon older than API 1.96. Since API 1.96." }
+      - { n: 8, name: api_minor, type: u32, doc: "Since API 1.96." }
 
   - enum: LinkState
     values:
@@ -1101,6 +1103,30 @@ types:
       - { n: 4, name: all_panes, type: bool, doc: "Every pane is in scope." }
       - { n: 5, name: expires_unix_ms, type: u64, optional: true }
       - { n: 6, name: level, type: ActLevel, doc: "How far the grant acts on panes; unspecified leaves it to the methods and panes alone." }
+      - { n: 7, name: hosts, type: HostScope, doc: "The remote hosts the grant reaches (hosts.call and the other hosts methods that name a host, and `hosts` on terminal.query and agents.runs). A grant made without it is as before API 1.96: its hosts methods reach every host, and `hosts` on terminal.query and agents.runs needs hosts.call in its methods. Since API 1.96." }
+
+  - message: HostScope
+    doc: >-
+      The remote hosts a grant reaches, by the names hosts.list shows. A
+      request that names another host is refused. Since API 1.96.
+    fields:
+      - { n: 1, name: all, type: bool, doc: "Every host." }
+      - { n: 2, name: names, type: string, repeated: true, doc: "These hosts." }
+
+  - message: GrantedCall
+    doc: >-
+      One typed call made for a connection of another daemon: what a
+      coordinator sends a host for a hosts.call from a connection that does
+      not hold the owner grant. The daemon checks `method` and `payload`
+      against `grant` (its methods, act level, expiry, and the panes that
+      caller created here) as it checks a call from a local connection
+      holding that grant. Pane numbers in `grant` are this daemon's.
+      Since API 1.96.
+    fields:
+      - { n: 1, name: grant, type: Grant }
+      - { n: 2, name: caller, type: u64, doc: "The connection the call is made for, as the coordinator numbers it. Panes one caller creates here are its own in its later calls, until the coordinator's connection closes." }
+      - { n: 3, name: method, type: string }
+      - { n: 4, name: payload, type: bytes, doc: "The method's parameters as Protobuf, as in a local call." }
 
   - message: LaunchApp
     doc: >-
@@ -2877,7 +2903,7 @@ methods:
   - { method: hosts.install_plan, params: InstallPlanParams, result: InstallPlan, doc: "Probe a host over SSH and say what installing this daemon's server version there would do." }
   - { method: hosts.install, params: InstallParams, result: InstallResult, mutation: true, doc: "Install the reviewed plan: stream the archive, verify its SHA-256 on the host, unpack into a versioned directory, switch atomically." }
   - { method: hosts.upgrade, params: UpgradeParams, result: UpgradeResult, mutation: true, doc: "Install the reviewed plan, restart the host's daemon on it (tmux keeps running), and reconnect." }
-  - { method: hosts.call, params: HostCall, result: HostReply, mutation: true, doc: "Forward one typed call to a connected host's daemon." }
+  - { method: hosts.call, params: HostCall, result: HostReply, mutation: true, doc: "Forward one typed call to a connected host's daemon. From a connection that does not hold the owner grant, the host must be one its grant names, the method one its grant allows here, and the host's daemon checks the call against that grant (its methods and act level) as it would a local one; a host older than API 1.96 cannot, and the call is refused." }
   - { method: hosts.forward, params: HostForward, result: HostForwarded, mutation: true, doc: "Reach a port on a connected host's loopback from a port on this machine's 127.0.0.1, over the host's SSH connection; held until hosts.unforward or the connection closes (needs web.forward in the grant)." }
   - { method: hosts.unforward, params: HostForwardRef, result: Empty, mutation: true, doc: "Give up a hold from hosts.forward or hosts.proxy; the listener closes with its last hold." }
   - { method: hosts.proxy, params: HostProxy, result: HostProxied, mutation: true, doc: "Load web pages through a connected host: an HTTP proxy on this machine's 127.0.0.1 whose connections leave from the host's daemon, over the host's SSH connection; every request needs the secret returned; held until hosts.unforward or the connection closes (needs web.proxy in the grant)." }
@@ -2887,6 +2913,7 @@ methods:
   - { method: forward.close, params: ForwardStream, result: Empty, mutation: true, doc: "Close a forward stream in both directions." }
   - { method: grants.narrow, params: Grant, result: Grant, mutation: true, doc: "Give up authority on this connection: the new grant must be within the current one. Nothing widens a grant." }
   - { method: grants.current, params: Empty, result: Grant, doc: "The calling connection's own grant." }
+  - { method: grants.call, params: GrantedCall, result: HostReply, mutation: true, doc: "Run one typed call under the grant given, as a local connection holding that grant would run it (owner only; a coordinator forwards the calls of its narrowed connections this way). Streams and a connection's own methods are refused. Since API 1.96." }
   - { method: apps.launch, params: LaunchApp, result: LaunchedApp, mutation: true, doc: "Start a program in a new tmux window, or a pane split from `split`, with a single-use registration ticket. The owner, or an agent's grant at own or elsewhere for an app grant within its own; never a registered app." }
   - { method: events.subscribe, params: EventSubscribe, result: EventSubscription, doc: "Follow the daemon's event log: `events.batch` events follow, with a gap whenever events were skipped." }
   - { method: events.unsubscribe, params: Unsubscribe, result: Empty }

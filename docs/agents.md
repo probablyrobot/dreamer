@@ -126,11 +126,14 @@ claude (default)
                  Acting in your panes takes `elsewhere`.
                  pages: reading or driving a page in a web pane also needs `web.inspect`, which no
                  level includes; add `--web-inspect` to the registered command.
-                 hosts: `host` on check_job, list_jobs, list_panes, read_pane, start_job is refused:
-                 reaching a connected host takes `hosts.call`, which no level includes. To add it
-                 and keep the rest of the grant, register `dream mcp --level own --hosts` in place
-                 of the current command. A call forwarded to a host runs with your full authority
-                 there, and pages stay separate (`web.forward`, `web.proxy`). `dream mcp --level own
+                 hosts: `host` on check_job, list_jobs, list_panes, read_pane, start_job is refused,
+                 and so is `hosts` on find_lines, list_runs: reaching a connected host takes
+                 `--hosts NAME[,NAME...]`, which names the hosts the grant reaches and adds
+                 `hosts.call`; no level includes either. To add it and keep the rest of the grant,
+                 register `dream mcp --level own --hosts NAME` in place of the current command
+                 (NAME: a host's name, several with commas, or `all`). A call forwarded to a host is
+                 checked by its daemon against the same grant, so the level applies there too, and
+                 pages stay separate (`web.forward`, `web.proxy`). `dream mcp --level own
                  --describe` shows the whole grant and which tools act where.
   as a session:  the daemon gives each session Dreamer's tools, with the session's grant (`observe`
                  unless it is created with another); nothing is registered for it. `dream agents
@@ -176,15 +179,17 @@ How each part is established:
 - **The act level** is the `--level` of the registered command (for pi,
   `DREAMER_AGENT_LEVEL`, else `elsewhere`). The lines under it say what
   the level allows and that pages (`web.inspect`) and remote hosts
-  (`hosts.call`) are outside every level ([grants.md](grants.md)).
+  (`--hosts`) are outside every level ([grants.md](grants.md)).
 - **Hosts.** The line after the daemon's names the remote hosts Dreamer
   knows and whether each is connected. For a registered `dream mcp`, the
   `hosts:` line names the tools that take `host`, read from the tools'
   own parameters, and says whether the registration's options reach a
-  connected host (`hosts.call` and every pane). When they do not, it
-  gives the command to register in its place, which is the current one
-  with `--hosts` added, so the rest of the grant stays
-  ([mcp.md](mcp.md#connected-hosts)). In `--json`, `hosts` lists the
+  connected host (hosts named with `--hosts`, and every pane), which
+  hosts, and that the grant's level applies on them. When they do not,
+  it gives the command to register in its place, which is the current
+  one with `--hosts NAME` added, so the rest of the grant stays
+  ([mcp.md](mcp.md#connected-hosts)). A registration with `--hosts` and
+  no name reaches every host, and the line says so and how to limit it. In `--json`, `hosts` lists the
   hosts, `host_tools` the tools that take `host` and `hosts`, and each
   harness's `pane.capabilities.hosts` says whether its registration
   reaches them. pi's extension has no tool that takes a host.

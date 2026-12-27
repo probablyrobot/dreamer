@@ -11,6 +11,32 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+- An agent's grant holds on a remote host as it does on this machine,
+  and reaches only the hosts it names. A call that `dream mcp` or an app
+  forwards to a host (`hosts.call`) now travels with the caller's grant,
+  and the host's daemon checks it as it checks its own connections: at
+  `observe` an agent lists and reads panes and jobs on a host and starts
+  or changes nothing there, where before `hosts.call` gave it the user's
+  full authority on every connected host. `dream mcp --hosts
+  NAME[,NAME...]` names the hosts a server reaches and `--hosts all`
+  reaches every host; a call for another host is refused with the
+  command that adds it. For a registration made with 0.30.0: `dream mcp
+  --level L --hosts` (no name) keeps working and means `--hosts all`,
+  now at level `L` on the hosts too; `--method hosts.call` without
+  `--hosts` no longer reaches a host; and `hosts.call` forwards only the
+  methods the grant allows here, so a `host` tool is listed only when
+  the grant holds the tool's own method. `hosts` on `find_lines` and
+  `list_runs` asks only the hosts the grant names, so a server
+  registered with `--level` alone no longer searches connected hosts.
+  `dream agents check` and `dream mcp OPTIONS --describe` say which
+  hosts a registration reaches. A host whose daemon is older than this
+  version cannot check a grant: a narrowed connection's call for it is
+  refused with `dream hosts upgrade NAME`. The desktop and your own
+  `dream` commands act on hosts as before. `hosts.call` for a profile
+  that is not connected says so and how to connect it, in place of `no
+  host named`. The API is 1.96: `Grant.hosts`, `grants.call`, and the
+  API version in `daemon.version` (#909).
+
 ## 0.30.0 (2026-12-27)
 
 - A harness can tell which of Dreamer's tools reach a remote host and

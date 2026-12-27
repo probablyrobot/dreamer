@@ -629,6 +629,7 @@ async fn an_app_manages_only_read_only_filters_within_its_own_panes() {
             all_panes: false,
             expires_unix_ms: None,
             level: 0,
+            hosts: None,
         })
     };
     call(&app, narrow(&["terminal.query", api::MANAGE_FILTERS]))

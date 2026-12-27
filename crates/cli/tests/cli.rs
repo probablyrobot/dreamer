@@ -3666,7 +3666,10 @@ exec /bin/sh -c "exec $3"
             && refused_line.contains("is refused: this server's grant lacks `hosts.call`"),
         "{told}"
     );
-    assert!(told.contains("`dream mcp --level own --hosts`"), "{told}");
+    assert!(
+        told.contains("`dream mcp --level own --hosts NAME`"),
+        "{told}"
+    );
     // No tool that acts only here is named as taking a host.
     for local in [
         "terminal_read",
@@ -3686,9 +3689,15 @@ exec /bin/sh -c "exec $3"
         why.contains("`hosts.call` is not in this connection's grant"),
         "{why}"
     );
-    assert!(why.contains("`dream mcp --level own --hosts`"), "{why}");
+    assert!(
+        why.contains("`dream mcp --level own --hosts devbox`"),
+        "{why}"
+    );
     assert!(why.contains("Nothing ran on `devbox`"), "{why}");
-    assert!(why.contains("full authority on that host"), "{why}");
+    assert!(
+        why.contains("checked by that host's daemon against this server's grant"),
+        "{why}"
+    );
     // The same call without a host reads this machine's pane.
     let here = own.call("read_pane", serde_json::json!({ "pane": 0 }));
     assert_ne!(here["isError"], true, "{here}");
@@ -3846,6 +3855,426 @@ exec /bin/sh -c "exec $3"
     );
 }
 
+/// A stand-in ssh that runs the bridge in a second set of daemon
+/// directories under `cli.root/far` (with `env`, shell assignments, added
+/// to the far daemon's environment), and a hosts.yaml whose profiles
+/// `devbox` and `build` both reach it; `offline` is never connected.
+fn far_host(cli: &Cli, far: &TmuxServer, env: &str) -> DaemonGuard {
+    let far_root = cli.root.join("far");
+    let r = |name: &str| cli.root.join(name);
+    std::fs::write(
+        r("ssh"),
+        format!(
+            r#"#!/bin/sh
+[ "$1" = -T ] || exit 90
+while [ "$1" != -- ]; do shift; done
+export DREAMER_RUNTIME_DIR='{rt}' DREAMER_STATE_DIR='{st}'
+export DREAMER_FORBID_DEFAULT_TMUX=1 DREAMER_DAEMON='{daemon}' {env}
+exec /bin/sh -c "exec $3"
+"#,
+            rt = far_root.join("rt").display(),
+            st = far_root.join("st").display(),
+            daemon = Cli::daemon().display(),
+        ),
+    )
+    .expect("stand-in ssh");
+    std::fs::set_permissions(
+        r("ssh"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    std::fs::create_dir_all(r("config")).expect("config dir");
+    let profile = |name: &str| {
+        format!(
+            "  - name: {name}\n    destination: {name}\n    dream: '{}'\n    tmux: '{}'\n    tmux_socket: '{}'\n",
+            DREAM,
+            tmux_program().display(),
+            far.socket()
+        )
+    };
+    std::fs::write(
+        r("config/hosts.yaml"),
+        format!(
+            "hosts:\n{}{}  - name: offline\n    destination: offline\n",
+            profile("devbox"),
+            profile("build")
+        ),
+    )
+    .expect("hosts.yaml");
+    DaemonGuard(far_root.join("rt"))
+}
+
+/// A connection to the test's daemon, narrowed to `grant`.
+async fn narrowed(cli: &Cli, grant: api::Grant) -> client::Client {
+    let c = client::Client::connect(&cli.root.join("rt/dreamerd.sock"), "test")
+        .await
+        .expect("connect");
+    c.call(api::Request::GrantsNarrow(grant))
+        .await
+        .expect("narrow");
+    c
+}
+
+/// `request` forwarded to `host`: its answer, or why it was refused.
+async fn on_host(
+    c: &client::Client,
+    host: &str,
+    request: api::Request,
+) -> Result<api::Response, String> {
+    let method = request.method();
+    match c
+        .call(api::Request::HostsCall(api::HostCall {
+            name: host.into(),
+            method: method.into(),
+            payload: request.encode(),
+        }))
+        .await
+    {
+        Ok(api::Response::HostsCall(r)) => {
+            api::Response::decode(method, &r.payload).map_err(|e| e.to_string())
+        }
+        Ok(_) => Err("hosts.call: unexpected answer".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn type_text(pane: u32, text: &str) -> api::Request {
+    api::Request::TerminalInput(api::TerminalInput {
+        pane,
+        event: Some(api::terminal_input::Event::Text(api::TextInput {
+            text: text.into(),
+        })),
+        ..api::TerminalInput::default()
+    })
+}
+
+/// A grant's act level and its methods hold on a remote host as they do
+/// here, and the grant reaches only the hosts it names: an observing
+/// server reads the host it names and starts or types nothing there, a
+/// host it does not name is refused with the command that adds it, and a
+/// grant at `own` acts on the host only in what it created there.
+#[test]
+fn a_grant_holds_on_the_hosts_it_names_as_it_does_here() {
+    let cli = Cli::new();
+    let far = TmuxServer::start(100, 30, "/bin/sh").expect("remote tmux");
+    let _far_daemon = far_host(&cli, &far, "");
+    far.type_line("main", "echo far-marker").expect("type");
+    cli.ok(&["ensure-running"]);
+    cli.ok(&["hosts", "connect", "devbox"]);
+    cli.ok(&["hosts", "connect", "build"]);
+    let said = |r: &serde_json::Value| r["content"][0]["text"].as_str().unwrap_or("").to_owned();
+
+    // An observing server that names one of the two connected hosts.
+    let mut observer = Mcp::start(cli.mcp(&["--level", "observe", "--hosts", "devbox"]));
+    assert_eq!(
+        tools_taking(&mut observer, "host"),
+        ["check_job", "list_jobs", "list_panes", "read_pane"]
+    );
+    assert!(
+        observer
+            .instructions
+            .contains("a connected host this server's grant names (devbox)"),
+        "{}",
+        observer.instructions
+    );
+    let panes = observer.call("list_panes", serde_json::json!({ "host": "devbox" }));
+    assert_ne!(panes["isError"], true, "{panes}");
+    let pane = panes["structuredContent"]["panes"][0]["id"]
+        .as_u64()
+        .expect("the host's pane") as u32;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let read = observer.call(
+            "read_pane",
+            serde_json::json!({ "pane": pane, "lines": 20, "host": "devbox" }),
+        );
+        assert_ne!(read["isError"], true, "{read}");
+        if read["structuredContent"]["lines"]
+            .to_string()
+            .contains("far-marker")
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the host's pane: {read}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // The other host is connected too, and is not the grant's to reach.
+    let other = observer.call("list_panes", serde_json::json!({ "host": "build" }));
+    assert_eq!(other["isError"], true, "{other}");
+    let why = said(&other);
+    assert!(
+        why.contains("host `build` is not one this connection's grant names"),
+        "{why}"
+    );
+    assert!(
+        why.contains("`dream mcp --level observe --hosts devbox,build`"),
+        "{why}"
+    );
+    // A search asks the named host, and no other: by name or as `*`.
+    let found = observer.call(
+        "find_lines",
+        serde_json::json!({ "text": "far-marker", "hosts": ["*"] }),
+    );
+    assert_ne!(found["isError"], true, "{found}");
+    let from: Vec<&str> = found["structuredContent"]["matches"]
+        .as_array()
+        .expect("matches")
+        .iter()
+        .filter_map(|m| m["host"].as_str())
+        .collect();
+    assert!(from.contains(&"devbox"), "{found}");
+    assert!(!from.contains(&"build"), "{found}");
+    for tool in ["find_lines", "list_runs"] {
+        let mut args = serde_json::json!({ "hosts": ["build"] });
+        if tool == "find_lines" {
+            args["text"] = "far-marker".into();
+        }
+        let refused = observer.call(tool, args);
+        assert_eq!(refused["isError"], true, "{tool}: {refused}");
+        assert!(
+            said(&refused).contains("host `build` is not one this connection's grant names"),
+            "{tool}: {refused}"
+        );
+    }
+    // It starts nothing on the host: the tool is not listed, and a call
+    // to it is refused before anything is sent.
+    let job = observer.call(
+        "start_job",
+        serde_json::json!({ "argv": ["/bin/sh", "-c", "true"], "host": "devbox" }),
+    );
+    assert_eq!(job["isError"], true, "{job}");
+    drop(observer);
+
+    // A server at a level without `--hosts` asks no host.
+    let mut local = Mcp::start(cli.mcp(&["--level", "observe"]));
+    let refused = local.call(
+        "find_lines",
+        serde_json::json!({ "text": "far-marker", "hosts": ["devbox"] }),
+    );
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(
+        said(&refused).contains("`dream mcp --level observe --hosts devbox`"),
+        "{refused}"
+    );
+    drop(local);
+
+    let marker = cli.root.join("started-by-observer");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let owner = client::Client::connect(&cli.root.join("rt/dreamerd.sock"), "test")
+            .await
+            .expect("connect");
+        // The host's daemon decides, not only this one: an observing
+        // grant that lists the methods that act still acts on nothing
+        // there.
+        let mut methods = api::agent_methods(api::ActLevel::Observe as i32);
+        methods.extend(
+            [
+                "hosts.call",
+                "jobs.start",
+                "terminal.input",
+                "actions.submit",
+                "grants.narrow",
+            ]
+            .map(str::to_owned),
+        );
+        let named = |level: api::ActLevel| api::Grant {
+            methods: methods.clone(),
+            all_panes: true,
+            level: level as i32,
+            hosts: Some(api::HostScope {
+                all: false,
+                names: vec!["devbox".into()],
+            }),
+            ..api::Grant::default()
+        };
+        let observing = narrowed(&cli, named(api::ActLevel::Observe)).await;
+        let start = |script: String| {
+            api::Request::JobsStart(api::JobStart {
+                argv: vec!["/bin/sh".into(), "-c".into(), script],
+                ..api::JobStart::default()
+            })
+        };
+        let touch = format!("touch '{}'", marker.display());
+        let refused = on_host(&observing, "devbox", start(touch.clone()))
+            .await
+            .expect_err("an observing grant starts no job on a host");
+        assert!(refused.contains("only observes"), "{refused}");
+        let refused = on_host(
+            &observing,
+            "devbox",
+            type_text(pane, "echo typed-by-observer\r"),
+        )
+        .await
+        .expect_err("an observing grant types nothing on a host");
+        assert!(refused.contains("only observes"), "{refused}");
+        let split = api::Request::ActionsSubmit(api::SubmitAction {
+            action: Some(api::Action {
+                kind: Some(api::action::Kind::SplitPane(api::SplitPane {
+                    pane,
+                    ..api::SplitPane::default()
+                })),
+            }),
+            ..api::SubmitAction::default()
+        });
+        let refused = on_host(&observing, "devbox", split)
+            .await
+            .expect_err("an observing grant changes no layout on a host");
+        assert!(refused.contains("only observes"), "{refused}");
+        // Nothing ran there: no job, no typed line, the one pane.
+        let jobs = on_host(&owner, "devbox", api::Request::JobsList(api::Empty {}))
+            .await
+            .expect("the host's jobs");
+        assert!(
+            matches!(&jobs, api::Response::JobsList(l) if l.jobs.is_empty()),
+            "{jobs:?}"
+        );
+        assert!(!marker.exists());
+        let read = api::Request::TerminalRead(api::ReadParams {
+            pane,
+            history: Some(50),
+            endpoint: None,
+        });
+        // Reading is what it may do, there as here.
+        let screen = on_host(&observing, "devbox", read.clone())
+            .await
+            .expect("an observing grant reads on a host it names");
+        let shown = format!("{:?}", screen.to_json());
+        assert!(shown.contains("far-marker"), "{shown}");
+        assert!(!shown.contains("typed-by-observer"), "{shown}");
+        // A host it does not name, whatever the method.
+        let refused = on_host(&observing, "build", read.clone())
+            .await
+            .expect_err("a host the grant does not name");
+        assert!(
+            refused.contains("host `build` is not one this connection's grant names"),
+            "{refused}"
+        );
+        // Narrowing again never adds a host.
+        let mut wider = named(api::ActLevel::Observe);
+        wider.hosts = Some(api::HostScope {
+            all: true,
+            names: Vec::new(),
+        });
+        let refused = observing
+            .call(api::Request::GrantsNarrow(wider))
+            .await
+            .expect_err("a grant gains no host");
+        assert!(refused.to_string().contains("hosts"), "{refused}");
+        // A method the grant does not hold here is not forwarded.
+        let refused = on_host(
+            &observing,
+            "devbox",
+            api::Request::DaemonShutdown(api::Empty {}),
+        )
+        .await
+        .expect_err("not in the grant");
+        assert!(
+            refused.contains("`daemon.shutdown` is not in this connection's grant"),
+            "{refused}"
+        );
+
+        // At `own` the grant acts on the host as it does here: in what
+        // it created there, and nowhere else.
+        let own = narrowed(&cli, named(api::ActLevel::Own)).await;
+        let job = on_host(&own, "devbox", start(format!("{touch}; exec sleep 100")))
+            .await
+            .expect("a grant at own starts a job on a host it names");
+        let api::Response::JobsStart(job) = job else {
+            panic!("jobs.start: {job:?}");
+        };
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !marker.exists() {
+            assert!(Instant::now() < deadline, "the job never ran on the host");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        on_host(&own, "devbox", type_text(job.pane, "x"))
+            .await
+            .expect("typing into the pane it created on the host");
+        let refused = on_host(&own, "devbox", type_text(pane, "echo typed-at-own\r"))
+            .await
+            .expect_err("a pane on the host it did not create");
+        assert!(
+            refused.contains("was not created by this connection"),
+            "{refused}"
+        );
+        // The user's own connection is as before: full authority there.
+        on_host(
+            &owner,
+            "devbox",
+            api::Request::JobsCancel(api::JobRef { id: job.id }),
+        )
+        .await
+        .expect("the owner cancels the job on the host");
+    });
+
+    // A profile that was never connected is not connected, rather than
+    // unknown, and the answer says how to connect it.
+    let out = cli.on_tmux(&["hosts", "call", "offline", "tmux.topology"]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("host `offline` is not connected")
+            && err.contains("dream hosts connect offline"),
+        "{err}"
+    );
+}
+
+/// A host whose daemon is older than the API that checks a forwarded
+/// grant is not asked for a narrowed connection, which is told the host
+/// needs an update; the user's own connection reaches it as before. The
+/// far daemon here is this build reporting API 1.95 (it is not an old
+/// build), so this pins what the near daemon does with that report.
+#[test]
+fn a_host_that_cannot_check_a_grant_is_reached_only_by_the_owner() {
+    let cli = Cli::new();
+    let far = TmuxServer::start(100, 30, "/bin/sh").expect("remote tmux");
+    far.run_checked(&["rename-session", "-t", "main", "faraway"])
+        .expect("rename");
+    let _far_daemon = far_host(&cli, &far, "DREAMER_TEST_API_MINOR=95");
+    cli.ok(&["ensure-running"]);
+    cli.ok(&["hosts", "connect", "devbox"]);
+    let topo = cli.ok(&["hosts", "call", "devbox", "tmux.topology"]);
+    assert!(topo.contains("faraway"), "{topo}");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let mut methods = api::agent_methods(api::ActLevel::Observe as i32);
+        methods.push("hosts.call".into());
+        let observing = narrowed(
+            &cli,
+            api::Grant {
+                methods,
+                all_panes: true,
+                level: api::ActLevel::Observe as i32,
+                hosts: Some(api::HostScope {
+                    all: true,
+                    names: Vec::new(),
+                }),
+                ..api::Grant::default()
+            },
+        )
+        .await;
+        let refused = on_host(
+            &observing,
+            "devbox",
+            api::Request::TmuxTopology(api::TopologyParams::default()),
+        )
+        .await
+        .expect_err("the host cannot check the grant");
+        assert!(
+            refused.contains("API 1.95, older than 1.96")
+                && refused.contains("`dream hosts upgrade devbox`"),
+            "{refused}"
+        );
+    });
+}
+
 /// A narrowed server lists only the tools its grant lets it call, so an
 /// agent does not spend turns on refusals; calling another is still
 /// refused. A monitor granted `jobs.list` finds the job that failed.
@@ -3978,20 +4407,26 @@ fn a_narrowed_mcp_server_lists_only_the_tools_it_may_call() {
     }
     drop(acting);
 
-    // Reaching connected hosts: the host tools, through hosts.call.
+    // `hosts.call` forwards only what the grant allows here: with it
+    // alone no tool that takes a host is listed, and with a method of one
+    // that tool is.
     let mut hosts = Mcp::start(cli.mcp(&["--method", "hosts.call", "--method", "hosts.list"]));
     let names = tool_names(&mut hosts);
-    for listed in [
-        "list_hosts",
-        "list_panes",
-        "read_pane",
-        "check_job",
-        "list_jobs",
-        "start_job",
-    ] {
+    assert!(names.iter().any(|n| n == "list_hosts"), "{names:?}");
+    assert_eq!(tools_taking(&mut hosts, "host"), [] as [&str; 0]);
+    drop(hosts);
+    let mut reading = Mcp::start(cli.mcp(&[
+        "--method",
+        "terminal.read",
+        "--all-panes",
+        "--hosts",
+        "devbox",
+    ]));
+    let names = tool_names(&mut reading);
+    for listed in ["list_hosts", "read_pane", "terminal_read"] {
         assert!(names.iter().any(|n| n == listed), "{listed}: {names:?}");
     }
-    assert!(!names.iter().any(|n| n == "terminal_read"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "start_job"), "{names:?}");
 }
 
 /// An agent at the observe level keeps the test-failures preset over every

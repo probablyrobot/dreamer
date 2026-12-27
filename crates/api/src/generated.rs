@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 95;
+pub const PROTOCOL_MINOR: u32 = 96;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -1564,6 +1564,12 @@ pub struct VersionInfo {
     /// For example aarch64-apple-darwin.
     #[prost(string, tag = "6")]
     pub platform: String,
+    /// The API version this daemon answers (this schema's). 0 from a daemon older than API 1.96. Since API 1.96.
+    #[prost(uint32, tag = "7")]
+    pub api_major: u32,
+    /// Since API 1.96.
+    #[prost(uint32, tag = "8")]
+    pub api_minor: u32,
 }
 
 /// One tmux server the daemon manages.
@@ -3478,6 +3484,40 @@ pub struct Grant {
     #[prost(enumeration = "ActLevel", tag = "6")]
     #[serde(with = "act_level_json")]
     pub level: i32,
+    /// The remote hosts the grant reaches (hosts.call and the other hosts methods that name a host, and `hosts` on terminal.query and agents.runs). A grant made without it is as before API 1.96: its hosts methods reach every host, and `hosts` on terminal.query and agents.runs needs hosts.call in its methods. Since API 1.96.
+    #[prost(message, optional, tag = "7")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<HostScope>,
+}
+
+/// The remote hosts a grant reaches, by the names hosts.list shows. A request that names another host is refused. Since API 1.96.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HostScope {
+    /// Every host.
+    #[prost(bool, tag = "1")]
+    pub all: bool,
+    /// These hosts.
+    #[prost(string, repeated, tag = "2")]
+    pub names: Vec<String>,
+}
+
+/// One typed call made for a connection of another daemon: what a coordinator sends a host for a hosts.call from a connection that does not hold the owner grant. The daemon checks `method` and `payload` against `grant` (its methods, act level, expiry, and the panes that caller created here) as it checks a call from a local connection holding that grant. Pane numbers in `grant` are this daemon's. Since API 1.96.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GrantedCall {
+    #[prost(message, optional, tag = "1")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Grant>,
+    /// The connection the call is made for, as the coordinator numbers it. Panes one caller creates here are its own in its later calls, until the coordinator's connection closes.
+    #[prost(uint64, tag = "2")]
+    pub caller: u64,
+    #[prost(string, tag = "3")]
+    pub method: String,
+    /// The method's parameters as Protobuf, as in a local call.
+    #[prost(bytes = "vec", tag = "4")]
+    #[serde(with = "crate::json::base64")]
+    pub payload: Vec<u8>,
 }
 
 /// Start a program in a new tmux window as a registered app. The daemon writes a single-use ticket to an owner-only file and gives the program only that file's path (DREAMER_LAUNCH_TICKET) and the launch id (DREAMER_LAUNCH_ID). The program registers with them for `grant`.
@@ -7028,6 +7068,7 @@ pub mod method {
     pub const FORWARD_CLOSE: &str = "forward.close";
     pub const GRANTS_NARROW: &str = "grants.narrow";
     pub const GRANTS_CURRENT: &str = "grants.current";
+    pub const GRANTS_CALL: &str = "grants.call";
     pub const APPS_LAUNCH: &str = "apps.launch";
     pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
     pub const EVENTS_UNSUBSCRIBE: &str = "events.unsubscribe";
@@ -7391,7 +7432,7 @@ pub const METHODS: &[MethodInfo] = &[
         params: "HostCall",
         result: "HostReply",
         mutation: true,
-        doc: "Forward one typed call to a connected host's daemon.",
+        doc: "Forward one typed call to a connected host's daemon. From a connection that does not hold the owner grant, the host must be one its grant names, the method one its grant allows here, and the host's daemon checks the call against that grant (its methods and act level) as it would a local one; a host older than API 1.96 cannot, and the call is refused.",
     },
     MethodInfo {
         name: "hosts.forward",
@@ -7455,6 +7496,13 @@ pub const METHODS: &[MethodInfo] = &[
         result: "Grant",
         mutation: false,
         doc: "The calling connection's own grant.",
+    },
+    MethodInfo {
+        name: "grants.call",
+        params: "GrantedCall",
+        result: "HostReply",
+        mutation: true,
+        doc: "Run one typed call under the grant given, as a local connection holding that grant would run it (owner only; a coordinator forwards the calls of its narrowed connections this way). Streams and a connection's own methods are refused. Since API 1.96.",
     },
     MethodInfo {
         name: "apps.launch",
@@ -8213,6 +8261,7 @@ pub enum Request {
     ForwardClose(ForwardStream),
     GrantsNarrow(Grant),
     GrantsCurrent(Empty),
+    GrantsCall(GrantedCall),
     AppsLaunch(LaunchApp),
     EventsSubscribe(EventSubscribe),
     EventsUnsubscribe(Unsubscribe),
@@ -8364,6 +8413,7 @@ impl Request {
             Self::ForwardClose(_) => "forward.close",
             Self::GrantsNarrow(_) => "grants.narrow",
             Self::GrantsCurrent(_) => "grants.current",
+            Self::GrantsCall(_) => "grants.call",
             Self::AppsLaunch(_) => "apps.launch",
             Self::EventsSubscribe(_) => "events.subscribe",
             Self::EventsUnsubscribe(_) => "events.unsubscribe",
@@ -8516,6 +8566,7 @@ impl Request {
             Self::ForwardClose(v) => ::prost::Message::encode_to_vec(v),
             Self::GrantsNarrow(v) => ::prost::Message::encode_to_vec(v),
             Self::GrantsCurrent(v) => ::prost::Message::encode_to_vec(v),
+            Self::GrantsCall(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsLaunch(v) => ::prost::Message::encode_to_vec(v),
             Self::EventsSubscribe(v) => ::prost::Message::encode_to_vec(v),
             Self::EventsUnsubscribe(v) => ::prost::Message::encode_to_vec(v),
@@ -8677,6 +8728,7 @@ impl Request {
             "forward.close" => Ok(Self::ForwardClose(::prost::Message::decode(bytes)?)),
             "grants.narrow" => Ok(Self::GrantsNarrow(::prost::Message::decode(bytes)?)),
             "grants.current" => Ok(Self::GrantsCurrent(::prost::Message::decode(bytes)?)),
+            "grants.call" => Ok(Self::GrantsCall(::prost::Message::decode(bytes)?)),
             "apps.launch" => Ok(Self::AppsLaunch(::prost::Message::decode(bytes)?)),
             "events.subscribe" => Ok(Self::EventsSubscribe(::prost::Message::decode(bytes)?)),
             "events.unsubscribe" => Ok(Self::EventsUnsubscribe(::prost::Message::decode(bytes)?)),
@@ -8847,6 +8899,7 @@ impl Request {
             Self::ForwardClose(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::GrantsNarrow(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::GrantsCurrent(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::GrantsCall(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsLaunch(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::EventsSubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::EventsUnsubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -9006,6 +9059,7 @@ impl Request {
             "forward.close" => Ok(Self::ForwardClose(serde_json::from_value(value)?)),
             "grants.narrow" => Ok(Self::GrantsNarrow(serde_json::from_value(value)?)),
             "grants.current" => Ok(Self::GrantsCurrent(serde_json::from_value(value)?)),
+            "grants.call" => Ok(Self::GrantsCall(serde_json::from_value(value)?)),
             "apps.launch" => Ok(Self::AppsLaunch(serde_json::from_value(value)?)),
             "events.subscribe" => Ok(Self::EventsSubscribe(serde_json::from_value(value)?)),
             "events.unsubscribe" => Ok(Self::EventsUnsubscribe(serde_json::from_value(value)?)),
@@ -9172,6 +9226,7 @@ pub enum Response {
     ForwardClose(Empty),
     GrantsNarrow(Grant),
     GrantsCurrent(Grant),
+    GrantsCall(HostReply),
     AppsLaunch(LaunchedApp),
     EventsSubscribe(EventSubscription),
     EventsUnsubscribe(Empty),
@@ -9323,6 +9378,7 @@ impl Response {
             Self::ForwardClose(_) => "forward.close",
             Self::GrantsNarrow(_) => "grants.narrow",
             Self::GrantsCurrent(_) => "grants.current",
+            Self::GrantsCall(_) => "grants.call",
             Self::AppsLaunch(_) => "apps.launch",
             Self::EventsSubscribe(_) => "events.subscribe",
             Self::EventsUnsubscribe(_) => "events.unsubscribe",
@@ -9475,6 +9531,7 @@ impl Response {
             Self::ForwardClose(v) => ::prost::Message::encode_to_vec(v),
             Self::GrantsNarrow(v) => ::prost::Message::encode_to_vec(v),
             Self::GrantsCurrent(v) => ::prost::Message::encode_to_vec(v),
+            Self::GrantsCall(v) => ::prost::Message::encode_to_vec(v),
             Self::AppsLaunch(v) => ::prost::Message::encode_to_vec(v),
             Self::EventsSubscribe(v) => ::prost::Message::encode_to_vec(v),
             Self::EventsUnsubscribe(v) => ::prost::Message::encode_to_vec(v),
@@ -9636,6 +9693,7 @@ impl Response {
             "forward.close" => Ok(Self::ForwardClose(::prost::Message::decode(bytes)?)),
             "grants.narrow" => Ok(Self::GrantsNarrow(::prost::Message::decode(bytes)?)),
             "grants.current" => Ok(Self::GrantsCurrent(::prost::Message::decode(bytes)?)),
+            "grants.call" => Ok(Self::GrantsCall(::prost::Message::decode(bytes)?)),
             "apps.launch" => Ok(Self::AppsLaunch(::prost::Message::decode(bytes)?)),
             "events.subscribe" => Ok(Self::EventsSubscribe(::prost::Message::decode(bytes)?)),
             "events.unsubscribe" => Ok(Self::EventsUnsubscribe(::prost::Message::decode(bytes)?)),
@@ -9806,6 +9864,7 @@ impl Response {
             Self::ForwardClose(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::GrantsNarrow(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::GrantsCurrent(v) => serde_json::to_value(v).unwrap_or_default(),
+            Self::GrantsCall(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::AppsLaunch(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::EventsSubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
             Self::EventsUnsubscribe(v) => serde_json::to_value(v).unwrap_or_default(),
@@ -9965,6 +10024,7 @@ impl Response {
             "forward.close" => Ok(Self::ForwardClose(serde_json::from_value(value)?)),
             "grants.narrow" => Ok(Self::GrantsNarrow(serde_json::from_value(value)?)),
             "grants.current" => Ok(Self::GrantsCurrent(serde_json::from_value(value)?)),
+            "grants.call" => Ok(Self::GrantsCall(serde_json::from_value(value)?)),
             "apps.launch" => Ok(Self::AppsLaunch(serde_json::from_value(value)?)),
             "events.subscribe" => Ok(Self::EventsSubscribe(serde_json::from_value(value)?)),
             "events.unsubscribe" => Ok(Self::EventsUnsubscribe(serde_json::from_value(value)?)),
@@ -10257,7 +10317,7 @@ pub trait Service: Sync {
         &self,
         params: UpgradeParams,
     ) -> impl ::core::future::Future<Output = Result<UpgradeResult, RpcError>> + Send;
-    /// Forward one typed call to a connected host's daemon.
+    /// Forward one typed call to a connected host's daemon. From a connection that does not hold the owner grant, the host must be one its grant names, the method one its grant allows here, and the host's daemon checks the call against that grant (its methods and act level) as it would a local one; a host older than API 1.96 cannot, and the call is refused.
     fn hosts_call(
         &self,
         params: HostCall,
@@ -10307,6 +10367,11 @@ pub trait Service: Sync {
         &self,
         params: Empty,
     ) -> impl ::core::future::Future<Output = Result<Grant, RpcError>> + Send;
+    /// Run one typed call under the grant given, as a local connection holding that grant would run it (owner only; a coordinator forwards the calls of its narrowed connections this way). Streams and a connection's own methods are refused. Since API 1.96.
+    fn grants_call(
+        &self,
+        params: GrantedCall,
+    ) -> impl ::core::future::Future<Output = Result<HostReply, RpcError>> + Send;
     /// Start a program in a new tmux window, or a pane split from `split`, with a single-use registration ticket. The owner, or an agent's grant at own or elsewhere for an app grant within its own; never a registered app.
     fn apps_launch(
         &self,
@@ -10912,6 +10977,7 @@ pub async fn dispatch<S: Service>(service: &S, request: Request) -> Result<Respo
         Request::ForwardClose(p) => service.forward_close(p).await.map(Response::ForwardClose),
         Request::GrantsNarrow(p) => service.grants_narrow(p).await.map(Response::GrantsNarrow),
         Request::GrantsCurrent(p) => service.grants_current(p).await.map(Response::GrantsCurrent),
+        Request::GrantsCall(p) => service.grants_call(p).await.map(Response::GrantsCall),
         Request::AppsLaunch(p) => service.apps_launch(p).await.map(Response::AppsLaunch),
         Request::EventsSubscribe(p) => service
             .events_subscribe(p)
