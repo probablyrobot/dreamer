@@ -11,6 +11,8 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+## 0.30.0 (2026-12-27)
+
 - A harness can tell which of Dreamer's tools reach a remote host and
   what its registration lacks to use them. `dream mcp OPTIONS --describe`
   prints the grant the options give, the hosts Dreamer knows, the tools
@@ -57,7 +59,6 @@ benchmarks, and the release process that do not change what Dreamer does.
   missing, or the Wayland compositor is another one, the answer says so.
   Before, a Linux desktop answered that it captures panes on macOS only
   (#609).
-
 - A page written in Rust calls the API with records of its own: the
   `web-rust` template writes `wasm/src/dreamer.rs` into the crate, a
   module generated from the API schema with one async function per
@@ -71,21 +72,12 @@ benchmarks, and the release process that do not change what Dreamer does.
   and a crate's `rust-toolchain.toml` and `.cargo/config.toml` count
   among the sources a build is checked against. The docs say what a page
   may use: memory, workers, package size, and how a module starts (#798).
-- The Linux desktop gate runs the web smoke the macOS gate runs, on
-  Wayland and on X11, where it captured one page before: Dreamer Web
-  added the five ways, a page moved with its pane, input in the page, a
-  web app, the browser, an agent's page tools, a page that ends or stops
-  responding, pages through a host, and `web.color`. Each group of checks
-  is reported by itself, and a check that cannot be made on a backend is
-  printed as not run with its reason. `cargo xtask web smoke [--x11]`
-  runs it alone on Linux (#903).
 - The frame around the focused pane no longer covers the edge of the
   pane's last column. It was the pane's border: it moved the rows a pixel
   right and down and was painted over their last pixel column, so a
   character in the last column lost its right side, plainly so with a
   small font on a 1x display. The frame is now drawn in the gap between
   panes, and a focused pane's rows are where an unfocused one's are (#904).
-
 - On Linux the renderer places runs of plain text without shaping them, as
   it has on macOS since 0.27.0. On a Ryzen 9 3900X with an RTX 2070 at
   5120x2160, with 15 of 16 panes printing text, the terminal's paint per
@@ -147,9 +139,28 @@ benchmarks, and the release process that do not change what Dreamer does.
   twice a minute, if the size keeps being lost. A desktop that does not
   own the size never does, so two desktops showing one window still
   cannot take it from each other (#891).
+- A large paste into one pane no longer holds up the other panes of its
+  mirror worker while it is encoded. Encoding takes time in proportion to
+  the text, 20 to 43 ms for 8 MiB on a Ryzen 9 3900X, and the worker did
+  it itself: the echo of a key typed into another of its panes waited
+  that long, once for each paste. A paste over 64 KiB now takes only the
+  pane's bracketed-paste mode from the worker and is encoded on a thread
+  of its own (#636).
+- When the daemon does not answer in the time allowed after it was
+  started, the error says what the socket last answered and whether the
+  process started for it still runs, which tells a daemon that never
+  opened its socket from one that opened it and stopped (#636).
 
 Internal:
 
+- The Linux desktop gate runs the web smoke the macOS gate runs, on
+  Wayland and on X11, where it captured one page before: Dreamer Web
+  added the five ways, a page moved with its pane, input in the page, a
+  web app, the browser, an agent's page tools, a page that ends or stops
+  responding, pages through a host, and `web.color`. Each group of checks
+  is reported by itself, and a check that cannot be made on a backend is
+  printed as not run with its reason. `cargo xtask web smoke [--x11]`
+  runs it alone on Linux (#903).
 - The web smoke clicks its first link until the page changes, and says
   how many clicks that took. The click is made as soon as the page has
   loaded, and the gate's `web` stage failed there three times in eight
@@ -184,17 +195,10 @@ Internal:
   that failed in a guest says what it wrote last there. The input smoke
   that runs out of time names the step it was waiting for, and the
   workspace stage builds `dreamer-termapp` itself (#871).
-- A large paste into one pane no longer holds up the other panes of its
-  mirror worker while it is encoded. Encoding takes time in proportion to
-  the text, 20 to 43 ms for 8 MiB on a Ryzen 9 3900X, and the worker did
-  it itself: the echo of a key typed into another of its panes waited
-  that long, once for each paste. A paste over 64 KiB now takes only the
-  pane's bracketed-paste mode from the worker and is encoded on a thread
-  of its own (#636).
-- When the daemon does not answer in the time allowed after it was
-  started, the error says what the socket last answered and whether the
-  process started for it still runs, which tells a daemon that never
-  opened its socket from one that opened it and stopped (#636).
+- The test of the gate keeping a command's last lines no longer expects
+  a line of standard error to come after the lines of standard output.
+  The two are read apart, and the test failed once in the Linux job when
+  the error line came first and was dropped as the oldest (#871).
 - The test of a subscriber that stops reading waits for the end of the
   output before it reads. It waited for a marker that the typed command
   line itself showed, so now and then it read along with the output,

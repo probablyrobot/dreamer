@@ -2460,20 +2460,29 @@ mod tests {
 
     #[test]
     fn a_command_s_last_lines_are_kept_from_both_streams_as_it_runs() {
+        // The two streams are read by a thread each, so the order of
+        // their lines among each other is not fixed: what is kept from
+        // both is checked where nothing is dropped, and what is dropped
+        // on one stream alone.
         let mut cmd = Command::new("/bin/sh");
         cmd.args([
             "-c",
-            "seq 1 6; echo 'error: input smoke failed' >&2; exit 1",
+            "seq 1 3; echo 'error: input smoke failed' >&2; exit 1",
         ]);
         let (status, last) = run_keeping_tail(cmd, 4).expect("sh runs");
         assert_eq!(status.code(), Some(1));
         assert_eq!(last.len(), 4, "{last:?}");
-        assert!(last.contains(&"6".to_owned()), "{last:?}");
-        assert!(!last.contains(&"1".to_owned()), "{last:?}");
+        assert!(last.contains(&"3".to_owned()), "{last:?}");
         assert!(
             last.contains(&"error: input smoke failed".to_owned()),
             "{last:?}"
         );
+
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "seq 1 6"]);
+        let (status, last) = run_keeping_tail(cmd, 4).expect("sh runs");
+        assert!(status.success());
+        assert_eq!(last, ["3", "4", "5", "6"]);
     }
 
     #[test]
