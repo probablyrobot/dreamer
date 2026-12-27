@@ -610,6 +610,11 @@ settings gets it when the daemon attaches. The file Dreamer writes:
 path reads that file. Your default tmux server, when Dreamer drives it,
 is never reconfigured.
 
+[`dream keys`](key-schemes.md) switches Dreamer's own server to a
+well-known key scheme and back. It is not a setting: the choice is kept
+in the state directory, the scheme is applied after this file, and the
+file is never rewritten. It is refused for any server but Dreamer's own.
+
 ```yaml
 tmux:
   server: default

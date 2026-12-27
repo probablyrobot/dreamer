@@ -61,6 +61,7 @@ mod harness;
 mod hosts;
 mod installed;
 mod jobrun;
+mod keys;
 mod mcp;
 mod memory;
 mod preview;
@@ -107,6 +108,7 @@ const USAGE: &str = "usage:
   dream workspace restore [NAME]... [-L socket] [--tmux PATH]   (saved workspaces whose sessions are not running)
   dream version
   dream update [--check | --version V]   (install the latest release over this one)
+  dream keys [list] | use NAME | own | update [NAME] | status   (a well-known key scheme on Dreamer's tmux server, and back to your own: oh-my-tmux, sensible, pain-control, zellij)
   dream status [--perf] [--json]
   dream diagnostics on|off|reset [--json]
   dream ensure-running [-L socket | --tmux-socket-path PATH] [--tmux PATH]
@@ -184,6 +186,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         ["update", rest @ ..] => update::run(rest),
+        ["keys", rest @ ..] => keys::run(rest),
         ["config-dir"] => config_dir()
             .map(|d| println!("{}", d.display()))
             .ok_or_else(|| "cannot determine the configuration directory (HOME unset)".into()),

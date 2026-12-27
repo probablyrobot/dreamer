@@ -49,6 +49,7 @@ four installed together:
 | [Web panes](web-panes.md) | Web pages in panes: opening them, the browser controls, remote pages, and the Chromium component |
 | [Settings](settings.md) | Every key in `dreamer.yaml`: fonts, themes, links, clipboard |
 | [Input](input.md) | Keys, mouse, selection, copy and paste, scrolling |
+| [Key schemes](key-schemes.md) | `dream keys`: a well-known set of tmux key bindings (Oh my tmux, tmux-sensible, tmux-pain-control, Zellij's manner) on Dreamer's tmux server, and back to your own |
 | [Workspaces](workspaces.md) | Describe a tmux session in a file and bring it up |
 | [The environment](environment.md) | Your setup, versioned: save and restore it, keep it in your own repository, set up another machine from it |
 | [dream](cli.md) | The command-line interface |

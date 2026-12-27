@@ -44,6 +44,29 @@ benchmarks, and the release process that do not change what Dreamer does.
   `dream web ps`, and what an image preview needs on Linux. They no
   longer say that `dream config schema` lists a pinned pane's keys
   (#922).
+- `dream keys` switches Dreamer's own tmux server to a well-known key
+  scheme, and back to your own, in the sessions that are running.
+  `dream keys use NAME` applies one of four: `oh-my-tmux`, `sensible` and
+  `pain-control`, which are fetched from their projects' repositories on
+  GitHub the first time (over HTTPS with your `git`, at the newest
+  version tag or the default branch's head, the commit recorded and
+  shown, after saying what will be run), and `zellij`, a tmux
+  configuration with modes entered by a key, shipped with Dreamer.
+  Before a scheme is applied the daemon records the server's key tables,
+  options, hooks and the names in its environment; `dream keys own` puts
+  exactly that back and says so, or lists what differs. The record is
+  made once, before the first scheme, and kept until you are on your own
+  keys again, so going back works after the daemon or the tmux server
+  was started again, after a scheme's files were deleted, and after a
+  scheme failed half way (which goes back by itself); with the record
+  lost, the server is set from tmux's defaults and `tmux.conf`, and the
+  command says so. The choice is kept across server and daemon starts,
+  and `dream keys update` fetches newer versions only when asked. Only Dreamer's own server is ever
+  changed: with `tmux.server: default` the command refuses, and
+  `tmux.conf` is never rewritten. In a Dreamer window a scheme's keys
+  work after the prefix, one key at a time; keys bound without a prefix,
+  repeating keys and modes work in a plain tmux client until the desktop
+  follows key tables. See docs/key-schemes.md. (#921)
 
 ## 0.30.0 (2026-12-27)
 

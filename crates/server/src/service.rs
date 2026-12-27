@@ -48,7 +48,7 @@ fn pending_paste_limit() -> usize {
 }
 
 impl EndpointConfig {
-    fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match &self.socket {
             Socket::Default => "default".into(),
             Socket::Name(n) if self.own => format!("-L {n} (Dreamer's own)"),
@@ -306,6 +306,8 @@ pub struct State {
     pub notes: Arc<crate::notifications::Notifications>,
     /// Agent sessions over harnesses the daemon runs.
     pub sessions: Arc<crate::sessions::Sessions>,
+    /// The key scheme on Dreamer's own tmux server (`dream keys`).
+    pub keys: crate::keys::Keys,
 }
 
 #[derive(Debug, Clone)]
@@ -400,9 +402,14 @@ impl State {
                     unavailable(format!("cannot start tmux {}: {e}", cfg.describe()))
                 })?;
                 chosen = sessions().await?;
+                // It has read its configuration file; the key scheme in
+                // use comes after it.
+                crate::keys::settle(cfg, &self.keys, crate::keys::Why::Started).await;
             } else if chosen.is_some() {
-                // Running already, maybe started with another file.
-                cfg.apply_config().await;
+                // Running already, maybe started with another file: the
+                // file is read again, unless a key scheme is in use over
+                // the file as it is.
+                crate::keys::settle(cfg, &self.keys, crate::keys::Why::Attached).await;
                 cfg.name_own().await;
             }
             let Some(session) = chosen else {

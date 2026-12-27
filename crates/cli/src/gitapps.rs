@@ -103,7 +103,7 @@ impl Drop for Checkout {
     }
 }
 
-fn git(dir: &Path) -> Command {
+pub(crate) fn git(dir: &Path) -> Command {
     let mut c = Command::new("git");
     c.arg("-C").arg(dir);
     // Only the transports an address may name, whatever it redirects to.
