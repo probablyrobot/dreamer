@@ -34,7 +34,12 @@ Every change follows the same four steps.
    it names the file, the key or line, and what is wrong: fix that and
    check again. It also fails, with the files valid and in force, when a
    pinned app cannot run ("pinned app(s) cannot run"): that is the app's
-   problem (`dream app list`), not a file to restore.
+   problem (`dream app list`), not a file to restore. A `note:` under a
+   valid file names a key that moved or is no longer used (`drawer:`
+   does nothing since 0.30.0; remove it). The check also lists each
+   agent harness with its program and login; after changing `agents:`,
+   `dream agents check` says whether that harness has Dreamer's tools
+   (the dreamer-manage skill).
 4. **It applies live.** The daemon and every open window watch these
    files. A valid change takes effect within about a second, with no
    restart: theme, terminal colors, cursor, font, appearance, links,
@@ -44,7 +49,8 @@ Every change follows the same four steps.
    Not live: provider settings apply to the next agent run, agent
    harness settings to the next session, `render.frames` to panes
    followed after the change, `web.color` once Dreamer restarts, and
-   `tmux.server` after `dream shutdown` and a new start. The schema says
+   `tmux.server`, `tmux.server_path`, and `tmux.config` after `dream
+   shutdown` and a new start. The schema says
    which for each key.
 
 ## Themes
@@ -112,9 +118,15 @@ font:
   edit `~/.ssh/config` or the user's tmux configuration. If a host needs
   SSH settings, tell the user what to add there. `dream hosts` connects,
   lists, and verifies hosts, and `dream config check` validates the file.
-- **Workspaces.** Workspace layouts are YAML files in `workspaces/`.
-  `dream workspace check NAME` validates one, and `dream workspace up NAME`
-  opens it.
+- **Workspaces.** Workspace layouts are YAML files in `workspaces/`
+  (`docs/workspaces.md` has the grammar). `dream workspace check NAME`
+  validates one, and `dream workspace up NAME` opens it. The check also
+  lists what the file names that this machine lacks (directories,
+  programs, apps, pages that need Dreamer Web) and runs nothing: read
+  that list after writing a file, and fix the file or tell the user what
+  to install. Only a missing app fails it. In a split, the children's
+  `size` percentages may total 100% (`70%` beside `30%`); more is
+  refused.
 
 ## The environment
 
@@ -152,8 +164,12 @@ every tmux window created from then on. Each entry has one of `run:`
 (typed into the user's shell), `exec:` (a program, no shell), `shell:`,
 `web:` (a page), or `app:` (an installed pane app), and may have `side`
 (`left`, `right`, `top`, `bottom`), `size` (rows or columns, or a share
-such as `30%`), and `name`. `dream pin list` shows them; `dream pin show
-[NAME]` and `dream pin hide [NAME]` show and hide them. Look the keys up in the schema before writing an entry.
+such as `30%`), and `name`. `windows.except` (window names left out) and `existing: true` (also
+add it to windows already open) are optional too. `dream pin list` shows
+the pins; `dream pin show [NAME]` and `dream pin hide [NAME]` show and
+hide one in a window. `dream config schema` does not list a pin's keys:
+they are under "Pinned panes" in `docs/settings.md`, and `dream config
+check` validates each entry.
 
 ## Other people's themes and workspaces
 

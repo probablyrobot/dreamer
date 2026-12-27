@@ -36,6 +36,14 @@ benchmarks, and the release process that do not change what Dreamer does.
   that is not connected says so and how to connect it, in place of `no
   host named`. The API is 1.96: `Grant.hosts`, `grants.call`, and the
   API version in `daemon.version` (#909).
+- The agent skills cover what Dreamer gained in 0.29 and 0.30:
+  `dream agents check` and what its answers mean, `dream agents open`
+  and that the harness drawer is gone, `dream mcp --hosts` and
+  `--describe` with what a call on a host may do, what `dream workspace
+  check` reports that a machine lacks, a message tmux puts over a pane,
+  `dream web ps`, and what an image preview needs on Linux. They no
+  longer say that `dream config schema` lists a pinned pane's keys
+  (#922).
 
 ## 0.30.0 (2026-12-27)
 
