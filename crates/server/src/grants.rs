@@ -116,6 +116,7 @@ fn targets(r: &Request) -> Targets {
         | Request::HostsDisconnect(_)
         | Request::HostsReconnect(_)
         | Request::HostsCall(_)
+        | Request::GrantsCall(_)
         | Request::HostsSubscribe(_)
         | Request::HostsWatch(_)
         | Request::HostsInstallPlan(_)
@@ -153,6 +154,114 @@ fn page_on(c: &api::HostCall) -> Option<&str> {
     .then_some(c.name.as_str())
 }
 
+/// The hosts a request names, other than `*` (every live host the grant
+/// reaches), and whether it names them in a `hosts` list (terminal.query,
+/// agents.runs) rather than as the host a hosts method is for.
+fn hosts_named(r: &Request) -> (Vec<&str>, bool) {
+    fn listed(hosts: &[String]) -> Vec<&str> {
+        hosts
+            .iter()
+            .map(String::as_str)
+            .filter(|h| *h != "*")
+            .collect()
+    }
+    fn one(name: &str) -> (Vec<&str>, bool) {
+        (vec![name], false)
+    }
+    match r {
+        Request::TerminalQuery(p) => (listed(&p.hosts), true),
+        Request::AgentsRuns(p) => (listed(&p.hosts), true),
+        Request::HostsCall(p) => one(&p.name),
+        Request::HostsSubscribe(p) => one(&p.name),
+        Request::HostsConnect(p) => one(&p.name),
+        Request::HostsWatch(p) | Request::HostsDisconnect(p) | Request::HostsReconnect(p) => {
+            one(&p.name)
+        }
+        Request::HostsInstallPlan(p) => one(&p.name),
+        Request::HostsInstall(p) => one(&p.name),
+        Request::HostsUpgrade(p) => one(&p.name),
+        Request::HostsForward(p) => one(&p.name),
+        Request::HostsProxy(p) => one(&p.name),
+        _ => (Vec::new(), false),
+    }
+}
+
+/// Whether the hosts `wanted` reaches are among those `current` reaches.
+/// A grant made without a host scope reaches every host with the hosts
+/// methods it holds, and asks hosts in a `hosts` list only with
+/// `hosts.call`.
+fn hosts_within(current: &api::Grant, wanted: &api::Grant) -> bool {
+    match (&current.hosts, &wanted.hosts) {
+        (None, None) => true,
+        (None, Some(w)) => {
+            (!w.all && w.names.is_empty())
+                || Grant(current.clone()).method_allowed(api::method::HOSTS_CALL)
+        }
+        // Made without a scope, it reaches every host, but only through
+        // hosts methods it holds: with none of them it reaches no host.
+        (Some(c), None) => {
+            let w = Grant(wanted.clone());
+            c.all
+                || !(wanted
+                    .methods
+                    .iter()
+                    .any(|m| m.starts_with("hosts.") && m != api::method::HOSTS_LIST)
+                    || w.method_allowed(api::FORWARD_WEB)
+                    || w.method_allowed(api::PROXY_WEB))
+        }
+        (Some(c), Some(w)) => c.all || (!w.all && w.names.iter().all(|n| c.names.contains(n))),
+    }
+}
+
+/// The grant a host's daemon checks a forwarded call against: this one's
+/// methods, level, and expiry. Pane numbers here mean nothing there, so
+/// it names none (every pane stays every pane); and it reaches no host
+/// from there.
+pub fn for_host(g: &api::Grant) -> api::Grant {
+    api::Grant {
+        owner: false,
+        methods: g.methods.clone(),
+        panes: Vec::new(),
+        all_panes: g.all_panes,
+        expires_unix_ms: g.expires_unix_ms,
+        level: g.level,
+        hosts: Some(api::HostScope::default()),
+    }
+}
+
+tokio::task_local! {
+    /// The grant of the connection whose request is being answered, set
+    /// with [`crate::leases::CALLER`] when that connection is not the
+    /// owner.
+    pub static CALLER: std::sync::Arc<Grant>;
+}
+
+/// The caller of the request being answered when it does not hold the
+/// owner grant: its grant and connection. `None` for the owner and for
+/// the daemon's own calls. A narrow caller whose grant was not set is
+/// refused, so nothing it asks runs with more than its grant.
+pub fn narrow_caller() -> Result<Option<(std::sync::Arc<Grant>, u64)>, RpcError> {
+    match crate::leases::caller() {
+        Some(c) if !c.owner => match CALLER.try_with(Clone::clone) {
+            Ok(g) => Ok(Some((g, c.conn))),
+            Err(_) => Err(forbidden(
+                "this connection's grant is not known to the request".into(),
+            )),
+        },
+        _ => Ok(None),
+    }
+}
+
+/// Whether the request being answered may ask host `name` through a
+/// `hosts` list: always for the owner and the daemon itself.
+pub fn caller_asks(name: &str) -> bool {
+    match narrow_caller() {
+        Ok(None) => true,
+        Ok(Some((g, _))) => g.asks(name),
+        Err(_) => false,
+    }
+}
+
 /// Whether `wanted` is within `current`: a connection may give up
 /// authority, never gain it. The reason when it is not.
 pub fn within(current: &api::Grant, wanted: &api::Grant) -> Result<(), String> {
@@ -187,6 +296,9 @@ pub fn within(current: &api::Grant, wanted: &api::Grant) -> Result<(), String> {
     }
     if !crate::approvals::level_within(current.level, wanted.level) {
         return Err("the act level is above this connection's".into());
+    }
+    if !hosts_within(current, wanted) {
+        return Err("the hosts are not all among those this connection's grant names".into());
     }
     Ok(())
 }
@@ -258,6 +370,29 @@ impl Grant {
             })
     }
 
+    /// Whether the grant's hosts methods reach host `name`: every host
+    /// for the owner and for a grant made without a host scope (as before
+    /// API 1.96), else the hosts it names.
+    pub fn reaches(&self, name: &str) -> bool {
+        self.0.owner
+            || self
+                .0
+                .hosts
+                .as_ref()
+                .is_none_or(|s| s.all || s.names.iter().any(|n| n == name))
+    }
+
+    /// Whether a `hosts` list (terminal.query, agents.runs) may ask host
+    /// `name`: a host the grant names; for a grant made without a host
+    /// scope, every host when it holds `hosts.call`.
+    pub fn asks(&self, name: &str) -> bool {
+        match &self.0.hosts {
+            _ if self.0.owner => true,
+            Some(s) => s.all || s.names.iter().any(|n| n == name),
+            None => self.method_allowed(api::method::HOSTS_CALL),
+        }
+    }
+
     /// Whether this request may run: the method, the panes it names, and
     /// the expiry. The request is already decoded for its own method.
     #[cfg(test)]
@@ -295,6 +430,28 @@ impl Grant {
         if !self.method_allowed(method) {
             return Err(forbidden(format!(
                 "`{method}` is not in this connection's grant"
+            )));
+        }
+        // A host the request names is one the grant names.
+        let (hosts, listed) = hosts_named(request);
+        if let Some(name) = hosts.into_iter().find(|n| {
+            if listed {
+                !self.asks(n)
+            } else {
+                !self.reaches(n)
+            }
+        }) {
+            return Err(forbidden(format!(
+                "host `{name}` is not one this connection's grant names"
+            )));
+        }
+        // What is forwarded to a host is what the grant allows here.
+        if let Request::HostsCall(c) = request
+            && !self.method_allowed(&c.method)
+        {
+            return Err(forbidden(format!(
+                "`{}` is not in this connection's grant, so it is not forwarded to `{}`",
+                c.method, c.name
             )));
         }
         // A page on a host: through the host when its profile says so
@@ -352,6 +509,7 @@ mod tests {
             all_panes: false,
             expires_unix_ms: None,
             level: 0,
+            hosts: None,
         })
     }
 
@@ -530,6 +688,169 @@ mod tests {
         for url in ["https://example.com/", "localhost:3000"] {
             assert!(through(&proxying, url).is_ok(), "{url}");
         }
+    }
+
+    fn naming(mut g: Grant, all: bool, names: &[&str]) -> Grant {
+        g.0.all_panes = true;
+        g.0.hosts = Some(api::HostScope {
+            all,
+            names: names.iter().map(|n| (*n).to_owned()).collect(),
+        });
+        g
+    }
+
+    fn forwarded(host: &str, request: Request) -> Request {
+        Request::HostsCall(api::HostCall {
+            name: host.into(),
+            method: request.method().into(),
+            payload: request.encode(),
+        })
+    }
+
+    #[test]
+    fn a_grant_reaches_only_the_hosts_it_names() {
+        let methods = [
+            "hosts.call",
+            "terminal.read",
+            "terminal.query",
+            "agents.runs",
+        ];
+        let g = naming(narrow(&methods, &[]), false, &["devbox"]);
+        assert!(g.check("hosts.call", &forwarded("devbox", read(1))).is_ok());
+        let e = g
+            .check("hosts.call", &forwarded("other", read(1)))
+            .expect_err("a host it does not name");
+        assert_eq!(e.code, code::FORBIDDEN);
+        assert!(e.message.contains("host `other` is not one"), "{e}");
+        // `hosts` on a search and on the runs follows the same names.
+        let search = |hosts: &[&str]| {
+            Request::TerminalQuery(api::TerminalQuery {
+                hosts: hosts.iter().map(|h| (*h).to_owned()).collect(),
+                ..api::TerminalQuery::default()
+            })
+        };
+        let runs = |hosts: &[&str]| {
+            Request::AgentsRuns(api::AgentRunQuery {
+                hosts: hosts.iter().map(|h| (*h).to_owned()).collect(),
+                ..api::AgentRunQuery::default()
+            })
+        };
+        assert!(g.check("terminal.query", &search(&["devbox", "*"])).is_ok());
+        assert!(g.check("terminal.query", &search(&["other"])).is_err());
+        assert!(g.check("agents.runs", &runs(&["devbox"])).is_ok());
+        assert!(g.check("agents.runs", &runs(&["other"])).is_err());
+        assert!(g.asks("devbox") && !g.asks("other"));
+        // Every host, and none.
+        let all = naming(narrow(&methods, &[]), true, &[]);
+        assert!(
+            all.check("hosts.call", &forwarded("other", read(1)))
+                .is_ok()
+        );
+        let none = naming(narrow(&methods, &[]), false, &[]);
+        assert!(
+            none.check("hosts.call", &forwarded("devbox", read(1)))
+                .is_err()
+        );
+        assert!(none.check("terminal.query", &search(&["devbox"])).is_err());
+        // The other hosts methods that name a host.
+        let g = naming(narrow(&["hosts.*"], &[]), false, &["devbox"]);
+        let named = |name: &str| api::HostRef { name: name.into() };
+        assert!(
+            g.check("hosts.watch", &Request::HostsWatch(named("devbox")))
+                .is_ok()
+        );
+        assert!(
+            g.check("hosts.watch", &Request::HostsWatch(named("other")))
+                .is_err()
+        );
+        assert!(
+            g.check("hosts.reconnect", &Request::HostsReconnect(named("other")))
+                .is_err()
+        );
+        assert!(
+            g.check("hosts.list", &Request::HostsList(api::Empty {}))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_grant_made_without_a_host_scope_reaches_what_it_did() {
+        // Its hosts methods reach every host; a `hosts` list needs
+        // `hosts.call`, which a grant at a level does not hold.
+        let mut old = narrow(&["hosts.call", "terminal.read", "terminal.query"], &[]);
+        old.0.all_panes = true;
+        assert!(old.check("hosts.call", &forwarded("any", read(1))).is_ok());
+        assert!(old.asks("any"));
+        let mut level = narrow(&["terminal.query", "agents.runs"], &[]);
+        level.0.all_panes = true;
+        assert!(!level.asks("any"));
+        let search = Request::TerminalQuery(api::TerminalQuery {
+            hosts: vec!["any".into()],
+            ..api::TerminalQuery::default()
+        });
+        assert!(level.check("terminal.query", &search).is_err());
+    }
+
+    #[test]
+    fn a_call_is_forwarded_only_for_a_method_the_grant_allows_here() {
+        let g = naming(narrow(&["hosts.call", "terminal.read"], &[]), true, &[]);
+        let start = Request::JobsStart(api::JobStart::default());
+        let e = g
+            .check("hosts.call", &forwarded("devbox", start))
+            .expect_err("jobs.start is not in the grant");
+        assert!(
+            e.message
+                .contains("`jobs.start` is not in this connection's grant"),
+            "{e}"
+        );
+        assert!(
+            Grant::owner()
+                .check("hosts.call", &forwarded("devbox", read(1)))
+                .is_ok()
+        );
+        // What the host's daemon is given: the methods and the level, no
+        // pane numbers of this machine, and no host.
+        let mut mine = narrow(&["hosts.call", "terminal.read"], &[3]).0;
+        mine.level = api::ActLevel::Observe as i32;
+        let there = for_host(&mine);
+        assert_eq!(there.methods, mine.methods);
+        assert_eq!(there.level, mine.level);
+        assert!(!there.owner && there.panes.is_empty());
+        assert!(!Grant(there).reaches("devbox"));
+    }
+
+    #[test]
+    fn narrowing_never_adds_a_host() {
+        let scope = |all: bool, names: &[&str]| naming(narrow(&["hosts.call"], &[]), all, names).0;
+        let mut unscoped = narrow(&["hosts.call"], &[]).0;
+        unscoped.all_panes = true;
+        let one = scope(false, &["devbox"]);
+        assert!(within(&Grant::owner().0, &one).is_ok());
+        assert!(within(&unscoped, &one).is_ok());
+        assert!(within(&scope(true, &[]), &one).is_ok());
+        assert!(within(&one, &scope(false, &[])).is_ok());
+        assert!(within(&one, &one).is_ok());
+        assert!(within(&one, &scope(false, &["devbox", "other"])).is_err());
+        assert!(within(&one, &scope(true, &[])).is_err());
+        assert!(within(&one, &unscoped).is_err());
+        // A grant made without a scope that holds no hosts method reaches
+        // no host: an app an agent launches, or a session it creates.
+        let mut plain = narrow(&["hosts.call", "terminal.read"], &[]).0;
+        plain.all_panes = true;
+        plain.hosts = one.hosts.clone();
+        let mut app = narrow(&["terminal.read"], &[]).0;
+        app.all_panes = true;
+        assert!(within(&plain, &app).is_ok());
+        // A grant with no host scope and no `hosts.call` asks no host, and
+        // narrowing does not change that.
+        let mut reads = narrow(&["terminal.query"], &[]).0;
+        reads.all_panes = true;
+        let mut asking = reads.clone();
+        asking.hosts = Some(api::HostScope {
+            all: true,
+            names: Vec::new(),
+        });
+        assert!(within(&reads, &asking).is_err());
     }
 
     #[test]

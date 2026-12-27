@@ -542,6 +542,9 @@ impl Service for Fixed {
     async fn grants_narrow(&self, g: api::Grant) -> Result<api::Grant, RpcError> {
         Ok(g)
     }
+    async fn grants_call(&self, _: api::GrantedCall) -> Result<api::HostReply, RpcError> {
+        Ok(api::HostReply::default())
+    }
     async fn leases_acquire(&self, _: api::LeaseAcquire) -> Result<api::Lease, RpcError> {
         Ok(api::Lease::default())
     }

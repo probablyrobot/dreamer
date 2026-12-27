@@ -116,6 +116,11 @@ pub async fn query(
         p.hosts.clone()
     };
     for name in hosts {
+        // Only the hosts the caller's grant names (`*` is those of them
+        // that are live).
+        if !crate::grants::caller_asks(&name) {
+            continue;
+        }
         let left = max.saturating_sub(out.matches.len());
         let left_bytes = max_bytes.saturating_sub(bytes_used(&out));
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());

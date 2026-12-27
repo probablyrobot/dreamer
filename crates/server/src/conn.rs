@@ -118,6 +118,10 @@ struct Conn {
     bucket: Arc<std::sync::Mutex<crate::messages::Bucket>>,
     /// Streams to this host's loopback ports, for a coordinator.
     streams: Arc<crate::forward::Streams>,
+    /// For a coordinator: the connections of its own whose calls it
+    /// forwards under their grants (`grants.call`), each with the id it
+    /// has here, so the panes one of them creates stay its own.
+    delegates: Arc<std::sync::Mutex<HashMap<u64, u64>>>,
 }
 
 impl Conn {
@@ -241,6 +245,7 @@ pub async fn connection_as(
         identity: Arc::new(std::sync::Mutex::new(identity)),
         bucket: Arc::default(),
         streams: Arc::new(crate::forward::Streams::new(lane, state.outbound.clone())),
+        delegates: Arc::default(),
     };
     let service = DaemonService(state.clone());
     loop {
@@ -333,6 +338,17 @@ pub async fn connection_as(
                     }
                     if req.method == api::method::APPS_CALL {
                         let response = app_call(&state, &service, &conn, &req).await;
+                        let _ = conn
+                            .out
+                            .send(Out::Frame(
+                                Kind::Response,
+                                fit(response, conn.max_frame).encode_to_vec(),
+                            ))
+                            .await;
+                        return;
+                    }
+                    if req.method == api::method::GRANTS_CALL {
+                        let response = granted_call(&state, &service, &conn, &req).await;
                         let _ = conn
                             .out
                             .send(Out::Frame(
@@ -454,14 +470,11 @@ pub async fn connection_as(
                     {
                         unsubscribe(&conn, req).await
                     } else {
-                        let caller = crate::leases::Caller {
-                            conn: conn.id,
-                            owner: conn.grant.lock().is_ok_and(|g| g.0.owner),
-                            level: conn.grant.lock().map_or(0, |g| g.0.level),
-                        };
-                        crate::leases::CALLER
-                            .scope(caller, answer(&service, req))
-                            .await
+                        let grant = conn.grant.lock().ok().map(|g| g.clone());
+                        match grant {
+                            Some(grant) => answer_as(&service, conn.id, grant, req).await,
+                            None => return,
+                        }
                     };
                     let response = fit(response, conn.max_frame);
                     if watch && response.error_code.is_none() {
@@ -496,6 +509,16 @@ pub async fn connection_as(
     }
     state.leases.drop_conn(conn.id);
     state.approvals.drop_conn(conn.id);
+    // What a coordinator's connections held here ends with its link.
+    let delegates: Vec<u64> = conn
+        .delegates
+        .lock()
+        .map(|d| d.values().copied().collect())
+        .unwrap_or_default();
+    for id in delegates {
+        state.leases.drop_conn(id);
+        state.approvals.drop_conn(id);
+    }
     state.hosts.forwards.drop_conn(conn.id);
     conn.streams.close_all();
     state.captures.drop_conn(conn.id);
@@ -580,6 +603,27 @@ async fn write_loop(
         release(&outbox, &mut acks);
     }
     let _ = w.flush().await;
+}
+
+/// Answer `req` for connection `conn` holding `grant`: the service sees
+/// who is calling, and for a caller other than the owner its grant.
+async fn answer_as(
+    service: &DaemonService,
+    conn: u64,
+    grant: crate::grants::Grant,
+    req: wire::Request,
+) -> wire::Response {
+    let caller = crate::leases::Caller {
+        conn,
+        owner: grant.0.owner,
+        level: grant.0.level,
+    };
+    crate::leases::CALLER
+        .scope(
+            caller,
+            crate::grants::CALLER.scope(Arc::new(grant), answer(service, req)),
+        )
+        .await
 }
 
 pub async fn answer(service: &DaemonService, req: wire::Request) -> wire::Response {
@@ -735,6 +779,9 @@ fn refuse(state: &State, conn: &Conn, req: &wire::Request) -> Option<wire::Respo
         api::method::WEB_COMPONENT,
         // An app's page calls through the user's desktop.
         api::method::APPS_CALL,
+        // A coordinator forwards its connections' calls with their
+        // grants; a narrow grant never carries another.
+        api::method::GRANTS_CALL,
     ]
     .contains(&req.method.as_str())
     {
@@ -825,6 +872,11 @@ fn agent_apps(
             if wanted.level == api::ActLevel::Unspecified as i32 {
                 wanted.level = grant.0.level;
             }
+            // Likewise the hosts: an app's grant that names none takes
+            // the agent's.
+            if wanted.hosts.is_none() {
+                wanted.hosts = grant.0.hosts.clone();
+            }
             return crate::grants::within(&grant.0, &wanted)
                 .or_else(|why| no(format!("the app's grant: {why}")));
         }
@@ -913,6 +965,7 @@ fn app_filters(
         all_panes: grant.0.all_panes,
         expires_unix_ms: grant.0.expires_unix_ms,
         level: 0,
+        hosts: None,
     };
     let bad = |e: String| RpcError::new(code::INVALID_PARAMS, e);
     match api::Request::decode(&req.method, &req.payload).map_err(|e| bad(e.to_string()))? {
@@ -934,6 +987,7 @@ fn app_filters(
                 // An app's filter ends with the app's grant.
                 expires_unix_ms: grant.0.expires_unix_ms,
                 level: 0,
+                hosts: None,
             };
             let watched = api::Grant {
                 panes: spec.panes.clone(),
@@ -1009,6 +1063,7 @@ fn bridged(method: &str) -> bool {
         m::APPS_CALL,
         m::GRANTS_NARROW,
         m::GRANTS_CURRENT,
+        m::GRANTS_CALL,
         m::DAEMON_SHUTDOWN,
     ];
     !streams.contains(&method)
@@ -1061,9 +1116,9 @@ async fn app_call(
         payload: request.encode(),
         deadline_ms: req.deadline_ms,
     };
-    let level = app.grant.level;
+    let grant = crate::grants::Grant(app.grant);
     let as_app = Conn {
-        grant: Arc::new(std::sync::Mutex::new(crate::grants::Grant(app.grant))),
+        grant: Arc::new(std::sync::Mutex::new(grant.clone())),
         id: app.conn,
         identity: Arc::new(std::sync::Mutex::new(Some(crate::messages::Identity {
             instance: app.instance,
@@ -1078,14 +1133,7 @@ async fn app_call(
     if let Err(e) = act_level(state, &as_app, &inner).await {
         return failure(req.id, e);
     }
-    let caller = crate::leases::Caller {
-        conn: as_app.id,
-        owner: false,
-        level,
-    };
-    let response = crate::leases::CALLER
-        .scope(caller, answer(service, inner))
-        .await;
+    let response = answer_as(service, as_app.id, grant, inner).await;
     if response.error_code.is_some() {
         return response;
     }
@@ -1099,6 +1147,94 @@ async fn app_call(
         ),
         Err(e) => failure(req.id, e.into()),
     }
+}
+
+/// `grants.call`: a call a coordinator forwards for one of its own
+/// connections that does not hold the owner grant. It runs under that
+/// connection's grant, through the same checks as a request on a local
+/// connection holding it (the methods, the act level and its approvals,
+/// the panes that caller created here), never with the coordinator's own
+/// authority.
+async fn granted_call(
+    state: &Arc<State>,
+    service: &DaemonService,
+    conn: &Conn,
+    req: &wire::Request,
+) -> wire::Response {
+    let fail = |code: i32, why: String| failure(req.id, RpcError::new(code, why));
+    if !conn.grant.lock().is_ok_and(|g| g.0.owner) {
+        return fail(
+            code::FORBIDDEN,
+            format!("only the user's own clients may call {}", req.method),
+        );
+    }
+    let p = match api::GrantedCall::decode(req.payload.as_slice()) {
+        Ok(p) => p,
+        Err(e) => return fail(code::INVALID_PARAMS, e.to_string()),
+    };
+    // Without a grant nothing is allowed. The owner's calls are not sent
+    // this way, and this never becomes a way to hold the owner grant.
+    let mut grant = p.grant.unwrap_or_default();
+    if grant.owner {
+        return fail(
+            code::INVALID_PARAMS,
+            "a granted call carries a narrow grant; the owner calls the method itself".into(),
+        );
+    }
+    // Nothing is forwarded on from here.
+    grant.hosts = Some(api::HostScope::default());
+    if !bridged(&p.method) || !crate::hosts::forwardable(&p.method) {
+        return fail(
+            code::FORBIDDEN,
+            format!(
+                "`{}` is not called under another connection's grant",
+                p.method
+            ),
+        );
+    }
+    let Ok(id) = conn.delegates.lock().map(|mut d| {
+        *d.entry(p.caller)
+            .or_insert_with(|| CONNECTIONS.fetch_add(1, Ordering::Relaxed) + 1)
+    }) else {
+        return fail(
+            code::INTERNAL,
+            "the coordinator's callers are not known".into(),
+        );
+    };
+    let inner = wire::Request {
+        id: req.id,
+        method: p.method,
+        payload: p.payload,
+        deadline_ms: req.deadline_ms,
+    };
+    let grant = crate::grants::Grant(grant);
+    let as_caller = Conn {
+        grant: Arc::new(std::sync::Mutex::new(grant.clone())),
+        id,
+        identity: Arc::new(std::sync::Mutex::new(Some(crate::messages::Identity {
+            instance: format!("coordinator:{}/{}", conn.id, p.caller),
+            app_id: None,
+            pane: None,
+        }))),
+        ..conn.clone()
+    };
+    if let Some(refused) = refuse(state, &as_caller, &inner) {
+        return refused;
+    }
+    if let Err(e) = act_level(state, &as_caller, &inner).await {
+        return failure(req.id, e);
+    }
+    let response = answer_as(service, id, grant, inner).await;
+    if response.error_code.is_some() {
+        return response;
+    }
+    ok(
+        req.id,
+        api::HostReply {
+            payload: response.payload,
+        }
+        .encode_to_vec(),
+    )
 }
 
 /// `apps.register`: check the ticket and that this connection's process

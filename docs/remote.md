@@ -120,6 +120,15 @@ exposes them to local clients through its API (`hosts.connect`,
   See [Reconnecting](#reconnecting).
 - **Forwarding.** `hosts.call` sends one typed call to the remote daemon
   as encoded Protobuf, without decoding it, and returns the encoded result.
+  From the user's own clients it runs there with the user's full
+  authority. From a connection with a narrow grant (an agent, an app) it
+  is sent only for a host that grant names and a method it allows, and
+  it travels with the grant (`grants.call`): the remote daemon checks it
+  as it checks its own connections, act level included
+  ([grants.md](grants.md#remote-hosts)). A remote daemon older than API
+  1.96 cannot do that, and a narrow grant's call for it is refused with
+  `dream hosts upgrade NAME`. A call for a profile that is not connected
+  answers that it is not connected, with `dream hosts connect NAME`.
   Streaming methods (`terminal.subscribe`, `terminal.unsubscribe`,
   `tmux.watch`) are refused there; they go through `hosts.subscribe` and
   `hosts.watch` ([Remote streams](#remote-streams)). `hosts.*` methods are

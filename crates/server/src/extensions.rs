@@ -89,6 +89,7 @@ fn grant_of(x: &Extension) -> api::Grant {
         all_panes: x.grant.all_panes,
         expires_unix_ms: None,
         level: 0,
+        hosts: None,
     }
 }
 

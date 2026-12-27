@@ -42,7 +42,7 @@ const BACKOFF_CAP: u64 = 60;
 
 /// Methods `hosts.call` never forwards: streams, which go through
 /// `hosts.subscribe` and `hosts.watch`, and the coordinator's own methods.
-fn forwardable(method: &str) -> bool {
+pub fn forwardable(method: &str) -> bool {
     !matches!(
         method,
         "terminal.subscribe"
@@ -52,6 +52,54 @@ fn forwardable(method: &str) -> bool {
             | "tmux.watch"
     ) && !method.starts_with("hosts.")
         && !method.starts_with("forward.")
+}
+
+/// The first API version whose daemon checks a forwarded call against the
+/// caller's grant (`grants.call`).
+const GRANTED_CALLS: (u32, u32) = (1, 96);
+
+/// Why a call for a narrow grant is not sent to a host whose daemon
+/// reports API version `api` (0.0: none, as daemons before 1.96 do).
+fn needs_update(name: &str, api: (u32, u32)) -> RpcError {
+    let theirs = if api == (0, 0) {
+        "an API older than".to_owned()
+    } else {
+        format!("API {}.{}, older than", api.0, api.1)
+    };
+    RpcError::new(
+        code::PRECONDITION,
+        format!(
+            "the daemon on `{name}` has {theirs} {}.{}, and cannot check this connection's grant:              nothing ran on it. The host needs an update: `dream hosts upgrade {name}`",
+            GRANTED_CALLS.0, GRANTED_CALLS.1
+        ),
+    )
+}
+
+/// A call for a host that has no live link, and how to get one.
+fn not_connected(name: &str) -> RpcError {
+    RpcError::new(
+        code::UNAVAILABLE,
+        format!("host `{name}` is not connected: connect it with `dream hosts connect {name}`"),
+    )
+}
+
+/// A forwarded call's answer, as this daemon passes it on.
+fn answered(host: &Host, reply: Result<Vec<u8>, ClientError>) -> Result<api::HostReply, RpcError> {
+    match reply {
+        Ok(payload) => {
+            touch(host);
+            Ok(api::HostReply { payload })
+        }
+        // The remote daemon answered: the link is fine.
+        Err(ClientError::Rpc(e)) => {
+            touch(host);
+            Err(e)
+        }
+        Err(e) => Err(RpcError::new(
+            code::UNAVAILABLE,
+            format!("host `{}`: {e}", host.name),
+        )),
+    }
 }
 
 /// The `ssh` program: `DREAMER_SSH` (tests use a stand-in), else `ssh`
@@ -694,35 +742,81 @@ impl Hosts {
         Ok(host.status())
     }
 
+    /// Forward one call with this daemon's own authority on the host: for
+    /// the owner's connections and the daemon itself.
     pub async fn call(&self, p: api::HostCall) -> Result<api::HostReply, RpcError> {
+        let (host, client) = self.callable(&p).await?;
+        answered(&host, client.call_raw(&p.method, p.payload).await)
+    }
+
+    /// Forward one call for a connection that does not hold the owner
+    /// grant: the host's daemon checks it against `grant` (see
+    /// [`crate::grants::for_host`]) as a call of its own connection
+    /// `caller` there. A host whose daemon cannot check a grant is not
+    /// asked.
+    pub async fn call_granted(
+        &self,
+        p: api::HostCall,
+        grant: api::Grant,
+        caller: u64,
+    ) -> Result<api::HostReply, RpcError> {
+        use prost::Message as _;
+        let (host, client) = self.callable(&p).await?;
+        let remote = lock(&host.link).remote.clone();
+        let api = remote
+            .as_ref()
+            .map_or((0, 0), |v| (v.api_major, v.api_minor));
+        if api < GRANTED_CALLS {
+            return Err(needs_update(&p.name, api));
+        }
+        let name = p.name.clone();
+        let call = api::GrantedCall {
+            grant: Some(grant),
+            caller,
+            method: p.method,
+            payload: p.payload,
+        };
+        let reply = client
+            .call_raw(api::method::GRANTS_CALL, call.encode_to_vec())
+            .await;
+        // A daemon that does not know the method checked nothing and ran
+        // nothing, whatever version it reported.
+        if let Err(ClientError::Rpc(e)) = &reply
+            && e.code == code::METHOD_NOT_FOUND
+            && e.message.contains(api::method::GRANTS_CALL)
+        {
+            return Err(needs_update(&name, api));
+        }
+        let reply = answered(&host, reply)?;
+        api::HostReply::decode(reply.payload.as_slice()).map_err(|e| {
+            RpcError::new(
+                code::INTERNAL,
+                format!("host `{name}`: undecodable reply: {e}"),
+            )
+        })
+    }
+
+    /// The host a call is for and its live link, if the method is one
+    /// that is forwarded.
+    async fn callable(&self, p: &api::HostCall) -> Result<(Arc<Host>, Arc<Client>), RpcError> {
         if !forwardable(&p.method) {
             return Err(RpcError::new(
                 code::INVALID_PARAMS,
                 format!("`{}` cannot be forwarded to another host", p.method),
             ));
         }
-        let host = self.get(&p.name).await?;
-        let client = lock(&host.link).client.clone().ok_or_else(|| {
-            RpcError::new(
-                code::UNAVAILABLE,
-                format!("host `{}` is not connected", p.name),
-            )
-        })?;
-        match client.call_raw(&p.method, p.payload).await {
-            Ok(payload) => {
-                touch(&host);
-                Ok(api::HostReply { payload })
-            }
-            // The remote daemon answered: the link is fine.
-            Err(ClientError::Rpc(e)) => {
-                touch(&host);
-                Err(e)
-            }
-            Err(e) => Err(RpcError::new(
-                code::UNAVAILABLE,
-                format!("host `{}`: {e}", p.name),
-            )),
-        }
+        let host = match self.get(&p.name).await {
+            Ok(h) => h,
+            // A profile that was never connected is a host hosts.list
+            // shows: it is not connected, rather than unknown.
+            Err(_) if profile(&p.name).is_ok() => return Err(not_connected(&p.name)),
+            Err(e) => return Err(e),
+        };
+        let client = lock(&host.link)
+            .client
+            .clone()
+            .ok_or_else(|| not_connected(&p.name))?;
+        Ok((host, client))
     }
 
     /// Install the reviewed plan, then restart the host's daemon on it and
@@ -1760,6 +1854,17 @@ mod tests {
         ] {
             assert!(forwardable(m), "{m}");
         }
+    }
+
+    #[test]
+    fn a_host_that_cannot_check_a_grant_is_said_to_need_an_update() {
+        let e = needs_update("devbox", (0, 0));
+        assert_eq!(e.code, code::PRECONDITION);
+        assert!(e.message.contains("an API older than 1.96"), "{e}");
+        assert!(e.message.contains("`dream hosts upgrade devbox`"), "{e}");
+        let e = needs_update("devbox", (1, 95));
+        assert!(e.message.contains("API 1.95, older than 1.96"), "{e}");
+        assert!((1, 95) < GRANTED_CALLS && (1, 96) >= GRANTED_CALLS && (2, 0) >= GRANTED_CALLS);
     }
 
     #[test]

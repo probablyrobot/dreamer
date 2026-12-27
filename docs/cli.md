@@ -241,10 +241,13 @@ one again now. See [extensions.md](extensions.md).
 ## MCP
 
 `dream mcp [--level observe|own|elsewhere] [--method M]... [--pane %N]...
-[--all-panes] [--web-inspect] [--hosts]` serves Dreamer's tools to an MCP
-client on standard input and output. With `--describe [--json]` it
-prints what those options give and which tools reach a connected host,
-and serves nothing. See [mcp.md](mcp.md).
+[--all-panes] [--web-inspect] [--hosts NAME[,NAME...]|all]` serves
+Dreamer's tools to an MCP client on standard input and output. `--hosts`
+names the remote hosts the server's grant reaches (`all`, or no name:
+every host); on a host the grant's level and methods apply as they do
+here. With `--describe [--json]` it prints what those options give and
+which tools reach a connected host, and serves nothing. See
+[mcp.md](mcp.md).
 
 ## Pinned panes
 
