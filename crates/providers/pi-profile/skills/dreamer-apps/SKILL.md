@@ -1,6 +1,6 @@
 ---
 name: dreamer-apps
-description: "Build small apps for the Dreamer terminal: monitors, dashboards, lists, forms, and tools that run in a real tmux pane and are drawn natively by the desktop, and web pages in panes, including pages written in Rust and built to WebAssembly. Use when the user asks for a pane that shows or watches something (jobs, panes, agent runs, collector rows), a small tool inside Dreamer, or an existing app from an app repository. Starts from a template, checks it, previews it as text and as an image, tests it from sample data, installs it, and opens it beside the chat; finds, verifies, installs and updates apps others made."
+description: "Build small apps for the Dreamer terminal: monitors, dashboards, lists, forms, and tools that run in a real tmux pane and are drawn natively by the desktop, and web pages in panes, including pages written in Rust and built to WebAssembly. Use when the user asks for a pane that shows or watches something (jobs, panes, agent runs, collector rows), a small tool inside Dreamer, or an existing app from an app repository. Starts from a template, checks it, previews it as text and as an image (the desktop's own drawing, on macOS and Linux), tests it from sample data, installs it, and opens it beside the chat; finds, verifies, installs and updates apps others made."
 ---
 
 # Building Dreamer apps
@@ -59,7 +59,13 @@ directory: the agent's working directory, or `DREAMER_APPS_ROOT`.
    native drawing: it opens the preview in a window of its own, returns
    the PNG, and closes the window again. Without a window the image
    preview fails with `no Dreamer window is running`; the text preview
-   is enough then. Fix what looks wrong and check again.
+   is enough then. On Linux the image is taken from the display with
+   tools that must be installed: ImageMagick's `import` for a window on
+   X11, and `grim` for a window on Wayland under Hyprland or sway, where
+   the window must be on a shown workspace with nothing over it. When a
+   tool is missing, or the compositor is another one, the answer says
+   so: tell the user rather than installing anything, and go on with the
+   text preview. Fix what looks wrong and check again.
 5. **Test.** `fixtures/events.jsonl` holds one event per line
    (`{"kind":"key","key":"Down"}`, `{"kind":"text","text":"hi"}`); the
    test compares the screen after each with `fixtures/expect/NNN.txt`.
@@ -391,8 +397,9 @@ no pane, `dream app view INSTANCE [VIEW]` shows a view in a pane,
 `dream app ps` lists them, and `dream app stop INSTANCE` ends one.
 
 Examples to read in the source tree: `examples/apps/train-monitor` (a
-window app that charts a loss from its shell) and `examples/apps/usage`
-(made to be pinned).
+window app that charts a loss from its shell), `examples/apps/charts`
+(a line chart with two series beside a sparkline), and
+`examples/apps/usage` (made to be pinned).
 
 ## Versions and the environment
 
