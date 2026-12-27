@@ -5459,6 +5459,8 @@ mod smoke {
     mod view_panes;
     #[cfg(feature = "web")]
     pub(super) mod web;
+    #[cfg(all(feature = "web", target_os = "linux"))]
+    mod x11;
 
     use std::time::{Duration, Instant};
 

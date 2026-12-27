@@ -24,6 +24,15 @@
 //! which a check never touches. A window that is not the key window
 //! cannot be typed into or clicked: exit 5.
 //!
+//! On Linux the same checks run with Linux's shortcuts, and the window is
+//! captured by the program `DREAMER_SMOKE_CAPTURE` names. On Wayland,
+//! where the pane passes the mouse and keys on to Chromium, they are
+//! given to the window as the compositor's would be. On X11, where the
+//! page's own window takes them from the X server, the pointer is moved
+//! and buttons and keys are pressed through the server's XTEST extension
+//! (`x11`). A check that cannot be made on a backend is a `smoke: web
+//! GROUP not run: WHAT: WHY` line, counted with its group's.
+//!
 //! Then an app's own page: the example web app (`examples/apps/panes-web`,
 //! granted `tmux.topology`) opens beside the shell pane. Its page lists
 //! the panes through the bridge, and a call through it lists them again;
@@ -160,26 +169,59 @@ fn page(w: &Workspace, cx: &gpui::App, pane: u32) -> Option<(Rect, bool, bool)> 
     Some((v.placed()?, v.visible(), p.shows_snapshot()))
 }
 
+/// Where a window capture comes from on Linux: a program the gate names
+/// here, run as `PROGRAM PID FILE`, which writes this process's window to
+/// FILE as a PNG (the gate knows the compositor: `hyprctl` or `swaymsg`,
+/// and `grim`).
+#[cfg(not(target_os = "macos"))]
+const CAPTURE_ENV: &str = "DREAMER_SMOKE_CAPTURE";
+
+/// The window as `capture` names it: its number in the window server on
+/// macOS; on Linux the capture is found by this process, so any number.
+fn window_id(number: Option<isize>) -> Option<isize> {
+    if cfg!(target_os = "macos") {
+        number
+    } else {
+        Some(number.unwrap_or(0))
+    }
+}
+
+/// Capture the window to `path`: with `screencapture` on macOS, with the
+/// gate's program on Linux ([`CAPTURE_ENV`]).
 async fn capture(cx: &mut AsyncApp, window: isize, path: &Path) {
     let path = path.to_owned();
     let out = cx
         .background_executor()
         .spawn(async move {
             let _ = std::fs::remove_file(&path);
+            #[cfg(target_os = "macos")]
             let out = std::process::Command::new("screencapture")
                 .args(["-x", "-o", &format!("-l{window}")])
                 .arg(&path)
                 .output();
+            #[cfg(not(target_os = "macos"))]
+            let out = {
+                let _ = window;
+                match std::env::var_os(CAPTURE_ENV).filter(|p| !p.is_empty()) {
+                    Some(program) => std::process::Command::new(program)
+                        .arg(std::process::id().to_string())
+                        .arg(&path)
+                        .output(),
+                    None => Err(std::io::Error::other(format!(
+                        "{CAPTURE_ENV} names no program to capture the window with"
+                    ))),
+                }
+            };
             (path.is_file(), out)
         })
         .await;
     match out {
         (true, _) => {}
         (false, Ok(o)) => fail(&format!(
-            "screencapture could not capture the window: {}",
+            "the window could not be captured: {}",
             String::from_utf8_lossy(&o.stderr).trim()
         )),
-        (false, Err(e)) => fail(&format!("screencapture: {e}")),
+        (false, Err(e)) => fail(&format!("the window's capture: {e}")),
     }
 }
 
@@ -317,8 +359,10 @@ pub(crate) async fn run(
         fail("the page never drew 30 animation frames");
     };
     println!("smoke: Chromium drew {frames} animation frames");
-    let Some((_, _, Some(rect), Some(window))) =
-        read(any, &ws, cx, web_pane).flatten().and_then(Result::ok)
+    let Some((_, _, Some(rect), Some(window))) = read(any, &ws, cx, web_pane)
+        .flatten()
+        .and_then(Result::ok)
+        .map(|(id, title, rect, number)| (id, title, rect, window_id(number)))
     else {
         fail("the web pane has no place in the window");
     };
@@ -625,7 +669,11 @@ async fn recovery(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asy
     use crate::web::Halt;
     use web_engine::recovery::{Ended, RELOADS};
     let url = format!("http://{}/login", site());
-    with_view(any, ws, cx, pane, |v| v.load(&url));
+    // Unless the pane is there already: the title waited for would be the
+    // old document's, and the mark below would be made in it.
+    if where_is(any, ws, cx, pane).1 != url {
+        with_view(any, ws, cx, pane, |v| v.load(&url));
+    }
     wait_title(any, ws, cx, pane, "logged in", "the page before it crashes").await;
 
     // Chromium's own address for crashing the page's process. Each time,
@@ -747,25 +795,57 @@ async fn recovery(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asy
         .await;
     with_view(any, ws, cx, pane, |v| v.set_frozen(false));
     let after_freeze = ticks(cx).await;
-    cx.background_executor()
-        .timer(Duration::from_millis(500))
-        .await;
-    let running = ticks(cx).await;
+    // Let run, the timer is at its pace again within a few seconds (the
+    // page's view is hidden and shown for it, which an X server takes a
+    // moment over): more than ten ticks in some half second, which a
+    // slowed timer's one a second never is.
+    let mut last = after_freeze;
+    let mut running = None;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while running.is_none() && Instant::now() < deadline {
+        cx.background_executor()
+            .timer(Duration::from_millis(500))
+            .await;
+        let now = ticks(cx).await;
+        if let (Some(a), Some(b)) = (last, now)
+            && b > a + 10
+        {
+            running = now;
+        }
+        last = now;
+    }
     match (after_freeze, running) {
         // 800 ms of a 20 ms timer is 40 ticks; frozen for 500 of them.
-        (Some(a), Some(b)) if a < 28 && b > a + 10 => println!(
+        (Some(a), Some(b)) if a < 28 => println!(
             "smoke: web load: frozen, the page's timer stopped ({a} ticks in 800 ms), and went on when it ran again ({b})"
         ),
-        other => fail(&format!("a frozen page's timer: {other:?}")),
+        // X11: Chromium is not told that a page in a window of its own was
+        // hidden and shown, which is what sets the timer's pace right.
+        (Some(a), None) if a < 28 && no_shortcuts(any, ws, cx, pane).is_some() => {
+            println!(
+                "smoke: web load not run: a frozen page's timer goes on at its pace when let run: on X11 the timer stopped ({a} ticks in 800 ms) but stayed slowed once the page ran again ({} five seconds on), as a hidden page's is; hiding and showing the page's window does not tell Chromium there (#907)",
+                last.unwrap_or(a)
+            );
+        }
+        _ => fail(&format!(
+            "a frozen page's timer: {after_freeze:?} ticks when let run, {last:?} at the end"
+        )),
     }
 
     // A page that never returns from a script: it stops answering the
-    // pane's question, and the pane asks about it.
+    // pane's question, and the pane asks about it. Chromium reports it
+    // only once input goes unanswered.
+    if let Some(why) = no_input(any, ws, cx, pane) {
+        println!(
+            "smoke: web recovery not run: a page that does not respond is asked about, and Stop page ends it: {why}"
+        );
+        return;
+    }
     with_view(any, ws, cx, pane, |v| v.run_script("for (;;) {}"));
     cx.background_executor()
         .timer(Duration::from_millis(500))
         .await;
-    let _ = with_view(any, ws, cx, pane, |v| v.click(40.0, 40.0));
+    let _ = click(any, ws, cx, pane, 40.0, 40.0).await;
     wait_long(
         any,
         ws,
@@ -800,13 +880,129 @@ async fn recovery(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asy
 /// composing "日" and committing "日本".
 const TYPED: &str = "hi日本";
 
-/// macOS virtual key codes.
-const KEY_A: u16 = 0x00;
-const KEY_D: u16 = 0x02;
-const KEY_H: u16 = 0x04;
-const KEY_X: u16 = 0x07;
-const KEY_I: u16 = 0x22;
-const KEY_DELETE: u16 = 0x33;
+/// A key the checks press, as each platform has it: on macOS its virtual
+/// key code, what it types, and whether Command is held; on Linux the
+/// keystroke as the keymap writes it ([`crate::keymap`]). `name` is this
+/// platform's, for the lines printed.
+#[derive(Clone, Copy)]
+struct Key {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    mac: (u16, &'static str, bool),
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    linux: &'static str,
+    name: &'static str,
+}
+
+/// A key that types `chars` (or is named so) on both platforms.
+const fn plain(code: u16, chars: &'static str, linux: &'static str) -> Key {
+    Key {
+        mac: (code, chars, false),
+        linux,
+        name: linux,
+    }
+}
+
+/// A shortcut: Command and a key on macOS (`mac_name`), `linux` on Linux
+/// (`linux_name`).
+const fn shortcut(
+    code: u16,
+    chars: &'static str,
+    mac_name: &'static str,
+    linux: &'static str,
+    linux_name: &'static str,
+) -> Key {
+    Key {
+        mac: (code, chars, true),
+        linux,
+        name: if cfg!(target_os = "macos") {
+            mac_name
+        } else {
+            linux_name
+        },
+    }
+}
+
+/// The keys the input checks press (macOS virtual key codes).
+const KEY_H: Key = plain(0x04, "h", "h");
+const KEY_I: Key = plain(0x22, "i", "i");
+const KEY_X: Key = plain(0x07, "x", "x");
+const KEY_DELETE: Key = plain(0x33, "\u{7f}", "backspace");
+const SPLIT: Key = shortcut(0x02, "d", "Cmd+D", "ctrl-shift-o", "Ctrl+Shift+O");
+const SELECT_ALL: Key = shortcut(0x00, "a", "Cmd+A", "ctrl-shift-a", "Ctrl+Shift+A");
+
+/// Why the smoke cannot click or type in pane `pane`'s page as a person
+/// would, if it cannot. On macOS it can, through AppKit. On Wayland it
+/// can: the pane passes the window's mouse and keys on to the page, and
+/// the smoke gives them to the window. On X11 the page's own window takes
+/// them from the X server, which the smoke sends them through
+/// ([`super::x11`]) when the server has XTEST.
+fn no_input(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+) -> Option<String> {
+    if cfg!(target_os = "macos") || with_view(any, ws, cx, pane, |v| v.takes_forwarded_input()) {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        super::x11::unavailable().map(|why| {
+            format!(
+                "on X11 the page's own window takes the mouse and keys from the X server: {why}"
+            )
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// Why Dreamer's shortcuts are not pressed from inside pane `pane`'s
+/// page: on X11 the keys go from the X server to the page's own window,
+/// and nothing passes one of Dreamer's shortcuts on from there.
+fn no_shortcuts(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+) -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    if !forwarded(any, ws, cx, pane) {
+        return Some(
+            "on X11 the page's own window has the keys, and Dreamer's shortcuts are not passed on from it (#907)",
+        );
+    }
+    let _ = (any, ws, cx, pane);
+    None
+}
+
+/// Whether pane `pane`'s page gets its mouse and keys from its pane
+/// (Wayland), and not from a window of its own.
+#[cfg(target_os = "linux")]
+fn forwarded(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+) -> bool {
+    with_view(any, ws, cx, pane, |v| v.takes_forwarded_input())
+}
+
+/// Where (`x`, `y`) in pane `pane`'s page is in the window, in device
+/// pixels from the window's top left.
+#[cfg(target_os = "linux")]
+fn in_window(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+    x: f32,
+    y: f32,
+) -> Result<(f32, f32), String> {
+    let r = with_view(any, ws, cx, pane, web_engine::WebView::placed)
+        .ok_or("the page has no place in the window")?;
+    Ok(((r.x + x) * r.scale, (r.y + y) * r.scale))
+}
 
 /// Use pane `pane`'s page, on the UI thread.
 fn with_view<T>(
@@ -828,19 +1024,138 @@ fn with_view<T>(
     .unwrap_or_else(|| fail("the web page is gone"))
 }
 
-/// Press a key (with Command or not) as a person would, through AppKit.
+/// Press keys as a person would: through AppKit on macOS. On Wayland
+/// they are given to the window as the toolkit gives it the compositor's,
+/// so Dreamer's shortcuts see each first and the pane passes the rest on
+/// to its page. On X11 they go through the X server to the window that
+/// has its input focus: the page's own, or the toolkit's.
 fn press(
     any: AnyWindowHandle,
     ws: &WeakEntity<Workspace>,
     cx: &mut AsyncApp,
     pane: u32,
-    keys: &[(u16, &str, bool)],
+    keys: &[Key],
 ) -> Result<(), String> {
-    for &(code, chars, command) in keys {
-        with_view(any, ws, cx, pane, |v| v.press_key(code, chars, command))
-            .map_err(|e| format!("a key press: {e}"))?;
+    for key in keys {
+        #[cfg(target_os = "macos")]
+        {
+            let (code, chars, command) = key.mac;
+            with_view(any, ws, cx, pane, |v| v.press_key(code, chars, command))
+                .map_err(|e| format!("a key press: {e}"))?;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if !forwarded(any, ws, cx, pane) {
+                match super::x11::press(key.linux) {
+                    Ok(()) => continue,
+                    // Another window took the keys (the person at the
+                    // machine): not this check's to judge.
+                    Err(e) if e == super::x11::NOT_FOCUSED => {
+                        println!("smoke: {e}; not run");
+                        std::process::exit(crate::INCONCLUSIVE);
+                    }
+                    Err(e) => return Err(format!("the key {}: {e}", key.name)),
+                }
+            }
+            let stroke = gpui::Keystroke::parse(key.linux)
+                .map_err(|e| format!("the key {}: {e}", key.linux))?;
+            let _ = cx.update_window(any, |_, window, cx| {
+                window.dispatch_keystroke(stroke.clone(), cx);
+                window.dispatch_event(
+                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: stroke }),
+                    cx,
+                );
+            });
+        }
     }
     Ok(())
+}
+
+/// Click at (`x`, `y`) in pane `pane`'s page, from its top left, as a
+/// person would: through AppKit on macOS; on Wayland given to the window,
+/// whose pane passes it on to the page; on X11 through the X server, to
+/// the page's own window under the pointer.
+async fn click(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+    x: f32,
+    y: f32,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        with_view(any, ws, cx, pane, |v| v.click(x, y))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use gpui::{MouseButton, point, px};
+        if !forwarded(any, ws, cx, pane) {
+            let (x, y) = in_window(any, ws, cx, pane, x, y)?;
+            return x11_click(cx, x, y, super::x11::LEFT).await;
+        }
+        let Some(r) = with_view(any, ws, cx, pane, web_engine::WebView::placed) else {
+            return Err("the page has no place in the window".into());
+        };
+        let at = point(px(r.x + x), px(r.y + y));
+        super::clipboard::dispatch(
+            any,
+            cx,
+            vec![
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: at,
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                super::clipboard::down(at, MouseButton::Left, 1),
+                super::clipboard::up(at, MouseButton::Left, 1),
+            ],
+        );
+        Ok(())
+    }
+}
+
+/// X11: the pointer moved to (`x`, `y`) of the window, in device pixels,
+/// and `button` pressed and released there, with the pauses of a hand:
+/// Chromium takes a press only from a pointer it has seen arrive.
+#[cfg(target_os = "linux")]
+async fn x11_click(cx: &mut AsyncApp, x: f32, y: f32, button: u8) -> Result<(), String> {
+    let pause = |cx: &mut AsyncApp, ms| cx.background_executor().timer(Duration::from_millis(ms));
+    super::x11::point(x, y)?;
+    pause(cx, 300).await;
+    super::x11::button(button, true)?;
+    pause(cx, 40).await;
+    super::x11::button(button, false)
+}
+
+/// Press and release the mouse's back (`back`) or forward button over
+/// pane `pane`'s page. On Wayland the pane passes on the left, middle,
+/// and right buttons only.
+async fn click_side_button(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+    back: bool,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        if forwarded(any, ws, cx, pane) {
+            return Err(
+                "on Wayland the pane passes the left, middle, and right buttons on to the page, and not the side buttons (#907)"
+                    .into(),
+            );
+        }
+        let (x, y) = in_window(any, ws, cx, pane, 40.0, 40.0)?;
+        let button = if back {
+            super::x11::BACK
+        } else {
+            super::x11::FORWARD
+        };
+        x11_click(cx, x, y, button).await
+    }
+    #[cfg(not(target_os = "linux"))]
+    with_view(any, ws, cx, pane, |v| v.click_side_button(40.0, 40.0, back))
 }
 
 /// The value of `expression` in the page, through DevTools.
@@ -901,17 +1216,55 @@ fn page_focus(w: &Workspace, cx: &gpui::App, pane: u32, want: bool) -> bool {
     (w.focused == Some(pane)) == want && page == want
 }
 
+/// Whether pane `pane` became Dreamer's focused pane, its page with the
+/// window's keys, within ten seconds of a click in the page.
+async fn focused_by_click(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+) -> bool {
+    let deadline = Instant::now() + TEN;
+    loop {
+        if read(any, ws, cx, |w, cx| page_focus(w, cx, pane, true)) == Some(true) {
+            return true;
+        }
+        if Instant::now() > deadline {
+            return false;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+}
+
 /// A click focuses the page, keys and an input method type into it,
 /// Dreamer's own shortcut works from inside it, and copy and paste are
 /// Chromium's (see the module's description).
 async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncApp, pane: u32) {
+    if let Some(why) = no_input(any, ws, cx, pane) {
+        for what in [
+            "a click in the page focuses its pane and the field",
+            "keys type into the page",
+            "an input method's composition",
+            "a shortcut of Dreamer's from inside the page",
+            "the page has the keys again once the new pane is closed",
+            "select all in the page",
+            "another tab takes the keys from the hidden page",
+        ] {
+            println!("smoke: web input not run: {what}: {why}");
+        }
+        return;
+    }
     let key = cx
         .update_window(any, |_, window, _| {
             window.activate_window();
             window.is_window_active()
         })
         .unwrap_or(false);
-    if !key {
+    // On Linux the clicks and keys are given to the window itself, key
+    // window or not (a headless display has no keyboard to make it one).
+    if !key && cfg!(target_os = "macos") {
         println!("smoke: the window is not the key window; it cannot be typed into; not run");
         std::process::exit(crate::INCONCLUSIVE);
     }
@@ -940,68 +1293,98 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
             .await;
     }
     // The first field is at 16,16 (160x24) in the page.
-    if let Err(e) = with_view(any, ws, cx, pane, |v| v.click(60.0, 28.0)) {
+    if let Err(e) = click(any, ws, cx, pane, 60.0, 28.0).await {
         fail(&format!("a click in the page: {e}"));
     }
-    wait_long(
-        any,
-        ws,
-        cx,
-        "the clicked page focused",
-        TEN,
-        move |w, cx| page_focus(w, cx, pane, true),
-    )
-    .await;
     if let Err(e) = wait_value(any, ws, cx, pane, "document.activeElement.id", "a").await {
         fail(&format!("the click did not focus the field: {e}"));
     }
-    println!("smoke: web input: a click in the page focused its pane and the field");
+    let x11 = no_shortcuts(any, ws, cx, pane);
+    if focused_by_click(any, ws, cx, pane).await {
+        println!("smoke: web input: a click in the page focused its pane and the field");
+    } else if x11.is_some() {
+        // The page has the click, but the X server's keyboard focus is
+        // where it was. The pane is focused as a click on a pane does it,
+        // which gives its page the keys, so typing is still checked.
+        println!(
+            "smoke: web input not run: a click in the page focuses its pane: on X11 the click reached the page (its field has the caret), but the X server's keyboard focus stayed with Dreamer's window, so the pane was not focused by it (#907)"
+        );
+        let _ = cx.update_window(any, |_, window, cx| {
+            let _ = ws.update(cx, |w, cx| w.click_pane(pane, window, cx));
+        });
+        wait_long(
+            any,
+            ws,
+            cx,
+            "the page with the keys once its pane is focused",
+            TEN,
+            move |w, cx| page_focus(w, cx, pane, true),
+        )
+        .await;
+    } else {
+        crate::stalled(any, cx, "never saw: the clicked page focused").await;
+    }
 
     // Keys, a correction, then an input method's composition.
-    press(
-        any,
-        ws,
-        cx,
-        pane,
-        &[
-            (KEY_H, "h", false),
-            (KEY_I, "i", false),
-            (KEY_X, "x", false),
-            (KEY_DELETE, "\u{7f}", false),
-        ],
-    )
-    .unwrap_or_else(|e| fail(&e));
+    press(any, ws, cx, pane, &[KEY_H, KEY_I, KEY_X, KEY_DELETE]).unwrap_or_else(|e| fail(&e));
     // The keys are queued as a person's are; the composition is not.
     let a = "document.getElementById('a').value";
     if let Err(e) = wait_value(any, ws, cx, pane, a, "hi").await {
         fail(&format!("typing into the page: {e}"));
     }
-    if let Err(e) = with_view(any, ws, cx, pane, |v| v.compose("日", "日本")) {
-        fail(&format!("the input method: {e}"));
-    }
-    if let Err(e) = wait_value(any, ws, cx, pane, a, TYPED).await {
-        fail(&format!("typing into the page: {e}"));
-    }
-    println!("smoke: web input: keys and an input method composition typed {TYPED:?}");
+    // What the field then holds.
+    let typed = if cfg!(target_os = "macos") {
+        if let Err(e) = with_view(any, ws, cx, pane, |v| v.compose("日", "日本")) {
+            fail(&format!("the input method: {e}"));
+        }
+        if let Err(e) = wait_value(any, ws, cx, pane, a, TYPED).await {
+            fail(&format!("typing into the page: {e}"));
+        }
+        println!("smoke: web input: keys and an input method composition typed {TYPED:?}");
+        TYPED
+    } else {
+        println!("smoke: web input: keys typed \"hi\"");
+        #[cfg(target_os = "linux")]
+        println!(
+            "smoke: web input not run: an input method's composition: {}",
+            if forwarded(any, ws, cx, pane) {
+                "on Wayland the pane does not pass input methods on to the page yet"
+            } else {
+                "on X11 an input method composes in the page's own window, and the check has none to compose with"
+            }
+        );
+        "hi"
+    };
 
-    // Cmd+D from inside the page is Dreamer's own shortcut: it splits the
-    // page's pane, and the new pane has the keys. Closed again, the page
-    // has them back.
+    // Cmd+D (Ctrl+Shift+O on Linux) from inside the page is Dreamer's own
+    // shortcut: it splits the page's pane, and the new pane has the keys.
+    // Closed again, the page has them back.
     let panes_now = |w: &Workspace| -> Vec<u32> {
         w.current
             .as_ref()
             .map(|t| t.panes.iter().map(|p| p.id).collect())
             .unwrap_or_default()
     };
+    if let Some(why) = x11 {
+        for what in [
+            "a shortcut of Dreamer's from inside the page",
+            "the page has the keys again once the new pane is closed",
+            "select all in the page",
+        ] {
+            println!("smoke: web input not run: {what}: {why}");
+        }
+        hidden_page_gives_up_keys(any, ws, cx, pane).await;
+        return;
+    }
     let before = read(any, ws, cx, |w, _| panes_now(w)).unwrap_or_default();
     let split = move |w: &Workspace| panes_now(w).into_iter().find(|p| !before.contains(p));
-    press(any, ws, cx, pane, &[(KEY_D, "d", true)]).unwrap_or_else(|e| fail(&e));
+    press(any, ws, cx, pane, &[SPLIT]).unwrap_or_else(|e| fail(&e));
     let shown = split.clone();
     wait_long(
         any,
         ws,
         cx,
-        "a pane split off and focused by Cmd+D from the page",
+        "a pane split off and focused by the split shortcut from the page",
         Duration::from_secs(20),
         move |w, cx| {
             shown(w).is_some_and(|d| w.focused == Some(d) && w.panes.contains_key(&d))
@@ -1009,7 +1392,10 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
         },
     )
     .await;
-    println!("smoke: web input: Cmd+D in the page split its pane and focused the new one");
+    println!(
+        "smoke: web input: {} in the page split its pane and focused the new one",
+        SPLIT.name
+    );
     let _ = cx.update_window(any, |_, window, cx| {
         let _ = ws.update(cx, |w, cx| {
             w.run_command(crate::palette::Command::KillPane, None, window, cx);
@@ -1032,19 +1418,30 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
     // leaves alone.
     let selection = "(f => document.activeElement.id + ' ' + f.selectionStart + ',' + f.selectionEnd)\
                      (document.getElementById('a'))";
-    let n = TYPED.encode_utf16().count();
+    let n = typed.encode_utf16().count();
     let (caret, all) = (format!("a {n},{n}"), format!("a 0,{n}"));
     if let Err(e) = wait_value(any, ws, cx, pane, selection, &caret).await {
         fail(&format!("the field before select all: {e}"));
     }
-    press(any, ws, cx, pane, &[(KEY_A, "a", true)]).unwrap_or_else(|e| fail(&e));
+    press(any, ws, cx, pane, &[SELECT_ALL]).unwrap_or_else(|e| fail(&e));
     if let Err(e) = wait_value(any, ws, cx, pane, selection, &all).await {
         fail(&format!("select all in the page: {e}"));
     }
-    println!("smoke: web input: Cmd+A selected the whole field through Chromium's SelectAll");
+    println!(
+        "smoke: web input: {} selected the whole field through Chromium's SelectAll",
+        SELECT_ALL.name
+    );
+    hidden_page_gives_up_keys(any, ws, cx, pane).await;
+}
 
-    // Another tab while the page has the keys: the hidden page gives them
-    // up, so what is typed reaches the tab shown.
+/// Another tab while the page has the keys: the hidden page gives them
+/// up, so what is typed reaches the tab shown.
+async fn hidden_page_gives_up_keys(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+) {
     let Some(tab) = read(any, ws, cx, |w, _| w.active_window().map(|t| t.id)).flatten() else {
         fail("no tab shown");
     };
@@ -1767,16 +2164,17 @@ fn site() -> String {
         .unwrap_or_else(|| fail("no test site for the browser checks (DREAMER_SMOKE_WEB_SITE)"))
 }
 
-/// macOS virtual key codes the browser checks press.
-const KEY_L: u16 = 0x25;
-const KEY_R: u16 = 0x0F;
-const KEY_F: u16 = 0x03;
-const KEY_LEFT_BRACKET: u16 = 0x21;
-const KEY_RIGHT_BRACKET: u16 = 0x1E;
-const KEY_EQUAL: u16 = 0x18;
-const KEY_ZERO: u16 = 0x1D;
-const KEY_RETURN: u16 = 0x24;
-const KEY_ESCAPE: u16 = 0x35;
+/// The keys the browser checks press (macOS virtual key codes; Linux's
+/// as [`crate::keymap::BROWSER_SHORTCUTS`] has them).
+const ADDRESS: Key = shortcut(0x25, "l", "Cmd+L", "ctrl-shift-l", "Ctrl+Shift+L");
+const RELOAD: Key = shortcut(0x0F, "r", "Cmd+R", "ctrl-shift-r", "Ctrl+Shift+R");
+const FIND: Key = shortcut(0x03, "f", "Cmd+F", "ctrl-shift-f", "Ctrl+Shift+F");
+const BACK: Key = shortcut(0x21, "[", "Cmd+[", "alt-left", "Alt+Left");
+const FORWARD: Key = shortcut(0x1E, "]", "Cmd+]", "alt-right", "Alt+Right");
+const BIGGER: Key = shortcut(0x18, "=", "Cmd+=", "ctrl-=", "Ctrl+=");
+const ACTUAL: Key = shortcut(0x1D, "0", "Cmd+0", "ctrl-0", "Ctrl+0");
+const KEY_RETURN: Key = plain(0x24, "\r", "enter");
+const KEY_ESCAPE: Key = plain(0x35, "\u{1b}", "escape");
 
 /// Pane `pane`'s page: its title and its address.
 fn where_is(
@@ -1865,7 +2263,7 @@ async fn click_element(
     let Some((x, y)) = xy else {
         fail(&format!("no element {id} in the page: {at:?}"));
     };
-    if let Err(e) = with_view(any, ws, cx, pane, |v| v.click(x as f32, y as f32)) {
+    if let Err(e) = click(any, ws, cx, pane, x as f32, y as f32).await {
         // Another app took the keys (the user at the Mac): not this
         // check's to judge, as for typing.
         let key = cx
@@ -2172,8 +2570,34 @@ async fn browser(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
         "smoke: web browser: web.navigate loaded {login} in the pane, which set a session cookie"
     );
 
+    let why = no_input(any, ws, cx, pane).or_else(|| {
+        no_shortcuts(any, ws, cx, pane).map(|why| {
+            format!(
+                "{why}; the address bar, history, reload, find, and zoom are driven by them, and the checks after start from where they leave the page"
+            )
+        })
+    });
+    if let Some(why) = why {
+        for what in [
+            "the address bar, a typed address, and Enter",
+            "a click on a link",
+            "back and forward by key",
+            "back and forward by the mouse's side buttons",
+            "reload",
+            "find in the page",
+            "zoom",
+            "a download asks first",
+            "Save writes the download",
+            "Cancel at the prompt",
+            "Cancel while saving",
+            "a link that wants a new window",
+        ] {
+            println!("smoke: web browser not run: {what}: {why}");
+        }
+        return;
+    }
     // Focus the page, as a person would, so its keys are the browser's.
-    if let Err(e) = with_view(any, ws, cx, pane, |v| v.click(40.0, 40.0)) {
+    if let Err(e) = click(any, ws, cx, pane, 40.0, 40.0).await {
         fail(&format!("a click in the page: {e}"));
     }
     wait_long(
@@ -2188,12 +2612,12 @@ async fn browser(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
 
     // Cmd+L pulls the address bar down with the keys; an address typed
     // without a scheme, and Enter, loads it.
-    press(any, ws, cx, pane, &[(KEY_L, "l", true)]).unwrap_or_else(|e| fail(&e));
+    press(any, ws, cx, pane, &[ADDRESS]).unwrap_or_else(|e| fail(&e));
     wait_long(
         any,
         ws,
         cx,
-        "the address bar after Cmd+L, with the keys",
+        "the address bar after its shortcut, with the keys",
         TEN,
         move |w, cx| {
             bar_now(w, cx, pane, |b| b.address.is_some() && b.keys)
@@ -2212,7 +2636,7 @@ async fn browser(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
             }
         });
     });
-    press(any, ws, cx, pane, &[(KEY_RETURN, "\r", false)]).unwrap_or_else(|e| fail(&e));
+    press(any, ws, cx, pane, &[KEY_RETURN]).unwrap_or_else(|e| fail(&e));
     let first = wait_title(
         any,
         ws,
@@ -2226,7 +2650,8 @@ async fn browser(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
         fail("the address bar stayed after Enter");
     }
     println!(
-        "smoke: web browser: Cmd+L, {typed:?} typed, and Enter loaded http://{typed} ({first})"
+        "smoke: web browser: {}, {typed:?} typed, and Enter loaded http://{typed} ({first})",
+        ADDRESS.name
     );
 
     // A link.
@@ -2241,23 +2666,34 @@ async fn browser(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
     }
 
     // Back and forward by key, then by the mouse's side buttons.
-    press(any, ws, cx, pane, &[(KEY_LEFT_BRACKET, "[", true)]).unwrap_or_else(|e| fail(&e));
-    wait_title(any, ws, cx, pane, "browser a ", "Cmd+[").await;
-    press(any, ws, cx, pane, &[(KEY_RIGHT_BRACKET, "]", true)]).unwrap_or_else(|e| fail(&e));
-    wait_title(any, ws, cx, pane, "browser b", "Cmd+]").await;
-    println!("smoke: web browser: Cmd+[ went back and Cmd+] forward");
+    press(any, ws, cx, pane, &[BACK]).unwrap_or_else(|e| fail(&e));
+    wait_title(any, ws, cx, pane, "browser a ", BACK.name).await;
+    press(any, ws, cx, pane, &[FORWARD]).unwrap_or_else(|e| fail(&e));
+    wait_title(any, ws, cx, pane, "browser b", FORWARD.name).await;
+    println!(
+        "smoke: web browser: {} went back and {} forward",
+        BACK.name, FORWARD.name
+    );
+    let mut side_buttons = Ok(());
     for (back, title) in [(true, "browser a "), (false, "browser b")] {
-        if let Err(e) = with_view(any, ws, cx, pane, |v| v.click_side_button(40.0, 40.0, back)) {
-            fail(&format!("a mouse side button: {e}"));
+        side_buttons = click_side_button(any, ws, cx, pane, back).await;
+        match &side_buttons {
+            Ok(()) => drop(wait_title(any, ws, cx, pane, title, "a mouse side button").await),
+            Err(e) if cfg!(target_os = "macos") => fail(&format!("a mouse side button: {e}")),
+            Err(_) => break,
         }
-        wait_title(any, ws, cx, pane, title, "a mouse side button").await;
     }
-    println!("smoke: web browser: mouse buttons 4 and 5 went back and forward");
-    press(any, ws, cx, pane, &[(KEY_LEFT_BRACKET, "[", true)]).unwrap_or_else(|e| fail(&e));
+    match side_buttons {
+        Ok(()) => println!("smoke: web browser: mouse buttons 4 and 5 went back and forward"),
+        Err(why) => println!(
+            "smoke: web browser not run: back and forward by the mouse's side buttons: {why}"
+        ),
+    }
+    press(any, ws, cx, pane, &[BACK]).unwrap_or_else(|e| fail(&e));
     let before = wait_title(any, ws, cx, pane, "browser a ", "back to the first page").await;
 
     // Reload: the page loads again (the site counts its loads).
-    press(any, ws, cx, pane, &[(KEY_R, "r", true)]).unwrap_or_else(|e| fail(&e));
+    press(any, ws, cx, pane, &[RELOAD]).unwrap_or_else(|e| fail(&e));
     let deadline = Instant::now() + TEN;
     let reloaded = loop {
         let (now, _) = where_is(any, ws, cx, pane);
@@ -2265,22 +2701,28 @@ async fn browser(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
             break now;
         }
         if Instant::now() > deadline {
-            fail(&format!("Cmd+R did not load the page again ({now:?})"));
+            fail(&format!(
+                "{} did not load the page again ({now:?})",
+                RELOAD.name
+            ));
         }
         cx.background_executor()
             .timer(Duration::from_millis(50))
             .await;
     };
-    println!("smoke: web browser: Cmd+R loaded the page again ({before} -> {reloaded})");
+    println!(
+        "smoke: web browser: {} loaded the page again ({before} -> {reloaded})",
+        RELOAD.name
+    );
 
     // Find: Chromium highlights the matches; Esc ends it and the page has
     // the keys again.
-    press(any, ws, cx, pane, &[(KEY_F, "f", true)]).unwrap_or_else(|e| fail(&e));
+    press(any, ws, cx, pane, &[FIND]).unwrap_or_else(|e| fail(&e));
     wait_long(
         any,
         ws,
         cx,
-        "find in the page after Cmd+F, with the keys",
+        "find in the page after its shortcut, with the keys",
         TEN,
         move |w, cx| bar_now(w, cx, pane, |b| b.find.is_some() && b.keys),
     )
@@ -2307,7 +2749,7 @@ async fn browser(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
             .timer(Duration::from_millis(50))
             .await;
     };
-    press(any, ws, cx, pane, &[(KEY_ESCAPE, "\u{1b}", false)]).unwrap_or_else(|e| fail(&e));
+    press(any, ws, cx, pane, &[KEY_ESCAPE]).unwrap_or_else(|e| fail(&e));
     wait_long(
         any,
         ws,
@@ -2331,7 +2773,7 @@ async fn browser(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
     // Zoom in and back.
     let ratio = "String(devicePixelRatio)";
     let base = eval(any, ws, cx, pane, ratio).await;
-    press(any, ws, cx, pane, &[(KEY_EQUAL, "=", true)]).unwrap_or_else(|e| fail(&e));
+    press(any, ws, cx, pane, &[BIGGER]).unwrap_or_else(|e| fail(&e));
     let deadline = Instant::now() + TEN;
     loop {
         let now = eval(any, ws, cx, pane, ratio).await;
@@ -2347,20 +2789,24 @@ async fn browser(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asyn
         }
         if Instant::now() > deadline {
             fail(&format!(
-                "Cmd+= did not zoom the page ({base:?} -> {now:?})"
+                "{} did not zoom the page ({base:?} -> {now:?})",
+                BIGGER.name
             ));
         }
         cx.background_executor()
             .timer(Duration::from_millis(50))
             .await;
     }
-    press(any, ws, cx, pane, &[(KEY_ZERO, "0", true)]).unwrap_or_else(|e| fail(&e));
+    press(any, ws, cx, pane, &[ACTUAL]).unwrap_or_else(|e| fail(&e));
     if let Some(b) = base.as_ref().and_then(serde_json::Value::as_str)
         && let Err(e) = wait_value(any, ws, cx, pane, ratio, b).await
     {
-        fail(&format!("Cmd+0 did not zoom the page back: {e}"));
+        fail(&format!("{} did not zoom the page back: {e}", ACTUAL.name));
     }
-    println!("smoke: web browser: Cmd+= zoomed the page in and Cmd+0 back");
+    println!(
+        "smoke: web browser: {} zoomed the page in and {} back",
+        BIGGER.name, ACTUAL.name
+    );
 
     // A download asks first, in a row over the page; nothing is written
     // until Save.
@@ -3300,9 +3746,22 @@ pub(crate) async fn color(
     let Some((rect, _, _)) = read(any, &ws, cx, |w, cx| page(w, cx, pane)).flatten() else {
         fail("the color page has no place in the window");
     };
-    let window = with_view(any, &ws, cx, pane, web_engine::WebView::window_number)
-        .unwrap_or_else(|| fail("the color page's window has no number"));
+    let window = window_id(with_view(
+        any,
+        &ws,
+        cx,
+        pane,
+        web_engine::WebView::window_number,
+    ))
+    .unwrap_or_else(|| fail("the color page's window has no number"));
+    // Linux draws windows without color management: the screen is sRGB to
+    // every page and capture.
     let screen = with_view(any, &ws, cx, pane, web_engine::WebView::screen_color_space)
+        .or_else(|| {
+            cfg!(target_os = "linux")
+                .then(web_engine::ColorSpace::srgb)
+                .flatten()
+        })
         .unwrap_or_else(|| fail("the window's screen has no color space"));
     // Where the page shows beside the palette, live and as its snapshot.
     let palette_right = (window_w + PALETTE_WIDTH) / 2.0;
@@ -3403,7 +3862,11 @@ pub(crate) async fn color(
         hex(snap_srgb),
         hex(live_srgb)
     );
-    if !screen.is_wide_gamut() {
+    if cfg!(target_os = "linux") {
+        println!(
+            "smoke: web color not run: {m}: Display P3's red beyond sRGB: Linux draws windows without color management, so a page is drawn as sRGB whatever the display"
+        );
+    } else if !screen.is_wide_gamut() {
         println!(
             "smoke: web color not run: {m}: the display is not wide-gamut, so Display P3's red cannot show beyond sRGB"
         );

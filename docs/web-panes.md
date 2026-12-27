@@ -58,7 +58,10 @@ web panes yet.
 - **Focus.** Clicking the page focuses its pane, here and in tmux; keys
   then go to the page. Focusing another pane (a click, the palette, the
   find bar, tmux's prefix keys) takes the keys back, and
-  focusing the web pane again gives them to the page.
+  focusing the web pane again gives them to the page. On X11 (seen
+  under Xwayland) a click in the page does not focus its pane yet: the
+  page takes the click, and the keys stay where they were until the pane
+  is focused another way (#907).
 - **Input.** The mouse, the wheel, trackpad gestures, keys, and input
   methods go to Chromium as in Chrome. Dreamer's own shortcuts still
   work while a page
@@ -67,7 +70,11 @@ web panes yet.
   surface takes no input itself: the pane passes the mouse buttons, the
   pointer's moves, the wheel, and keys on to Chromium (a key of one of
   Dreamer's shortcuts stays Dreamer's). Input methods, a `<select>`'s
-  list, and drag and drop are not passed on there yet.
+  list, drag and drop, and the mouse's side buttons are not passed on
+  there yet (#907). On X11, where the page's own window takes the keys
+  from the X server, Dreamer's shortcuts are not passed on from a page
+  that has the keys yet (seen under Xwayland; #907): they work again
+  once another pane has the focus.
 - **Copy and paste.** In a page, Cmd+C, Cmd+X, Cmd+V, and Cmd+A
   (Ctrl+Shift+C, X, V, and A on Linux) are Chromium's own copy, cut,
   paste, and select all, so the clipboard, rich and HTML contents
@@ -175,7 +182,7 @@ something to show.
 | --- | --- | --- |
 | Address bar: show it, the address selected | Cmd+L | Ctrl+Shift+L |
 | Load what is typed, or hide the bar | Enter, Esc | Enter, Esc |
-| Back, forward | Cmd+[, Cmd+]; mouse buttons 4 and 5; a two-finger swipe | Alt+Left, Alt+Right; mouse buttons 4 and 5 |
+| Back, forward | Cmd+[, Cmd+]; mouse buttons 4 and 5; a two-finger swipe | Alt+Left, Alt+Right; mouse buttons 4 and 5 (not on Wayland yet, #907) |
 | Reload; stop a load | Cmd+R; Esc in the page | Ctrl+Shift+R; Esc in the page |
 | Find in the page (Enter next, Shift+Enter previous, Esc ends it) | Cmd+F | Ctrl+Shift+F |
 | Zoom the page in, out, back | Cmd+=, Cmd+-, Cmd+0 | Ctrl+=, Ctrl+-, Ctrl+0 |

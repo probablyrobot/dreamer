@@ -71,6 +71,14 @@ benchmarks, and the release process that do not change what Dreamer does.
   and a crate's `rust-toolchain.toml` and `.cargo/config.toml` count
   among the sources a build is checked against. The docs say what a page
   may use: memory, workers, package size, and how a module starts (#798).
+- The Linux desktop gate runs the web smoke the macOS gate runs, on
+  Wayland and on X11, where it captured one page before: Dreamer Web
+  added the five ways, a page moved with its pane, input in the page, a
+  web app, the browser, an agent's page tools, a page that ends or stops
+  responding, pages through a host, and `web.color`. Each group of checks
+  is reported by itself, and a check that cannot be made on a backend is
+  printed as not run with its reason. `cargo xtask web smoke [--x11]`
+  runs it alone on Linux (#903).
 - The frame around the focused pane no longer covers the edge of the
   pane's last column. It was the pane's border: it moved the rows a pixel
   right and down and was painted over their last pixel column, so a
