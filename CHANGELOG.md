@@ -195,6 +195,10 @@ Internal:
   that failed in a guest says what it wrote last there. The input smoke
   that runs out of time names the step it was waiting for, and the
   workspace stage builds `dreamer-termapp` itself (#871).
+- The test of the gate keeping a command's last lines no longer expects
+  a line of standard error to come after the lines of standard output.
+  The two are read apart, and the test failed once in the Linux job when
+  the error line came first and was dropped as the oldest (#871).
 - The test of a subscriber that stops reading waits for the end of the
   output before it reads. It waited for a marker that the typed command
   line itself showed, so now and then it read along with the output,
