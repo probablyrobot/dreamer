@@ -59,6 +59,11 @@ gpui::actions!(
         CommandPalette,
         /// Show only the focused pane, or all of them again.
         ZoomPane,
+        /// Focus the pane on that side of the focused one.
+        PaneLeft,
+        PaneRight,
+        PaneUp,
+        PaneDown,
         ToggleSidebar,
         /// Find in the focused pane's history and screen.
         Find,
@@ -144,6 +149,10 @@ pub(crate) const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Paste, Some("cmd-v"), Some("ctrl-shift-v")),
     shortcut!(CommandPalette, Some("cmd-shift-p"), Some("ctrl-shift-p")),
     shortcut!(ZoomPane, Some("cmd-shift-enter"), Some("ctrl-shift-enter")),
+    shortcut!(PaneLeft, Some("alt-cmd-left"), Some("ctrl-shift-left")),
+    shortcut!(PaneRight, Some("alt-cmd-right"), Some("ctrl-shift-right")),
+    shortcut!(PaneUp, Some("alt-cmd-up"), Some("ctrl-shift-up")),
+    shortcut!(PaneDown, Some("alt-cmd-down"), Some("ctrl-shift-down")),
     shortcut!(ToggleSidebar, Some("cmd-shift-s"), Some("ctrl-shift-s")),
     shortcut!(Find, Some("cmd-f"), Some("ctrl-shift-f")),
     shortcut!(FontBigger, Some("cmd-="), None),
@@ -201,6 +210,10 @@ pub(crate) fn shortcut_label(action: &dyn gpui::Action) -> Option<String> {
         "enter" => "Return".to_owned(),
         "pagedown" => "PageDown".to_owned(),
         "pageup" => "PageUp".to_owned(),
+        "left" => "←".to_owned(),
+        "right" => "→".to_owned(),
+        "up" => "↑".to_owned(),
+        "down" => "↓".to_owned(),
         k => k.to_uppercase(),
     };
     Some(if cfg!(target_os = "macos") {
@@ -278,6 +291,11 @@ fn menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Next Tab", NextTab),
             MenuItem::action("Previous Tab", PreviousTab),
+            MenuItem::separator(),
+            MenuItem::action("Pane to the Left", PaneLeft),
+            MenuItem::action("Pane to the Right", PaneRight),
+            MenuItem::action("Pane Above", PaneUp),
+            MenuItem::action("Pane Below", PaneDown),
             MenuItem::separator(),
             MenuItem::action("Next Host", NextPlace),
             MenuItem::action("Previous Host", PreviousPlace),
@@ -444,6 +462,44 @@ mod tests {
             command(sidebar, true).as_deref(),
             Some("dreamer::ToggleSidebar")
         );
+        // The pane beside is reached from a page, the browser, and any
+        // other pane alike.
+        let moves = if cfg!(target_os = "macos") {
+            [
+                "alt-cmd-left",
+                "alt-cmd-right",
+                "alt-cmd-up",
+                "alt-cmd-down",
+            ]
+        } else {
+            [
+                "ctrl-shift-left",
+                "ctrl-shift-right",
+                "ctrl-shift-up",
+                "ctrl-shift-down",
+            ]
+        };
+        let browser = format!("{WEB_PANE} {BROWSER}");
+        for (keys, action) in moves.into_iter().zip([
+            "dreamer::PaneLeft",
+            "dreamer::PaneRight",
+            "dreamer::PaneUp",
+            "dreamer::PaneDown",
+        ]) {
+            for context in ["", WEB_PANE, browser.as_str()] {
+                assert_eq!(in_context(keys, context).as_deref(), Some(action), "{keys}");
+            }
+        }
+        // The arrows alone, and with one modifier, stay the program's.
+        for keys in [
+            "left",
+            "shift-left",
+            "ctrl-left",
+            "alt-left",
+            "ctrl-alt-left",
+        ] {
+            assert_eq!(command(keys, false), None, "{keys}");
+        }
         // The edit shortcuts become Chromium's edit commands there.
         for (keys, action) in [
             (copy, "dreamer::Copy"),
@@ -579,6 +635,12 @@ mod tests {
             assert_eq!(label, "⇧⌘D");
         } else {
             assert_eq!(label, "Ctrl+Shift+E");
+        }
+        let label = shortcut_label(&PaneLeft).expect("pane left");
+        if cfg!(target_os = "macos") {
+            assert_eq!(label, "⌥⌘←");
+        } else {
+            assert_eq!(label, "Ctrl+Shift+←");
         }
         assert_eq!(shortcut_label(&About), None);
     }

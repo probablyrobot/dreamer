@@ -46,6 +46,8 @@ pub(crate) struct Live {
     pub pinned_in_navigation: bool,
     /// `window.pane_gap`: what is drawn between neighbouring panes.
     pub pane_gap: workspace_config::PaneGap,
+    /// `window.prefix_hint`: the keys listed a moment after the prefix.
+    pub prefix_hint: bool,
     /// Dreamer Web: whether it is offered, and where it downloads from.
     pub web: workspace_config::WebSettings,
     /// `web.downloads.folder` as written, if set.
@@ -129,6 +131,7 @@ pub(crate) fn apply(cx: &mut App, settings: &Settings, themes: Vec<&'static Sche
         decorations,
         pinned_in_navigation: settings.window.pinned_in_navigation,
         pane_gap: settings.window.pane_gap,
+        prefix_hint: settings.window.prefix_hint,
         web: settings.web.clone(),
         downloads: settings.web.downloads.folder.clone(),
         scheme: settings.scheme(),

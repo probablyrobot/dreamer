@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 96;
+pub const PROTOCOL_MINOR: u32 = 97;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -4116,6 +4116,21 @@ pub struct KeyOptions {
     /// The keys of tmux's prefix table whose bindings ask a question first (command-prompt, confirm-before), as tmux names them. See tmux.prefix_key.
     #[prost(string, repeated, tag = "5")]
     pub asking: Vec<String>,
+    /// The keys of tmux's prefix table bound to the everyday commands, in the table's order. A key the user bound to one of them is here under the user's key, and a key the user unbound is not here. Empty from a daemon older than API 1.97. Since API 1.97.
+    #[prost(message, repeated, tag = "6")]
+    pub everyday: Vec<EverydayKey>,
+}
+
+/// One key of tmux's prefix table and the everyday command it runs. Since API 1.97.
+#[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EverydayKey {
+    /// The key, as tmux names it (z, Left, C-o).
+    #[prost(string, tag = "1")]
+    pub key: String,
+    /// What the key does: pane-left, pane-right, pane-up, pane-down (select-pane -L and so on), zoom (resize-pane -Z), new-window, split-right (split-window -h), split-down (split-window), close-pane (kill-pane, asked first or not), rename-window, or copy-mode. A binding of several commands is what its first one is. Later versions may name more.
+    #[prost(string, tag = "2")]
+    pub action: String,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, Serialize, Deserialize)]
@@ -7257,7 +7272,7 @@ pub const METHODS: &[MethodInfo] = &[
         params: "KeyOptionsParams",
         result: "KeyOptions",
         mutation: false,
-        doc: "tmux's prefix, prefix2, mode-keys, and mode-style.",
+        doc: "tmux's prefix, prefix2, mode-keys, and mode-style, and the keys of its prefix table that ask a question or run an everyday command.",
     },
     MethodInfo {
         name: "tmux.prefix_key",
@@ -10196,7 +10211,7 @@ pub trait Service: Sync {
         &self,
         params: TmuxBufferListParams,
     ) -> impl ::core::future::Future<Output = Result<TmuxBufferList, RpcError>> + Send;
-    /// tmux's prefix, prefix2, mode-keys, and mode-style.
+    /// tmux's prefix, prefix2, mode-keys, and mode-style, and the keys of its prefix table that ask a question or run an everyday command.
     fn tmux_key_options(
         &self,
         params: KeyOptionsParams,

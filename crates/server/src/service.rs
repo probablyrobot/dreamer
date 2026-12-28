@@ -1076,6 +1076,14 @@ impl api::Service for DaemonService {
             mode_keys: o.mode_keys,
             mode_style: o.mode_style,
             asking: o.asking,
+            everyday: o
+                .everyday
+                .into_iter()
+                .map(|(key, action)| api::EverydayKey {
+                    key,
+                    action: action.into(),
+                })
+                .collect(),
         })
     }
 

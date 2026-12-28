@@ -921,6 +921,8 @@ impl WebPane {
                 return false;
             }
             self.prefixed = true;
+            // After a pause the label says what the next key can do.
+            prefix::pressed(cx);
             // The next key is tmux's: the page must not have it.
             self.release_focus();
             cx.notify();
@@ -2164,7 +2166,7 @@ impl WebPane {
 
     /// The browser's strip: the address bar or the find field, and the
     /// status line.
-    fn strip(&self, window: &Window) -> Option<gpui::Div> {
+    fn strip(&self, window: &Window, cx: &Context<Self>) -> Option<gpui::Div> {
         if !self.bar.shown() && !self.prefixed && self.ask.is_none() {
             return None;
         }
@@ -2229,7 +2231,11 @@ impl WebPane {
                 .px_1()
                 .bg(c(t.accent))
                 .text_color(c(t.background))
-                .child("prefix")
+                // And, after a pause, what it can do.
+                .child(
+                    self.tmux_via(cx)
+                        .map_or_else(|| "prefix".to_owned(), |via| crate::prefix::label(&via)),
+                )
         });
         let note = note
             .filter(|(s, _)| !s.is_empty())
@@ -2593,7 +2599,7 @@ impl Render for WebPane {
         } else {
             base
         };
-        base.children(self.strip(window))
+        base.children(self.strip(window, cx))
             .children(self.download_row(window, cx))
             .child(page)
     }

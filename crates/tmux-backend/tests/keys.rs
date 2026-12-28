@@ -60,8 +60,46 @@ async fn the_users_prefix_and_mode_keys_are_read_and_left_alone() {
             asking: ["$", "&", "'", ",", ".", "/", ":", "T", "f", "x"]
                 .map(String::from)
                 .to_vec(),
+            // The everyday keys of tmux's default table.
+            everyday: [
+                ("\"", "split-down"),
+                ("%", "split-right"),
+                (",", "rename-window"),
+                ("[", "copy-mode"),
+                ("c", "new-window"),
+                ("x", "close-pane"),
+                ("z", "zoom"),
+                ("Up", "pane-up"),
+                ("Down", "pane-down"),
+                ("Left", "pane-left"),
+                ("Right", "pane-right"),
+            ]
+            .map(|(k, a)| (k.to_owned(), a))
+            .to_vec(),
         }
     );
+    // A key the user bound shows under the user's key, and a key the user
+    // unbound is gone; nothing else in the table moves.
+    for args in [
+        &["bind-key", "|", "split-window", "-h"][..],
+        &["unbind-key", "%"],
+        &["bind-key", "h", "select-pane", "-L"],
+        &["unbind-key", "z"],
+    ] {
+        server.run_checked(args).expect("binding");
+    }
+    let everyday = ops::key_options(&conn).await.expect("options").everyday;
+    let keys_of = |action: &str| -> Vec<&str> {
+        everyday
+            .iter()
+            .filter(|(_, a)| *a == action)
+            .map(|(k, _)| k.as_str())
+            .collect()
+    };
+    assert_eq!(keys_of("split-right"), ["|"]);
+    assert_eq!(keys_of("pane-left"), ["h", "Left"]);
+    assert_eq!(keys_of("zoom"), [""; 0]);
+    assert_eq!(keys_of("split-down"), ["\""]);
     // Following a change: read again.
     server
         .run_checked(&["set-option", "-gw", "mode-keys", "emacs"])

@@ -311,7 +311,7 @@ pub const SCHEMA: &[Key] = &[
         path: "window.pinned_in_navigation",
         kind: "bool",
         default: "false",
-        doc: "Whether the desktop's next-pane command visits pinned panes. By default it skips them; a click still focuses one.",
+        doc: "Whether the desktop's next-pane command, and its shortcuts for the pane on a side, visit pinned panes. By default they skip them; a click still focuses one.",
         example: "true",
         live: true,
     },
@@ -321,6 +321,14 @@ pub const SCHEMA: &[Key] = &[
         default: "2",
         doc: "What the desktop leaves between neighbouring panes: pixels from 0 to 64 (never more than a cell), or cell for the whole cell tmux leaves there, with every pane on the cell grid. Only the desktop's drawing changes; tmux's layout and what plain tmux clients show stay as they are.",
         example: "6",
+        live: true,
+    },
+    Key {
+        path: "window.prefix_hint",
+        kind: "bool",
+        default: "true",
+        doc: "Whether the prefix label, half a second after tmux's prefix is pressed, lists what the next key can do: the keys your tmux server has for moving between panes, zoom, a new tab, the splits, closing a pane, renaming, and copy mode. false keeps the label alone.",
+        example: "false",
         live: true,
     },
     Key {
