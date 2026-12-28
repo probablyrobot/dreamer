@@ -351,6 +351,15 @@ configuration directories:
   gate. Last, a new tab opened while the page has the keys takes them:
   the hidden page no longer has the window's keyboard focus. Each passed
   input check is a `smoke: web input:` line, and the gate wants all six;
+- then tmux's prefix, pressed inside the page (the isolated tmux has
+  tmux's default, Ctrl+B): the prefix alone leaves the pane awaiting a
+  key, its page without the keys; `z` zooms the pane and the page has
+  the keys again; the prefix and `z` without a pause unzoom it; the
+  prefix twice gives the page one Ctrl+B, the only key the page saw of
+  all those (its `keydown` events are recorded, and its field is
+  unchanged); and the prefix and the arrow toward the shell pane focus
+  that pane. Each passed check is a `smoke: web prefix:` line, and the
+  gate wants all four;
 - then an [app page](web-panes.md#app-pages): the example web app
   (`examples/apps/panes-web`), granted `tmux.topology`, opens beside the
   shell pane. Its page lists the panes through the bridge, and a call

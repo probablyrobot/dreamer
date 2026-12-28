@@ -364,6 +364,14 @@ pub const SCHEMA: &[Key] = &[
         live: false,
     },
     Key {
+        path: "web.tmux_prefix",
+        kind: "bool",
+        default: "true",
+        doc: "Whether tmux's prefix is Dreamer's while a web page has the keys. true: the prefix and the key after it do what they do in a terminal pane (prefix z zooms the pane, prefix and an arrow moves to another), and the prefix pressed twice gives the page one prefix key. false: a web pane leaves the prefix to its page, like any other key.",
+        example: "false",
+        live: true,
+    },
+    Key {
         path: "env.autosave",
         kind: "bool",
         default: "true",

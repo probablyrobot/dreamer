@@ -273,9 +273,10 @@ impl Surface {
         key_code: u16,
         chars: &str,
         command: bool,
+        control: bool,
     ) -> Result<(), String> {
         // SAFETY: CEF's live view or null; main thread.
-        unsafe { appkit::press_key(view(browser), key_code, chars, command) }
+        unsafe { appkit::press_key(view(browser), key_code, chars, command, control) }
     }
 
     pub(super) fn click(&self, browser: &Browser, x: f32, y: f32) -> Result<(), String> {

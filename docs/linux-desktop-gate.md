@@ -67,16 +67,16 @@ on Linux, and before a release.
    gate runs ([desktop-internals.md](desktop-internals.md#web-pane-check)),
    with Linux's shortcuts: Dreamer Web added the five ways
    (`--smoke-web-install`), a page drawn and moved with its pane, input
-   in the page, a web app, the browser, an agent's page tools, a
+   in the page, tmux's prefix from inside the page, a web app, the browser, an agent's page tools, a
    WebAssembly page, a page that ends or stops responding, pages through
    a host, and `web.color`. On X11 the page is Chromium's own child
    window, and the smoke moves the pointer and presses buttons and keys
    through the X server's XTEST extension; on Wayland the page is a
    subsurface the compositor draws, and the mouse and keys are given to
    Dreamer's window, which passes them on. Each group of checks is a run
-   of its own (`web install`, `web page`, `web input`, `web app`,
-   `web browser`, `web inspect`, `web wasm`, `web recovery`, `web host`,
-   `web color`), printed with the number of checks that passed. A check
+   of its own (`web install`, `web page`, `web input`, `web prefix`,
+   `web app`, `web browser`, `web inspect`, `web wasm`, `web recovery`,
+   `web host`, `web color`), printed with the number of checks that passed. A check
    that cannot be made on a backend is printed under its group as
    `NOT RUN:` with what it is and why, and is in the group's output in
    the report; it does not fail the gate. These are not made:
@@ -84,9 +84,9 @@ on Linux, and before a release.
      red beyond sRGB (Linux draws windows without color management);
    - on Wayland, back and forward by the mouse's side buttons, which the
      pane does not pass on to the page;
-   - on X11, Dreamer's shortcuts from inside a page, which are not
-     passed on from the page's own window, and with them the browser's
-     checks, which are driven by those shortcuts; a click in the page
+   - on X11, Dreamer's shortcuts and tmux's prefix from inside a page,
+     which are not passed on from the page's own window, and with them
+     the browser's checks, which are driven by those shortcuts; a click in the page
      focusing its pane, when the X server's keyboard focus stays with
      Dreamer's window after the click (the pane is then focused as a
      click on a pane does, and typing is still checked); and a frozen

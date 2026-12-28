@@ -346,6 +346,7 @@ impl Surface {
         _key_code: u16,
         _chars: &str,
         _command: bool,
+        _control: bool,
     ) -> Result<(), String> {
         Err(format!("key presses: {NOT_YET}"))
     }
