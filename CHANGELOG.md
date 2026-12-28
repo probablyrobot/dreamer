@@ -11,24 +11,7 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
-- Moving between panes needs no tmux. Cmd-Alt and an arrow (Ctrl-Shift
-  and an arrow on Linux) focuses the pane on that side of the focused
-  one, here and in tmux, from a terminal pane, an app pane, and a web
-  pane, and in a host's window. The four commands are in the Window menu
-  and the palette ("Focus the pane to the left" and so on). Of several
-  panes on one side the one focused last is taken; at the window's edge
-  nothing moves (tmux's own prefix and an arrow wraps around); from a
-  zoomed pane the pane on that side is focused and the zoom ends. On
-  Linux a program in a pane no longer gets Ctrl-Shift with an arrow.
-  The `prefix` label that shows after tmux's prefix lists, half a second
-  later, what the next key can do: the arrows move, `z` zoom, `c` new
-  tab, `%` and `"` split, `x` close, `,` rename, `[` copy mode. The keys
-  are the tmux server's own (the host's in a host's window), so a key
-  you bound shows as yours and a command you unbound is left out; a key
-  pressed sooner shows nothing new, and `window.prefix_hint: false`
-  turns the list off. `tmux.key_options` names those keys in `everyday`
-  (API 1.97); a host with an older daemon keeps the plain label.
-  Nothing is added to tmux's key tables or your configuration (#920).
+## 0.31.0 (2026-12-28)
 
 - A Dreamer window follows the tmux server's key tables, as a tmux
   client does. A key bound without a prefix (`bind-key -n`) runs its
@@ -54,6 +37,60 @@ benchmarks, and the release process that do not change what Dreamer does.
   prefix's. The API is 1.98: `KeyOptions.root`, `PrefixKey.table` and `repeating`,
   and `PrefixKeyResult.table`, `repeat_ms`, `unbound` and `active_pane`
   (#921).
+- `dream keys` switches Dreamer's own tmux server to a well-known key
+  scheme, and back to your own, in the sessions that are running.
+  `dream keys use NAME` applies one of four: `oh-my-tmux`, `sensible` and
+  `pain-control`, which are fetched from their projects' repositories on
+  GitHub the first time (over HTTPS with your `git`, at the newest
+  version tag or the default branch's head, the commit recorded and
+  shown, after saying what will be run), and `zellij`, a tmux
+  configuration with modes entered by a key, shipped with Dreamer.
+  Before a scheme is applied the daemon records the server's key tables,
+  options, hooks and the names in its environment; `dream keys own` puts
+  exactly that back and says so, or lists what differs. The record is
+  made once, before the first scheme, and kept until you are on your own
+  keys again, so going back works after the daemon or the tmux server
+  was started again, after a scheme's files were deleted, and after a
+  scheme failed half way (which goes back by itself); with the record
+  lost, the server is set from tmux's defaults and `tmux.conf`, and the
+  command says so. The choice is kept across server and daemon starts,
+  and `dream keys update` fetches newer versions only when asked. Only Dreamer's own server is ever
+  changed: with `tmux.server: default` the command refuses, and
+  `tmux.conf` is never rewritten. In a Dreamer window a scheme's keys
+  work after the prefix, one key at a time; keys bound without a prefix,
+  repeating keys and modes work in a plain tmux client until the desktop
+  follows key tables. See docs/key-schemes.md. (#921)
+- Moving between panes needs no tmux. Cmd-Alt and an arrow (Ctrl-Shift
+  and an arrow on Linux) focuses the pane on that side of the focused
+  one, here and in tmux, from a terminal pane, an app pane, and a web
+  pane, and in a host's window. The four commands are in the Window menu
+  and the palette ("Focus the pane to the left" and so on). Of several
+  panes on one side the one focused last is taken; at the window's edge
+  nothing moves (tmux's own prefix and an arrow wraps around); from a
+  zoomed pane the pane on that side is focused and the zoom ends. On
+  Linux a program in a pane no longer gets Ctrl-Shift with an arrow.
+  The `prefix` label that shows after tmux's prefix lists, half a second
+  later, what the next key can do: the arrows move, `z` zoom, `c` new
+  tab, `%` and `"` split, `x` close, `,` rename, `[` copy mode. The keys
+  are the tmux server's own (the host's in a host's window), so a key
+  you bound shows as yours and a command you unbound is left out; a key
+  pressed sooner shows nothing new, and `window.prefix_hint: false`
+  turns the list off. `tmux.key_options` names those keys in `everyday`
+  (API 1.97); a host with an older daemon keeps the plain label.
+  Nothing is added to tmux's key tables or your configuration (#920).
+- tmux's prefix works while a web page has the keys. The prefix of the
+  pane's tmux server (the host's in a host's window) is Dreamer's there,
+  as its own shortcuts are, and the key after it runs tmux's binding as
+  in a terminal pane: prefix `z` zooms the web pane, prefix and an arrow
+  moves to the pane on that side, and a binding that asks (prefix `x`)
+  is asked in a strip over the page. A `prefix` label shows there while
+  the key is awaited. The prefix twice gives the page one prefix key,
+  and prefix `]` types tmux's newest buffer into the page's focused
+  field; prefix `[` and `=` say that a page has no copy mode and no
+  buffer list. `web.tmux_prefix: false` leaves the prefix to pages. On
+  macOS the prefix must be pressed with Control (tmux's default is); on
+  X11 a page still keeps every key (#907). An installed Dreamer Web is
+  replaced by this update (#919).
 - An agent's grant holds on a remote host as it does on this machine,
   and reaches only the hosts it names. A call that `dream mcp` or an app
   forwards to a host (`hosts.call`) now travels with the caller's grant,
@@ -87,42 +124,6 @@ benchmarks, and the release process that do not change what Dreamer does.
   `dream web ps`, and what an image preview needs on Linux. They no
   longer say that `dream config schema` lists a pinned pane's keys
   (#922).
-- `dream keys` switches Dreamer's own tmux server to a well-known key
-  scheme, and back to your own, in the sessions that are running.
-  `dream keys use NAME` applies one of four: `oh-my-tmux`, `sensible` and
-  `pain-control`, which are fetched from their projects' repositories on
-  GitHub the first time (over HTTPS with your `git`, at the newest
-  version tag or the default branch's head, the commit recorded and
-  shown, after saying what will be run), and `zellij`, a tmux
-  configuration with modes entered by a key, shipped with Dreamer.
-  Before a scheme is applied the daemon records the server's key tables,
-  options, hooks and the names in its environment; `dream keys own` puts
-  exactly that back and says so, or lists what differs. The record is
-  made once, before the first scheme, and kept until you are on your own
-  keys again, so going back works after the daemon or the tmux server
-  was started again, after a scheme's files were deleted, and after a
-  scheme failed half way (which goes back by itself); with the record
-  lost, the server is set from tmux's defaults and `tmux.conf`, and the
-  command says so. The choice is kept across server and daemon starts,
-  and `dream keys update` fetches newer versions only when asked. Only Dreamer's own server is ever
-  changed: with `tmux.server: default` the command refuses, and
-  `tmux.conf` is never rewritten. In a Dreamer window a scheme's keys
-  work after the prefix, one key at a time; keys bound without a prefix,
-  repeating keys and modes work in a plain tmux client until the desktop
-  follows key tables. See docs/key-schemes.md. (#921)
-- tmux's prefix works while a web page has the keys. The prefix of the
-  pane's tmux server (the host's in a host's window) is Dreamer's there,
-  as its own shortcuts are, and the key after it runs tmux's binding as
-  in a terminal pane: prefix `z` zooms the web pane, prefix and an arrow
-  moves to the pane on that side, and a binding that asks (prefix `x`)
-  is asked in a strip over the page. A `prefix` label shows there while
-  the key is awaited. The prefix twice gives the page one prefix key,
-  and prefix `]` types tmux's newest buffer into the page's focused
-  field; prefix `[` and `=` say that a page has no copy mode and no
-  buffer list. `web.tmux_prefix: false` leaves the prefix to pages. On
-  macOS the prefix must be pressed with Control (tmux's default is); on
-  X11 a page still keeps every key (#907). An installed Dreamer Web is
-  replaced by this update (#919).
 
 Internal:
 
