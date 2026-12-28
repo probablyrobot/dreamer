@@ -178,6 +178,31 @@ repository into the user's configuration. `dream workspace save` writes
 the current session as a workspace file, and `dream workspace restore`
 brings saved ones back.
 
+## Key schemes
+
+A key scheme is a well-known set of tmux keys for Dreamer's own tmux
+server. Do not edit `tmux.conf` to get one.
+
+| Command | What it does |
+| --- | --- |
+| `dream keys list` | The schemes (`oh-my-tmux`, `sensible`, `pain-control`, `zellij`), which is in use, and the commit of each downloaded one |
+| `dream keys use NAME` | Switch to the scheme now, in every running session |
+| `dream keys own` | Back to the user's own keys, options and hooks, as recorded before the first scheme |
+| `dream keys update [NAME]` | Fetch the newest version of the downloaded schemes |
+| `dream keys status` | What is in use, and what the daemon last did |
+
+- Only Dreamer's own tmux server (`tmux -L dreamer`) is changed. The
+  user's default tmux server and `~/.tmux.conf` are never touched, and
+  with `tmux.server: default` the command refuses.
+- `oh-my-tmux`, `sensible` and `pain-control` are other projects'
+  configuration: `use` fetches it from GitHub the first time and runs it
+  on this machine. Run `dream keys use NAME` only when the user asked for
+  that scheme, and `dream keys update` only when they asked for an
+  update. `zellij` ships with Dreamer.
+- In a Dreamer window a scheme's keys work after the prefix, one key at
+  a time. Keys bound without a prefix, repeating keys and modes (all of
+  `zellij`) work only in `tmux -L dreamer attach` for now; tell the user.
+
 ## Rules
 
 - **Secrets never go in these files.** For an API provider, `key` is

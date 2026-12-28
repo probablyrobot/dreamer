@@ -191,6 +191,14 @@ reason a typed command was refused.
   A binding that opens tmux's copy mode (prefix PageUp) opens Dreamer's
   instead.
 
+- **A key scheme** ([`dream keys`](key-schemes.md)) changes the
+  server's bindings, and the same rules hold for it: the prefix and one
+  key reach a scheme's bindings. A key bound without a prefix
+  (`bind -n`) goes to the program and not to tmux, a repeating key
+  (`bind -r`) acts once for each prefix, and a mode entered by a key (a
+  key table) is not followed. Those work in a plain tmux client
+  attached to Dreamer's server (`tmux -L dreamer attach`).
+
 ### In a host's window
 
 A window that shows a host reached over SSH has the same layer, on the

@@ -84,11 +84,17 @@ pub async fn run(state: Arc<State>, seen: Option<Stamp>) {
             crate::env_api::changed(&state);
         }
         // Dreamer's own tmux server reads its configuration file again
-        // when the file is saved.
+        // when the file is saved, and the key scheme in use is applied
+        // after it.
         let now = stamp_conf(&conf);
         if now != tmux_conf {
             tmux_conf = now;
-            state.endpoint_config.apply_config().await;
+            crate::keys::settle(
+                &state.endpoint_config,
+                &state.keys,
+                crate::keys::Why::Configured,
+            )
+            .await;
         }
         let now = stamp_packages(&dir);
         if now != packages {

@@ -2006,6 +2006,7 @@ dependencies = [
  "dreamer-terminal-ghostty",
  "dreamer-tmux-protocol",
  "dreamer-workspace-config",
+ "serde",
  "serde_json",
  "tokio",
 ]

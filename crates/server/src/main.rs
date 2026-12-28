@@ -34,6 +34,7 @@ mod install;
 mod instances;
 mod jobs;
 mod jsonrpc;
+mod keys;
 mod leases;
 mod log;
 mod memories;
@@ -400,6 +401,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
             apps: apps::Apps::default(),
             instances: instances::Instances::default(),
             captures: captures::Captures::default(),
+            keys: keys::Keys::default(),
             // Epochs must never repeat across daemon restarts: a client
             // resuming with an old epoch must not replay a new mirror.
             epochs: (started_unix_ms * 1000).into(),
@@ -426,6 +428,7 @@ fn run(args: Args) -> Result<ExitCode, String> {
         collectors::start_all(&state).await;
         tokio::spawn(jobs::watch(state.clone()));
         tokio::spawn(config_watch::run(state.clone(), config_seen));
+        tokio::spawn(keys::watch(state.clone()));
         tokio::spawn(config_watch::refresh_catalog());
         tokio::spawn(tiers::run(state.clone()));
         // A harness whose reports stopped before it ended: the user is

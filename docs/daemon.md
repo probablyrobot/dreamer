@@ -49,7 +49,10 @@ daemon attaches, and never again. It reads `tmux.conf` in Dreamer's
 configuration directory, which Dreamer writes with settings tuned for it
 when missing (or what `tmux.config` names; see
 [settings.md](settings.md#tmux-server)); the daemon reads that file into
-the server again when it attaches and whenever the file is saved. `tmux -L dreamer attach` (or
+the server again when it attaches and whenever the file is saved. A
+[key scheme](key-schemes.md) chosen with `dream keys` is applied after
+it; while one is applied and the file is as it was, attaching does not
+read the file again. `tmux -L dreamer attach` (or
 `ls`) reaches Dreamer's sessions from any terminal.
 
 To drive another server, give `-L NAME` (`-L default` is your default tmux

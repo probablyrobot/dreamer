@@ -709,6 +709,20 @@ You may use git in the directory yourself at any time. A save stops,
 changing nothing, while no branch is checked out or a merge or rebase is
 under way.
 
+## Key schemes
+
+| Command | What it does |
+| --- | --- |
+| `dream keys` (or `dream keys list`) | The key schemes (`oh-my-tmux`, `sensible`, `pain-control`, `zellij`): which is in use, and for each downloaded one the tag and commit |
+| `dream keys use NAME` | Switch Dreamer's own tmux server to the scheme now, in every running session. The first time, a scheme from another project is fetched from its repository on GitHub, after saying what will be run and from where. Refused when Dreamer drives a tmux server that is not its own |
+| `dream keys own` | Put back your own key tables, options and hooks, exactly as they were before a scheme was applied. Exits 1 and lists what differs if the server is not as recorded |
+| `dream keys update [NAME]` | Fetch the newest version of the downloaded schemes, or of one. A scheme in use is applied again when its commit changed |
+| `dream keys status` | What is in use and from which commit, and what the daemon last did about it |
+
+The daemon applies the choice; with no daemon running it is kept and
+applied when Dreamer starts. See [key schemes](key-schemes.md), which
+also says which of a scheme's keys work in a Dreamer window today.
+
 ## Updating
 
 | Command | What it does |
