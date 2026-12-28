@@ -207,23 +207,53 @@ tmux server.
 
 ## In a Dreamer window, and in a plain tmux client
 
-Dreamer's desktop sends keys to panes as bytes and handles tmux's prefix
-itself ([input](input.md#tmuxs-prefix-and-copy-mode)). Today that reaches
-a scheme's bindings for **the prefix and one key**. So:
+Dreamer's desktop sends keys to panes as bytes and follows the tmux
+server's key tables itself ([input](input.md#tmuxs-prefix-and-copy-mode)):
+the prefix and the key after it, keys bound without a prefix, repeating
+keys, and modes entered by a key. So a scheme's keys work in a Dreamer
+window as they do in a tmux client:
 
 | | In a Dreamer window | In `tmux -L dreamer attach` |
 | --- | --- | --- |
 | A key after the prefix (`oh-my-tmux`: prefix `-`, `_`, `h`, Tab, `m`; `sensible`: prefix Ctrl-p, Ctrl-n; `pain-control`: prefix `\|`, `-`, `h` `j` `k` `l`) | Works | Works |
-| A changed prefix (`oh-my-tmux` adds Ctrl-a as a second one) | Works; the desktop reads the prefix again when its window becomes active and after each prefix key | Works |
-| A repeating key (`bind -r`: `pain-control` and `oh-my-tmux` prefix `H` `J` `K` `L`) | Acts once for each prefix | Repeats |
-| A key bound without a prefix (`bind -n`: every key that enters a mode in `zellij`, and its Alt keys; `oh-my-tmux` Ctrl-l) | Does not reach tmux: the key goes to the program | Works |
-| A mode entered by a key (the key tables of `zellij`) | Does not work | Works |
+| A changed prefix (`oh-my-tmux` adds Ctrl-a as a second one) | Works; the desktop reads the prefix again when its window becomes active, after each key that went to tmux, and while you type | Works |
+| A repeating key (`bind -r`: `pain-control` prefix `H` `J` `K` `L`, `<`, `>`; `oh-my-tmux` prefix `H` `J` `K` `L`, `h` `j` `k` `l`, Ctrl-h, Ctrl-l; under every scheme tmux's own, prefix and an arrow among them) | Repeats: after the prefix and the key, the repeating keys alone act again for tmux's `repeat-time` (500 ms; `oh-my-tmux` sets 600) | Repeats |
+| A key bound without a prefix (`bind -n`: every key that enters a mode in `zellij`, and its Alt keys; `oh-my-tmux` Ctrl-l) | Runs its binding; the program is not sent the key | Works |
+| A mode entered by a key (the key tables of `zellij`; the other three have none) | Holds until a key leaves it; its name (`zellij-pane`, `zellij-tab`, ...) shows in the pane that has the keys | Works |
 | tmux's status line (the theme of `oh-my-tmux`, the mode's keys of `zellij`) | Not drawn | Drawn |
 
+What differs in a Dreamer window, scheme by scheme:
+
+- **`zellij`:** every mode and every Alt key works. The second status
+  line with the keys of the mode is not drawn; the pane shows the
+  mode's name. Ctrl-s opens Dreamer's copy mode in place of tmux's.
+  Ctrl-q, `c` in pane mode and `r` in tab mode ask their question in the
+  pane. In session mode, `d` detaches nothing (Dreamer's window is not a
+  tmux client to detach) and `w` opens a chooser tmux would draw, which
+  is closed again with a notice. Locked (Ctrl-g) gives every key but
+  Ctrl-g and your prefix to the program, as in tmux.
+- **`oh-my-tmux`:** Ctrl-l is its one key without a prefix. Its
+  binding sends Ctrl-l on to the program, waits 0.2 seconds, and clears
+  tmux's history of the pane; keys typed in that time wait for it and
+  then arrive in order. Dreamer keeps its own scrollback, which tmux's
+  `clear-history` does not clear. Prefix Enter opens Dreamer's copy
+  mode. A key of its that opens a tmux menu or a mode tmux draws says
+  so in a notice, as any such key does.
+- **`sensible`** binds keys after the prefix only, none of them
+  repeating; all work.
+- **`pain-control`** binds keys after the prefix only. Prefix `<` and
+  `>` move the window left and right and repeat; they replace tmux's
+  own bindings of those keys, which open menus Dreamer does not draw.
+- **In an app pane** a binding that asks is not asked, and **in a web
+  pane** the page has the keys: the prefix and one key after it work
+  there, a key bound without a prefix is the page's, a repeating key
+  acts once, and a mode is not entered from a page.
+
 Prefix `[`, `]` and `=` stay Dreamer's own in a Dreamer window whatever
-the scheme binds there. In a Dreamer window the `zellij` scheme
-therefore changes nothing you can see yet; all of it works in a plain
-tmux client attached to Dreamer's server.
+the scheme binds there. `tmux.key_tables: false`
+([settings](settings.md#tmux-server)) keeps a Dreamer window to the
+prefix and one key after it; a scheme's other keys then work only in a
+plain tmux client attached to Dreamer's server.
 
 ## Files
 

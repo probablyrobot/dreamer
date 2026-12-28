@@ -428,6 +428,14 @@ pub const SCHEMA: &[Key] = &[
         live: false,
     },
     Key {
+        path: "tmux.key_tables",
+        kind: "bool",
+        default: "true",
+        doc: "Whether a Dreamer window follows the tmux server's key tables as a tmux client does: a key bound without a prefix (bind-key -n) runs its binding instead of reaching the program, a repeating key (bind-key -r) repeats without the prefix for tmux's repeat-time, and a mode entered by a key (switch-client -T) holds until it is left, its name showing where the prefix label does. tmux's own defaults bind no key without a prefix, so this takes keys from programs only when your configuration or a key scheme binds some. false keeps to the prefix and one key after it.",
+        example: "false",
+        live: true,
+    },
+    Key {
         path: "render.frames",
         kind: "off | on | always",
         default: "on",

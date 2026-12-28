@@ -95,6 +95,7 @@ tmux:
   server: dreamer                        # dreamer (default, Dreamer's own), default (yours), or a socket name
   # server_path: ~/.tmux-work.sock       # or a socket path, instead of server
   config: none                           # optional; what Dreamer's own server reads: none, or a file
+  key_tables: true                       # default; follow tmux's keys bound without a prefix, repeating keys, and modes
 web:
   component: ask                         # ask (default), auto, or never
   url: https://example.com/dreamer-web/  # optional; default: the release
@@ -604,6 +605,18 @@ one client to each ([daemon.md](daemon.md#control-clients)). Any other
 name is `tmux -L NAME`; `tmux.server_path` is `tmux -S PATH`. The `-L`
 and `--tmux-socket-path` options come first. The daemon reads this when it
 starts: after a change, `dream shutdown` and start Dreamer again.
+
+`tmux.key_tables` says whether a Dreamer window follows the server's
+key tables as a tmux client does ([input](input.md#keys-without-a-prefix-repeating-keys-and-modes)):
+a key bound without a prefix (`bind-key -n`) runs its binding instead of
+reaching the program, a repeating key (`bind-key -r`) repeats without
+the prefix for tmux's `repeat-time`, and a mode entered by a key
+(`switch-client -T`) holds until it is left. It is on by default. tmux's
+own defaults bind no key without a prefix, so it takes keys from
+programs only when your tmux configuration or a
+[key scheme](key-schemes.md) binds some. `false` keeps to the prefix and
+one key after it. The change applies at once, in every window, on the
+local server and on hosts.
 
 `tmux.config` is what Dreamer's own server reads. By default
 (`dreamer`) it is `tmux.conf` in Dreamer's configuration directory, next

@@ -199,9 +199,14 @@ server. Do not edit `tmux.conf` to get one.
   on this machine. Run `dream keys use NAME` only when the user asked for
   that scheme, and `dream keys update` only when they asked for an
   update. `zellij` ships with Dreamer.
-- In a Dreamer window a scheme's keys work after the prefix, one key at
-  a time. Keys bound without a prefix, repeating keys and modes (all of
-  `zellij`) work only in `tmux -L dreamer attach` for now; tell the user.
+- In a Dreamer window a scheme's keys work as in a tmux client: after
+  the prefix, without a prefix, repeating, and in modes (all of
+  `zellij`); the mode's name shows in the pane. tmux's status line is
+  not drawn, so `zellij`'s line of the mode's keys shows only in
+  `tmux -L dreamer attach`. `tmux.key_tables: false` in `dreamer.yaml`
+  turns the keys without a prefix, the repeating and the modes off; if
+  a scheme takes a key the user's program needs, say so and offer that
+  or `dream keys own`.
 
 ## Rules
 

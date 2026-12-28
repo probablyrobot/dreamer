@@ -1847,6 +1847,45 @@ async fn the_prefix_in_a_hosts_window_is_the_hosts_and_its_keys_run_there() {
     );
     assert_eq!(windows(&two.near), near_before);
 
+    // The host's key tables are the host's too: a key it binds without a
+    // prefix enters a mode there, whose key runs there, and the local
+    // tmux binds none of it.
+    for bind in [
+        vec!["bind-key", "-n", "F7", "switch-client", "-T", "far"],
+        vec![
+            "bind-key",
+            "-T",
+            "far",
+            "w",
+            "new-window",
+            "-d",
+            "-n",
+            "in the mode",
+        ],
+    ] {
+        two.far.run_checked(&bind).expect("bind");
+    }
+    let far = keys.key_options(&host).await.expect("the host's options");
+    assert_eq!(far.root, ["F7"]);
+    let near = keys.key_options(&local).await.expect("local options");
+    assert_eq!(near.root, Vec::<String>::new());
+    let entered = keys
+        .typed_key(&host, pane, "F7".into(), Some(("root".into(), false)), None)
+        .await
+        .expect("F7");
+    assert_eq!(entered.table.as_deref(), Some("far"));
+    let left = keys
+        .typed_key(&host, pane, "w".into(), Some(("far".into(), false)), None)
+        .await
+        .expect("w");
+    assert_eq!(left.table, None);
+    assert!(
+        windows(&two.far).contains(&"in the mode".to_owned()),
+        "{:?}",
+        windows(&two.far)
+    );
+    assert_eq!(windows(&two.near), near_before);
+
     // Copy mode's copy and prefix ]: the host's buffers, not the local ones.
     keys.write(&host, "copied on the host".into());
     let deadline = Instant::now() + Duration::from_secs(10);

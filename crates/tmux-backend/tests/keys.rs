@@ -3,7 +3,7 @@
 //! here is isolated; nothing touches the user's tmux.
 
 use domain::TmuxPaneId;
-use tmux_backend::ops::{self, KeyOptions};
+use tmux_backend::ops::{self, KeyOptions, KeyTable};
 use tmux_backend::server::tmux_program;
 use tmux_backend::{Connection, ConnectionConfig, Socket, TmuxServer};
 
@@ -76,6 +76,9 @@ async fn the_users_prefix_and_mode_keys_are_read_and_left_alone() {
             ]
             .map(|(k, a)| (k.to_owned(), a))
             .to_vec(),
+            // tmux's defaults bind only the mouse without a prefix: no
+            // key is taken from the programs.
+            root: Vec::new(),
         }
     );
     // A key the user bound shows under the user's key, and a key the user
@@ -100,6 +103,18 @@ async fn the_users_prefix_and_mode_keys_are_read_and_left_alone() {
     assert_eq!(keys_of("pane-left"), ["h", "Left"]);
     assert_eq!(keys_of("zoom"), [""; 0]);
     assert_eq!(keys_of("split-down"), ["\""]);
+    // A key the user binds without a prefix is listed, the mouse never.
+    for bind in [
+        ["bind-key", "-n", "M-n", "new-window"],
+        ["bind-key", "-n", "C-MouseDown1Pane", "display-message"],
+        ["bind-key", "-n", "Any", "display-message"],
+    ] {
+        server.run_checked(&bind).expect("bind");
+    }
+    assert_eq!(
+        ops::key_options(&conn).await.expect("options").root,
+        ["M-n"]
+    );
     // Following a change: read again.
     server
         .run_checked(&["set-option", "-gw", "mode-keys", "emacs"])
@@ -395,4 +410,267 @@ async fn no_default_prefix_key_fails_or_waits() {
         assert!(asked.contains(&k), "prefix {k} should ask: {asked:?}");
     }
     assert_eq!(clients(&server), 0);
+}
+
+/// What the pane's program was sent, as its terminal echoed it.
+fn typed(server: &TmuxServer) -> String {
+    server
+        .run_checked(&["capture-pane", "-p", "-t", "main:"])
+        .expect("capture")
+        .trim()
+        .to_owned()
+}
+
+const ROOT: KeyTable<'static> = KeyTable {
+    table: Some("root"),
+    repeating: false,
+};
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_bound_without_a_prefix_runs_and_any_other_key_is_the_programs() {
+    let server = TmuxServer::start(80, 24, "cat").expect("tmux");
+    let cfg = config(&server);
+    let pane = TmuxPaneId(pane_of(&server, "main:"));
+    server
+        .run_checked(&["bind-key", "-n", "x", "new-window", "-d", "-n", "made"])
+        .expect("bind");
+    // The bound key runs its binding, and the program is not sent it.
+    let out = ops::typed_key(&cfg, pane, "x", ROOT, None)
+        .await
+        .expect("x");
+    assert!(!out.unbound && out.table.is_none(), "{out:?}");
+    assert_eq!(windows(&server).len(), 2);
+    // A key with no binding is not typed: it comes back as the
+    // program's, and nothing ran.
+    let out = ops::typed_key(&cfg, pane, "y", ROOT, None)
+        .await
+        .expect("y");
+    assert!(out.unbound, "{out:?}");
+    assert_eq!(windows(&server).len(), 2);
+    assert_eq!(typed(&server), "");
+    // The binding acted where the key was typed, and said where that
+    // leaves the person.
+    assert_eq!(out.active, None);
+    server
+        .run_checked(&["split-window", "-d", "-t", "main:", "cat"])
+        .expect("split");
+    server
+        .run_checked(&["bind-key", "-n", "M-j", "select-pane", "-D"])
+        .expect("bind");
+    let out = ops::typed_key(&cfg, pane, "M-j", ROOT, None)
+        .await
+        .expect("M-j");
+    let below = pane_of(&server, "main:");
+    assert_ne!(below, pane.0);
+    assert_eq!(out.active, Some(TmuxPaneId(below)));
+    assert_eq!(clients(&server), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeating_binding_repeats_without_the_prefix_for_its_time() {
+    use std::time::Duration;
+    let server = TmuxServer::start(80, 24, "cat").expect("tmux");
+    let cfg = config(&server);
+    let pane = TmuxPaneId(pane_of(&server, "main:"));
+    let made = || windows(&server).len() - 1;
+    server
+        .run_checked(&["bind-key", "-r", "F5", "new-window", "-d"])
+        .expect("bind");
+    server
+        .run_checked(&["bind-key", "F6", "new-window", "-d"])
+        .expect("bind");
+    server
+        .run_checked(&["set-option", "-g", "repeat-time", "700"])
+        .expect("repeat-time");
+    // After the prefix: it runs, and says the table holds for a time.
+    let out = ops::prefix_key(&cfg, pane, "F5", None).await.expect("F5");
+    assert_eq!(
+        (out.table.as_deref(), out.repeat),
+        (Some("prefix"), Some(Duration::from_millis(700)))
+    );
+    assert_eq!(made(), 1);
+    // Within that time the key alone runs again, and again.
+    let again = KeyTable {
+        table: Some("prefix"),
+        repeating: true,
+    };
+    for n in 2..4 {
+        let out = ops::typed_key(&cfg, pane, "F5", again, None)
+            .await
+            .expect("F5 again");
+        assert_eq!(
+            (out.table.as_deref(), out.repeat),
+            (Some("prefix"), Some(Duration::from_millis(700)))
+        );
+        assert_eq!(made(), n);
+    }
+    // A key of the table that does not repeat ends it: it is looked up
+    // without the prefix, where nothing binds it, so it is the program's.
+    let out = ops::typed_key(&cfg, pane, "F6", again, None)
+        .await
+        .expect("F6");
+    assert!(out.unbound && out.table.is_none(), "{out:?}");
+    assert_eq!(made(), 3);
+    // The prefix starts over.
+    let out = ops::typed_key(&cfg, pane, "C-b", again, None)
+        .await
+        .expect("prefix");
+    assert_eq!((out.table.as_deref(), out.repeat), (Some("prefix"), None));
+    // A binding that does not repeat leaves no table behind.
+    let out = ops::prefix_key(&cfg, pane, "F6", None).await.expect("F6");
+    assert_eq!((out.table, out.repeat), (None, None));
+    // `repeat-time 0` turns repeating off, as in tmux.
+    server
+        .run_checked(&["set-option", "-g", "repeat-time", "0"])
+        .expect("repeat-time");
+    let out = ops::prefix_key(&cfg, pane, "F5", None).await.expect("F5");
+    assert_eq!((out.table, out.repeat), (None, None));
+    assert_eq!(typed(&server), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mode_entered_by_a_key_holds_until_it_is_left() {
+    let server = TmuxServer::start(80, 24, "cat").expect("tmux");
+    let cfg = config(&server);
+    let pane = TmuxPaneId(pane_of(&server, "main:"));
+    for bind in [
+        vec!["bind-key", "-n", "C-p", "switch-client", "-T", "panes"],
+        // Acts and stays in the mode.
+        vec![
+            "bind-key",
+            "-T",
+            "panes",
+            "n",
+            "new-window",
+            "-d",
+            "\\;",
+            "switch-client",
+            "-T",
+            "panes",
+        ],
+        // Acts and leaves it.
+        vec![
+            "bind-key",
+            "-T",
+            "panes",
+            "x",
+            "new-window",
+            "-d",
+            "-n",
+            "last",
+        ],
+        vec![
+            "bind-key",
+            "-T",
+            "panes",
+            "Escape",
+            "switch-client",
+            "-T",
+            "root",
+        ],
+        vec![
+            "bind-key",
+            "-T",
+            "panes",
+            "c",
+            "command-prompt",
+            "-p",
+            "Name:",
+            "rename-window '%%'",
+        ],
+    ] {
+        server.run_checked(&bind).expect("bind");
+    }
+    let key = |k: &'static str, table: &'static str| {
+        let cfg = cfg.clone();
+        async move {
+            let at = KeyTable {
+                table: Some(table),
+                repeating: false,
+            };
+            ops::typed_key(&cfg, pane, k, at, None).await.expect(k)
+        }
+    };
+    // The key enters the mode: the next key is looked up in its table.
+    assert_eq!(key("C-p", "root").await.table.as_deref(), Some("panes"));
+    // A key of the mode runs and the mode holds, time after time.
+    for n in 2..5 {
+        assert_eq!(key("n", "panes").await.table.as_deref(), Some("panes"));
+        assert_eq!(windows(&server).len(), n);
+    }
+    // Its exit key leaves it.
+    assert_eq!(key("Escape", "panes").await.table, None);
+    // So does a key that acts and does not come back.
+    assert_eq!(key("x", "panes").await.table, None);
+    assert!(windows(&server).contains(&"main:last".to_owned()));
+    // And a key the mode does not bind: tmux drops it and leaves the
+    // mode. It is not the program's.
+    let out = key("q", "panes").await;
+    assert!(out.table.is_none() && !out.unbound, "{out:?}");
+    // One the mode does not bind and the root table does runs there.
+    assert_eq!(key("C-p", "panes").await.table.as_deref(), Some("panes"));
+    // The prefix comes before the mode.
+    assert_eq!(key("C-b", "panes").await.table.as_deref(), Some("prefix"));
+    // A binding of the mode that asks is asked, and runs with the answer.
+    let q = key("c", "panes").await.prompt.expect("asks");
+    assert_eq!(q.label, "Name: ");
+    let at = KeyTable {
+        table: Some("panes"),
+        repeating: false,
+    };
+    ops::typed_key(&cfg, pane, "c", at, Some("named"))
+        .await
+        .expect("answered");
+    assert!(windows(&server).contains(&"main:named".to_owned()));
+    // None of the mode's keys reached the program.
+    assert_eq!(typed(&server), "");
+    assert_eq!(clients(&server), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_with_its_own_default_table_is_followed() {
+    let server = TmuxServer::start(80, 24, "cat").expect("tmux");
+    let cfg = config(&server);
+    let pane = TmuxPaneId(pane_of(&server, "main:"));
+    // A lock, as the zellij scheme has it: the session's table is
+    // another until the same key again.
+    for bind in [
+        vec!["bind-key", "-n", "C-g", "set-option", "key-table", "locked"],
+        vec![
+            "bind-key",
+            "-T",
+            "locked",
+            "C-g",
+            "set-option",
+            "-u",
+            "key-table",
+        ],
+        vec!["bind-key", "-T", "locked", "F7", "new-window", "-d"],
+        vec!["bind-key", "-n", "M-n", "new-window", "-d"],
+    ] {
+        server.run_checked(&bind).expect("bind");
+    }
+    let conn = connect(&server).await;
+    let key = |k: &'static str| {
+        let cfg = cfg.clone();
+        async move { ops::typed_key(&cfg, pane, k, ROOT, None).await.expect(k) }
+    };
+    let bound = || async {
+        let mut keys = ops::key_options(&conn).await.expect("options").root;
+        keys.sort();
+        keys
+    };
+    assert!(key("C-g").await.table.is_none());
+    // Locked: a key of the root table is the program's again, and the
+    // keys of the session's table are the ones bound without a prefix.
+    assert!(key("M-n").await.unbound);
+    assert_eq!(windows(&server).len(), 1);
+    assert_eq!(bound().await, ["C-g", "F7"]);
+    assert!(!key("F7").await.unbound);
+    assert_eq!(windows(&server).len(), 2);
+    // Unlocked by the same key.
+    assert!(!key("C-g").await.unbound);
+    assert!(!key("M-n").await.unbound);
+    assert_eq!(windows(&server).len(), 3);
+    assert_eq!(bound().await, ["C-g", "M-n"]);
 }

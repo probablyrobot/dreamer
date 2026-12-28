@@ -724,8 +724,8 @@ impl AppPanel {
         .detach();
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.tmux_key(ev, cx) {
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tmux_key(ev, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -761,39 +761,62 @@ impl AppPanel {
     /// tmux's prefix in an app pane, as in a terminal pane: the key after
     /// it runs tmux's binding for it (prefix and an arrow selects the
     /// next pane), and `]` pastes tmux's newest buffer into the focused
-    /// input. True when the key was the layer's.
-    fn tmux_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let (Some((pane, _)), Some(b)) = (self.pane.as_ref(), crate::TMUX_BUFFERS.get()) else {
+    /// input. A key the server binds without a prefix, and the keys of a
+    /// mode such a key entered, are tmux's here too. True when the key
+    /// was the layer's.
+    fn tmux_key(&mut self, ev: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) -> bool {
+        use crate::prefix::{self, Turn};
+        let (Some((pane, _)), Some(_)) = (self.pane.as_ref(), crate::TMUX_BUFFERS.get()) else {
             return false;
         };
         let Some(key) = crate::tmux_keys::from_keystroke(&ev.keystroke) else {
             return false;
         };
-        let via = self.via.clone();
-        if !self.prefixed {
-            crate::prefix::ensure(cx, &via);
-            if crate::prefix::is_prefix(&via, &key) {
-                self.prefixed = true;
-                crate::prefix::pressed(cx);
-                cx.notify();
-                return true;
-            }
-            return false;
+        let (via, pane) = (self.via.clone(), *pane);
+        // A key typed before this one is at tmux: this one waits for its
+        // answer, and is given to the window again then.
+        if prefix::hold(&via, window, &ev.keystroke) {
+            return true;
         }
-        self.prefixed = false;
-        crate::prefix::refresh(cx, &via);
+        let (table, press) = if self.prefixed {
+            self.prefixed = false;
+            prefix::refresh(cx, &via);
+            (None, None)
+        } else {
+            prefix::ensure(cx, &via);
+            match prefix::turn(&via, &key) {
+                Turn::Pass => return false,
+                Turn::Prefix => {
+                    self.prefixed = true;
+                    prefix::pressed(cx);
+                    cx.notify();
+                    return true;
+                }
+                Turn::AfterPrefix => (None, None),
+                Turn::Table(table, repeating) => (
+                    Some((table, repeating)),
+                    Some(((window.window_handle(), ev.keystroke.clone()), key)),
+                ),
+            }
+        };
         cx.notify();
-        if key.text() == Some(']') {
+        if table.is_none() && key.text() == Some(']') {
             self.paste_tmux_buffer(cx);
             return true;
         }
-        let (pane, name) = (*pane, key.tmux_name());
-        cx.spawn(async move |_, _| {
-            // A mode tmux opens (copy mode, a chooser) is closed by the
-            // daemon: an app pane has no terminal to show it in.
-            let _ = b.prefix_key(&via, pane, name, None).await;
-        })
-        .detach();
+        // A mode tmux opens (copy mode, a chooser) is closed by the
+        // daemon: an app pane has no terminal to show it in. A binding
+        // that asks is not asked here.
+        prefix::type_key(
+            cx,
+            &via,
+            pane,
+            key.tmux_name(),
+            table,
+            None,
+            press,
+            |_, _, _| {},
+        );
         true
     }
 
@@ -908,12 +931,14 @@ impl EntityInputHandler for AppPanel {
         &mut self,
         _: Option<std::ops::Range<usize>>,
         text: &str,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.preedit = None;
-        // The key after tmux's prefix is never typed into the app.
-        if !self.prefixed {
+        // The key after tmux's prefix is never typed into the app, nor
+        // are a mode's; while a key is at tmux, text waits its turn.
+        let tmuxs = self.pane.is_some() && crate::prefix::takes_text(&self.via, window, text);
+        if !self.prefixed && !tmuxs {
             self.lines = None;
             self.typed(text);
         }
@@ -1473,7 +1498,17 @@ impl AppPanel {
                 .underline()
                 .child(text)
         });
-        let prefix = self.prefixed.then(|| {
+        // tmux's prefix was pressed, or a key entered a mode (a tmux key
+        // table) and this pane has the keys.
+        // After a pause the prefix label says what the next key can do.
+        let label = if self.prefixed {
+            Some(crate::prefix::label(&self.via))
+        } else if self.pane.is_some() && self.focus.is_focused(window_) {
+            crate::prefix::mode(&self.via)
+        } else {
+            None
+        };
+        let prefix = label.map(|label| {
             div()
                 .absolute()
                 .bottom_0()
@@ -1482,8 +1517,7 @@ impl AppPanel {
                 .bg(c(t.accent))
                 .text_color(c(t.background))
                 .max_w_full()
-                // And, after a pause, what the next key can do.
-                .child(crate::prefix::label(&self.via))
+                .child(label)
         });
         let root = div()
             .id("app-panel")

@@ -3112,7 +3112,11 @@ impl Workspace {
             self.recent.truncate(RECENT_PANES);
         }
         report(pane, true, cx);
+        // Keys belong to the pane they are typed on again.
+        crate::prefix::focus_moved(&self.via);
         if let Some(web) = pane.and_then(|p| self.panes.get(&p)?.web_pane()) {
+            // A page has the keys: a mode of tmux's ends here.
+            crate::prefix::leave(&self.via);
             web.read(cx).take_focus();
         }
         if let Some(view) = pane.and_then(|p| self.panes.get(&p)) {

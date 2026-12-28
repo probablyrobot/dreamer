@@ -1051,6 +1051,11 @@ pub struct KeyOptions {
     /// (see [`everyday`]). A key the user bound to one of them is here
     /// under the user's key; a key the user unbound is not here.
     pub everyday: Vec<(String, &'static str)>,
+    /// The keys bound without a prefix, as tmux names them: those of the
+    /// `root` table, or of the table a session's `key-table` names in its
+    /// place. Mouse keys and `Any` are left out. tmux's defaults bind
+    /// none.
+    pub root: Vec<String>,
 }
 
 fn show_global(name: &'static str, window: bool) -> TmuxCommand {
@@ -1059,7 +1064,8 @@ fn show_global(name: &'static str, window: bool) -> TmuxCommand {
     cmd.flag("-q").flag("-v").arg(name)
 }
 
-/// Read the global `prefix`, `prefix2`, `mode-keys`, and `mode-style`.
+/// Read the global `prefix`, `prefix2`, `mode-keys`, and `mode-style`,
+/// and which keys the prefix table asks with and the default tables bind.
 pub async fn key_options(conn: &Connection) -> Result<KeyOptions, CommandError> {
     let r = conn
         .execute(
@@ -1091,6 +1097,7 @@ pub async fn key_options(conn: &Connection) -> Result<KeyOptions, CommandError> 
             Some((key, everyday(&command)?))
         })
         .collect();
+    let root = default_table_keys(conn).await;
     Ok(KeyOptions {
         prefix: line(0),
         prefix2: line(1),
@@ -1098,7 +1105,69 @@ pub async fn key_options(conn: &Connection) -> Result<KeyOptions, CommandError> 
         mode_style: line(3),
         asking,
         everyday,
+        root,
     })
+}
+
+/// The keyboard keys bound in the tables keys are looked up in without a
+/// prefix: `root`, or what a session's `key-table` names in its place.
+/// Empty when tmux cannot say.
+async fn default_table_keys(conn: &Connection) -> Vec<String> {
+    let lines = |r: Result<Vec<tmux_protocol::Response>, CommandError>| -> Vec<String> {
+        r.ok()
+            .and_then(|r| r.into_iter().next())
+            .map(|r| {
+                r.body
+                    .iter()
+                    .map(|l| String::from_utf8_lossy(l).into_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut tables = lines(
+        conn.execute(TmuxCommand::new("list-sessions").opt_format("-F", "#{key-table}"))
+            .await,
+    );
+    tables.retain(|t| !t.is_empty());
+    tables.sort();
+    tables.dedup();
+    if tables.is_empty() {
+        tables.push("root".into());
+    }
+    let mut keys = Vec::new();
+    for table in tables {
+        let listed = lines(
+            conn.execute(TmuxCommand::new("list-keys").opt("-T", table))
+                .await,
+        );
+        for key in listed.iter().filter_map(|l| bound_key(l)) {
+            if !is_mouse_key(&key) && key != "Any" && !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
+
+/// Whether a tmux key name is a mouse key (`MouseDown1Pane`,
+/// `M-WheelUpStatus`, `DoubleClick1Pane`), whatever its modifiers.
+fn is_mouse_key(name: &str) -> bool {
+    let mut base = name;
+    while let Some(rest) = ["C-", "M-", "S-"].iter().find_map(|m| base.strip_prefix(m)) {
+        if rest.is_empty() {
+            break;
+        }
+        base = rest;
+    }
+    [
+        "Mouse",
+        "Wheel",
+        "SecondClick",
+        "DoubleClick",
+        "TripleClick",
+    ]
+    .iter()
+    .any(|m| base.starts_with(m))
 }
 
 /// One of tmux's paste buffers, without its text.
@@ -1166,6 +1235,31 @@ pub struct PrefixOutcome {
     /// What tmux said while the binding ran (a `display-message`, or why
     /// a command typed at the prompt was refused).
     pub message: Option<String>,
+    /// The key table the next key is looked up in, when the binding left
+    /// the client in one (`switch-client -T`, or a repeating binding,
+    /// which keeps its table). `None` in the session's default table.
+    pub table: Option<String>,
+    /// The binding repeats (`bind-key -r`): for this long, further keys
+    /// are looked up in [`Self::table`] and the repeating ones run.
+    pub repeat: Option<Duration>,
+    /// The key has no binding where it was looked up, and was not typed:
+    /// it is the program's.
+    pub unbound: bool,
+    /// The active pane of the session's window once the binding ran,
+    /// while the client is still on the session it was typed on.
+    pub active: Option<TmuxPaneId>,
+}
+
+/// Where a key is looked up when it is typed (see [`typed_key`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyTable<'a> {
+    /// The key table: `root` for the session's default table, or a table
+    /// a binding switched to. `None` types the prefix first.
+    pub table: Option<&'a str>,
+    /// The key follows a repeating binding within its time: one that
+    /// does not repeat in `table` is looked up in the default table, as
+    /// tmux does.
+    pub repeating: bool,
 }
 
 /// What a binding asks before it runs.
@@ -1456,6 +1550,30 @@ pub async fn prefix_key(
     key: &str,
     answer: Option<&str>,
 ) -> Result<PrefixOutcome, String> {
+    typed_key(config, target, key, KeyTable::default(), answer).await
+}
+
+/// Type `key` on pane `target` as [`prefix_key`] does, looked up where
+/// `at` says: after the prefix, in the session's default table (a key
+/// bound without a prefix), or in a key table an earlier binding left the
+/// person in. tmux keeps that table on the client that typed the key, and
+/// the client here lives for one key; so the outcome names the table
+/// ([`PrefixOutcome::table`], [`PrefixOutcome::repeat`]) and the caller
+/// gives it back with the next key. The client is then put in the table
+/// with `switch-client -T` and the key typed, so tmux looks it up and
+/// runs it, and leaves the table for a key it does not bind, as it does
+/// for a person.
+///
+/// A key with no binding in the default table is not typed
+/// ([`PrefixOutcome::unbound`]): it belongs to the program, and the
+/// caller sends it there.
+pub async fn typed_key(
+    config: &crate::ConnectionConfig,
+    target: TmuxPaneId,
+    key: &str,
+    at: KeyTable<'_>,
+    answer: Option<&str>,
+) -> Result<PrefixOutcome, String> {
     let mut config = config.clone();
     config.session = pane(target);
     config.new_session_args = None;
@@ -1470,7 +1588,7 @@ pub async fn prefix_key(
     // says to this client is kept.
     let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let listen = tokio::spawn(listen(events, said.clone()));
-    let result = type_prefix_key(&conn, &config, key, answer).await;
+    let result = type_prefix_key(&conn, &config, key, at, answer).await;
     drop(conn);
     // The client's end is the last thing said: wait for it, briefly.
     let _ = tokio::time::timeout(Duration::from_millis(500), listen).await;
@@ -1525,37 +1643,134 @@ async fn listen(
     }
 }
 
+/// The line `list-keys` prints for `key` in `table`, or for the table's
+/// `Any` key, which tmux runs for a key with no binding of its own.
+async fn bound_line(conn: &Connection, table: &str, key: &str) -> Option<String> {
+    for key in [key, "Any"] {
+        let line = conn
+            .execute(
+                TmuxCommand::new("list-keys")
+                    .opt("-T", table.to_owned())
+                    .arg(key.to_owned()),
+            )
+            .await
+            .ok()
+            .and_then(|r| r.first().map(first_line))
+            .filter(|l| !l.is_empty());
+        if line.is_some() {
+            return line;
+        }
+    }
+    None
+}
+
+/// Whether a line of `list-keys` is a repeating binding (`bind-key -r`).
+fn repeats(line: &str) -> bool {
+    let all = words(line);
+    all.strip_prefix(&["bind-key".to_owned()])
+        .is_some_and(|rest| flags(rest, "NT").0.contains('r'))
+}
+
 async fn type_prefix_key(
     conn: &Connection,
     config: &crate::ConnectionConfig,
     key: &str,
+    at: KeyTable<'_>,
     answer: Option<&str>,
 ) -> Result<PrefixOutcome, String> {
+    let show = |format: &'static str| {
+        TmuxCommand::new("display-message")
+            .flag("-p")
+            .format(format)
+    };
     let r = conn
         .execute(
             Batch::new()
                 .push(show_global("prefix", false))
-                .push(show_global("prefix2", false)),
+                .push(show_global("prefix2", false))
+                // A client starts in its session's default key table.
+                .push(show("#{client_key_table}"))
+                .push(show("#{session_id}"))
+                .push(show("#{repeat-time} #{initial-repeat-time}")),
         )
         .await
         .map_err(|e| failure_message(&e))?;
-    let prefix = r
-        .iter()
-        .map(first_line)
-        .find(|p| !p.is_empty() && p != "None")
-        .ok_or("tmux has no prefix key (prefix and prefix2 are None)")?;
-    // What the key is bound to. A key with no binding is an error here,
-    // and does nothing when typed.
-    let bound = conn
-        .execute(
-            TmuxCommand::new("list-keys")
-                .opt("-T", "prefix")
-                .arg(key.to_owned()),
-        )
-        .await
-        .ok()
-        .and_then(|r| r.first().map(first_line))
-        .map_or(Binding::Plain, |line| binding(&line));
+    let line = |i: usize| r.get(i).map(first_line).unwrap_or_default();
+    let prefixes: Vec<String> = [line(0), line(1)]
+        .into_iter()
+        .filter(|p| !p.is_empty() && p != "None")
+        .collect();
+    let default = Some(line(2))
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "root".to_owned());
+    let session = line(3);
+    let times = line(4);
+    let mut times = times.split(' ').map(|t| t.parse::<u64>().unwrap_or(0));
+    let (repeat_time, initial_repeat) = (times.next().unwrap_or(0), times.next().unwrap_or(0));
+    // The table the key is looked up in first, and whether that is the
+    // default one.
+    let mut table = match at.table {
+        None => "prefix".to_owned(),
+        Some("root") => default.clone(),
+        Some(t) => t.to_owned(),
+    };
+    if at.table.is_none() && prefixes.is_empty() {
+        return Err("tmux has no prefix key (prefix and prefix2 are None)".into());
+    }
+    // The prefix comes before any table but its own.
+    if at.table.is_some() && table != "prefix" && prefixes.iter().any(|p| p == key) {
+        return Ok(PrefixOutcome {
+            table: Some("prefix".into()),
+            ..PrefixOutcome::default()
+        });
+    }
+    // What the key is bound to: in the table, or else in the default
+    // table, where tmux looks next.
+    let mut found = None;
+    if table != default {
+        found = bound_line(conn, &table, key).await;
+        if at.repeating && !found.as_deref().is_some_and(repeats) {
+            // A key that does not repeat ends the repeating, and is
+            // looked up as any other key.
+            if prefixes.iter().any(|p| p == key) {
+                return Ok(PrefixOutcome {
+                    table: Some("prefix".into()),
+                    ..PrefixOutcome::default()
+                });
+            }
+            table = default.clone();
+            found = None;
+        }
+    }
+    if table == default {
+        found = bound_line(conn, &table, key).await;
+        if found.is_none() {
+            return Ok(PrefixOutcome {
+                unbound: true,
+                ..PrefixOutcome::default()
+            });
+        }
+    } else if found.is_none() {
+        found = bound_line(conn, &default, key).await;
+        if found.is_none() && at.table.is_some() {
+            // Bound nowhere: tmux drops the key and leaves the table.
+            return Ok(PrefixOutcome::default());
+        }
+    }
+    // A repeating binding holds its table for `repeat-time`; the first
+    // time for `initial-repeat-time`, when that is set.
+    let held_for = if !at.repeating && initial_repeat > 0 {
+        initial_repeat
+    } else {
+        repeat_time
+    };
+    let repeat = found
+        .as_deref()
+        .is_some_and(repeats)
+        .then_some(held_for)
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis);
+    let bound = found.as_deref().map_or(Binding::Plain, binding);
     let asked = match bound {
         Binding::Unsupported(name) => {
             return Ok(PrefixOutcome {
@@ -1590,25 +1805,22 @@ async fn type_prefix_key(
     let me = match asked {
         Some(_) => {
             let r = conn
-                .execute(
-                    TmuxCommand::new("display-message")
-                        .flag("-p")
-                        .format("#{client_name}"),
-                )
+                .execute(show("#{client_name}"))
                 .await
                 .map_err(|e| failure_message(&e))?;
             r.first().map(first_line).unwrap_or_default()
         }
         None => String::new(),
     };
-    conn.execute(
-        TmuxCommand::new("send-keys")
-            .flag("-K")
-            .arg(prefix)
-            .arg(key.to_owned()),
-    )
-    .await
-    .map_err(|e| failure_message(&e))?;
+    let send = TmuxCommand::new("send-keys").flag("-K");
+    let typed = match at.table {
+        None => Batch::new().push(send.arg(prefixes[0].clone()).arg(key.to_owned())),
+        Some(_) if table == default => Batch::new().push(send.arg(key.to_owned())),
+        Some(_) => Batch::new()
+            .push(TmuxCommand::new("switch-client").opt("-T", table.clone()))
+            .push(send.arg(key.to_owned())),
+    };
+    conn.execute(typed).await.map_err(|e| failure_message(&e))?;
     if let Some((kind, answer)) = asked {
         // tmux's prompt is open on this client, and this client's
         // commands wait behind it: the answer is typed by another.
@@ -1648,14 +1860,16 @@ async fn type_prefix_key(
     let state = match tokio::time::timeout(
         BINDING_WAIT,
         conn.execute(
-            TmuxCommand::new("display-message")
-                .flag("-p")
-                .format("#{pane_id} #{pane_in_mode} #{pane_mode}"),
+            Batch::new()
+                .push(show("#{pane_id} #{pane_in_mode} #{pane_mode}"))
+                .push(show("#{client_key_table}"))
+                .push(show("#{key-table}"))
+                .push(show("#{session_id}")),
         ),
     )
     .await
     {
-        Ok(Ok(r)) => r.first().map(first_line).unwrap_or_default(),
+        Ok(Ok(r)) => r,
         Ok(Err(CommandError::Closed)) => return Ok(PrefixOutcome::default()),
         Ok(Err(e)) => return Err(failure_message(&e)),
         Err(_) => {
@@ -1665,9 +1879,22 @@ async fn type_prefix_key(
             );
         }
     };
-    let mut parts = state.split(' ');
-    let (Some(pane_id), Some("1"), mode) = (parts.next(), parts.next(), parts.next()) else {
-        return Ok(PrefixOutcome::default());
+    let line = |i: usize| state.get(i).map(first_line).unwrap_or_default();
+    let (pane_state, now, now_default) = (line(0), line(1), line(2));
+    let mut parts = pane_state.split(' ');
+    let (pane_id, in_mode, mode) = (parts.next(), parts.next(), parts.next());
+    let mut out = PrefixOutcome {
+        table: Some(now).filter(|t| !t.is_empty() && *t != now_default),
+        active: pane_id
+            .filter(|_| line(3) == session)
+            .and_then(|p| p.strip_prefix('%')?.parse().ok())
+            .map(TmuxPaneId),
+        ..PrefixOutcome::default()
+    };
+    // tmux keeps the table of a repeating binding for its time only.
+    out.repeat = repeat.filter(|_| out.table.is_some());
+    let (Some(pane_id), Some("1")) = (pane_id, in_mode) else {
+        return Ok(out);
     };
     conn.execute(
         TmuxCommand::new("copy-mode")
@@ -1676,14 +1903,12 @@ async fn type_prefix_key(
     )
     .await
     .map_err(|e| failure_message(&e))?;
-    Ok(PrefixOutcome {
-        mode_cancelled: Some(
-            mode.filter(|m| !m.is_empty())
-                .unwrap_or("a mode")
-                .to_owned(),
-        ),
-        ..PrefixOutcome::default()
-    })
+    out.mode_cancelled = Some(
+        mode.filter(|m| !m.is_empty())
+            .unwrap_or("a mode")
+            .to_owned(),
+    );
+    Ok(out)
 }
 
 #[cfg(test)]

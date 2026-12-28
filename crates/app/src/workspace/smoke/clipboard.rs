@@ -228,6 +228,7 @@ pub(in crate::workspace) async fn run(
     terminal(any, ws, &daemon, cx).await;
     tmux_sync(any, ws, &daemon, cx).await;
     prefix_prompt(any, ws, &daemon, cx).await;
+    key_tables(any, ws, &daemon, cx).await;
     harness_pane(any, ws, cx).await;
     app_pane(any, ws, &daemon, cx).await;
     super::view_panes::run(any, ws, cx).await;
@@ -554,6 +555,149 @@ async fn prefix_prompt(
     tmux(daemon, &["rename-window", "-t", "%0", &before]);
     println!(
         "smoke: tmux: prefix , asked in the pane and renamed the window; prefix : ran a command and showed tmux's answer; a menu binding said why it does nothing"
+    );
+}
+
+/// tmux's key tables in a window: a key the server binds without a
+/// prefix runs its binding and the program is not sent it, while the keys
+/// typed around it reach the program in order; and a key that enters a
+/// mode starts one that shows its name where the `prefix` label goes,
+/// runs its keys, and ends by its exit key and by a key it does not bind.
+async fn key_tables(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    daemon: &[String],
+    cx: &mut AsyncApp,
+) {
+    let name = |daemon: &[String]| {
+        tmux_output(
+            daemon,
+            &["display-message", "-p", "-t", "%0", "#{window_name}"],
+        )
+        .trim()
+        .to_owned()
+    };
+    let before = name(daemon);
+    for bind in [
+        &["bind-key", "-n", "F8", "rename-window", "-t", "%0", "alone"][..],
+        &["bind-key", "-n", "F7", "switch-client", "-T", "smoke"],
+        // Acts, and stays in the mode.
+        &[
+            "bind-key",
+            "-T",
+            "smoke",
+            "w",
+            "rename-window",
+            "-t",
+            "%0",
+            "moded",
+            "\\;",
+            "switch-client",
+            "-T",
+            "smoke",
+        ],
+        &[
+            "bind-key",
+            "-T",
+            "smoke",
+            "Escape",
+            "switch-client",
+            "-T",
+            "root",
+        ],
+    ] {
+        tmux(daemon, bind);
+    }
+    let via = read(any, ws, cx, |w, _| w.via.clone()).unwrap_or_else(|| fail("the window closed"));
+    let f = |n: u8| replica::keys::Key {
+        code: replica::keys::Code::F(n),
+        ctrl: false,
+        alt: false,
+        shift: false,
+    };
+    // The server's keys are read again while keys are typed.
+    wait_for(any, ws, cx, "the keys bound without a prefix read", {
+        let via = via.clone();
+        move |_, cx| {
+            crate::prefix::ensure(cx, &via);
+            crate::prefix::bound(&via, &f(7)) && crate::prefix::bound(&via, &f(8))
+        }
+    })
+    .await;
+
+    // A burst around a bound key: the program gets its keys in order,
+    // and not the bound one.
+    wait_prompt(any, ws, cx, 0).await;
+    press(
+        any,
+        cx,
+        &[
+            "e", "c", "h", "o", "space", "k", "t", "1", "f8", "o", "k", "enter",
+        ],
+    );
+    let d = daemon.to_vec();
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the burst typed in order and the bound key run by tmux",
+        move |w, cx| pane_has_line(w, cx, 0, "kt1ok") && name(&d) == "alone",
+    )
+    .await;
+
+    // A key enters a mode: its name shows in the pane that has the keys.
+    let shown =
+        |w: &Workspace, cx: &gpui::App| w.pane_shell(0).and_then(|s| s.read(cx).mode_shown.clone());
+    press(any, cx, &["f7"]);
+    wait_for(any, ws, cx, "the mode's name in the pane", move |w, cx| {
+        shown(w, cx).as_deref() == Some("smoke")
+    })
+    .await;
+    // Its key runs, and the mode holds.
+    press(any, cx, &["w"]);
+    let d = daemon.to_vec();
+    wait_for(any, ws, cx, "the mode's key run by tmux", move |w, cx| {
+        name(&d) == "moded" && shown(w, cx).as_deref() == Some("smoke")
+    })
+    .await;
+    // Its exit key ends it.
+    press(any, cx, &["escape"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the mode left by its exit key",
+        move |w, cx| shown(w, cx).is_none(),
+    )
+    .await;
+    // So does a key it does not bind, which the program is not sent;
+    // the keys after it are the program's again.
+    wait_prompt(any, ws, cx, 0).await;
+    press(
+        any,
+        cx,
+        &[
+            "f7", "x", "e", "c", "h", "o", "space", "k", "t", "2", "enter",
+        ],
+    );
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the mode left by an unbound key, and the keys after it typed",
+        move |w, cx| shown(w, cx).is_none() && pane_has_line(w, cx, 0, "kt2"),
+    )
+    .await;
+    if read(any, ws, cx, |w, cx| pane_has_line(w, cx, 0, "xecho kt2")) == Some(true) {
+        fail("a key typed in a mode reached the program");
+    }
+    for key in [&["-n", "F7"][..], &["-n", "F8"], &["-T", "smoke", "w"]] {
+        tmux(daemon, &[&["unbind-key"][..], key].concat());
+    }
+    tmux(daemon, &["unbind-key", "-T", "smoke", "Escape"]);
+    tmux(daemon, &["rename-window", "-t", "%0", &before]);
+    println!(
+        "smoke: tmux: a key bound without a prefix ran its binding and the keys around it reached the program in order (\"kt1ok\"); a key entered a mode, the pane showed its name (\"smoke\"), its key ran, and Escape and an unbound key left it"
     );
 }
 

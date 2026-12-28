@@ -196,6 +196,10 @@ pub(crate) struct Shell {
     find_busy: bool,
     /// tmux's prefix was pressed; the next key is the layer's.
     prefixed: bool,
+    /// The mode whose name the last render drew where the `prefix` label
+    /// goes: the tmux key table a key entered, while this pane has the
+    /// keys.
+    pub(crate) mode_shown: Option<String>,
     /// Dreamer's copy mode on this pane, and the history rows its text
     /// was read at.
     copy: Option<replica::copy_mode::CopyMode>,
@@ -241,6 +245,7 @@ impl Shell {
             find_task: None,
             find_busy: false,
             prefixed: false,
+            mode_shown: None,
             copy: None,
             copy_rows: 0,
             chooser: None,
@@ -586,7 +591,7 @@ impl Shell {
         }
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(feed) = self.feed.clone() else {
             return;
         };
@@ -605,7 +610,7 @@ impl Shell {
             }
             return;
         }
-        if self.tmux_key(ev, cx) {
+        if self.tmux_key(ev, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -635,19 +640,27 @@ impl Shell {
         }
     }
 
-    /// The prefix layer, copy mode, and the buffer chooser. True when the
-    /// key was theirs (it never reaches the program).
-    fn tmux_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    /// The prefix layer, tmux's key tables, copy mode, and the buffer
+    /// chooser. True when the key was theirs (it does not reach the
+    /// program now).
+    fn tmux_key(&mut self, ev: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(key) = tmux_keys::from_keystroke(&ev.keystroke) else {
             return false;
         };
+        // A key typed before this one is at tmux: this one waits for its
+        // answer, and is given to the window again then.
+        if let Some((via, _)) = self.tmux()
+            && prefix::hold(&via, window, &ev.keystroke)
+        {
+            return true;
+        }
         if let Some(ask) = self.ask.as_mut() {
             match ask.key(&key) {
                 prefix::Answer::Stay => {}
                 prefix::Answer::Close => self.ask = None,
                 prefix::Answer::Send(answer) => {
                     if let Some(ask) = self.ask.take() {
-                        self.prefix_key(ask.key, Some(answer), cx);
+                        self.typed_key(ask.key, ask.table, Some(answer), None, cx);
                     }
                 }
             }
@@ -694,13 +707,33 @@ impl Shell {
         }
         // A host's prefix is known once the host has answered.
         prefix::ensure(cx, &via);
-        if prefix::is_prefix(&via, &key) {
-            self.prefixed = true;
-            prefix::pressed(cx);
-            cx.notify();
-            return true;
+        match prefix::turn(&via, &key) {
+            prefix::Turn::Prefix => {
+                self.prefixed = true;
+                prefix::pressed(cx);
+                cx.notify();
+                true
+            }
+            prefix::Turn::AfterPrefix => {
+                self.after_prefix(key, cx);
+                cx.notify();
+                true
+            }
+            // Bound without a prefix, or a key of the mode the person
+            // is in: tmux looks it up and runs it.
+            prefix::Turn::Table(table, repeating) => {
+                let press = ((window.window_handle(), ev.keystroke.clone()), key);
+                self.typed_key(
+                    key.tmux_name(),
+                    Some((table, repeating)),
+                    None,
+                    Some(press),
+                    cx,
+                );
+                true
+            }
+            prefix::Turn::Pass => false,
         }
-        false
     }
 
     /// The pane this view shows and the tmux server it is on (the local
@@ -731,12 +764,38 @@ impl Shell {
     /// (`answer` is what was answered); tmux's own words about it show as
     /// a notice.
     fn prefix_key(&mut self, name: String, answer: Option<String>, cx: &mut Context<Self>) {
-        let (Some(b), Some((via, pane))) = (TMUX_BUFFERS.get(), self.tmux()) else {
+        self.typed_key(name, None, answer, None, cx);
+    }
+
+    /// Type the key `name` on tmux as [`Self::prefix_key`] does, looked
+    /// up in the key table `table` names in place of the prefix table
+    /// (see [`prefix::Turn::Table`]). `press` is the key press it was:
+    /// one tmux finds unbound is the program's after all.
+    fn typed_key(
+        &mut self,
+        name: String,
+        table: Option<(String, bool)>,
+        answer: Option<String>,
+        press: Option<((gpui::AnyWindowHandle, gpui::Keystroke), replica::keys::Key)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((via, pane)) = self.tmux() else {
             return;
         };
-        cx.spawn(async move |this, cx| {
-            let r = b.prefix_key(&via, pane, name.clone(), answer).await;
-            let _ = this.update(cx, |s, cx| match r {
+        // How a notice names the key.
+        let typed = match &table {
+            None => format!("prefix {name}"),
+            Some(_) => name.clone(),
+        };
+        prefix::type_key(
+            cx,
+            &via,
+            pane,
+            name.clone(),
+            table.clone(),
+            answer,
+            press,
+            move |s, r, cx| match r {
                 // tmux's copy mode (prefix PageUp, say) cannot be shown
                 // here; Dreamer's takes its place.
                 Ok(r) if r.mode_cancelled.as_deref() == Some("copy-mode") => s.enter_copy(cx),
@@ -752,7 +811,9 @@ impl Shell {
                         let answer = match s.ask.as_mut() {
                             Some(a) if expected => a.arrived(q),
                             _ => {
-                                s.ask = Some(prefix::Ask::new(name.clone(), q));
+                                let mut ask = prefix::Ask::new(name.clone(), q);
+                                ask.table = table.clone();
+                                s.ask = Some(ask);
                                 prefix::Answer::Stay
                             }
                         };
@@ -761,7 +822,7 @@ impl Shell {
                             prefix::Answer::Close => s.ask = None,
                             prefix::Answer::Send(answer) => {
                                 s.ask = None;
-                                s.prefix_key(name, Some(answer), cx);
+                                s.typed_key(name, table, Some(answer), None, cx);
                             }
                         }
                         cx.notify();
@@ -773,7 +834,7 @@ impl Shell {
                     }
                     if let Some(what) = r.unsupported {
                         s.show_notice(
-                            format!("prefix {name} makes {what}, which Dreamer does not draw"),
+                            format!("{typed} makes {what}, which Dreamer does not draw"),
                             cx,
                         );
                     } else if let Some(mode) = r.mode_cancelled {
@@ -795,9 +856,8 @@ impl Shell {
                     }
                     s.show_notice(format!("tmux key not sent: {e}"), cx)
                 }
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     /// A short message at the bottom of the pane for four seconds.
@@ -1002,6 +1062,10 @@ impl Shell {
                     .max_w_full()
                     .child(label(text)),
             );
+        } else if let Some(mode) = self.mode_shown.clone() {
+            // The mode a key entered (a tmux key table), in the pane
+            // that has the keys.
+            out.push(div().absolute().bottom_0().right_0().child(label(mode)));
         }
         if let Some(cm) = &self.copy {
             let top = self.frame.view.offset as usize;
@@ -1409,13 +1473,21 @@ impl EntityInputHandler for Shell {
         &mut self,
         _: Option<std::ops::Range<usize>>,
         text: &str,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.preedit = None;
         // Keys of the prefix layer, copy mode, and the chooser are never
         // typed into the program.
         if self.prefixed || self.copy.is_some() || self.chooser.is_some() || self.ask.is_some() {
+            return;
+        }
+        // Nor are a mode's; and while a key is at tmux, text waits its
+        // turn as a key does.
+        if self.find.is_none()
+            && let Some((via, _)) = self.tmux()
+            && prefix::takes_text(&via, window, text)
+        {
             return;
         }
         if let Some(f) = self.find.as_mut() {
@@ -1627,6 +1699,10 @@ impl Render for Shell {
                 .child(format!("↑ {back} lines"))
         });
         let (found, find_bar) = self.find_ui(window, &t, &term);
+        self.mode_shown = match &self.feed {
+            Some(f) if !self.prefixed && self.focus.is_focused(window) => prefix::mode(f.via()),
+            _ => None,
+        };
         let copy_ui = self.copy_ui(window, &t, &term);
         let marks = self.visible_marks();
         self.marks_drawn = marks.len();
