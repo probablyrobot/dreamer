@@ -774,6 +774,7 @@ impl AppPanel {
             crate::prefix::ensure(cx, &via);
             if crate::prefix::is_prefix(&via, &key) {
                 self.prefixed = true;
+                crate::prefix::pressed(cx);
                 cx.notify();
                 return true;
             }
@@ -1480,7 +1481,9 @@ impl AppPanel {
                 .px_1()
                 .bg(c(t.accent))
                 .text_color(c(t.background))
-                .child("prefix")
+                .max_w_full()
+                // And, after a pause, what the next key can do.
+                .child(crate::prefix::label(&self.via))
         });
         let root = div()
             .id("app-panel")

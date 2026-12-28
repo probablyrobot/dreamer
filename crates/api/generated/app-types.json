@@ -2454,6 +2454,18 @@
         }
       }
     },
+    "EverydayKey": {
+      "fields": {
+        "action": {
+          "repeated": false,
+          "type": "string"
+        },
+        "key": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
     "ExtensionList": {
       "fields": {
         "config_error": {
@@ -3503,6 +3515,10 @@
         "asking": {
           "repeated": true,
           "type": "string"
+        },
+        "everyday": {
+          "repeated": true,
+          "type": "EverydayKey"
         },
         "mode_keys": {
           "repeated": false,
@@ -7176,5 +7192,5 @@
       }
     }
   },
-  "version": "1.96"
+  "version": "1.97"
 }

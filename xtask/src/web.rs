@@ -958,11 +958,12 @@ const CAPTURES: [&str; 8] = [
 const INPUT_CHECKS: usize = 6;
 
 /// The checks of tmux's prefix the web smoke reports passing (`smoke: web
-/// prefix:`), pressed while a page has the keys: the prefix and `z` zoom
+/// prefix:`), pressed while a page has the keys: the prefix alone and a
+/// pause make its label list what the next key can do, the prefix and `z` zoom
 /// and unzoom the page's pane, the page sees none of those keys, the
 /// prefix twice gives the page one prefix key, and the prefix and an
 /// arrow focus the pane beside it.
-const PREFIX_CHECKS: usize = 4;
+const PREFIX_CHECKS: usize = 5;
 
 /// The web app checks the web smoke reports passing (`smoke: web app:`):
 /// the example app's page lists the panes through its bridge, a call

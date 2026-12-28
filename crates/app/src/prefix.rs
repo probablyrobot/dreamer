@@ -5,6 +5,11 @@
 //! chooses a buffer to paste, and any other key goes to tmux, which runs
 //! the user's binding for it.
 //!
+//! While the next key is awaited the pane shows a small `prefix` label,
+//! and half a second later what that key can do ([`label`]): the
+//! everyday keys of the server's own prefix table, so a key the user
+//! bound shows as the user's key. A fast typist never sees it.
+//!
 //! The options are read from tmux (never changed): when the window's tmux
 //! buffers connection starts, when a window becomes active, and after each
 //! prefix key. Each tmux server has its own: the local daemon's, and each
@@ -96,6 +101,89 @@ pub(crate) fn asks(via: &Via, key: &Key) -> bool {
             .any(|k| k == *key)
     })
     .unwrap_or(false)
+}
+
+/// How long the next key is awaited before the label says what it can
+/// do.
+pub(crate) const HINT_AFTER: Duration = Duration::from_millis(500);
+
+/// When the prefix was last pressed. One pane at a time awaits its next
+/// key (the pane with the keys), so one time serves every pane.
+static PRESSED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The prefix was pressed in this view: its label is plain until the
+/// pause has passed, and the view is drawn again then.
+pub(crate) fn pressed<V: 'static>(cx: &mut gpui::Context<V>) {
+    if let Ok(mut at) = PRESSED.lock() {
+        *at = Some(Instant::now());
+    }
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(HINT_AFTER).await;
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
+
+/// What a pane that awaits the key after the prefix shows: `prefix`, and
+/// once the pause has passed what the next key can do on the tmux reached
+/// `via` (see [`hint`]), unless `window.prefix_hint` is off.
+pub(crate) fn label(via: &Via) -> String {
+    let waited = PRESSED
+        .lock()
+        .ok()
+        .and_then(|at| *at)
+        .is_some_and(|at| at.elapsed() >= HINT_AFTER);
+    let on = crate::live::with(|l| l.prefix_hint).unwrap_or(true);
+    let keys = (waited && on)
+        .then(|| with(via, hint))
+        .flatten()
+        .unwrap_or_default();
+    if keys.is_empty() {
+        "prefix".to_owned()
+    } else {
+        format!("prefix  {}", keys.join("  \u{b7}  "))
+    }
+}
+
+/// What the key after the prefix can do, in plain words, the everyday
+/// keys first: `← → ↑ ↓ move`, `z zoom`, `c new tab`, `% " split`,
+/// `x close`, `, rename`, `[ copy mode`. Each key is the one the server's
+/// prefix table has for it, so a key the user bound shows as the user's
+/// (the first, of several), and what the user unbound is left out.
+pub(crate) fn hint(o: &api::KeyOptions) -> Vec<String> {
+    // The key bound to an action, as a person reads it.
+    let key = |action: &str| {
+        o.everyday
+            .iter()
+            .filter(|k| k.action == action)
+            // A key the layer cannot be given never reaches the binding.
+            .find(|k| replica::keys::parse(&k.key).is_some())
+            .map(|k| match k.key.as_str() {
+                "Left" => "\u{2190}".to_owned(),
+                "Right" => "\u{2192}".to_owned(),
+                "Up" => "\u{2191}".to_owned(),
+                "Down" => "\u{2193}".to_owned(),
+                name => name.to_owned(),
+            })
+    };
+    [
+        (
+            &["pane-left", "pane-right", "pane-up", "pane-down"][..],
+            "move",
+        ),
+        (&["zoom"], "zoom"),
+        (&["new-window"], "new tab"),
+        (&["split-right", "split-down"], "split"),
+        (&["close-pane"], "close"),
+        (&["rename-window"], "rename"),
+        (&["copy-mode"], "copy mode"),
+    ]
+    .into_iter()
+    .filter_map(|(actions, words)| {
+        let keys: Vec<String> = actions.iter().filter_map(|a| key(a)).collect();
+        (!keys.is_empty()).then(|| format!("{} {words}", keys.join(" ")))
+    })
+    .collect()
 }
 
 /// The copy-mode key table tmux's `mode-keys` names.
@@ -405,6 +493,86 @@ mod tests {
         // tmux's words fit a notice.
         assert_eq!(said("0: sh\n\n1: logs\n"), "0: sh  \u{b7}  1: logs");
         assert_eq!(said(&"x".repeat(400)).chars().count(), 241);
+    }
+
+    #[test]
+    fn the_hint_lists_the_servers_own_keys_for_the_everyday_commands() {
+        let options = |keys: &[(&str, &str)]| api::KeyOptions {
+            everyday: keys
+                .iter()
+                .map(|(key, action)| api::EverydayKey {
+                    key: (*key).into(),
+                    action: (*action).into(),
+                })
+                .collect(),
+            ..api::KeyOptions::default()
+        };
+        // tmux's default table, in the order tmux lists it.
+        let defaults = [
+            ("\"", "split-down"),
+            ("%", "split-right"),
+            (",", "rename-window"),
+            ("[", "copy-mode"),
+            ("c", "new-window"),
+            ("x", "close-pane"),
+            ("z", "zoom"),
+            ("Up", "pane-up"),
+            ("Down", "pane-down"),
+            ("Left", "pane-left"),
+            ("Right", "pane-right"),
+        ];
+        assert_eq!(
+            hint(&options(&defaults)),
+            [
+                "\u{2190} \u{2192} \u{2191} \u{2193} move",
+                "z zoom",
+                "c new tab",
+                "% \" split",
+                "x close",
+                ", rename",
+                "[ copy mode",
+            ]
+        );
+        // A user's table: `|` and `-` split, `h j k l` move beside the
+        // arrows, `C-o` makes a tab, and zoom and rename are unbound.
+        let users = [
+            ("-", "split-down"),
+            ("[", "copy-mode"),
+            ("h", "pane-left"),
+            ("j", "pane-down"),
+            ("k", "pane-up"),
+            ("l", "pane-right"),
+            ("x", "close-pane"),
+            ("|", "split-right"),
+            ("C-o", "new-window"),
+            ("Up", "pane-up"),
+            ("Down", "pane-down"),
+            ("Left", "pane-left"),
+            ("Right", "pane-right"),
+        ];
+        assert_eq!(
+            hint(&options(&users)),
+            [
+                "h l k j move",
+                "C-o new tab",
+                "| - split",
+                "x close",
+                "[ copy mode",
+            ]
+        );
+        // One direction left bound still shows; a key this layer cannot
+        // be given is passed over for the next one tmux has.
+        assert_eq!(
+            hint(&options(&[
+                ("MouseDown1Pane", "zoom"),
+                ("Z", "zoom"),
+                ("Left", "pane-left")
+            ])),
+            ["\u{2190} move", "Z zoom"]
+        );
+        // A server with none of them, or a daemon that does not list
+        // them: nothing to add to the label.
+        assert!(hint(&api::KeyOptions::default()).is_empty());
     }
 
     #[test]

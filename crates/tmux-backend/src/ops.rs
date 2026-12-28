@@ -1046,6 +1046,11 @@ pub struct KeyOptions {
     /// The keys of the prefix table whose bindings ask a question first
     /// (`command-prompt`, `confirm-before`), as tmux names them.
     pub asking: Vec<String>,
+    /// The keys of the prefix table bound to the everyday commands, in
+    /// the table's order: each key as tmux names it, and what it does
+    /// (see [`everyday`]). A key the user bound to one of them is here
+    /// under the user's key; a key the user unbound is not here.
+    pub everyday: Vec<(String, &'static str)>,
 }
 
 fn show_global(name: &'static str, window: bool) -> TmuxCommand {
@@ -1067,15 +1072,23 @@ pub async fn key_options(conn: &Connection) -> Result<KeyOptions, CommandError> 
         )
         .await?;
     let line = |i: usize| r.get(i).map(first_line).unwrap_or_default();
-    let asking = r
-        .get(4)
-        .into_iter()
-        .flat_map(|r| r.body.iter())
+    let keys = || {
+        r.get(4)
+            .into_iter()
+            .flat_map(|r| r.body.iter())
+            .map(|l| String::from_utf8_lossy(l))
+    };
+    let asking = keys()
         .filter_map(|l| {
-            let l = String::from_utf8_lossy(l);
             matches!(binding(&l), Binding::Asks(_))
                 .then(|| bound_key(&l))
                 .flatten()
+        })
+        .collect();
+    let everyday = keys()
+        .filter_map(|l| {
+            let (key, command) = bound(&l)?;
+            Some((key, everyday(&command)?))
         })
         .collect();
     Ok(KeyOptions {
@@ -1084,6 +1097,7 @@ pub async fn key_options(conn: &Connection) -> Result<KeyOptions, CommandError> 
         mode_keys: line(2),
         mode_style: line(3),
         asking,
+        everyday,
     })
 }
 
@@ -1370,6 +1384,50 @@ fn binding(line: &str) -> Binding {
     }
 }
 
+/// What a bound command does, when it is one of the everyday ones a
+/// person new to tmux looks for: `pane-left`, `pane-right`, `pane-up`,
+/// `pane-down` (`select-pane -L` and so on), `zoom` (`resize-pane -Z`),
+/// `new-window`, `split-right` (`split-window -h`), `split-down`
+/// (`split-window`), `close-pane` (`kill-pane`, asked first or not),
+/// `rename-window`, and `copy-mode`. A binding of several commands is
+/// what its first one is.
+fn everyday(command: &[String]) -> Option<&'static str> {
+    let first = command.split(|w| w == ";").next()?;
+    let (name, args) = first.split_first()?;
+    // The command a question runs once answered.
+    let asked = |valued: &str| -> Option<String> {
+        let (_, _, rest) = flags(args, valued);
+        Some(rest.first()?.split_whitespace().next()?.to_owned())
+    };
+    match name.as_str() {
+        "select-pane" => {
+            let (seen, _, _) = flags(args, "tT");
+            let mut sides = [
+                ('L', "pane-left"),
+                ('R', "pane-right"),
+                ('U', "pane-up"),
+                ('D', "pane-down"),
+            ]
+            .into_iter()
+            .filter(|(f, _)| seen.contains(*f));
+            let side = sides.next()?;
+            sides.next().is_none().then_some(side.1)
+        }
+        "resize-pane" => flags(args, "txy").0.contains('Z').then_some("zoom"),
+        "new-window" => Some("new-window"),
+        "split-window" => Some(if flags(args, "ceFlpt").0.contains('h') {
+            "split-right"
+        } else {
+            "split-down"
+        }),
+        "kill-pane" => (!flags(args, "t").0.contains('a')).then_some("close-pane"),
+        "confirm-before" => (asked("cpt")? == "kill-pane").then_some("close-pane"),
+        "command-prompt" => (asked("IptT")? == "rename-window").then_some("rename-window"),
+        "copy-mode" => flags(args, "st").0.is_empty().then_some("copy-mode"),
+        _ => None,
+    }
+}
+
 /// How long a binding may take before it is taken to be waiting for
 /// something only a person at an ordinary client could give it.
 const BINDING_WAIT: Duration = Duration::from_secs(3);
@@ -1630,7 +1688,7 @@ async fn type_prefix_key(
 
 #[cfg(test)]
 mod prefix_tests {
-    use super::{Binding, Prompt, PromptKind, binding, words};
+    use super::{Binding, Prompt, PromptKind, binding, bound, everyday, words};
 
     #[test]
     fn a_binding_line_is_split_as_tmux_writes_it() {
@@ -1719,6 +1777,90 @@ mod prefix_tests {
             ("", Binding::Plain),
         ] {
             assert_eq!(binding(line), want, "{line}");
+        }
+    }
+
+    #[test]
+    fn everyday_bindings_are_named_by_what_they_do() {
+        for (line, want) in [
+            (
+                "bind-key -r -T prefix Left    select-pane -L",
+                Some("pane-left"),
+            ),
+            (
+                "bind-key    -T prefix l       select-pane -R",
+                Some("pane-right"),
+            ),
+            (
+                "bind-key -r -T prefix Up      select-pane -U",
+                Some("pane-up"),
+            ),
+            (
+                "bind-key -r -T prefix Down    select-pane -D",
+                Some("pane-down"),
+            ),
+            // Marking a pane, or selecting one by name, moves nowhere.
+            ("bind-key    -T prefix m       select-pane -m", None),
+            (r"bind-key    -T prefix \;      last-pane", None),
+            ("bind-key    -T prefix z       resize-pane -Z", Some("zoom")),
+            ("bind-key -r -T prefix M-Up    resize-pane -U 5", None),
+            (
+                "bind-key    -T prefix c       new-window",
+                Some("new-window"),
+            ),
+            (
+                r##"bind-key    -T prefix C       new-window -c "#{pane_current_path}""##,
+                Some("new-window"),
+            ),
+            (
+                "bind-key    -T prefix %       split-window -h",
+                Some("split-right"),
+            ),
+            (
+                r##"bind-key    -T prefix |       split-window -c "#{pane_current_path}" -h"##,
+                Some("split-right"),
+            ),
+            (
+                r##"bind-key    -T prefix \"      split-window"##,
+                Some("split-down"),
+            ),
+            // `-l h` is a size, not the flag.
+            (
+                "bind-key    -T prefix -       split-window -l h",
+                Some("split-down"),
+            ),
+            (
+                r##"bind-key    -T prefix x       confirm-before -p "kill-pane #P? (y/n)" kill-pane"##,
+                Some("close-pane"),
+            ),
+            (
+                "bind-key    -T prefix X       kill-pane",
+                Some("close-pane"),
+            ),
+            ("bind-key    -T prefix O       kill-pane -a", None),
+            (
+                r##"bind-key    -T prefix &       confirm-before -p "kill-window #W? (y/n)" kill-window"##,
+                None,
+            ),
+            (
+                r##"bind-key    -T prefix ,       command-prompt -I "#W" { rename-window "%%" }"##,
+                Some("rename-window"),
+            ),
+            (
+                r##"bind-key    -T prefix $       command-prompt -I "#S" { rename-session "%%" }"##,
+                None,
+            ),
+            ("bind-key    -T prefix [       copy-mode", Some("copy-mode")),
+            ("bind-key    -T prefix PPage   copy-mode -u", None),
+            // Several commands: what the first one does.
+            (
+                r##"bind-key    -T prefix v       split-window -h \; select-layout even-horizontal"##,
+                Some("split-right"),
+            ),
+            ("bind-key    -T prefix d       detach-client", None),
+        ] {
+            let (_, command) = bound(line).expect("a binding");
+            assert_eq!(everyday(&command), want, "{line}");
         }
     }
 }

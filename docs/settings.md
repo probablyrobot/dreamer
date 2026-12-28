@@ -80,6 +80,7 @@ window:
   decorations: full                      # full (default) or none
   pinned_in_navigation: false            # next pane skips pinned panes
   pane_gap: 2                            # pixels between panes (default 2), or cell
+  prefix_hint: true                      # default; keys listed after tmux's prefix
 render:
   frames: on                             # off, on (default), or always
   frames_above: 512KiB                   # to frames above this a second
@@ -399,8 +400,8 @@ Each pin has exactly one of:
   panes in every window.
 - **In the desktop.** A pinned pane is drawn quietly: no focus border,
   and its name with "hide" only while the pointer is over it. The
-  palette's "Focus next pane" skips pinned panes unless
-  `window.pinned_in_navigation: true`. The palette pins an app or a
+  palette's "Focus next pane" and the shortcuts for the pane on a side
+  skip pinned panes unless `window.pinned_in_navigation: true`. The palette pins an app or a
   program ("Pin an app…", "Pin a program…"), which adds it to `pinned:`
   here (and saves the environment when `env.autosave` is on), and shows
   or hides a pin in the current tab ("Show pinned pane…", "Hide pinned
@@ -467,6 +468,23 @@ Because tmux still counts a cell for each gap, moving panes together
 leaves a little room over: panes at the right and bottom of the window
 are drawn up to a cell wider or taller than their text, in the
 terminal's background.
+
+## The hint after tmux's prefix
+
+`window.prefix_hint` says whether the `prefix` label, half a second
+after tmux's prefix is pressed, lists what the next key can do
+([input.md](input.md#the-hint-after-the-prefix)):
+- `true` (the default): it lists the keys your tmux server has for
+  moving between panes, zoom, a new tab, the splits, closing a pane,
+  renaming, and copy mode.
+- `false`: the label stays `prefix`.
+
+A change applies to the next prefix.
+
+```yaml
+window:
+  prefix_hint: false
+```
 
 ## Screen frames
 

@@ -203,3 +203,137 @@ async fn paste_buffers_are_listed_for_a_chooser() {
     assert_eq!(got, vec![("newer text", 10), ("older", 5)]);
     assert!(list.buffers.iter().all(|b| !b.name.is_empty()));
 }
+
+/// The topology as the daemon has it now, once `ready` holds for it.
+async fn topology_when(
+    c: &Client,
+    what: &str,
+    ready: impl Fn(&api::Topology) -> bool,
+) -> api::Topology {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let Response::TmuxWatch(u) = c
+            .call(Request::TmuxWatch(api::TopologyParams::default()))
+            .await
+            .expect("watch")
+        else {
+            panic!("watch")
+        };
+        let t = u.topology.expect("topology");
+        if ready(&t) {
+            return t;
+        }
+        assert!(Instant::now() < deadline, "never saw {what}: {t:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn select_pane(c: &Client, pane: u32) {
+    c.call(Request::ActionsSubmit(api::SubmitAction {
+        action: Some(api::Action {
+            kind: Some(api::action::Kind::SelectPane(api::SelectPane { pane })),
+        }),
+        ..api::SubmitAction::default()
+    }))
+    .await
+    .expect("select-pane");
+}
+
+#[tokio::test]
+async fn the_pane_beside_is_selected_by_side_with_no_wrapping_and_ends_a_zoom() {
+    use replica::beside::{Side, beside, unzoomed};
+    let s = Setup::new("beside");
+    // Four panes: two columns, each split in two.
+    s.tmux(&["split-window", "-h", "-t", "main:"]);
+    s.tmux(&["split-window", "-v", "-t", "main:.0"]);
+    s.tmux(&["split-window", "-v", "-t", "main:.2"]);
+    let c = s.client().await;
+    let t = topology_when(&c, "four panes", |t| t.panes.len() == 4).await;
+    let at = |left: bool, top: bool| {
+        t.panes
+            .iter()
+            .find(|p| (p.left == 0) == left && (p.top == 0) == top)
+            .expect("a pane in each corner")
+            .clone()
+    };
+    let (tl, tr, bl, br) = (
+        at(true, true),
+        at(false, true),
+        at(true, false),
+        at(false, false),
+    );
+    let go = |from: &api::Pane, side| beside(from, side, &t.panes, &[]);
+    for (from, side, want) in [
+        (&tl, Side::Right, Some(tr.id)),
+        (&tl, Side::Down, Some(bl.id)),
+        (&br, Side::Left, Some(bl.id)),
+        (&br, Side::Up, Some(tr.id)),
+        // The window's edge: tmux's own select-pane -L would wrap around
+        // to the far side; here nothing is beside.
+        (&tl, Side::Left, None),
+        (&tl, Side::Up, None),
+        (&br, Side::Right, None),
+        (&br, Side::Down, None),
+    ] {
+        assert_eq!(go(from, side), want, "{side:?} of %{}", from.id);
+    }
+
+    // The desktop's move: the pane beside, selected by the typed action.
+    let active = |t: &api::Topology| t.windows[0].active_pane;
+    select_pane(&c, tl.id).await;
+    topology_when(&c, "the top left pane active", |t| active(t) == Some(tl.id)).await;
+    select_pane(&c, go(&tl, Side::Right).expect("beside")).await;
+    topology_when(&c, "the top right pane active", |t| {
+        active(t) == Some(tr.id)
+    })
+    .await;
+
+    // Zoomed, tmux reports the pane as the whole window and the others
+    // where they were: its place in the layout is the one they leave, so
+    // the pane beside it is the same one. Selecting that ends the zoom.
+    let place = |p: &api::Pane| (p.left, p.top, p.width, p.height);
+    for pane in [&tl, &bl, &br, &tr] {
+        s.tmux(&["resize-pane", "-Z", "-t", &format!("%{}", pane.id)]);
+        let zoomed = topology_when(&c, "the zoom", |t| {
+            t.windows[0].zoomed && active(t) == Some(pane.id)
+        })
+        .await;
+        let reported = zoomed
+            .panes
+            .iter()
+            .find(|p| p.id == pane.id)
+            .expect("the zoomed pane");
+        let from = unzoomed(reported, &zoomed.windows[0], &zoomed.panes);
+        assert_eq!(place(&from), place(pane), "%{} zoomed", pane.id);
+        if pane.id == tr.id {
+            assert_eq!(beside(&from, Side::Down, &zoomed.panes, &[]), Some(br.id));
+            assert_eq!(beside(&from, Side::Right, &zoomed.panes, &[]), None);
+        } else {
+            s.tmux(&["resize-pane", "-Z", "-t", &format!("%{}", pane.id)]);
+            topology_when(&c, "the zoom over", |t| !t.windows[0].zoomed).await;
+        }
+    }
+    select_pane(&c, br.id).await;
+    topology_when(&c, "the pane below active and the zoom over", |t| {
+        !t.windows[0].zoomed && active(t) == Some(br.id)
+    })
+    .await;
+
+    // The everyday keys of the server's prefix table come through the
+    // daemon, for the hint after the prefix.
+    let keys = |o: &api::KeyOptions, action: &str| -> Vec<String> {
+        o.everyday
+            .iter()
+            .filter(|k| k.action == action)
+            .map(|k| k.key.clone())
+            .collect()
+    };
+    let o = key_options(&c).await;
+    assert_eq!(keys(&o, "zoom"), ["z"]);
+    assert_eq!(keys(&o, "pane-left"), ["Left"]);
+    s.tmux(&["unbind-key", "z"]);
+    s.tmux(&["bind-key", "h", "select-pane", "-L"]);
+    let o = key_options(&c).await;
+    assert_eq!(keys(&o, "zoom"), [""; 0]);
+    assert_eq!(keys(&o, "pane-left"), ["h", "Left"]);
+}

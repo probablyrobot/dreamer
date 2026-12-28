@@ -1760,6 +1760,11 @@ async fn the_prefix_in_a_hosts_window_is_the_hosts_and_its_keys_run_there() {
     two.far
         .run_checked(&["set-option", "-gw", "mode-keys", "vi"])
         .expect("mode keys");
+    // The host's own bindings: `|` splits to the right there, not `%`.
+    two.far
+        .run_checked(&["bind-key", "|", "split-window", "-h"])
+        .expect("bind");
+    two.far.run_checked(&["unbind-key", "%"]).expect("unbind");
     let c = two.client().await;
     c.call(Request::HostsConnect(api::HostConnect {
         name: "devbox".into(),
@@ -1787,6 +1792,16 @@ async fn the_prefix_in_a_hosts_window_is_the_hosts_and_its_keys_run_there() {
     assert!(far.asking.iter().any(|k| k == ","), "{far:?}");
     let near = keys.key_options(&local).await.expect("local options");
     assert_eq!(near.prefix, "C-b");
+    // The keys the hint after the prefix lists are each server's own.
+    let splits_right = |o: &api::KeyOptions| -> Vec<String> {
+        o.everyday
+            .iter()
+            .filter(|k| k.action == "split-right")
+            .map(|k| k.key.clone())
+            .collect()
+    };
+    assert_eq!(splits_right(&far), ["|"]);
+    assert_eq!(splits_right(&near), ["%"]);
     // A host this daemon does not know has no prefix layer.
     assert!(
         keys.key_options(&replica::Via::Host("nowhere".into()))

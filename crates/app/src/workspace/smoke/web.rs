@@ -22,8 +22,9 @@
 //! selects the whole field through Chromium's own edit command. Copy,
 //! cut, and paste are not pressed: they would use the system pasteboard,
 //! which a check never touches. Then tmux's prefix, pressed inside the
-//! page (the isolated tmux has tmux's default, Ctrl+B): the prefix and `z`
-//! zoom and unzoom the page's pane, the page sees neither key, the prefix
+//! page (the isolated tmux has tmux's default, Ctrl+B): the prefix alone
+//! and a pause, and its label lists what the next key can do; the prefix
+//! and `z` zoom and unzoom the page's pane, the page sees neither key, the prefix
 //! twice gives the page one Ctrl+B, and the prefix and an arrow focus the
 //! pane beside it. Each passed check is a `smoke: web prefix:` line. A
 //! window that is not the key window cannot be typed into or clicked:
@@ -1465,7 +1466,8 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
 }
 
 /// What [`prefix`] checks, for the lines of a backend it cannot run on.
-const PREFIX_CHECKS: [&str; 4] = [
+const PREFIX_CHECKS: [&str; 5] = [
+    "the prefix label of a web pane lists what the next key can do after a pause",
     "tmux's prefix and z from inside the page zoom and unzoom its pane",
     "the key after the prefix does not reach the page",
     "the prefix twice gives the page one prefix key",
@@ -1559,6 +1561,25 @@ async fn prefix(
         },
     )
     .await;
+    // No key follows: after the pause the label in the strip lists what
+    // the next key can do, from the isolated tmux's own table.
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the web pane's prefix label listing `z zoom` after the pause",
+        TEN,
+        {
+            let via = via.clone();
+            move |w, cx| awaited(w, cx) && crate::prefix::label(&via).contains("z zoom")
+        },
+    )
+    .await;
+    println!(
+        "smoke: web prefix: with no key after {}, the pane's label read `{}`",
+        PREFIX.name,
+        crate::prefix::label(&via)
+    );
     // z zooms the pane, and the page has the keys again.
     press(any, ws, cx, pane, &[KEY_Z]).unwrap_or_else(|e| fail(&e));
     wait_long(

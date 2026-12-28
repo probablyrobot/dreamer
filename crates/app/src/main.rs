@@ -696,6 +696,7 @@ impl Shell {
         prefix::ensure(cx, &via);
         if prefix::is_prefix(&via, &key) {
             self.prefixed = true;
+            prefix::pressed(cx);
             cx.notify();
             return true;
         }
@@ -988,12 +989,18 @@ impl Shell {
                 .child(text)
         };
         if self.prefixed {
+            // And, after a pause, what the next key can do.
+            let text = self
+                .feed
+                .as_ref()
+                .map_or_else(|| "prefix".to_owned(), |f| prefix::label(f.via()));
             out.push(
                 div()
                     .absolute()
                     .bottom_0()
                     .right_0()
-                    .child(label("prefix".into())),
+                    .max_w_full()
+                    .child(label(text)),
             );
         }
         if let Some(cm) = &self.copy {

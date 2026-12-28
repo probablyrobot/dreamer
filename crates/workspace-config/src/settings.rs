@@ -276,13 +276,28 @@ pub struct DownloadSettings {
 }
 
 /// The desktop's windows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowSettings {
     pub decorations: Decorations,
-    /// The desktop's next-pane command visits pinned panes too.
+    /// The desktop's next-pane command and its shortcuts for the pane on
+    /// a side visit pinned panes too.
     pub pinned_in_navigation: bool,
     /// What the desktop leaves between neighbouring panes.
     pub pane_gap: PaneGap,
+    /// Whether the `prefix` label, a moment after tmux's prefix, says
+    /// what the next key can do.
+    pub prefix_hint: bool,
+}
+
+impl Default for WindowSettings {
+    fn default() -> Self {
+        WindowSettings {
+            decorations: Decorations::default(),
+            pinned_in_navigation: false,
+            pane_gap: PaneGap::default(),
+            prefix_hint: true,
+        }
+    }
 }
 
 /// The space the desktop draws between neighbouring panes. tmux leaves
@@ -817,6 +832,7 @@ struct WindowFile {
     decorations: Option<Decorations>,
     pinned_in_navigation: Option<bool>,
     pane_gap: Option<serde_norway::Value>,
+    prefix_hint: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1676,6 +1692,9 @@ pub fn parse_settings(text: &str, origin: Option<&Path>) -> Result<Settings, Con
     if let Some(n) = file.window.pinned_in_navigation {
         s.window.pinned_in_navigation = n;
     }
+    if let Some(on) = file.window.prefix_hint {
+        s.window.prefix_hint = on;
+    }
     if let Some(v) = &file.window.pane_gap {
         s.window.pane_gap = match (v.as_u64(), v.as_str()) {
             (Some(n), _) if n <= u64::from(PaneGap::MAX) => PaneGap::Pixels(n as u8),
@@ -2308,6 +2327,15 @@ mod tests {
             let e = out(bad).expect_err(bad).to_string();
             assert!(e.contains("remote.outbound"), "{e}");
         }
+    }
+
+    #[test]
+    fn the_hint_after_tmux_s_prefix_shows_unless_the_settings_turn_it_off() {
+        assert!(Settings::default().window.prefix_hint);
+        let s = parse_settings("window:\n  prefix_hint: false\n", None).expect("false");
+        assert!(!s.window.prefix_hint);
+        let s = parse_settings("window:\n  pane_gap: 4\n", None).expect("unset");
+        assert!(s.window.prefix_hint);
     }
 
     #[test]

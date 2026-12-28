@@ -305,6 +305,9 @@ pub(crate) struct Workspace {
     tmux_said: Option<(String, std::time::Instant)>,
     /// The pane keyboard input goes to (local; tmux is told on a click).
     focused: Option<u32>,
+    /// Panes by when they had the focus, newest first: of several panes
+    /// on one side, the pane last focused is the one beside.
+    recent: Vec<u32>,
     /// tmux's active pane of the shown window as last seen: when tmux
     /// selects another (`select-pane` from any client, or the prefix and
     /// an arrow), focus follows it here.
@@ -617,6 +620,9 @@ impl SizeLosses {
 /// as the one in use.
 const IN_USE: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How many panes are remembered by when they had the focus.
+const RECENT_PANES: usize = 64;
+
 /// Smallest pane a drag may leave, in cells.
 const MIN_PANE: u32 = 2;
 /// At most one resize per this interval while dragging.
@@ -644,6 +650,7 @@ impl Workspace {
             selecting: None,
             tmux_said: None,
             focused: None,
+            recent: Vec::new(),
             tmux_active: None,
             focus: cx.focus_handle(),
             title: String::new(),
@@ -1771,6 +1778,17 @@ impl Workspace {
                 if let Some(next) = next {
                     self.click_pane(next, window, cx);
                 }
+                None
+            }
+            C::PaneLeft | C::PaneRight | C::PaneUp | C::PaneDown => {
+                use replica::beside::Side;
+                let side = match cmd {
+                    C::PaneLeft => Side::Left,
+                    C::PaneRight => Side::Right,
+                    C::PaneUp => Side::Up,
+                    _ => Side::Down,
+                };
+                self.focus_beside(side, window, cx);
                 None
             }
             C::Zoom => {
@@ -3088,6 +3106,11 @@ impl Workspace {
             page.read(cx).release_focus();
         }
         self.focused = pane;
+        if let Some(p) = pane {
+            self.recent.retain(|r| *r != p);
+            self.recent.insert(0, p);
+            self.recent.truncate(RECENT_PANES);
+        }
         report(pane, true, cx);
         if let Some(web) = pane.and_then(|p| self.panes.get(&p)?.web_pane()) {
             web.read(cx).take_focus();
@@ -3149,6 +3172,54 @@ impl Workspace {
         self.topology
             .act(api::action::Kind::SelectPane(api::SelectPane { pane }));
         cx.notify();
+    }
+
+    /// Focus the pane on `side` of the focused one, here and in tmux, as
+    /// a click in it would. At the window's edge nothing moves. From a
+    /// zoomed pane the pane beside it in the layout is selected, which
+    /// ends the zoom, as tmux's own prefix and an arrow do; focus follows
+    /// once tmux shows the panes again.
+    pub(crate) fn focus_beside(
+        &mut self,
+        side: replica::beside::Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(next) = self.beside(side) else {
+            return;
+        };
+        if self.panes.contains_key(&next) {
+            self.click_pane(next, window, cx);
+        } else {
+            self.topology
+                .act(api::action::Kind::SelectPane(api::SelectPane {
+                    pane: next,
+                }));
+        }
+    }
+
+    /// The pane on `side` of the focused one in the window shown: one a
+    /// person moves to with the keyboard (see [`Self::navigable`]).
+    pub(crate) fn beside(&self, side: replica::beside::Side) -> Option<u32> {
+        let (t, w) = (self.current.as_ref()?, self.active_window()?);
+        if !w.layout_supported {
+            return None;
+        }
+        let with_pins = crate::live::with(|l| l.pinned_in_navigation).unwrap_or(false);
+        let from = t.panes.iter().find(|p| Some(p.id) == self.focused)?;
+        // Zoomed, tmux reports the pane as the whole window.
+        let from = if w.zoomed {
+            replica::beside::unzoomed(from, w, &t.panes)
+        } else {
+            from.clone()
+        };
+        let panes: Vec<api::Pane> = t
+            .panes
+            .iter()
+            .filter(|p| p.window == w.id && (with_pins || p.pin.is_none()))
+            .cloned()
+            .collect();
+        replica::beside::beside(&from, side, &panes, &self.recent)
     }
 
     /// The session's windows (tabs) by index, and the active one.
@@ -4468,6 +4539,20 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::contributed_key))
             .on_action(cx.listener(|ws, _: &crate::keymap::ZoomPane, _, cx| ws.toggle_zoom(cx)))
+            .on_action(cx.listener(|ws, _: &crate::keymap::PaneLeft, window, cx| {
+                ws.focus_beside(replica::beside::Side::Left, window, cx)
+            }))
+            .on_action(
+                cx.listener(|ws, _: &crate::keymap::PaneRight, window, cx| {
+                    ws.focus_beside(replica::beside::Side::Right, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|ws, _: &crate::keymap::PaneUp, window, cx| {
+                ws.focus_beside(replica::beside::Side::Up, window, cx)
+            }))
+            .on_action(cx.listener(|ws, _: &crate::keymap::PaneDown, window, cx| {
+                ws.focus_beside(replica::beside::Side::Down, window, cx)
+            }))
             .on_action(
                 cx.listener(|ws, _: &crate::keymap::CommandPalette, window, cx| {
                     ws.open_palette(window, cx)
@@ -6023,6 +6108,89 @@ mod smoke {
         }
     }
 
+    /// Moving without knowing tmux: the shortcut for the pane on a side
+    /// focuses it, here and in tmux, and the other way comes back; and
+    /// the `prefix` label, a moment after the prefix, lists what the next
+    /// key can do, from the server's own bindings.
+    async fn pane_keys(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncApp) {
+        use replica::beside::Side;
+        let chord = |side: Side| match (cfg!(target_os = "macos"), side) {
+            (true, Side::Left) => "alt-cmd-left",
+            (true, Side::Right) => "alt-cmd-right",
+            (true, Side::Up) => "alt-cmd-up",
+            (true, Side::Down) => "alt-cmd-down",
+            (false, Side::Left) => "ctrl-shift-left",
+            (false, Side::Right) => "ctrl-shift-right",
+            (false, Side::Up) => "ctrl-shift-up",
+            (false, Side::Down) => "ctrl-shift-down",
+        };
+        let (from, side, back, to) = read(any, ws, cx, |w, _| {
+            [
+                (Side::Left, Side::Right),
+                (Side::Right, Side::Left),
+                (Side::Up, Side::Down),
+                (Side::Down, Side::Up),
+            ]
+            .into_iter()
+            .find_map(|(side, back)| Some((w.focused?, side, back, w.beside(side)?)))
+        })
+        .flatten()
+        .unwrap_or_else(|| fail("no pane beside the focused one"));
+        let at = |pane: u32| {
+            move |w: &Workspace, _: &gpui::App| {
+                w.focused == Some(pane)
+                    && w.active_window().and_then(|x| x.active_pane) == Some(pane)
+            }
+        };
+        clipboard::press(any, cx, &[chord(side)]);
+        wait_for(any, ws, cx, "focus on the pane beside", at(to)).await;
+        // The pane come from was focused last, so it is the one beside.
+        clipboard::press(any, cx, &[chord(back)]);
+        wait_for(any, ws, cx, "focus back on the pane come from", at(from)).await;
+        println!(
+            "smoke: {} focused pane %{to} beside %{from}, here and in tmux, and {} came back",
+            chord(side),
+            chord(back)
+        );
+
+        // tmux's prefix, and then nothing: the label lists the keys.
+        let via =
+            read(any, ws, cx, |w, _| w.via.clone()).unwrap_or_else(|| fail("the window closed"));
+        let prefix = replica::keys::Key {
+            code: replica::keys::Code::Char('b'),
+            ctrl: true,
+            alt: false,
+            shift: false,
+        };
+        wait_for(any, ws, cx, "tmux's prefix (C-b) read", {
+            let via = via.clone();
+            move |_, cx| {
+                crate::prefix::ensure(cx, &via);
+                crate::prefix::is_prefix(&via, &prefix)
+            }
+        })
+        .await;
+        let awaited = move |w: &Workspace, cx: &gpui::App| {
+            w.pane_shell(from).is_some_and(|s| s.read(cx).prefixed)
+        };
+        clipboard::press(any, cx, &["ctrl-b"]);
+        wait_for(any, ws, cx, "the hint after the prefix", {
+            let via = via.clone();
+            move |w, cx| awaited(w, cx) && crate::prefix::label(&via).contains("z zoom")
+        })
+        .await;
+        let hint = crate::prefix::label(&via);
+        // Any key ends it; Escape is bound to nothing after the prefix.
+        clipboard::press(any, cx, &["escape"]);
+        wait_for(any, ws, cx, "the prefix label gone", move |w, cx| {
+            !awaited(w, cx)
+        })
+        .await;
+        println!(
+            "smoke: half a second after the prefix its label read `{hint}`, and a key ended it"
+        );
+    }
+
     pub(super) async fn run(
         any: AnyWindowHandle,
         ws: WeakEntity<Workspace>,
@@ -6107,6 +6275,7 @@ mod smoke {
         })
         .await;
         println!("smoke: zoom showed the focused pane alone, and unzoom brought all four back");
+        pane_keys(any, &ws, cx).await;
         palette_commands(any, &ws, cx).await;
         contributions(any, &ws, &daemon, cx).await;
         find_in_pane(any, &ws, cx).await;

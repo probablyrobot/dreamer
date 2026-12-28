@@ -32,6 +32,11 @@ pub(crate) enum Command {
     NextWindow,
     PreviousWindow,
     NextPane,
+    /// Focus the pane on that side of the focused one.
+    PaneLeft,
+    PaneRight,
+    PaneUp,
+    PaneDown,
     Zoom,
     CloseView,
     KillPane,
@@ -92,7 +97,7 @@ pub(crate) enum Command {
     Contributed(u16),
 }
 
-pub(crate) const ALL: [Command; 60] = [
+pub(crate) const ALL: [Command; 64] = [
     Command::AllowApproval,
     Command::AlwaysApproval,
     Command::DenyApproval,
@@ -104,6 +109,10 @@ pub(crate) const ALL: [Command; 60] = [
     Command::NextWindow,
     Command::PreviousWindow,
     Command::NextPane,
+    Command::PaneLeft,
+    Command::PaneRight,
+    Command::PaneUp,
+    Command::PaneDown,
     Command::Zoom,
     Command::CloseView,
     Command::KillPane,
@@ -185,6 +194,10 @@ impl Command {
             Command::NextWindow => "Next tab (tmux window)",
             Command::PreviousWindow => "Previous tab (tmux window)",
             Command::NextPane => "Focus next pane",
+            Command::PaneLeft => "Focus the pane to the left",
+            Command::PaneRight => "Focus the pane to the right",
+            Command::PaneUp => "Focus the pane above",
+            Command::PaneDown => "Focus the pane below",
             Command::Zoom => "Zoom or unzoom pane",
             Command::CloseView => "Close view (programs keep running)",
             Command::KillPane => "Kill pane (ends its program)…",

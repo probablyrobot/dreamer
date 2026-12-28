@@ -17,6 +17,7 @@
 //! resume after a reconnect, and resnapshot with bounded retries.
 
 pub mod approvals;
+pub mod beside;
 pub mod clipboard;
 pub mod copy_mode;
 pub mod decorations;

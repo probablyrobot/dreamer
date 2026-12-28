@@ -156,7 +156,8 @@ reason a typed command was refused.
   `tmux.key_options` (with `mode-keys` and `mode-style`). They are read
   when the window opens, whenever it becomes active, and after each
   prefix key; Dreamer never changes them. A small `prefix` label shows
-  while the next key is awaited.
+  while the next key is awaited, and after half a second it lists what
+  that key can do ([below](#the-hint-after-the-prefix)).
 - **How other keys reach tmux:** `tmux.prefix_key` types the prefix and
   the key with `send-keys -K` on a short-lived control client of the
   daemon's, attached to the pane with `ignore-size,no-output`. The
@@ -208,7 +209,9 @@ tmux's prefix. The prefix is Dreamer's there as it is in a terminal
 pane, so the keys you move around with keep working inside a page:
 
 - **The prefix and a key.** The page lets go of the keys, a `prefix`
-  label shows in a strip over the top of the pane, and the next key runs
+  label shows in a strip over the top of the pane (after half a second
+  it lists what the next key can do, as in a terminal pane), and the
+  next key runs
   tmux's binding for it on the page's pane: prefix `z` zooms the pane,
   prefix and an arrow moves to the pane on that side, prefix `c` makes a
   window, and so on. The page has the keys again once that key is done,
@@ -243,6 +246,42 @@ Where it works:
 - **Linux, X11:** not while the page has the keys. The page's own
   window takes them from the X server, as it does Dreamer's shortcuts
   (#907). The prefix works again once another pane has the focus.
+
+### The hint after the prefix
+
+Press the prefix and wait: half a second later the `prefix` label at the
+bottom right of the pane grows into a line of keys, for example
+
+```
+prefix  ← → ↑ ↓ move  ·  z zoom  ·  c new tab  ·  % " split  ·  x close  ·  , rename  ·  [ copy mode
+```
+
+- **What it lists:** the keys for moving to the pane on a side, zooming
+  the pane, a new tab (a tmux window), splitting right and down, closing
+  the pane, renaming the window, and copy mode. Every other binding
+  works as before and is not listed.
+- **Whose keys:** the tmux server's own. The daemon reads the prefix
+  table with the options (`tmux.key_options`, its `everyday` list) and
+  names the keys bound to those commands, so a key you bound shows as
+  your key (`|` in place of `%`, `h l k j` in place of the arrows), and a
+  command you unbound is left out. Of several keys for one command the
+  first in tmux's list shows. The table is read again after each prefix
+  key, so a change to your bindings shows the next time.
+- **When:** only if no key follows within half a second. A key pressed
+  sooner runs its binding and the label goes as it always did, so
+  typing the prefix and a key at speed shows nothing new. Any key ends
+  the hint; one that tmux has no binding for does nothing else.
+- **Where:** in a terminal pane, in an app pane, and in the strip over a
+  web pane, and in a host's window with the host's bindings. A host whose daemon is older than
+  API 1.97 does not list the keys, and the label stays `prefix` there.
+- **Turning it off:** `window.prefix_hint: false`
+  ([settings.md](settings.md#the-hint-after-tmuxs-prefix)) keeps the
+  label alone.
+
+Nothing is drawn by tmux for this, and nothing is added to its key
+tables or your configuration. `crates/tmux-backend/tests/keys.rs` reads
+the list from a private tmux with its default table, then with a key
+rebound and one unbound.
 
 ### In a host's window
 

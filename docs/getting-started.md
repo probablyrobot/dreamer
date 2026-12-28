@@ -16,18 +16,29 @@ By default, Dreamer uses its own tmux server, named `dreamer`. Its window
 shows a tmux session; each tab is a tmux window. Your existing default
 tmux server is separate.
 
-A few keys are enough to begin:
+A few keys are enough to begin, and none of them needs tmux's prefix:
 
 | Do this | macOS | Linux |
 | --- | --- | --- |
 | Open the command palette | Cmd-Shift-P | Ctrl-Shift-P |
 | Split to the right | Cmd-D | Ctrl-Shift-O |
 | Split downward | Cmd-Shift-D | Ctrl-Shift-E |
-| Open a tab | Cmd-T | Ctrl-Shift-T |
+| Move to the pane on a side | Cmd-Alt and an arrow | Ctrl-Shift and an arrow |
 | Zoom a pane, or return to the layout | Cmd-Shift-Enter | Ctrl-Shift-Enter |
+| Open a tab | Cmd-T | Ctrl-Shift-T |
+| Switch tabs | Cmd-Shift-] and Cmd-Shift-[ | Ctrl-Shift-PageDown and Ctrl-Shift-PageUp |
+
+To close a pane, exit its program (`exit`, or Ctrl-D in a shell): the
+pane goes with it. A program that will not exit is ended with "Kill pane
+(ends its program)…" in the palette.
 
 Drag a divider to resize panes. Your shell and editor work here as
 ordinary terminal programs.
+
+If you know tmux, its prefix works as it does there (Ctrl-B, unless you
+changed it). If you do not, press the prefix and wait half a second: the
+`prefix` label at the bottom of the pane lists what the next key can do
+([input.md](input.md#the-hint-after-the-prefix)).
 
 ## 2. Connect your harness
 

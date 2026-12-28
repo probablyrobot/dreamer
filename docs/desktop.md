@@ -40,7 +40,7 @@ Keys are written macOS first, then Linux. Every command is also in the
 | To | Do this |
 | --- | --- |
 | Split the focused pane | Cmd-D or Ctrl-Shift-O (right), Cmd-Shift-D or Ctrl-Shift-E (down) |
-| Move between panes | Click a pane, "Focus next pane" in the palette, or tmux's prefix and an arrow |
+| Move between panes | Cmd-Alt and an arrow, or Ctrl-Shift and an arrow: the pane on that side takes the focus. Or click a pane, "Focus next pane" in the palette, or tmux's prefix and an arrow |
 | Resize panes | Drag the gap between two panes |
 | Show one pane alone | Cmd-Shift-Enter or Ctrl-Shift-Enter; the same key brings the others back |
 | Close a pane | Exit its program, or "Kill pane (ends its program)…" in the palette |
@@ -372,6 +372,7 @@ is still a few keystrokes away.
 | Command palette | Cmd-Shift-P | Ctrl-Shift-P |
 | Sidebar | Cmd-Shift-S | Ctrl-Shift-S |
 | Zoom the focused pane | Cmd-Shift-Enter | Ctrl-Shift-Enter |
+| Focus the pane to the left, to the right, above, below | Cmd-Alt-Left, Cmd-Alt-Right, Cmd-Alt-Up, Cmd-Alt-Down | Ctrl-Shift-Left, Ctrl-Shift-Right, Ctrl-Shift-Up, Ctrl-Shift-Down |
 | Bigger text, smaller text, actual size | Cmd-=, Cmd--, Cmd-0 | (palette) |
 | Full screen | Ctrl-Cmd-F | F11 |
 | Hide, hide others | Cmd-H, Alt-Cmd-H | (window manager) |
@@ -379,7 +380,32 @@ is still a few keystrokes away.
 
 Bigger and smaller text change the terminal font by one point (between 6
 and 72) in every window, without changing `dreamer.yaml`; actual size
-returns to `font.size`. Settings… opens `dreamer.yaml` in your editor
+returns to `font.size`.
+
+The four pane shortcuts move focus by where the panes are in the window,
+with no tmux prefix. They are Dreamer's own keys: nothing is bound in
+tmux, and your tmux configuration is not read for them or changed.
+
+- **Which pane.** The pane across the divider on that side. Where
+  several panes share that side, the one that had the focus last, so
+  going left and then right comes back to where you were; otherwise the
+  topmost or leftmost of them.
+- **At the window's edge** nothing happens. Focus does not wrap around
+  to the far side, which tmux's own prefix and an arrow does.
+- **From a zoomed pane** the pane on that side in the layout takes the
+  focus and the zoom ends, as with tmux's prefix and an arrow.
+- **Pinned panes** are passed over unless
+  `window.pinned_in_navigation: true`, as "Focus next pane" passes them
+  over.
+- **Everywhere.** They work from a terminal pane, an app pane, and a web
+  pane whose page has the keys, and in a host's window, where the pane
+  selected is the host's. On X11 a page that has the keys keeps these
+  too, as it keeps Dreamer's other shortcuts (#907).
+- **On Linux** a program in a pane does not get Ctrl-Shift with an
+  arrow, which some editors use to select by word. tmux's prefix and
+  the palette still reach everything these keys do.
+
+Settings… opens `dreamer.yaml` in your editor
 (`open -t` on macOS, `xdg-open` on Linux). If the file does not exist, it
 is created first with no settings in it, only comments: every setting
 takes its default, and `dream config schema` lists them.
@@ -391,8 +417,9 @@ The macOS menu bar is short:
 - **Edit:** Copy, Paste, Find….
 - **View:** Command Palette, Sidebar, Zoom Pane, Bigger, Smaller,
   Actual Size, Enter Full Screen.
-- **Window:** Minimize, Zoom, Next Tab, Previous Tab, Bring All to Front,
-  and the list of open windows, which macOS keeps.
+- **Window:** Minimize, Zoom, Next Tab, Previous Tab, Pane to the Left,
+  Pane to the Right, Pane Above, Pane Below, Next Host, Previous Host,
+  Bring All to Front, and the list of open windows, which macOS keeps.
 
 Each item shows its shortcut. Linux has no menu bar.
 
@@ -593,8 +620,9 @@ Focus moves between terminal panes and app panes the same way:
 
 - A click on a pane focuses it and makes it tmux's active pane.
 - When tmux selects another pane of the window shown, focus follows:
-  `select-pane` from any client, the palette's "Focus next pane", or
-  tmux's prefix and an arrow typed here. In an app pane the prefix works
+  `select-pane` from any client, the palette's "Focus next pane", the
+  shortcuts for the pane on a side, or tmux's prefix and an arrow typed
+  here. In an app pane the prefix works
   as in a terminal pane: the key after it runs your tmux binding for it,
   and the prefix and `]` pastes tmux's newest buffer into the focused
   input. In a web pane the prefix works while the page has the keys, so
@@ -711,6 +739,7 @@ Escape closes.
 | Rename session… | Opens the shown tmux session's name for editing in the strip at the bottom ([in place](#renaming-in-place)). A name cannot hold `.` or `:` |
 | Next tab, Previous tab (tmux window) | Switches tmux windows, wrapping around |
 | Focus next pane | Moves focus here and in tmux |
+| Focus the pane to the left, Focus the pane to the right, Focus the pane above, Focus the pane below | Moves focus to the pane on that side, here and in tmux ([Menus and shortcuts](#menus-and-shortcuts)) |
 | Zoom or unzoom pane | Toggles zoom |
 | Open harness beside this pane | Splits the focused pane and starts your harness in the new pane ([a harness in a pane](#a-harness-in-a-pane)) |
 | Open harness in a new window | Starts your harness in a new tab (tmux window) of the session shown |

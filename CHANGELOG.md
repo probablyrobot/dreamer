@@ -11,6 +11,25 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+- Moving between panes needs no tmux. Cmd-Alt and an arrow (Ctrl-Shift
+  and an arrow on Linux) focuses the pane on that side of the focused
+  one, here and in tmux, from a terminal pane, an app pane, and a web
+  pane, and in a host's window. The four commands are in the Window menu
+  and the palette ("Focus the pane to the left" and so on). Of several
+  panes on one side the one focused last is taken; at the window's edge
+  nothing moves (tmux's own prefix and an arrow wraps around); from a
+  zoomed pane the pane on that side is focused and the zoom ends. On
+  Linux a program in a pane no longer gets Ctrl-Shift with an arrow.
+  The `prefix` label that shows after tmux's prefix lists, half a second
+  later, what the next key can do: the arrows move, `z` zoom, `c` new
+  tab, `%` and `"` split, `x` close, `,` rename, `[` copy mode. The keys
+  are the tmux server's own (the host's in a host's window), so a key
+  you bound shows as yours and a command you unbound is left out; a key
+  pressed sooner shows nothing new, and `window.prefix_hint: false`
+  turns the list off. `tmux.key_options` names those keys in `everyday`
+  (API 1.97); a host with an older daemon keeps the plain label.
+  Nothing is added to tmux's key tables or your configuration (#920).
+
 - An agent's grant holds on a remote host as it does on this machine,
   and reaches only the hosts it names. A call that `dream mcp` or an app
   forwards to a host (`hosts.call`) now travels with the caller's grant,
@@ -90,6 +109,13 @@ Internal:
   and an arrow focus the pane beside it. The gate counts the four
   checks as the group `web prefix`; on X11 they are reported as not run
   (#919).
+- The workspace smoke presses the shortcut for a pane beside the focused
+  one and the one back, waiting for focus here and tmux's active pane to
+  follow, then presses tmux's prefix and waits for its label to list
+  `z zoom`. A daemon test splits a private tmux window in four and
+  checks the pane on each side, the edges, and each pane zoomed. The
+  web smoke waits after the prefix in a page for the pane's label to
+  list `z zoom`, a fifth check of the group `web prefix` (#920).
 
 ## 0.30.0 (2026-12-27)
 
