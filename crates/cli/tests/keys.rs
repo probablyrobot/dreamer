@@ -244,6 +244,20 @@ impl Machine {
         answer["result"].clone()
     }
 
+    /// Wait until the daemon knows `panes`. It hears of a pane tmux made
+    /// a moment after tmux made it, and refuses a key for one it does not
+    /// know yet.
+    fn wait_for_panes(&self, panes: &[&str]) {
+        wait_until("the daemon to know the panes", || {
+            let known = self.rpc("tmux.topology", serde_json::json!({}));
+            let ids: Vec<String> = known["panes"]
+                .as_array()
+                .map(|p| p.iter().map(|p| format!("%{}", p["id"])).collect())
+                .unwrap_or_default();
+            panes.iter().all(|want| ids.iter().any(|i| i == want))
+        });
+    }
+
     /// A key a window gives tmux: typed on `pane` and looked up in
     /// `table`, as the desktop does for a key bound without a prefix and
     /// for the keys of a mode. The table it leaves the person in.
@@ -1106,6 +1120,7 @@ fn the_zellij_scheme_s_modes_are_followed_key_by_key() {
     let panes = m.tmux(&["list-panes", "-F", "#{pane_id}"]);
     let panes: Vec<&str> = panes.lines().collect();
     let (left, right) = (panes[0], panes[1]);
+    m.wait_for_panes(&[left, right]);
     let active = || {
         m.tmux(&["display-message", "-p", "#{pane_id}"])
             .trim()
@@ -1180,6 +1195,7 @@ fn the_fetched_schemes_repeating_and_prefixless_keys_are_followed() {
         .trim_start_matches('%')
         .parse()
         .expect("pane id");
+    m.wait_for_panes(&[active.trim()]);
     let width = || -> u32 {
         m.tmux(&[
             "display-message",
