@@ -214,6 +214,63 @@ impl Machine {
         out
     }
 
+    /// One call of the daemon's API, through `dream rpc`.
+    fn rpc(&self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        use std::io::Write as _;
+        let mut child = self
+            .command(&["rpc"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("dream rpc");
+        let request =
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        let mut stdin = child.stdin.take().expect("stdin");
+        writeln!(stdin, "{request}").expect("request");
+        drop(stdin);
+        let out = child.wait_with_output().expect("dream rpc");
+        let said = String::from_utf8_lossy(&out.stdout);
+        let answer: serde_json::Value = said
+            .lines()
+            .find_map(|l| serde_json::from_str(l).ok())
+            .unwrap_or_else(|| {
+                panic!(
+                    "{method} was not answered: {said}{}",
+                    String::from_utf8_lossy(&out.stderr)
+                )
+            });
+        assert!(answer.get("error").is_none(), "{method} {params}: {answer}");
+        answer["result"].clone()
+    }
+
+    /// A key a window gives tmux: typed on `pane` and looked up in
+    /// `table`, as the desktop does for a key bound without a prefix and
+    /// for the keys of a mode. The table it leaves the person in.
+    fn key(&self, pane: &str, table: &str, key: &str) -> Option<String> {
+        let pane: u32 = pane.trim_start_matches('%').parse().expect("pane id");
+        let r = self.rpc(
+            "tmux.prefix_key",
+            serde_json::json!({"pane": pane, "key": key, "table": table}),
+        );
+        assert_ne!(r["unbound"], true, "{key} is not bound in {table}: {r}");
+        r["table"].as_str().map(str::to_owned)
+    }
+
+    /// The keys the server binds without a prefix, as the desktop reads
+    /// them.
+    fn keys_without_a_prefix(&self) -> Vec<String> {
+        let r = self.rpc("tmux.key_options", serde_json::json!({}));
+        r["root"]
+            .as_array()
+            .map(|keys| {
+                keys.iter()
+                    .filter_map(|k| k.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Whether `key` is bound in `table`, and to what.
     fn bound(&self, table: &str, key: &str) -> Option<String> {
         let out = self.tmux_out(&["list-keys", "-T", table, key]);
@@ -1018,4 +1075,160 @@ fn a_scheme_is_fetched_when_asked_at_its_newest_tag_and_the_commit_is_shown() {
         !m.root.join("rt/dreamerd.sock").exists(),
         "a daemon started"
     );
+}
+
+/// With the shipped `zellij` scheme in use, a window's keys follow its
+/// modes: the keys the desktop reads as bound without a prefix are the
+/// scheme's, Ctrl-p enters the pane mode, its keys move the focus and
+/// the mode holds, Escape and a key it does not bind leave it, and a
+/// locked session takes none of them. Back on the person's own keys,
+/// none is taken.
+#[test]
+fn the_zellij_scheme_s_modes_are_followed_key_by_key() {
+    let m = Machine::new("font:\n  size: 14\n", None);
+    m.ok(&["ls"]);
+    assert_eq!(
+        m.keys_without_a_prefix(),
+        Vec::<String>::new(),
+        "Dreamer's own tmux.conf binds no key without a prefix"
+    );
+    m.ok(&["keys", "use", "zellij"]);
+    let taken = m.keys_without_a_prefix();
+    for key in [
+        "C-p", "C-t", "C-n", "C-h", "C-o", "C-s", "C-g", "C-q", "M-n", "M-Left",
+    ] {
+        assert!(taken.contains(&key.to_owned()), "{key}: {taken:?}");
+    }
+    assert!(!taken.iter().any(|k| k.contains("Mouse")), "{taken:?}");
+
+    // Two panes side by side, the right one active.
+    m.tmux(&["split-window", "-h"]);
+    let panes = m.tmux(&["list-panes", "-F", "#{pane_id}"]);
+    let panes: Vec<&str> = panes.lines().collect();
+    let (left, right) = (panes[0], panes[1]);
+    let active = || {
+        m.tmux(&["display-message", "-p", "#{pane_id}"])
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(active(), right);
+
+    // Ctrl-p enters the pane mode; `h` and `l` move the focus and stay.
+    let pane = Some("zellij-pane".to_owned());
+    assert_eq!(m.key(right, "root", "C-p"), pane);
+    assert_eq!(m.key(right, "zellij-pane", "h"), pane);
+    assert_eq!(active(), left);
+    assert_eq!(m.key(left, "zellij-pane", "l"), pane);
+    assert_eq!(active(), right);
+    // Escape leaves it.
+    assert_eq!(m.key(right, "zellij-pane", "Escape"), None);
+    // So does a key the mode does not bind, and nothing else happens.
+    assert_eq!(m.key(right, "root", "C-p"), pane);
+    assert_eq!(m.key(right, "zellij-pane", "q"), None);
+    assert_eq!(
+        (active(), m.tmux(&["list-panes"]).lines().count()),
+        (right.to_owned(), 2)
+    );
+    // A key that makes something acts and leaves the mode.
+    assert_eq!(m.key(right, "root", "C-p"), pane);
+    assert_eq!(m.key(right, "zellij-pane", "n"), None);
+    assert_eq!(m.tmux(&["list-panes"]).lines().count(), 3);
+    // Without a mode, Alt and a direction moves the focus.
+    m.tmux(&["select-pane", "-t", right]);
+    assert_eq!(m.key(right, "root", "M-h"), None);
+    assert_eq!(active(), left);
+
+    // Locked (Ctrl-g): the scheme's keys are the program's, until
+    // Ctrl-g again.
+    assert_eq!(m.key(left, "root", "C-g"), None);
+    assert_eq!(m.keys_without_a_prefix(), ["C-g"]);
+    let pane_id: u32 = left.trim_start_matches('%').parse().expect("pane id");
+    let r = m.rpc(
+        "tmux.prefix_key",
+        serde_json::json!({"pane": pane_id, "key": "C-p", "table": "root"}),
+    );
+    assert_eq!(
+        (&r["unbound"], r["table"].as_str()),
+        (&serde_json::json!(true), None)
+    );
+    assert_eq!(m.key(left, "root", "C-g"), None);
+    assert_eq!(m.key(left, "root", "C-p"), pane);
+
+    // Your own keys again: none is taken from the programs.
+    m.ok(&["keys", "own"]);
+    assert_eq!(m.keys_without_a_prefix(), Vec::<String>::new());
+    let r = m.rpc(
+        "tmux.prefix_key",
+        serde_json::json!({"pane": pane_id, "key": "C-p", "table": "root"}),
+    );
+    assert_eq!(r["unbound"], true, "{r}");
+}
+
+/// What the fetched schemes use beyond the prefix and one key, through a
+/// window's keys (stand-ins for the downloads): a repeating key repeats
+/// without the prefix, under the scheme's own prefix too, and a key
+/// bound without a prefix is listed and runs its binding.
+#[test]
+fn the_fetched_schemes_repeating_and_prefixless_keys_are_followed() {
+    let m = Machine::new("font:\n  size: 14\n", None);
+    m.repositories();
+    m.ok(&["ls"]);
+    m.tmux(&["split-window", "-h"]);
+    let active = m.tmux(&["display-message", "-p", "#{pane_id}"]);
+    let pane: u32 = active
+        .trim()
+        .trim_start_matches('%')
+        .parse()
+        .expect("pane id");
+    let width = || -> u32 {
+        m.tmux(&[
+            "display-message",
+            "-p",
+            "-t",
+            active.trim(),
+            "#{pane_width}",
+        ])
+        .trim()
+        .parse()
+        .expect("width")
+    };
+    let repeats = |scheme: &str, by: u32| {
+        let at = width();
+        let r = m.rpc(
+            "tmux.prefix_key",
+            serde_json::json!({"pane": pane, "key": "H"}),
+        );
+        assert_eq!(
+            (r["table"].as_str(), r["repeat_ms"].as_u64()),
+            (Some("prefix"), Some(500)),
+            "{scheme}: {r}"
+        );
+        assert_eq!(width(), at + by, "{scheme}");
+        // The key alone, within its time.
+        let r = m.rpc(
+            "tmux.prefix_key",
+            serde_json::json!({"pane": pane, "key": "H", "table": "prefix", "repeating": true}),
+        );
+        assert_eq!(r["table"].as_str(), Some("prefix"), "{scheme}: {r}");
+        assert_eq!(width(), at + 2 * by, "{scheme}");
+    };
+
+    m.ok(&["keys", "use", "pain-control"]);
+    repeats("pain-control", 5);
+    assert_eq!(m.keys_without_a_prefix(), Vec::<String>::new());
+
+    // Oh my tmux: another prefix, and a key bound without one.
+    m.ok(&["keys", "use", "oh-my-tmux"]);
+    repeats("oh-my-tmux", 2);
+    assert_eq!(m.keys_without_a_prefix(), ["C-l"]);
+    m.tmux(&["respawn-pane", "-k", "-t", active.trim(), "cat -v"]);
+    assert_eq!(m.key(active.trim(), "root", "C-l"), None);
+    // Its binding sends the key on to the program.
+    wait_until("Ctrl-l sent on by the binding", || {
+        m.tmux(&["capture-pane", "-p", "-t", active.trim()])
+            .contains("^L")
+    });
+
+    m.ok(&["keys", "own"]);
+    assert_eq!(m.keys_without_a_prefix(), Vec::<String>::new());
 }

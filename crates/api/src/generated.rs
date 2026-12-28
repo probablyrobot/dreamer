@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 97;
+pub const PROTOCOL_MINOR: u32 = 98;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -4119,6 +4119,9 @@ pub struct KeyOptions {
     /// The keys of tmux's prefix table bound to the everyday commands, in the table's order. A key the user bound to one of them is here under the user's key, and a key the user unbound is not here. Empty from a daemon older than API 1.97. Since API 1.97.
     #[prost(message, repeated, tag = "6")]
     pub everyday: Vec<EverydayKey>,
+    /// The keys bound without a prefix, as tmux names them (C-p, M-Left): those of tmux's root table, or of the table a session's key-table option names in its place. Mouse keys are left out. A client that follows tmux's key tables types these with tmux.prefix_key and table root instead of sending them to the program. tmux's own defaults bind none. Empty from a daemon older than API 1.98. Since API 1.98.
+    #[prost(string, repeated, tag = "7")]
+    pub root: Vec<String>,
 }
 
 /// One key of tmux's prefix table and the everyday command it runs. Since API 1.97.
@@ -4150,6 +4153,14 @@ pub struct PrefixKey {
     #[prost(string, optional, tag = "4")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
+    /// The key table the key is looked up in, in place of typing the prefix first: root for a key bound without a prefix (the session's default table), or the table an earlier key left the person in (PrefixKeyResult.table). The daemon keeps no table between calls: give back what the last result named. Since API 1.98.
+    #[prost(string, optional, tag = "5")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
+    /// With table: the key follows a repeating binding within its time (PrefixKeyResult.repeat_ms). A key that does not repeat in the table is then looked up in the default table, as tmux does. Since API 1.98.
+    #[prost(bool, optional, tag = "6")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repeating: Option<bool>,
 }
 
 /// The question a prefix binding asks before it runs (tmux's command-prompt or confirm-before), for the client to ask in tmux's place.
@@ -4186,6 +4197,22 @@ pub struct PrefixKeyResult {
     #[prost(string, optional, tag = "4")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// The key table the binding left the person in (switch-client -T, or a repeating binding, which keeps its table): the next key is looked up there, so pass it as PrefixKey.table. Absent in the session's default table. Since API 1.98.
+    #[prost(string, optional, tag = "5")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
+    /// The binding repeats (bind-key -r): for this many milliseconds (tmux's repeat-time, or initial-repeat-time for the first) the next key is looked up in table with PrefixKey.repeating; after that, as any key. Since API 1.98.
+    #[prost(uint32, optional, tag = "6")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repeat_ms: Option<u32>,
+    /// The key has no binding in the default table and was not typed: it is the program's, for the client to send there. Since API 1.98.
+    #[prost(bool, optional, tag = "7")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unbound: Option<bool>,
+    /// The active pane of the session's window once the binding ran: where a following key belongs before the topology has caught up. Absent when the binding moved its client to another session. Since API 1.98.
+    #[prost(uint32, optional, tag = "8")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_pane: Option<u32>,
 }
 
 /// One entry of the daemon's event log: metadata only, never terminal content.
@@ -7272,14 +7299,14 @@ pub const METHODS: &[MethodInfo] = &[
         params: "KeyOptionsParams",
         result: "KeyOptions",
         mutation: false,
-        doc: "tmux's prefix, prefix2, mode-keys, and mode-style, and the keys of its prefix table that ask a question or run an everyday command.",
+        doc: "tmux's prefix, prefix2, mode-keys, and mode-style, the keys of its prefix table that ask a question or run an everyday command, and the keys bound without a prefix.",
     },
     MethodInfo {
         name: "tmux.prefix_key",
         params: "PrefixKey",
         result: "PrefixKeyResult",
         mutation: true,
-        doc: "Type tmux's prefix and then a key on a pane, as a person at an ordinary client would, so tmux's own prefix bindings run there. A binding that asks a question first returns the question instead; call again with the answer.",
+        doc: "Type tmux's prefix and then a key on a pane, as a person at an ordinary client would, so tmux's own prefix bindings run there. With table, the key is looked up in that key table instead: one bound without a prefix, or one of a mode a key entered. A binding that asks a question first returns the question instead; call again with the answer.",
     },
     MethodInfo {
         name: "tmux.watch",
@@ -10211,12 +10238,12 @@ pub trait Service: Sync {
         &self,
         params: TmuxBufferListParams,
     ) -> impl ::core::future::Future<Output = Result<TmuxBufferList, RpcError>> + Send;
-    /// tmux's prefix, prefix2, mode-keys, and mode-style, and the keys of its prefix table that ask a question or run an everyday command.
+    /// tmux's prefix, prefix2, mode-keys, and mode-style, the keys of its prefix table that ask a question or run an everyday command, and the keys bound without a prefix.
     fn tmux_key_options(
         &self,
         params: KeyOptionsParams,
     ) -> impl ::core::future::Future<Output = Result<KeyOptions, RpcError>> + Send;
-    /// Type tmux's prefix and then a key on a pane, as a person at an ordinary client would, so tmux's own prefix bindings run there. A binding that asks a question first returns the question instead; call again with the answer.
+    /// Type tmux's prefix and then a key on a pane, as a person at an ordinary client would, so tmux's own prefix bindings run there. With table, the key is looked up in that key table instead: one bound without a prefix, or one of a mode a key entered. A binding that asks a question first returns the question instead; call again with the answer.
     fn tmux_prefix_key(
         &self,
         params: PrefixKey,

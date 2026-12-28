@@ -108,6 +108,7 @@ async fn answer_prefix_key(
             pane,
             key: key.into(),
             answer: answer.map(str::to_owned),
+            ..api::PrefixKey::default()
         }))
         .await
     {
@@ -177,6 +178,141 @@ async fn a_custom_prefix_and_mode_keys_are_read_and_prefix_keys_reach_tmux() {
     // One key name, never a command line.
     assert!(prefix_key(&c, pane, "c ; kill-server").await.is_err());
     assert!(prefix_key(&c, 9999, "c").await.is_err());
+}
+
+/// A key looked up in a key table, as a window that follows tmux's key
+/// tables types it.
+async fn table_key(
+    c: &Client,
+    pane: u32,
+    key: &str,
+    table: &str,
+    repeating: bool,
+) -> Result<api::PrefixKeyResult, String> {
+    match c
+        .call(Request::TmuxPrefixKey(api::PrefixKey {
+            pane,
+            key: key.into(),
+            table: Some(table.into()),
+            repeating: repeating.then_some(true),
+            ..api::PrefixKey::default()
+        }))
+        .await
+    {
+        Ok(Response::TmuxPrefixKey(r)) => Ok(r),
+        Ok(other) => panic!("unexpected {other:?}"),
+        Err(e) => Err(format!("{e:?}")),
+    }
+}
+
+#[tokio::test]
+async fn keys_bound_without_a_prefix_repeating_keys_and_modes_reach_tmux() {
+    let s = Setup::new("tables");
+    let c = s.client().await;
+    let pane: u32 = s
+        .tmux(&["display-message", "-p", "-t", "main:", "#{pane_id}"])
+        .trim()
+        .trim_start_matches('%')
+        .parse()
+        .expect("pane");
+    // What the program in the pane is sent shows on its screen.
+    s.tmux(&["respawn-pane", "-k", "-t", "main:", "cat"]);
+    let screen = || {
+        s.tmux(&["capture-pane", "-p", "-t", "main:"])
+            .trim()
+            .to_owned()
+    };
+
+    // tmux's own tables: no key is bound without a prefix, so a window
+    // takes none from the programs, and one asked about is the program's.
+    assert_eq!(key_options(&c).await.root, Vec::<String>::new());
+    let r = table_key(&c, pane, "C-p", "root", false)
+        .await
+        .expect("C-p");
+    assert_eq!(r.unbound, Some(true));
+
+    // The person binds some: they are listed the next time it is read.
+    s.tmux(&["bind-key", "-n", "C-p", "switch-client", "-T", "panes"]);
+    s.tmux(&["bind-key", "-n", "M-n", "new-window", "-d", "-n", "made"]);
+    s.tmux(&[
+        "bind-key",
+        "-T",
+        "panes",
+        "n",
+        "new-window",
+        "-d",
+        "\\;",
+        "switch-client",
+        "-T",
+        "panes",
+    ]);
+    s.tmux(&[
+        "bind-key",
+        "-T",
+        "panes",
+        "Escape",
+        "switch-client",
+        "-T",
+        "root",
+    ]);
+    s.tmux(&["bind-key", "-r", "F5", "new-window", "-d"]);
+    let mut root = key_options(&c).await.root;
+    root.sort();
+    assert_eq!(root, ["C-p", "M-n"]);
+
+    // A key bound without a prefix runs its binding.
+    let r = table_key(&c, pane, "M-n", "root", false)
+        .await
+        .expect("M-n");
+    assert_eq!((r.unbound, r.table.as_deref()), (None, None));
+    assert!(s.windows().contains(&"main:made".to_owned()));
+    // A key that enters a mode names the mode; its keys run and it
+    // holds; its exit key, or a key it does not bind, ends it.
+    let r = table_key(&c, pane, "C-p", "root", false)
+        .await
+        .expect("C-p");
+    assert_eq!(r.table.as_deref(), Some("panes"));
+    let before = s.windows().len();
+    for n in 1..3 {
+        let r = table_key(&c, pane, "n", "panes", false).await.expect("n");
+        assert_eq!(r.table.as_deref(), Some("panes"));
+        assert_eq!(s.windows().len(), before + n);
+    }
+    let r = table_key(&c, pane, "Escape", "panes", false)
+        .await
+        .expect("Escape");
+    assert_eq!(r.table, None);
+    let r = table_key(&c, pane, "z", "panes", false).await.expect("z");
+    assert_eq!((r.table, r.unbound), (None, None));
+
+    // A repeating binding says for how long its table holds; in that
+    // time the key alone runs again, and another key ends it.
+    let before = s.windows().len();
+    let r = prefix_key(&c, pane, "F5").await.expect("prefix F5");
+    assert_eq!(
+        (r.table.as_deref(), r.repeat_ms),
+        (Some("prefix"), Some(500))
+    );
+    let r = table_key(&c, pane, "F5", "prefix", true).await.expect("F5");
+    assert_eq!(
+        (r.table.as_deref(), r.repeat_ms),
+        (Some("prefix"), Some(500))
+    );
+    assert_eq!(s.windows().len(), before + 2);
+    let r = table_key(&c, pane, "c", "prefix", true).await.expect("c");
+    assert_eq!((r.unbound, r.table), (Some(true), None));
+    assert_eq!(s.windows().len(), before + 2);
+
+    // None of it was sent to the program, and the key tables are as the
+    // person made them.
+    assert_eq!(screen(), "");
+    // One table name, never a command line.
+    assert!(
+        table_key(&c, pane, "n", "panes ; kill-server", false)
+            .await
+            .is_err()
+    );
+    assert!(table_key(&c, pane, "n", "", false).await.is_err());
 }
 
 #[tokio::test]

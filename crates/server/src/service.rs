@@ -1084,6 +1084,7 @@ impl api::Service for DaemonService {
                     action: action.into(),
                 })
                 .collect(),
+            root: o.root,
         })
     }
 
@@ -1101,6 +1102,16 @@ impl api::Service for DaemonService {
             return Err(RpcError::new(
                 code::INVALID_PARAMS,
                 "the answer must be one line of at most 1024 bytes",
+            ));
+        }
+        if p.table.as_deref().is_some_and(|t| {
+            t.is_empty()
+                || t.len() > 64
+                || t.contains(|c: char| c.is_whitespace() || c.is_control())
+        }) {
+            return Err(RpcError::new(
+                code::INVALID_PARAMS,
+                "the table must be one tmux key table name, such as root",
             ));
         }
         self.check_endpoint(p.endpoint.as_deref())?;
@@ -1127,10 +1138,14 @@ impl api::Service for DaemonService {
             cfg.socket.clone(),
             String::new(),
         );
-        let out = tmux_backend::ops::prefix_key(
+        let out = tmux_backend::ops::typed_key(
             &config,
             domain::TmuxPaneId(p.pane),
             &p.key,
+            tmux_backend::ops::KeyTable {
+                table: p.table.as_deref(),
+                repeating: p.repeating.unwrap_or(false),
+            },
             p.answer.as_deref(),
         )
         .await
@@ -1150,6 +1165,12 @@ impl api::Service for DaemonService {
             }),
             unsupported: out.unsupported,
             message: out.message,
+            table: out.table,
+            repeat_ms: out
+                .repeat
+                .map(|d| u32::try_from(d.as_millis()).unwrap_or(u32::MAX)),
+            unbound: out.unbound.then_some(true),
+            active_pane: out.active.map(|p| p.0),
         })
     }
 

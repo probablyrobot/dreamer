@@ -30,6 +30,30 @@ benchmarks, and the release process that do not change what Dreamer does.
   (API 1.97); a host with an older daemon keeps the plain label.
   Nothing is added to tmux's key tables or your configuration (#920).
 
+- A Dreamer window follows the tmux server's key tables, as a tmux
+  client does. A key bound without a prefix (`bind-key -n`) runs its
+  binding instead of reaching the program, in terminal panes and app
+  panes. A repeating key (`bind-key -r`) repeats without the prefix for
+  tmux's `repeat-time`. A mode entered by a key (`switch-client -T`)
+  holds until a key leaves it, and its name shows where the `prefix`
+  label does. So the four key schemes of `dream keys` work whole in a
+  Dreamer window, `zellij` with its modes among them, and so do your
+  own such bindings, on this machine and in a host's window with the
+  host's tables. tmux runs every binding itself: the window keeps the
+  key table and gives it back with each key, and nothing is added to a
+  tmux configuration. tmux's own defaults bind no key without a prefix,
+  so with such a configuration no key is taken from programs. Keys
+  typed while a key is at tmux wait for its answer and are handled in
+  order, and a key that turns out to be unbound reaches the program
+  before the keys typed after it. Dreamer's own shortcuts come first.
+  `tmux.key_tables: false` keeps to the prefix and one key after it.
+  Not followed: the mouse bindings of the root table (Dreamer handles
+  the mouse itself), and these keys in a web pane, where the prefix and
+  one key after it work and the page has the rest. In a mode the label
+  is the mode's name alone; the list of what the next key can do is the
+  prefix's. The API is 1.98: `KeyOptions.root`, `PrefixKey.table` and `repeating`,
+  and `PrefixKeyResult.table`, `repeat_ms`, `unbound` and `active_pane`
+  (#921).
 - An agent's grant holds on a remote host as it does on this machine,
   and reaches only the hosts it names. A call that `dream mcp` or an app
   forwards to a host (`hosts.call`) now travels with the caller's grant,
@@ -116,6 +140,13 @@ Internal:
   checks the pane on each side, the edges, and each pane zoomed. The
   web smoke waits after the prefix in a page for the pane's label to
   list `z zoom`, a fifth check of the group `web prefix` (#920).
+- The workspace smoke binds, on its private tmux server, a key without
+  a prefix and a key that enters a mode, presses them in a terminal
+  pane, and checks that the binding ran, that the program got no such
+  key, that the mode's name shows, and that an unbound key leaves the
+  mode. Tests with real daemons and tmux servers follow the `zellij`
+  scheme's modes key by key, a repeating key, and a host's root-table
+  key (#921).
 
 ## 0.30.0 (2026-12-27)
 

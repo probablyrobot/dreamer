@@ -140,7 +140,11 @@ mod tests {
     use super::*;
 
     fn settings(server: TmuxServerChoice, config: TmuxConfig) -> TmuxSettings {
-        TmuxSettings { server, config }
+        TmuxSettings {
+            server,
+            config,
+            ..TmuxSettings::default()
+        }
     }
 
     #[test]

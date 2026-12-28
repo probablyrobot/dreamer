@@ -42,6 +42,9 @@ enum Ask {
         pane: u32,
         key: String,
         answer: Option<String>,
+        /// The key table the key is looked up in, and whether it follows
+        /// a repeating binding; `None` types the prefix first.
+        table: Option<(String, bool)>,
         reply: tokio::sync::oneshot::Sender<Result<api::PrefixKeyResult, String>>,
     },
 }
@@ -120,6 +123,22 @@ impl TmuxBuffers {
         key: String,
         answer: Option<String>,
     ) -> Result<api::PrefixKeyResult, String> {
+        self.typed_key(via, pane, key, None, answer).await
+    }
+
+    /// Type `key` on `pane` as [`Self::prefix_key`] does, looked up in
+    /// the key table `table` names in place of the prefix table: `root`
+    /// for a key bound without a prefix, or the table the last answer
+    /// named (`PrefixKeyResult::table`), with whether the key follows a
+    /// repeating binding within its time. `None` types the prefix first.
+    pub async fn typed_key(
+        &self,
+        via: &Via,
+        pane: u32,
+        key: String,
+        table: Option<(String, bool)>,
+        answer: Option<String>,
+    ) -> Result<api::PrefixKeyResult, String> {
         let (reply, rx) = tokio::sync::oneshot::channel();
         self.asks
             .send(Ask::PrefixKey {
@@ -127,6 +146,7 @@ impl TmuxBuffers {
                 pane,
                 key,
                 answer,
+                table,
                 reply,
             })
             .map_err(|_| "the daemon connection is gone".to_owned())?;
@@ -230,8 +250,10 @@ async fn follow(
                     pane,
                     key,
                     answer,
+                    table,
                     reply,
                 }) => {
+                    let repeating = table.as_ref().map(|(_, repeating)| *repeating);
                     let r = match via
                         .call(
                             &c,
@@ -240,6 +262,8 @@ async fn follow(
                                 pane,
                                 key,
                                 answer,
+                                table: table.map(|(table, _)| table),
+                                repeating: repeating.filter(|r| *r),
                             }),
                         )
                         .await

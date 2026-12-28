@@ -261,6 +261,12 @@ decides what it does.
 - **tmux:** a buffer set by another tmux client reaches the clipboard
   once, and a Dreamer copy becomes tmux's newest buffer without coming
   back to the clipboard.
+- **tmux's key tables:** a key the check binds without a prefix, typed
+  in the middle of a command line, runs its binding while the line
+  reaches the shell whole and in order; a key that enters a mode shows
+  the mode's name in the pane, the mode's key runs and the mode holds,
+  and Escape and a key the mode does not bind end it, neither reaching
+  the shell.
 - **Harness pane:** the palette's "Open harness beside this pane" opens
   it and it takes focus; a drag and Copy copy from it, and Paste types
   into it, as in a terminal pane; it closes when its program ends.

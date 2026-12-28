@@ -3535,6 +3535,10 @@
         "prefix2": {
           "repeated": false,
           "type": "string"
+        },
+        "root": {
+          "repeated": true,
+          "type": "string"
         }
       }
     },
@@ -4567,11 +4571,23 @@
         "pane": {
           "repeated": false,
           "type": "u32"
+        },
+        "repeating": {
+          "repeated": false,
+          "type": "bool"
+        },
+        "table": {
+          "repeated": false,
+          "type": "string"
         }
       }
     },
     "PrefixKeyResult": {
       "fields": {
+        "active_pane": {
+          "repeated": false,
+          "type": "u32"
+        },
         "message": {
           "repeated": false,
           "type": "string"
@@ -4583,6 +4599,18 @@
         "prompt": {
           "repeated": false,
           "type": "PrefixPrompt"
+        },
+        "repeat_ms": {
+          "repeated": false,
+          "type": "u32"
+        },
+        "table": {
+          "repeated": false,
+          "type": "string"
+        },
+        "unbound": {
+          "repeated": false,
+          "type": "bool"
         },
         "unsupported": {
           "repeated": false,
@@ -7192,5 +7220,5 @@
       }
     }
   },
-  "version": "1.97"
+  "version": "1.98"
 }

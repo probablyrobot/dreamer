@@ -44,10 +44,24 @@ pub struct Settings {
 
 /// Which tmux server Dreamer drives (`tmux:`), and what a server it
 /// starts reads.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TmuxSettings {
     pub server: TmuxServerChoice,
     pub config: TmuxConfig,
+    /// Whether a window follows the server's key tables: keys bound
+    /// without a prefix, repeating keys, and modes entered by a key.
+    /// Off, only the prefix and one key reach tmux's bindings.
+    pub key_tables: bool,
+}
+
+impl Default for TmuxSettings {
+    fn default() -> Self {
+        TmuxSettings {
+            server: TmuxServerChoice::default(),
+            config: TmuxConfig::default(),
+            key_tables: true,
+        }
+    }
 }
 
 /// `tmux.server` / `tmux.server_path`.
@@ -776,6 +790,7 @@ struct TmuxFile {
     server: Option<String>,
     server_path: Option<String>,
     config: Option<String>,
+    key_tables: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1452,7 +1467,11 @@ fn parse_tmux(f: &TmuxFile) -> Result<TmuxSettings, (String, String)> {
         Some("none") => TmuxConfig::None,
         Some(p) => TmuxConfig::Path(path("tmux.config", p)?),
     };
-    Ok(TmuxSettings { server, config })
+    Ok(TmuxSettings {
+        server,
+        config,
+        key_tables: f.key_tables.unwrap_or(true),
+    })
 }
 
 pub fn parse_settings(text: &str, origin: Option<&Path>) -> Result<Settings, ConfigError> {
@@ -2422,6 +2441,11 @@ mod tests {
         );
         let s = parse_settings("tmux:\n  server_path: /tmp/t.sock\n", None).expect("path");
         assert_eq!(s.tmux.server, TmuxServerChoice::Path("/tmp/t.sock".into()));
+        // A window follows tmux's key tables unless told not to.
+        assert!(s.tmux.key_tables);
+        let s = parse_settings("tmux:\n  key_tables: false\n", None).expect("key tables");
+        assert!(!s.tmux.key_tables);
+        assert_eq!(s.tmux.server, TmuxServerChoice::Own);
         for bad in [
             "tmux:\n  server: a/b\n",
             "tmux:\n  server: x\n  server_path: /tmp/s\n",

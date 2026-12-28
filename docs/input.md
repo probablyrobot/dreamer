@@ -122,9 +122,12 @@ exactly. It does not use the system clipboard.
 
 Dreamer sends keys to panes as bytes, so tmux's key tables never see
 them. In a workspace window, Dreamer watches for the tmux server's own
-prefix and handles the key after it. In a window that shows a host, the
-server is the host's: its prefix, its bindings, and its buffers
-([below](#in-a-hosts-window)).
+prefix and handles the key after it. It follows the server's other key
+tables too: a key bound without a prefix, a repeating key, and a mode
+entered by a key
+([below](#keys-without-a-prefix-repeating-keys-and-modes)). In a window
+that shows a host, the server is the host's: its prefix, its bindings,
+and its buffers ([below](#in-a-hosts-window)).
 
 | After the prefix | Does |
 | --- | --- |
@@ -154,10 +157,11 @@ reason a typed command was refused.
 
 - **Which prefix:** `prefix` and `prefix2`, read from tmux with
   `tmux.key_options` (with `mode-keys` and `mode-style`). They are read
-  when the window opens, whenever it becomes active, and after each
-  prefix key; Dreamer never changes them. A small `prefix` label shows
-  while the next key is awaited, and after half a second it lists what
-  that key can do ([below](#the-hint-after-the-prefix)).
+  when the window opens, whenever it becomes active, after each key that
+  went to tmux, and once a second for ten seconds after a key is typed;
+  Dreamer never changes them. A small `prefix` label shows while the
+  next key is awaited, and after half a second it lists what that key
+  can do ([below](#the-hint-after-the-prefix)).
 - **How other keys reach tmux:** `tmux.prefix_key` types the prefix and
   the key with `send-keys -K` on a short-lived control client of the
   daemon's, attached to the pane with `ignore-size,no-output`. The
@@ -195,12 +199,98 @@ reason a typed command was refused.
   instead.
 
 - **A key scheme** ([`dream keys`](key-schemes.md)) changes the
-  server's bindings, and the same rules hold for it: the prefix and one
-  key reach a scheme's bindings. A key bound without a prefix
-  (`bind -n`) goes to the program and not to tmux, a repeating key
-  (`bind -r`) acts once for each prefix, and a mode entered by a key (a
-  key table) is not followed. Those work in a plain tmux client
-  attached to Dreamer's server (`tmux -L dreamer attach`).
+  server's bindings, and the same rules hold for it: its keys after the
+  prefix, its keys bound without one, its repeating keys and its modes
+  are followed as the next section says.
+
+### Keys without a prefix, repeating keys, and modes
+
+A tmux client looks every key up in a key table. Dreamer's windows
+follow the server's tables the same way:
+
+| The binding | In tmux | In a Dreamer window |
+| --- | --- | --- |
+| A key bound without a prefix | `bind-key -n KEY`, the `root` table | The key runs its binding and the program is not sent it, in terminal panes and app panes |
+| A repeating key | `bind-key -r KEY` | After it, the keys of the same table that repeat run without the prefix, for tmux's `repeat-time` (500 ms unless you set it; `initial-repeat-time` for the first, when that is set). Another key, or the time passing, ends it |
+| A mode entered by a key | A binding that runs `switch-client -T TABLE` | The next key is looked up in that table, and so on for as long as bindings switch back to it. A binding that does not, or a key the table does not bind, ends the mode; tmux drops such a key, and so does Dreamer |
+
+While a mode holds, its name (the key table's) shows where the `prefix`
+label does, in the pane that has the keys. While a repeating key holds
+the prefix table, the label reads `prefix`, and a mode's label is its
+name alone: the list of what the next key can do
+([below](#the-hint-after-the-prefix)) is the prefix's, since Dreamer
+does not read a mode's bindings.
+
+tmux's own defaults bind only the mouse without a prefix. So with a
+tmux configuration that binds no key that way, no key is taken from the
+programs and nothing is different. A key you bind in the `root` table is
+taken from the program in every pane, exactly as in tmux. Dreamer's own
+shortcuts come first, and while the find bar is open the keys are the
+bar's.
+
+- **Which keys are taken:** `tmux.key_options` lists the keys bound
+  without a prefix (`root`): the keys of tmux's `root` table, or of the
+  table a session's `key-table` option names in its place. The window
+  checks each key press against that list and asks nobody, so typing is
+  as fast as before. The list is read when the prefix is: a binding made
+  by a command typed in a pane (`dream keys use`, `tmux bind-key`, a
+  saved `tmux.conf`) is known within about a second. One made from
+  elsewhere while the window is idle is read after the next key press,
+  so the first press of a newly bound key can still reach the program.
+- **How a key reaches tmux:** tmux keeps a client's key table on the
+  client, and the daemon's client lives for one key. So the window keeps
+  the table and gives it back with each key: `tmux.prefix_key` with
+  `table` (`root`, or the table the last answer named) puts its
+  short-lived client in that table with `switch-client -T` and types the
+  key with `send-keys -K`. tmux itself looks the key up, runs the
+  binding, and leaves the table for a key it does not bind. The answer
+  names the table the binding left the person in (`table`), and for a
+  repeating binding for how long (`repeat_ms`).
+- **Order:** a key that is not bound goes to the program at once. While
+  a key is at tmux, the keys typed after it wait for its answer (some
+  milliseconds), because what it does decides where they are looked up;
+  they are then handled in the order typed. A key the list named that
+  tmux no longer binds comes back as the program's and reaches it
+  before the keys typed after it. If no answer comes in six seconds the
+  keys go on without it.
+- **Which pane:** a binding that moves the focus (`select-pane`) leaves
+  tmux's active pane elsewhere before the window has followed. A key
+  typed in that moment is typed on the pane tmux made active.
+- **Questions:** a binding of the root table or of a mode that asks
+  (`command-prompt`, `confirm-before`) is asked in the pane as one after
+  the prefix is. A binding that opens tmux's copy mode opens Dreamer's.
+- **The prefix comes first:** in a mode, the prefix starts the prefix
+  layer and ends the mode, as in tmux.
+- **One keyboard:** the mode belongs to the tmux server, for this
+  desktop: it carries to another pane when the focus moves, and to
+  another window on the same server. It ends when the focus moves into
+  a web pane.
+- **A session with its own default table:** a session whose `key-table`
+  option names another table (a lock, for one) has that table's keys as
+  the ones bound without a prefix, and a key of the `root` table is the
+  program's there. The window may still send such a key to the daemon,
+  which finds it unbound and hands it back.
+- **Turning it off:** `tmux.key_tables: false` in `dreamer.yaml`
+  ([settings](settings.md#tmux-server)) keeps to the prefix and one key
+  after it: keys bound without a prefix go to the program, a repeating
+  key acts once for each prefix, and a mode is not followed.
+
+What is not followed:
+
+- **The mouse bindings of the root table.** Dreamer handles the mouse
+  itself: selection, clicks, the wheel, and reporting to programs.
+- **A binding of the `Any` key in the root table.** It would take every
+  key from every program.
+- **In a web pane** the page has the keys. The prefix and one key
+  after it work there ([above](#tmuxs-prefix-and-copy-mode)), and that is all: a key
+  bound without a prefix is the page's, a repeating key acts once, and
+  a mode is not entered from a page. A mode ends when a web pane takes
+  the focus.
+- **In an app pane** a binding that asks is not asked, as after the
+  prefix.
+- **tmux's status line** is not drawn, so a configuration that shows the
+  keys of a mode there shows them only in a plain tmux client. The
+  mode's name in the pane is what a Dreamer window shows.
 
 ### In a web pane
 
@@ -301,6 +391,11 @@ host's tmux server:
   `]`, prefix `=`, and the middle button paste the host's buffers. A copy
   made in tmux on a host by another client does not reach this machine's
   clipboard: only the local tmux's buffers are followed.
+- **Key tables are the host's.** The keys the host's tmux binds without
+  a prefix, its repeating keys and its modes are followed in the host's
+  window, with the host's `repeat-time`; this machine's tmux binds none
+  of them. A host whose daemon is older than API 1.98 lists no such keys
+  and names no table, so its window keeps to the prefix and one key.
 - **Until the host answers,** its prefix is not known and the layer is
   off: keys go to the program, as before the host connected. The options
   are asked for again while you type, at most every two seconds, so the
@@ -309,12 +404,20 @@ host's tmux server:
 
 `crates/server/tests/hosts.rs` drives this through a stand-in SSH: a
 host whose prefix is `C-a` has a window made and renamed and a buffer
-written, and the local tmux is unchanged.
+written, a key the host binds without a prefix enters a mode there, and
+the local tmux is unchanged.
 
 `crates/tmux-backend/tests/keys.rs` types every key of tmux's default
 prefix table this way, on a private tmux: none may fail or leave tmux
 waiting, and each of the keys above must come back as a question or as
-not drawn.
+not drawn. The same file binds keys without a prefix, a repeating key
+and a mode, and requires that each runs, that a mode holds and is left
+by its exit key and by a key it does not bind, that none of them is
+sent to the program, and that tmux's default tables list no key.
+`crates/cli/tests/keys.rs` does the same through `dream keys use zellij`
+and the daemon's API. The order of keys typed around a bound key is
+held by tests in `crates/app/src/prefix.rs`, and on screen by the
+clipboard smoke.
 
 ### Copy mode
 

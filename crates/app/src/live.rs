@@ -40,6 +40,9 @@ pub(crate) struct Live {
     /// `tmux.server`: the server the daemon drives when started with no
     /// socket option.
     pub tmux_server: workspace_config::TmuxServerChoice,
+    /// `tmux.key_tables`: keys bound without a prefix, repeating keys,
+    /// and modes are followed.
+    pub key_tables: bool,
     /// The system's title bar and window buttons, or none.
     pub decorations: workspace_config::Decorations,
     /// The next-pane command visits pinned panes too.
@@ -128,6 +131,7 @@ pub(crate) fn apply(cx: &mut App, settings: &Settings, themes: Vec<&'static Sche
         middle_click: settings.clipboard.middle_click,
         fallback: settings.fallback.launch.clone(),
         tmux_server: settings.tmux.server.clone(),
+        key_tables: settings.tmux.key_tables,
         decorations,
         pinned_in_navigation: settings.window.pinned_in_navigation,
         pane_gap: settings.window.pane_gap,
