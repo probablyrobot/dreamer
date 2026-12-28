@@ -597,7 +597,9 @@ Focus moves between terminal panes and app panes the same way:
   tmux's prefix and an arrow typed here. In an app pane the prefix works
   as in a terminal pane: the key after it runs your tmux binding for it,
   and the prefix and `]` pastes tmux's newest buffer into the focused
-  input.
+  input. In a web pane the prefix works while the page has the keys, so
+  the prefix and an arrow leaves a page as it leaves a terminal
+  ([input.md](input.md#in-a-web-pane)).
 - Dreamer's shortcuts (the palette, zoom, splits, Find, and the rest
   in [Menus and shortcuts](#menus-and-shortcuts)) work whichever kind of
   pane has focus.

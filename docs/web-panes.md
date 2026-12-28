@@ -75,6 +75,16 @@ web panes yet.
   from the X server, Dreamer's shortcuts are not passed on from a page
   that has the keys yet (seen under Xwayland; #907): they work again
   once another pane has the focus.
+- **tmux's prefix.** The prefix of the pane's tmux server (`C-b` unless
+  you changed it; the host's in a host's window) is Dreamer's too while
+  a page has the keys, and the key after it does what it does in a
+  terminal pane: prefix `z` zooms the web pane, prefix and an arrow
+  moves to the pane on that side. The prefix twice gives the page one
+  prefix key, and prefix `]` types tmux's newest buffer into the page's
+  focused field. `web.tmux_prefix: false` leaves the prefix to pages.
+  On macOS this needs a prefix pressed with Control, and on X11 the page
+  keeps the prefix, as it keeps Dreamer's shortcuts (#907). See
+  [input.md](input.md#in-a-web-pane).
 - **Copy and paste.** In a page, Cmd+C, Cmd+X, Cmd+V, and Cmd+A
   (Ctrl+Shift+C, X, V, and A on Linux) are Chromium's own copy, cut,
   paste, and select all, so the clipboard, rich and HTML contents

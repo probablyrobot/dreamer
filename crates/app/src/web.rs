@@ -18,6 +18,13 @@
 //! edit shortcuts (copy, cut, paste, select all) become Chromium's own
 //! edit commands there.
 //!
+//! tmux's prefix is Dreamer's too (`web.tmux_prefix`), as in a terminal
+//! pane ([`crate::prefix`]): the page lets go of the keys for the key
+//! after it, which runs tmux's binding (a question it asks shows in the
+//! strip), and has them again once that key is done. The prefix twice
+//! gives the page one prefix key, and prefix `]` types tmux's newest
+//! buffer into the page's focused field.
+//!
 //! A plain web pane is the browser: chrome on demand, in a strip over the
 //! top of the pane that moves the page down while it shows ([`Bar`]): the
 //! address bar (Cmd+L, Enter goes, Esc hides it), find in page (Find), and
@@ -120,6 +127,9 @@ fn decide(place: Place, live: bool, asked: bool, taken: bool) -> (bool, bool) {
 
 /// How long a status line shows.
 const STATUS_FOR: Duration = Duration::from_secs(6);
+
+/// What the status line says of tmux's copy mode in a web pane.
+const NO_COPY_MODE: &str = "A web page has no copy mode";
 
 /// The browser's strip over the top of its pane, shown on demand.
 #[derive(Debug, Default)]
@@ -420,7 +430,12 @@ pub(crate) struct WebPane {
     /// Counts the page's views, so what watches one ends with it.
     #[cfg_attr(not(feature = "web"), allow(dead_code))]
     views: u64,
-    /// The page has the keys exactly while the pane has Dreamer's focus.
+    /// tmux's prefix was pressed in this pane: the next key is tmux's.
+    pub(crate) prefixed: bool,
+    /// tmux's question for a prefix binding (prefix `x`, prefix `,`).
+    pub(crate) ask: Option<crate::prefix::Ask>,
+    /// The page has the keys exactly while the pane has Dreamer's focus,
+    /// and the prefix layer does not await a key.
     _focus: [Subscription; 2],
 }
 
@@ -521,7 +536,15 @@ impl WebPane {
         let focus = cx.focus_handle();
         let _focus = [
             cx.on_focus(&focus, window, |w, _, _| w.take_focus()),
-            cx.on_blur(&focus, window, |w, _, _| w.release_focus()),
+            cx.on_blur(&focus, window, |w, _, cx| {
+                w.release_focus();
+                // A prefix or a question left behind is over.
+                if w.prefixed || w.ask.is_some() {
+                    w.prefixed = false;
+                    w.ask = None;
+                    cx.notify();
+                }
+            }),
         ];
         WebPane {
             pane,
@@ -552,6 +575,8 @@ impl WebPane {
             unloaded: None,
             touched: None,
             views: 0,
+            prefixed: false,
+            ask: None,
             _focus,
         }
     }
@@ -747,10 +772,13 @@ impl WebPane {
     }
 
     /// Keyboard focus moved to this pane: the page takes the keys, unless
-    /// the browser's address bar or find field has them.
+    /// the browser's address bar or find field has them, or the next key
+    /// is tmux's (its prefix was pressed, or a binding's question shows).
     pub(crate) fn take_focus(&self) {
         #[cfg(feature = "web")]
         if !self.bar.keys
+            && !self.prefixed
+            && self.ask.is_none()
             && let Some(v) = &self.view
         {
             v.focus();
@@ -855,6 +883,229 @@ impl WebPane {
         self.apply(t, cx);
     }
 
+    /// tmux's prefix in a web pane, as in a terminal pane: the page lets
+    /// go of the keys, and the key after the prefix runs tmux's binding
+    /// for it (prefix `z` zooms the pane, prefix and an arrow selects the
+    /// next one), asked first here if it asks. The prefix again is the
+    /// page's, and `]` types tmux's newest buffer into its focused field.
+    /// True when the key was the layer's.
+    fn tmux_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use crate::prefix::{self, Answer, Ask};
+        let Some(key) = crate::tmux_keys::from_keystroke(&ev.keystroke) else {
+            return false;
+        };
+        if let Some(ask) = self.ask.as_mut() {
+            match ask.key(&key) {
+                Answer::Stay => {}
+                Answer::Close => self.ask = None,
+                Answer::Send(answer) => {
+                    if let Some(ask) = self.ask.take() {
+                        self.prefix_key(ask.key, Some(answer), window, cx);
+                    }
+                }
+            }
+            self.keys_back(window);
+            cx.notify();
+            return true;
+        }
+        let Some(via) = self.tmux_via(cx) else {
+            return false;
+        };
+        if !self.prefixed {
+            if !crate::live::with(|l| l.web.tmux_prefix).unwrap_or(true) {
+                return false;
+            }
+            // A host's prefix is known once the host has answered.
+            prefix::ensure(cx, &via);
+            if !prefix::is_prefix(&via, &key) {
+                return false;
+            }
+            self.prefixed = true;
+            // The next key is tmux's: the page must not have it.
+            self.release_focus();
+            cx.notify();
+            return true;
+        }
+        self.prefixed = false;
+        prefix::refresh(cx, &via);
+        cx.notify();
+        if prefix::is_prefix(&via, &key) {
+            // The prefix twice: the page has the keys again, and this
+            // one goes on to it, as tmux's `send-prefix` gives a program
+            // one.
+            self.keys_back(window);
+            return false;
+        }
+        match key.text() {
+            Some('[') => self.status(NO_COPY_MODE.into(), cx),
+            Some(']') => self.paste_tmux_buffer(via, cx),
+            Some('=') => self.status("tmux's buffers are listed in a terminal pane".into(), cx),
+            _ => {
+                // A key known to ask takes the keys that follow at once,
+                // before the question itself is here.
+                if prefix::asks(&via, &key) {
+                    self.ask = Some(Ask::coming(key.tmux_name()));
+                }
+                self.prefix_key(key.tmux_name(), None, window, cx);
+            }
+        }
+        self.keys_back(window);
+        true
+    }
+
+    /// The tmux server this pane is on (the local daemon's, or a host's),
+    /// while the prefix layer has a connection to ask it through.
+    fn tmux_via(&self, cx: &Context<Self>) -> Option<replica::Via> {
+        crate::TMUX_BUFFERS.get()?;
+        self.workspace.read_with(cx, |ws, _| ws.via.clone()).ok()
+    }
+
+    /// The page has the keys again, if the pane has Dreamer's focus and
+    /// the prefix layer awaits no key.
+    fn keys_back(&self, window: &Window) {
+        if self.focus.is_focused(window) {
+            self.take_focus();
+        }
+    }
+
+    /// Type the prefix and then the key `name` on tmux, so its binding
+    /// runs on this pane. A binding that asks first is asked in the
+    /// strip (`answer` is what was answered); tmux's own words about it
+    /// show as the status line.
+    fn prefix_key(
+        &mut self,
+        name: String,
+        answer: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(b), Some(via)) = (crate::TMUX_BUFFERS.get(), self.tmux_via(cx)) else {
+            return;
+        };
+        let pane = self.pane;
+        cx.spawn_in(window, async move |this, cx| {
+            let r = b.prefix_key(&via, pane, name.clone(), answer).await;
+            let _ = this.update_in(cx, |w, window, cx| w.prefix_done(name, r, window, cx));
+        })
+        .detach();
+    }
+
+    /// tmux's answer to the key `name` after the prefix.
+    fn prefix_done(
+        &mut self,
+        name: String,
+        r: Result<api::PrefixKeyResult, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::prefix::{self, Answer, Ask};
+        // A question that was expected and is no longer wanted (Escape)
+        // is dropped; one that was expected and did not come leaves
+        // nothing open.
+        let expected = self
+            .ask
+            .as_ref()
+            .is_some_and(|a| a.waiting.is_some() && a.key == name);
+        let r = match r {
+            Ok(r) => r,
+            Err(e) => {
+                if expected {
+                    self.ask = None;
+                    self.keys_back(window);
+                }
+                return self.status(format!("tmux key not sent: {e}"), cx);
+            }
+        };
+        if let Some(q) = &r.prompt {
+            let answer = match self.ask.as_mut() {
+                Some(a) if expected => a.arrived(q),
+                // Asked of a pane the keys have left since: nobody is
+                // there to answer.
+                _ if !self.focus.is_focused(window) => return,
+                _ => {
+                    self.ask = Some(Ask::new(name.clone(), q));
+                    Answer::Stay
+                }
+            };
+            match answer {
+                // The answer is typed here, not into the page.
+                Answer::Stay => self.release_focus(),
+                Answer::Close => self.ask = None,
+                Answer::Send(answer) => {
+                    self.ask = None;
+                    self.prefix_key(name, Some(answer), window, cx);
+                }
+            }
+            self.keys_back(window);
+            cx.notify();
+            return;
+        }
+        if expected {
+            self.ask = None;
+            self.keys_back(window);
+            cx.notify();
+        }
+        if let Some(what) = r.unsupported {
+            self.status(
+                format!("prefix {name} makes {what}, which Dreamer does not draw"),
+                cx,
+            );
+        } else if r.mode_cancelled.as_deref() == Some("copy-mode") {
+            self.status(NO_COPY_MODE.into(), cx);
+        } else if let Some(mode) = r.mode_cancelled {
+            self.status(
+                format!("tmux opened {mode}, which Dreamer does not draw; it was closed"),
+                cx,
+            );
+        } else if let Some(m) = r.message.as_deref().map(prefix::said)
+            && !m.is_empty()
+        {
+            self.status(m, cx);
+        }
+    }
+
+    /// tmux's newest buffer typed into the page's focused field (the
+    /// prefix and `]`), at its caret; a page with no field focused takes
+    /// nothing. The system clipboard is not used.
+    fn paste_tmux_buffer(&mut self, via: replica::Via, cx: &mut Context<Self>) {
+        let Some(b) = crate::TMUX_BUFFERS.get() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let text = b.newest(&via).await;
+            let _ = this.update(cx, |w, cx| match text {
+                Some(text) => w.insert_text(&text),
+                None => w.status("tmux has no buffer to paste".into(), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// `text` into the page's focused field, as an input method commits
+    /// it (DevTools `Input.insertText`).
+    fn insert_text(&self, text: &str) {
+        #[cfg(feature = "web")]
+        if let Some(v) = &self.view {
+            v.call(
+                "Input.insertText",
+                &serde_json::json!({ "text": text }),
+                |_| {},
+            );
+        }
+        #[cfg(not(feature = "web"))]
+        let _ = text;
+    }
+
+    /// A key in the pane: tmux's prefix layer first, then the bar while
+    /// it has the keys.
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tmux_key(ev, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        self.bar_key(ev, cx);
+    }
+
     /// Keys while the bar has them; nothing reaches the page.
     fn bar_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         if !self.bar.keys {
@@ -947,6 +1198,12 @@ impl WebPane {
         match e {
             // A click in the page: it has the keys; the address bar goes.
             web_engine::Event::Focus => {
+                // Unless the report is of an earlier focus, and the page
+                // has let go of the keys for tmux's prefix since.
+                if self.page_has_focus() {
+                    self.prefixed = false;
+                    self.ask = None;
+                }
                 self.bar.keys = false;
                 if self.bar.address.take().is_some() {
                     self.bar.error = None;
@@ -1908,7 +2165,7 @@ impl WebPane {
     /// The browser's strip: the address bar or the find field, and the
     /// status line.
     fn strip(&self, window: &Window) -> Option<gpui::Div> {
-        if !self.bar.shown() {
+        if !self.bar.shown() && !self.prefixed && self.ask.is_none() {
             return None;
         }
         let t = crate::theme::for_window(window);
@@ -1949,6 +2206,31 @@ impl WebPane {
                 ),
                 (None, None) => (None, None),
             };
+        // tmux's question comes first: it has the keys.
+        let (left, note) = match &self.ask {
+            Some(ask) => (
+                Some(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_color(c(t.text))
+                        .child(ask.shown()),
+                ),
+                None,
+            ),
+            None => (left, note),
+        };
+        // The next key is tmux's.
+        let prefix = self.prefixed.then(|| {
+            div()
+                .flex_none()
+                .ml_auto()
+                .px_1()
+                .bg(c(t.accent))
+                .text_color(c(t.background))
+                .child("prefix")
+        });
         let note = note
             .filter(|(s, _)| !s.is_empty())
             .or_else(|| self.bar.status_line().map(|s| (s.to_owned(), t.muted)));
@@ -1972,7 +2254,8 @@ impl WebPane {
                         .overflow_hidden()
                         .text_color(c(color))
                         .child(s)
-                })),
+                }))
+                .children(prefix),
         )
     }
 }
@@ -2292,7 +2575,9 @@ impl Render for WebPane {
             .on_action(cx.listener(|w, _: &k::Cut, _, cx| w.edit(Edit::Cut, cx)))
             .on_action(cx.listener(|w, _: &k::Paste, _, cx| w.edit(Edit::Paste, cx)))
             .on_action(cx.listener(|w, _: &k::SelectAll, _, cx| w.edit(Edit::SelectAll, cx)))
-            .on_key_down(cx.listener(|w, ev: &KeyDownEvent, _, cx| w.bar_key(ev, cx)));
+            .on_key_down(
+                cx.listener(|w, ev: &KeyDownEvent, window, cx| w.key_down(ev, window, cx)),
+            );
         // And the keys, while it has the focus.
         #[cfg(all(feature = "web", target_os = "linux"))]
         let base = offscreen::keys(base, cx);

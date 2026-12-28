@@ -182,6 +182,8 @@ reason a typed command was refused.
   the window; none of it reaches the program.
 - **In an app pane,** the prefix works for keys that need nothing more.
   A binding that asks is not asked there; use a terminal pane.
+- **In a web pane,** the prefix works while the page has the keys
+  ([below](#in-a-web-pane)).
 - **A binding that never finishes** (one that waits for something only a
   tmux client shows, which the list above does not catch) ends after
   three seconds with a notice, and nothing else waits on it.
@@ -198,6 +200,49 @@ reason a typed command was refused.
   (`bind -r`) acts once for each prefix, and a mode entered by a key (a
   key table) is not followed. Those work in a plain tmux client
   attached to Dreamer's server (`tmux -L dreamer attach`).
+
+### In a web pane
+
+A page that has the keys gets every key except Dreamer's shortcuts and
+tmux's prefix. The prefix is Dreamer's there as it is in a terminal
+pane, so the keys you move around with keep working inside a page:
+
+- **The prefix and a key.** The page lets go of the keys, a `prefix`
+  label shows in a strip over the top of the pane, and the next key runs
+  tmux's binding for it on the page's pane: prefix `z` zooms the pane,
+  prefix and an arrow moves to the pane on that side, prefix `c` makes a
+  window, and so on. The page has the keys again once that key is done,
+  unless focus moved to another pane. Neither key reaches the page.
+- **A binding that asks** (prefix `x`, `&`, `,`, `:`) is asked in the
+  same strip and answered as in a terminal pane. What tmux says about a
+  binding shows there for a few seconds.
+- **The prefix twice** gives the page one prefix key, as tmux's
+  `send-prefix` (`C-b C-b`) gives a program one. A page that uses the
+  same key (Ctrl-B is bold in many editors) gets it that way.
+- **Prefix `]`** types tmux's newest buffer into the page's focused
+  field, at the caret, as an input method commits text. It does not use
+  the system clipboard. A page with no field focused takes nothing.
+- **Prefix `[` and prefix `=`** do nothing in a web pane, and a line
+  says so: a page has no history for copy mode to move through, and the
+  buffer list is drawn only in a terminal pane. Select in a page with
+  the mouse and copy with Cmd+C (Ctrl+Shift+C on Linux). A binding that
+  opens tmux's copy mode (prefix PageUp) says the same.
+- **A page of an app** ([App pages](web-panes.md#app-pages)) has the
+  same layer; the binding runs on the app's pane.
+- **`web.tmux_prefix: false`** ([settings.md](settings.md#tmuxs-prefix-in-web-panes))
+  leaves the prefix to pages: a web pane then takes no key for tmux.
+
+Where it works:
+
+- **macOS:** a prefix pressed with Control, such as tmux's default
+  `C-b`. The window is offered such a key before the page; a prefix
+  that is a key alone (a backtick, say) goes to the page as typing does,
+  and is not taken from it.
+- **Linux, Wayland:** any prefix. The pane passes keys on to the page,
+  and keeps the prefix and the key after it.
+- **Linux, X11:** not while the page has the keys. The page's own
+  window takes them from the X server, as it does Dreamer's shortcuts
+  (#907). The prefix works again once another pane has the focus.
 
 ### In a host's window
 

@@ -1958,11 +1958,18 @@ impl WebView {
     /// Press and release a key as a person types it, queued on the
     /// application's events and delivered through the window by its event
     /// loop (the desktop's shortcuts see it first): `key_code` is the macOS
-    /// virtual key code, `chars` what it types. The window must be the key
+    /// virtual key code, `chars` what it types alone, `command` and
+    /// `control` the modifiers held with it. The window must be the key
     /// window. For smoke checks.
-    pub fn press_key(&self, key_code: u16, chars: &str, command: bool) -> Result<(), String> {
+    pub fn press_key(
+        &self,
+        key_code: u16,
+        chars: &str,
+        command: bool,
+        control: bool,
+    ) -> Result<(), String> {
         self.surface
-            .press_key(&self.browser, key_code, chars, command)
+            .press_key(&self.browser, key_code, chars, command, control)
     }
 
     /// Click at (`x`, `y`) in the page, from its top left, through the

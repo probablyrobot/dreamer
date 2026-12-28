@@ -957,6 +957,13 @@ const CAPTURES: [&str; 8] = [
 /// use the system clipboard, which the gate never touches.
 const INPUT_CHECKS: usize = 6;
 
+/// The checks of tmux's prefix the web smoke reports passing (`smoke: web
+/// prefix:`), pressed while a page has the keys: the prefix and `z` zoom
+/// and unzoom the page's pane, the page sees none of those keys, the
+/// prefix twice gives the page one prefix key, and the prefix and an
+/// arrow focus the pane beside it.
+const PREFIX_CHECKS: usize = 4;
+
 /// The web app checks the web smoke reports passing (`smoke: web app:`):
 /// the example app's page lists the panes through its bridge, a call
 /// through it lists them, a call outside its grant is refused, so is
@@ -1492,6 +1499,13 @@ pub fn smoke_on(
             lines.join("\n")
         ));
     }
+    let prefixes = counted(&lines, "prefix");
+    if prefixes < PREFIX_CHECKS {
+        return Err(format!(
+            "the web smoke passed {prefixes} of {PREFIX_CHECKS} checks of tmux's prefix\n{}",
+            lines.join("\n")
+        ));
+    }
     let apps = counted(&lines, "app");
     if apps < APP_CHECKS {
         return Err(format!(
@@ -1618,14 +1632,15 @@ impl Checks {
 
 /// The web smoke's checks by group, from its output (the lines of a run
 /// that passed, or the text of a failure): Dreamer Web added, the page
-/// drawn where its pane is (the captures), input, the web app, the
+/// drawn where its pane is (the captures), input, tmux's prefix, the web app, the
 /// browser, an agent's tools, WebAssembly, a page that ends or stops
 /// responding, pages through a host, and `web.color`.
 pub fn checks(output: &str) -> Vec<Checks> {
-    const GROUPS: [(&str, &[&str], usize); 10] = [
+    const GROUPS: [(&str, &[&str], usize); 11] = [
         ("install", &["install"], INSTALL_CHECKS),
         ("page", &[], CAPTURES.len()),
         ("input", &["input"], INPUT_CHECKS),
+        ("prefix", &["prefix"], PREFIX_CHECKS),
         ("app", &["app"], APP_CHECKS),
         ("browser", &["browser"], BROWSER_CHECKS),
         ("inspect", &["inspect"], INSPECT_CHECKS),

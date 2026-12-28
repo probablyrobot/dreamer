@@ -191,8 +191,9 @@ impl RenderFrames {
     }
 }
 
-/// Dreamer Web, the Chromium component web panes need (`docs/desktop.md`).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// Dreamer Web, the Chromium component web panes need (`docs/desktop.md`),
+/// and how web panes behave.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSettings {
     pub component: WebComponent,
     /// Where to download the component from instead of the release: the
@@ -201,6 +202,22 @@ pub struct WebSettings {
     pub url: Option<String>,
     pub downloads: DownloadSettings,
     pub color: WebColor,
+    /// Whether tmux's prefix is Dreamer's while a web page has the keys
+    /// (the key after it runs tmux's binding), or the page's like any
+    /// other key.
+    pub tmux_prefix: bool,
+}
+
+impl Default for WebSettings {
+    fn default() -> Self {
+        WebSettings {
+            component: WebComponent::default(),
+            url: None,
+            downloads: DownloadSettings::default(),
+            color: WebColor::default(),
+            tmux_prefix: true,
+        }
+    }
 }
 
 /// The color space Chromium draws pages in. Read when Chromium starts
@@ -785,6 +802,7 @@ struct WebFile {
     #[serde(default)]
     downloads: DownloadsFile,
     color: Option<WebColor>,
+    tmux_prefix: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1677,6 +1695,9 @@ pub fn parse_settings(text: &str, origin: Option<&Path>) -> Result<Settings, Con
     if let Some(c) = file.web.color {
         s.web.color = c;
     }
+    if let Some(on) = file.web.tmux_prefix {
+        s.web.tmux_prefix = on;
+    }
     if let Some(v) = &file.remote.outbound {
         use crate::outbound::{Outbound, Rule};
         let bad = |why: String| error(origin, "remote.outbound", why);
@@ -2415,6 +2436,15 @@ mod tests {
         }
         let e = parse_settings("web:\n  color: p3\n", None).expect_err("bad");
         assert!(e.to_string().contains("p3"), "{e}");
+    }
+
+    #[test]
+    fn tmux_s_prefix_is_taken_from_web_pages_unless_the_settings_leave_it_to_them() {
+        assert!(Settings::default().web.tmux_prefix);
+        let s = parse_settings("web:\n  tmux_prefix: false\n", None).expect("false");
+        assert!(!s.web.tmux_prefix);
+        let s = parse_settings("web:\n  color: display\n", None).expect("unset");
+        assert!(s.web.tmux_prefix);
     }
 
     #[test]

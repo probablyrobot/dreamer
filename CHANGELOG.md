@@ -67,6 +67,29 @@ benchmarks, and the release process that do not change what Dreamer does.
   work after the prefix, one key at a time; keys bound without a prefix,
   repeating keys and modes work in a plain tmux client until the desktop
   follows key tables. See docs/key-schemes.md. (#921)
+- tmux's prefix works while a web page has the keys. The prefix of the
+  pane's tmux server (the host's in a host's window) is Dreamer's there,
+  as its own shortcuts are, and the key after it runs tmux's binding as
+  in a terminal pane: prefix `z` zooms the web pane, prefix and an arrow
+  moves to the pane on that side, and a binding that asks (prefix `x`)
+  is asked in a strip over the page. A `prefix` label shows there while
+  the key is awaited. The prefix twice gives the page one prefix key,
+  and prefix `]` types tmux's newest buffer into the page's focused
+  field; prefix `[` and `=` say that a page has no copy mode and no
+  buffer list. `web.tmux_prefix: false` leaves the prefix to pages. On
+  macOS the prefix must be pressed with Control (tmux's default is); on
+  X11 a page still keeps every key (#907). An installed Dreamer Web is
+  replaced by this update (#919).
+
+Internal:
+
+- The web smoke presses tmux's prefix inside a page, through AppKit on
+  macOS and given to the window on Wayland: the prefix and `z` zoom and
+  unzoom the page's pane, the prefix twice gives the page one prefix
+  key and the page sees no other key of those pressed, and the prefix
+  and an arrow focus the pane beside it. The gate counts the four
+  checks as the group `web prefix`; on X11 they are reported as not run
+  (#919).
 
 ## 0.30.0 (2026-12-27)
 

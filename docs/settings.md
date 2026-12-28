@@ -690,6 +690,24 @@ web:
   color: display
 ```
 
+## tmux's prefix in web panes
+
+`web.tmux_prefix` says whose tmux's prefix is while a web page has the
+keys ([input.md](input.md#in-a-web-pane)):
+- `true` (the default): Dreamer's. The prefix and the key after it do
+  what they do in a terminal pane (prefix `z` zooms the pane, prefix and
+  an arrow moves to another), and the prefix pressed twice gives the
+  page one prefix key.
+- `false`: the page's, like any other key. A web pane then takes no key
+  for tmux; Dreamer's own shortcuts still work in it.
+
+A change applies to the next key.
+
+```yaml
+web:
+  tmux_prefix: false
+```
+
 ## Memory
 
 `memory:` chooses what keeps durable memory: `provider: sqlite` (the

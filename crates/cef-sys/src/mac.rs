@@ -409,7 +409,7 @@ pub unsafe fn from_top_left(parent: *mut c_void, frame: Frame) -> Frame {
     }
 }
 
-/// AppKit's event types and the Command modifier flag.
+/// AppKit's event types and the Command and Control modifier flags.
 const KEY_DOWN: usize = 10;
 const KEY_UP: usize = 11;
 const LEFT_MOUSE_DOWN: usize = 1;
@@ -417,6 +417,7 @@ const LEFT_MOUSE_UP: usize = 2;
 const OTHER_MOUSE_DOWN: usize = 25;
 const OTHER_MOUSE_UP: usize = 26;
 const COMMAND: usize = 1 << 20;
+const CONTROL: usize = 1 << 18;
 
 fn class(name: &CStr) -> Result<&'static AnyClass, String> {
     AnyClass::get(name).ok_or_else(|| format!("no {} class", name.to_string_lossy()))
@@ -495,7 +496,8 @@ fn uptime() -> Result<f64, String> {
 /// `sendEvent:`, so key equivalents (the window's views, then the menu
 /// bar) see it before the first responder, and a toolkit handling it is
 /// not already inside a call of its own. `key_code` is the virtual key
-/// code, `chars` what it types.
+/// code, `chars` what it types alone; `command` and `control` are the
+/// modifiers held with it.
 ///
 /// # Safety
 ///
@@ -505,9 +507,16 @@ pub unsafe fn press_key(
     key_code: u16,
     chars: &str,
     command: bool,
+    control: bool,
 ) -> Result<(), String> {
+    // With Control a letter types its control character.
+    let typed = match chars.as_bytes() {
+        [c] if control && c.is_ascii_alphabetic() => char::from(c & 0x1f).to_string(),
+        _ => chars.to_owned(),
+    };
+    let typed = NSString::from_str(&typed);
     let chars = NSString::from_str(chars);
-    let flags = if command { COMMAND } else { 0 };
+    let flags = if command { COMMAND } else { 0 } | if control { CONTROL } else { 0 };
     // SAFETY: live view (caller), main thread; the arguments match
     // keyEventWithType:location:modifierFlags:timestamp:windowNumber:
     // context:characters:charactersIgnoringModifiers:isARepeat:keyCode:.
@@ -524,7 +533,7 @@ pub unsafe fn press_key(
                     timestamp: uptime()?,
                     windowNumber: number,
                     context: std::ptr::null_mut::<AnyObject>(),
-                    characters: &*chars,
+                    characters: &*typed,
                     charactersIgnoringModifiers: &*chars,
                     isARepeat: Bool::NO,
                     keyCode: key_code,

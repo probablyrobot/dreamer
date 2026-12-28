@@ -21,8 +21,13 @@
 //! the new pane is closed the page has the keys again; and Cmd+A
 //! selects the whole field through Chromium's own edit command. Copy,
 //! cut, and paste are not pressed: they would use the system pasteboard,
-//! which a check never touches. A window that is not the key window
-//! cannot be typed into or clicked: exit 5.
+//! which a check never touches. Then tmux's prefix, pressed inside the
+//! page (the isolated tmux has tmux's default, Ctrl+B): the prefix and `z`
+//! zoom and unzoom the page's pane, the page sees neither key, the prefix
+//! twice gives the page one Ctrl+B, and the prefix and an arrow focus the
+//! pane beside it. Each passed check is a `smoke: web prefix:` line. A
+//! window that is not the key window cannot be typed into or clicked:
+//! exit 5.
 //!
 //! On Linux the same checks run with Linux's shortcuts, and the window is
 //! captured by the program `DREAMER_SMOKE_CAPTURE` names. On Wayland,
@@ -881,13 +886,13 @@ async fn recovery(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut Asy
 const TYPED: &str = "hi日本";
 
 /// A key the checks press, as each platform has it: on macOS its virtual
-/// key code, what it types, and whether Command is held; on Linux the
+/// key code, what it types, and whether Command or Control is held; on Linux the
 /// keystroke as the keymap writes it ([`crate::keymap`]). `name` is this
 /// platform's, for the lines printed.
 #[derive(Clone, Copy)]
 struct Key {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    mac: (u16, &'static str, bool),
+    mac: (u16, &'static str, bool, bool),
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     linux: &'static str,
     name: &'static str,
@@ -896,9 +901,18 @@ struct Key {
 /// A key that types `chars` (or is named so) on both platforms.
 const fn plain(code: u16, chars: &'static str, linux: &'static str) -> Key {
     Key {
-        mac: (code, chars, false),
+        mac: (code, chars, false, false),
         linux,
         name: linux,
+    }
+}
+
+/// A key held with Control on both platforms, named `name`.
+const fn control(code: u16, chars: &'static str, linux: &'static str, name: &'static str) -> Key {
+    Key {
+        mac: (code, chars, false, true),
+        linux,
+        name,
     }
 }
 
@@ -912,7 +926,7 @@ const fn shortcut(
     linux_name: &'static str,
 ) -> Key {
     Key {
-        mac: (code, chars, true),
+        mac: (code, chars, true, false),
         linux,
         name: if cfg!(target_os = "macos") {
             mac_name
@@ -929,6 +943,13 @@ const KEY_X: Key = plain(0x07, "x", "x");
 const KEY_DELETE: Key = plain(0x33, "\u{7f}", "backspace");
 const SPLIT: Key = shortcut(0x02, "d", "Cmd+D", "ctrl-shift-o", "Ctrl+Shift+O");
 const SELECT_ALL: Key = shortcut(0x00, "a", "Cmd+A", "ctrl-shift-a", "Ctrl+Shift+A");
+/// tmux's default prefix, and keys pressed after it.
+const PREFIX: Key = control(0x0b, "b", "ctrl-b", "Ctrl+B");
+const KEY_Z: Key = plain(0x06, "z", "z");
+const LEFT: Key = plain(0x7b, "\u{f702}", "left");
+const RIGHT: Key = plain(0x7c, "\u{f703}", "right");
+const UP: Key = plain(0x7e, "\u{f700}", "up");
+const DOWN: Key = plain(0x7d, "\u{f701}", "down");
 
 /// Why the smoke cannot click or type in pane `pane`'s page as a person
 /// would, if it cannot. On macOS it can, through AppKit. On Wayland it
@@ -1039,9 +1060,11 @@ fn press(
     for key in keys {
         #[cfg(target_os = "macos")]
         {
-            let (code, chars, command) = key.mac;
-            with_view(any, ws, cx, pane, |v| v.press_key(code, chars, command))
-                .map_err(|e| format!("a key press: {e}"))?;
+            let (code, chars, command, control) = key.mac;
+            with_view(any, ws, cx, pane, |v| {
+                v.press_key(code, chars, command, control)
+            })
+            .map_err(|e| format!("a key press: {e}"))?;
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -1254,6 +1277,9 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
         ] {
             println!("smoke: web input not run: {what}: {why}");
         }
+        for what in PREFIX_CHECKS {
+            println!("smoke: web prefix not run: {what}: {why}");
+        }
         return;
     }
     let key = cx
@@ -1374,6 +1400,9 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
             println!("smoke: web input not run: {what}: {why}");
         }
         hidden_page_gives_up_keys(any, ws, cx, pane).await;
+        for what in PREFIX_CHECKS {
+            println!("smoke: web prefix not run: {what}: {why}");
+        }
         return;
     }
     let before = read(any, ws, cx, |w, _| panes_now(w)).unwrap_or_default();
@@ -1432,6 +1461,203 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
         SELECT_ALL.name
     );
     hidden_page_gives_up_keys(any, ws, cx, pane).await;
+    prefix(any, ws, cx, pane, shell, typed).await;
+}
+
+/// What [`prefix`] checks, for the lines of a backend it cannot run on.
+const PREFIX_CHECKS: [&str; 4] = [
+    "tmux's prefix and z from inside the page zoom and unzoom its pane",
+    "the key after the prefix does not reach the page",
+    "the prefix twice gives the page one prefix key",
+    "tmux's prefix and an arrow from inside the page focus the next pane",
+];
+
+/// tmux's prefix while the page has the keys (the isolated tmux has
+/// tmux's default, C-b): the prefix and `z` zoom and unzoom the page's
+/// pane, the page has the keys again after each and saw neither key, the
+/// prefix twice gives the page one C-b, and the prefix and the arrow
+/// toward the shell pane `shell` focus it. `typed` is what the page's
+/// field holds, and the field has the page's focus, so a key that reached
+/// the page would have changed it. Ends with the page focused again.
+async fn prefix(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+    shell: u32,
+    typed: &str,
+) {
+    // The page has the keys, as after a click in it.
+    let _ = cx.update_window(any, |_, window, cx| {
+        let _ = ws.update(cx, |w, cx| w.click_pane(pane, window, cx));
+    });
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the page with the keys before tmux's prefix is pressed",
+        TEN,
+        move |w, cx| page_focus(w, cx, pane, true),
+    )
+    .await;
+    // The prefix is read from tmux, off the UI thread.
+    let Some(via) = read(any, ws, cx, |w, _| w.via.clone()) else {
+        fail("no workspace");
+    };
+    let Some(c_b) = replica::keys::parse("C-b") else {
+        fail("C-b is not a key");
+    };
+    let deadline = Instant::now() + TEN;
+    loop {
+        let known = cx.update(|cx| {
+            crate::prefix::ensure(cx, &via);
+            crate::prefix::is_prefix(&via, &c_b)
+        });
+        if known {
+            break;
+        }
+        if Instant::now() > deadline {
+            fail("tmux's prefix was not read from the isolated tmux, or is not C-b");
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+    // Every key the page is given from here on: Control, and its code.
+    let seen = "(window.dreamerKeys || []).join(' ')";
+    let listening = eval(
+        any,
+        ws,
+        cx,
+        pane,
+        "window.dreamerKeys = []; addEventListener('keydown', e => \
+         window.dreamerKeys.push((e.ctrlKey ? 'C-' : '') + e.keyCode), true); 'on'",
+    )
+    .await;
+    if listening.as_ref().and_then(serde_json::Value::as_str) != Some("on") {
+        fail("the page did not start recording its keys");
+    }
+    let awaited = move |w: &Workspace, cx: &gpui::App| {
+        w.panes
+            .get(&pane)
+            .and_then(PaneView::web_pane)
+            .is_some_and(|p| p.read(cx).prefixed)
+    };
+
+    // The prefix alone: the pane awaits tmux's key, and the page has let
+    // go of the keys.
+    press(any, ws, cx, pane, &[PREFIX]).unwrap_or_else(|e| fail(&e));
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the web pane awaiting the key after tmux's prefix, its page without the keys",
+        TEN,
+        move |w, cx| {
+            let page = w.panes.get(&pane).and_then(PaneView::web_pane);
+            awaited(w, cx) && page.is_some_and(|p| !p.read(cx).page_has_focus())
+        },
+    )
+    .await;
+    // z zooms the pane, and the page has the keys again.
+    press(any, ws, cx, pane, &[KEY_Z]).unwrap_or_else(|e| fail(&e));
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the web pane zoomed by tmux's prefix and z, its page with the keys again",
+        TEN,
+        move |w, cx| w.zoomed() && !awaited(w, cx) && page_focus(w, cx, pane, true),
+    )
+    .await;
+    // Both keys without a pause, as a person types them.
+    press(any, ws, cx, pane, &[PREFIX, KEY_Z]).unwrap_or_else(|e| fail(&e));
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the web pane unzoomed by tmux's prefix and z, its page with the keys again",
+        TEN,
+        move |w, cx| {
+            !w.zoomed()
+                && w.panes.contains_key(&shell)
+                && !awaited(w, cx)
+                && page_focus(w, cx, pane, true)
+        },
+    )
+    .await;
+    println!(
+        "smoke: web prefix: {} and z in the page zoomed and unzoomed its pane",
+        PREFIX.name
+    );
+
+    // Twice: one prefix key for the page, the first key it sees of all
+    // those pressed here.
+    press(any, ws, cx, pane, &[PREFIX, PREFIX]).unwrap_or_else(|e| fail(&e));
+    if let Err(e) = wait_value(any, ws, cx, pane, seen, "C-66").await {
+        fail(&format!(
+            "the prefix twice gives the page one prefix key, and no other key pressed after a prefix reaches it: {e}"
+        ));
+    }
+    let a = "document.getElementById('a').value";
+    if let Err(e) = wait_value(any, ws, cx, pane, a, typed).await {
+        fail(&format!("a key after the prefix typed into the page: {e}"));
+    }
+    println!("smoke: web prefix: the page saw none of the keys pressed after the prefix");
+    println!(
+        "smoke: web prefix: {} twice gave the page one {}",
+        PREFIX.name, PREFIX.name
+    );
+
+    // An arrow: tmux selects the pane on that side, and focus follows.
+    let toward = read(any, ws, cx, |w, _| {
+        let t = w.current.as_ref()?;
+        let at = |id: u32| t.panes.iter().find(|p| p.id == id).map(|p| (p.left, p.top));
+        let ((sx, sy), (px, py)) = (at(shell)?, at(pane)?);
+        Some(if sx < px {
+            LEFT
+        } else if sx > px {
+            RIGHT
+        } else if sy < py {
+            UP
+        } else {
+            DOWN
+        })
+    })
+    .flatten();
+    let Some(arrow) = toward else {
+        fail("the shell pane and the web pane have no places");
+    };
+    press(any, ws, cx, pane, &[PREFIX, arrow]).unwrap_or_else(|e| fail(&e));
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the shell pane focused by tmux's prefix and an arrow from the page",
+        TEN,
+        move |w, cx| w.focused == Some(shell) && !awaited(w, cx) && page_focus(w, cx, pane, false),
+    )
+    .await;
+    println!(
+        "smoke: web prefix: {} and {} in the page focused the pane beside it",
+        PREFIX.name, arrow.name
+    );
+    if let Err(e) = wait_value(any, ws, cx, pane, seen, "C-66").await {
+        fail(&format!("the arrow after the prefix reached the page: {e}"));
+    }
+    // Back to the page, for what follows.
+    let _ = cx.update_window(any, |_, window, cx| {
+        let _ = ws.update(cx, |w, cx| w.click_pane(pane, window, cx));
+    });
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the page with the keys again",
+        TEN,
+        move |w, cx| page_focus(w, cx, pane, true),
+    )
+    .await;
 }
 
 /// Another tab while the page has the keys: the hidden page gives them
