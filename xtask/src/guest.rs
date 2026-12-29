@@ -165,7 +165,7 @@ impl Guest {
     fn stage(&self, name: &str, dir: &Path, made: &[PathBuf]) -> Result<bool, String> {
         let xtask = quoted(&self.gate.join("guest/xtask"));
         let dir = quoted(dir);
-        let fresh = fresh(made);
+        let fresh = format!("{}{}", fresh(made), seen(&built(made)));
         // A covered web page waits 400 ms for its snapshot, and Chromium's
         // capture on the guest's virtual display sometimes takes longer
         // (2 of 8 runs), so the checks there allow it 3 s.
@@ -508,6 +508,44 @@ fn fresh(made: &[PathBuf]) -> String {
         .collect()
 }
 
+/// The programs the host has built in the folders `made`: the ones a
+/// stage starts in the guest.
+fn built(made: &[PathBuf]) -> Vec<PathBuf> {
+    const PROGRAMS: [&str; 4] = ["dreamer", "dreamerd", "dream", "dreamer-termapp"];
+    made.iter()
+        .filter(|dir| dir.ends_with("target/debug"))
+        .flat_map(|dir| PROGRAMS.iter().map(move |p| dir.join(p)))
+        .filter(|p| p.is_file())
+        .collect()
+}
+
+/// Shell lines that wait until the guest sees each of `programs`, which
+/// the host has. A build on the host puts a program in place of the one
+/// the guest started a moment ago (the stages build different sets of
+/// packages, and cargo links the program anew for each), and the guest
+/// goes on for a while answering for the file that was there: starting
+/// the program then fails with "No such file or directory". Each wait is
+/// at most 10 s, and says so when it was needed.
+fn seen(programs: &[PathBuf]) -> String {
+    programs
+        .iter()
+        .map(|program| {
+            let dir = program.parent().unwrap_or(Path::new("."));
+            let poke = quoted(&dir.join(".dreamer-gate-guest"));
+            format!(
+                "n=0; while ! [ -x {program} ] && [ $n -lt 50 ]; do \
+                 : > {poke}; rm -f {poke}; sleep 0.2; n=$((n+1)); done; \
+                 [ $n -gt 0 ] && echo \"gate:   the guest saw {name} after $n looks\"\n",
+                program = quoted(program),
+                name = program
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
 /// Why `name` failed in the guest `label`: how it exited there and the
 /// last lines it wrote.
 fn stage_failure(
@@ -540,8 +578,35 @@ fn unix_nanos() -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use super::{quoted, stage_failure};
-    use std::path::Path;
+    use super::{quoted, seen, stage_failure};
+    use std::path::{Path, PathBuf};
+
+    /// The wait is real shell: it ends at once for a program that is
+    /// there, and gives up on one that is not.
+    #[test]
+    fn the_wait_for_a_program_ends_when_it_is_there() {
+        let dir = std::env::temp_dir().join(format!("dreamer-guest-seen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let there = dir.join("there");
+        std::fs::write(&there, "#!/bin/sh\n").expect("program");
+        let mut mode = std::fs::metadata(&there).expect("meta").permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
+        std::fs::set_permissions(&there, mode).expect("mode");
+        let run = |programs: &[PathBuf]| {
+            let script = seen(programs).replace("-lt 50", "-lt 2");
+            let out = std::process::Command::new("sh")
+                .args(["-c", &script])
+                .output()
+                .expect("sh");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        assert_eq!(run(std::slice::from_ref(&there)), "");
+        assert_eq!(
+            run(&[dir.join("missing")]),
+            "gate:   the guest saw missing after 2 looks\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_stage_that_failed_in_the_guest_says_what_it_wrote_last() {
