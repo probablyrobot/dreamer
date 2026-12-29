@@ -6,6 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod support;
+
 const DREAM: &str = env!("CARGO_BIN_EXE_dream");
 
 const APP: &str = r#"schema_version = 1
@@ -31,6 +33,12 @@ columns = ["id", "name"]
 
 struct Env {
     root: PathBuf,
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        support::remove_root(&self.root);
+    }
 }
 
 impl Env {

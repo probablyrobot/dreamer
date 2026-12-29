@@ -276,6 +276,134 @@ pub const SCHEMA: &[Key] = &[
         live: false,
     },
     Key {
+        path: "agents.NAME.protocol",
+        kind: "pi | claude | codex | opencode | acp",
+        default: "(none; a custom harness must say)",
+        doc: "How Dreamer talks to the harness NAME: acp for an agent that speaks the Agent Client Protocol on its standard streams, or the built-in harness whose program and protocol it uses.",
+        example: "acp",
+        live: false,
+    },
+    Key {
+        path: "agents.NAME.command",
+        kind: "argv list",
+        default: "(the program its protocol names, found on PATH; acp has none and needs one)",
+        doc: "How the harness NAME is started: the program first, then its arguments.",
+        example: "[gemini, --experimental-acp]",
+        live: false,
+    },
+    Key {
+        path: "agents.NAME.model",
+        kind: "model name",
+        default: "(the harness's own default)",
+        doc: "The model NAME's sessions ask for. Not for protocol: opencode, which picks its model from its own configuration.",
+        example: "gemini-2.5-pro",
+        live: false,
+    },
+    Key {
+        path: "agents.NAME.mode",
+        kind: "session mode id",
+        default: "(the agent's own default)",
+        doc: "For protocol: acp and opencode only: the session mode set with session/set_mode when a session starts. Mode ids are the agent's own.",
+        example: "default",
+        live: false,
+    },
+    Key {
+        path: "pinned",
+        kind: "list of pins",
+        default: "[] (no pinned panes)",
+        doc: "Panes the daemon adds across a side of every tmux window created from then on. Each pin has exactly one of run, exec, shell, web, and app, and may have side, size, name, windows.except, and existing; the pinned[] entries describe them. `dream pin list` shows the pins.",
+        example: "[{run: btop, side: bottom, size: 8}]",
+        live: true,
+    },
+    Key {
+        path: "pinned[].run",
+        kind: "one-line command",
+        default: "(none)",
+        doc: "The pane runs your shell with this command typed into it; the shell stays when the command ends.",
+        example: "btop",
+        live: true,
+    },
+    Key {
+        path: "pinned[].exec",
+        kind: "argv list",
+        default: "(none)",
+        doc: "The pane runs this program as its process: the program first, then its arguments, no shell.",
+        example: "[tail, -F, /var/log/system.log]",
+        live: true,
+    },
+    Key {
+        path: "pinned[].shell",
+        kind: "command",
+        default: "(none)",
+        doc: "The pane runs this command with /bin/sh -c and closes when it ends.",
+        example: "'uptime; sleep 60'",
+        live: true,
+    },
+    Key {
+        path: "pinned[].web",
+        kind: "URL with its scheme",
+        default: "(none)",
+        doc: "The pane is a web pane showing this page.",
+        example: "http://localhost:6006/",
+        live: true,
+    },
+    Key {
+        path: "pinned[].app",
+        kind: "installed app's name",
+        default: "(none)",
+        doc: "The pane is a view pane of one instance of this installed pane app, shared by every window.",
+        example: "dreamer.notifications",
+        live: true,
+    },
+    Key {
+        path: "pinned[].view",
+        kind: "view name",
+        default: "main",
+        doc: "With app: which of the app's views the pane shows.",
+        example: "main",
+        live: true,
+    },
+    Key {
+        path: "pinned[].side",
+        kind: "left | right | top | bottom",
+        default: "right",
+        doc: "The side of the window the pane spans: the whole height at left and right, the whole width at top and bottom.",
+        example: "bottom",
+        live: true,
+    },
+    Key {
+        path: "pinned[].size",
+        kind: "percent 5% to 80% | columns or rows 1 to 500",
+        default: "25%",
+        doc: "How much of the window the pane takes: a share of its width (left, right) or height (top, bottom), which scales with the window, or a fixed number of columns or rows.",
+        example: "30%",
+        live: true,
+    },
+    Key {
+        path: "pinned[].name",
+        kind: "letters, digits, - and _, at most 40",
+        default: "(made from the program, the page's host, or the app)",
+        doc: "The pin's name, unique among the pins; `dream pin show NAME` and `dream pin hide NAME` use it.",
+        example: "syslog",
+        live: true,
+    },
+    Key {
+        path: "pinned[].windows.except",
+        kind: "list of window names",
+        default: "[]",
+        doc: "Windows with one of these names get no pin.",
+        example: "[scratch]",
+        live: true,
+    },
+    Key {
+        path: "pinned[].existing",
+        kind: "bool",
+        default: "false",
+        doc: "Whether the pin is also added to windows that were open when it came into force. By default only new windows get it.",
+        example: "true",
+        live: true,
+    },
+    Key {
         path: "tiers.cold_after",
         kind: "a wait (90s, 30m, 2h) | never",
         default: "30m",
@@ -686,11 +814,28 @@ mod tests {
                 "memory.kosmonaut.tls" | "memory.kosmonaut.token_env" => {
                     "url: grpc://memory.example:7687, "
                 }
+                "agents.NAME.model" | "agents.NAME.mode" => "protocol: acp, command: [agent], ",
+                "agents.NAME.command" => "protocol: acp, ",
+                "agents.NAME.protocol" => "command: [agent], ",
+                _ => "",
+            };
+            // A pin says what it runs.
+            let pin = match k.path {
+                "pinned[].view" => "app: dreamer.notifications, ",
+                "pinned[].side"
+                | "pinned[].size"
+                | "pinned[].name"
+                | "pinned[].windows.except"
+                | "pinned[].existing" => "run: btop, ",
                 _ => "",
             };
             let mut line = format!("{beside}{last}: {}", k.example);
             for p in parents.iter().rev() {
-                line = format!("{p}: {{{line}}}");
+                // `pinned[]`: a key of each item of the list `pinned`.
+                line = match p.strip_suffix("[]") {
+                    Some(list) => format!("{list}: [{{{pin}{line}}}]"),
+                    None => format!("{p}: {{{line}}}"),
+                };
             }
             yaml.push_str(&line);
             yaml.push('\n');
@@ -702,6 +847,32 @@ mod tests {
                 .iter()
                 .all(|k| !k.doc.is_empty() && !k.kind.is_empty())
         );
+    }
+
+    /// The keys inside a `pinned:` item and inside a harness of the user's
+    /// own are listed one by one, as every other nested key is.
+    #[test]
+    fn a_pin_s_keys_and_a_custom_harness_s_fields_are_listed() {
+        for path in [
+            "pinned",
+            "pinned[].run",
+            "pinned[].exec",
+            "pinned[].shell",
+            "pinned[].web",
+            "pinned[].app",
+            "pinned[].view",
+            "pinned[].side",
+            "pinned[].size",
+            "pinned[].name",
+            "pinned[].windows.except",
+            "pinned[].existing",
+            "agents.NAME.protocol",
+            "agents.NAME.command",
+            "agents.NAME.model",
+            "agents.NAME.mode",
+        ] {
+            assert!(SCHEMA.iter().any(|k| k.path == path), "{path}");
+        }
     }
 
     #[test]

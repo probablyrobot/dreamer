@@ -82,6 +82,21 @@ fn installed_here(config: &Path) -> Vec<Here> {
         .collect()
 }
 
+/// The version the registry recorded the installed package of `name` as
+/// (`0.1.0-dev.1` for a `--dev` install, where its manifest says `0.1.0`):
+/// what `versions` marks installed and `info` shows. `None` when there is
+/// no package, or the registry does not hold it.
+pub(crate) fn recorded_version(config: &Path, name: &str, id: &str) -> Option<String> {
+    let bytes = std::fs::read(config.join(package_rel(name))).ok()?;
+    let sha256 = app_package::sha256_hex(&bytes);
+    registry()
+        .versions(id)
+        .ok()?
+        .into_iter()
+        .find(|v| v.sha256 == sha256)
+        .map(|v| v.version)
+}
+
 /// The installed app `what` names: by its installed name, else by its id.
 fn installed_named(config: &Path, what: &str) -> Result<Here, String> {
     let mut all = installed_here(config);

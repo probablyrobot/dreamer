@@ -959,11 +959,17 @@ pub fn list() -> Result<(), String> {
         } else {
             ""
         };
+        let id = v["id"].as_str().unwrap_or("");
+        // The version it was recorded as, which for a `--dev` install is
+        // not the manifest's. A folder edited by hand is not its package,
+        // so it shows what its own manifest says.
+        let recorded = (standing == crate::installed::Standing::Same)
+            .then(|| crate::appversions::recorded_version(&config, &n, id))
+            .flatten();
         match ok_or_error(&v) {
             Ok(()) => println!(
-                "{n}  {} {}  {}{fix}{note}",
-                v["id"].as_str().unwrap_or(""),
-                v["version"].as_str().unwrap_or(""),
+                "{n}  {id} {}  {}{fix}{note}",
+                recorded.as_deref().or(v["version"].as_str()).unwrap_or(""),
                 v["title"].as_str().unwrap_or("")
             ),
             Err(e) => println!("{n}  invalid: {e}{note}"),

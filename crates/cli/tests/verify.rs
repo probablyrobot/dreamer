@@ -6,6 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod support;
+
 const DREAM: &str = env!("CARGO_BIN_EXE_dream");
 
 /// Answers the probe, records its arguments and whether an API key
@@ -51,6 +53,12 @@ const HELPER: &str = "// Keeps the list fresh.\nconst t = process.env.GITHUB_TOK
 
 struct Env {
     root: PathBuf,
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        support::remove_root(&self.root);
+    }
 }
 
 impl Env {

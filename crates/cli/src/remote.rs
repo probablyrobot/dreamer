@@ -995,7 +995,7 @@ fn print_job(j: &api::JobRecord) {
 /// desktop draws the page in. Without `--session` or `--pane`, the pane this
 /// runs in (`TMUX_PANE`) is split.
 pub fn web(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
-    const USAGE: &str = "usage: dream web open URL [--session $N|NAME | --pane %N] [--json]\n       dream web ps [--json]";
+    use crate::webcomp::USAGE;
     match args {
         [verb] if verb == "ps" => return web_ps(d, false),
         [verb, json] if verb == "ps" && json == "--json" => return web_ps(d, true),
@@ -1394,13 +1394,15 @@ pub fn agents_open(d: &DaemonArgs, args: &[String]) -> Result<(), String> {
                 "{}",
                 serde_json::to_string_pretty(&o).map_err(|e| e.to_string())?
             );
-            return Ok(());
+        } else {
+            println!("%{}", o.pane);
         }
-        println!("%{}", o.pane);
-        if let Some(why) = &o.problem {
-            println!("the harness did not start: {why}");
+        // The pane is there and says why; the command still fails, so a
+        // script can tell from the exit status.
+        match o.problem {
+            Some(why) => Err(format!("the harness did not start: {why}")),
+            None => Ok(()),
         }
-        Ok(())
     })
 }
 

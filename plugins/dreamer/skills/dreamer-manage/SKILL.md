@@ -339,7 +339,8 @@ dream agents open --session NAME              # in a new window of that session
 - **`open`** prints the new pane (`%N`). Each run starts another
   harness; one that is running is not replaced. When the harness cannot
   start (pi is not installed, for one), the command still prints the
-  pane and then the reason; read it.
+  pane, then says why on standard error and exits with a failure; read
+  the reason.
 - **There is no harness drawer.** Cmd-J (Ctrl-Shift-J on Linux), `dream
   drawer`, and `drawer:` in `dreamer.yaml` were removed in 0.30.0. In
   the desktop the command palette has "Open harness beside this pane"

@@ -270,6 +270,9 @@ clients are attached to. `--json` prints the reply.
 `dream agents open [--pane %N | --session $N|NAME] [--harness NAME]
 [--json]` starts an agent harness in a new pane
 ([agents.md](agents.md#a-harness-in-a-pane)) and prints the pane (`%N`).
+When the harness cannot start (its program is not installed, for one),
+the pane is still opened and says why; the command prints the pane, then
+the reason on standard error, and exits with a failure.
 
 | Option | Does |
 | --- | --- |

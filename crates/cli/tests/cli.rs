@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use tmux_backend::TmuxServer;
 use tmux_backend::server::tmux_program;
 
+mod support;
+
 const DREAM: &str = env!("CARGO_BIN_EXE_dream");
 
 struct Cli {
@@ -144,7 +146,7 @@ impl Drop for Cli {
                 .stderr(std::process::Stdio::null())
                 .status();
         }
-        let _ = std::fs::remove_dir_all(&self.root);
+        support::remove_root(&self.root);
     }
 }
 
@@ -708,6 +710,7 @@ exec /bin/sh -c "exec $3"
 fn a_service_definition_is_written_valid_and_removed_exactly() {
     let root = PathBuf::from(format!("/tmp/drm-service-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    let _scratch = support::Scratch(root.clone());
     let home = root.join("home");
     std::fs::create_dir_all(&home).expect("home");
     let dream = |args: &[&str]| {
@@ -766,7 +769,6 @@ fn a_service_definition_is_written_valid_and_removed_exactly() {
     let after: Vec<PathBuf> = walk(&home);
     let gone: Vec<&PathBuf> = before.iter().filter(|p| !after.contains(p)).collect();
     assert_eq!(gone, [&path], "uninstall removed exactly the definition");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Every file under `dir`.
@@ -4842,6 +4844,13 @@ fn installs_are_recorded_in_the_registry_and_rebuilt_from_their_package() {
     std::fs::write(pkg.join("app.toml"), manifest("0.1.0", "Changed again")).expect("manifest");
     let (ok, said) = install(&[&path, "--dev"]);
     assert!(ok && said.contains("me.windows 0.1.0-dev.2"), "{said}");
+    // The list shows the version it was recorded as, as `versions` and
+    // `info` do, not the manifest's.
+    let listed = String::from_utf8_lossy(&cli.run(&["app", "list"]).stdout).into_owned();
+    assert!(
+        listed.contains("me.windows 0.1.0-dev.2  Changed again"),
+        "{listed}"
+    );
 
     // An earlier version, from the registry.
     let (ok, said) = install(&["me.windows@0.1.0"]);
@@ -5021,6 +5030,53 @@ fn dream_agents_open_starts_a_harness_in_a_pane_or_a_new_window() {
     assert!(why.contains("exclusive"), "{why}");
 }
 
+/// A harness that cannot start still gets its pane, which says why; the
+/// command prints the pane and fails, so a script can tell.
+#[test]
+fn dream_agents_open_fails_when_the_harness_did_not_start() {
+    let cli = Cli::new();
+    std::fs::create_dir_all(cli.root.join("config")).expect("config");
+    std::fs::write(
+        cli.root.join("config/dreamer.yaml"),
+        "agents:\n  default: codex\n",
+    )
+    .expect("settings");
+    let first = cli
+        .tmux
+        .format("main:", "#{pane_id}")
+        .expect("pane")
+        .trim()
+        .to_owned();
+    // The daemon starts with a PATH that has no `codex` on it.
+    let program = tmux_program().display().to_string();
+    let open = |more: &[&str]| {
+        let mut args = vec!["agents", "open", "--pane", &first];
+        args.extend_from_slice(more);
+        args.extend_from_slice(&["-L", cli.tmux.socket(), "--tmux", &program]);
+        cli.run_as(&args, &[("PATH", std::path::Path::new("/usr/bin:/bin"))])
+    };
+    let out = open(&[]);
+    let pane = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let why = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success(), "{pane}{why}");
+    assert!(pane.starts_with('%') && pane != first, "{pane}{why}");
+    assert!(
+        why.contains("the harness did not start: `codex` is not on PATH"),
+        "{why}"
+    );
+    cli.wait_for_text(&pane, "is not on PATH");
+
+    let out = open(&["--json"]);
+    assert!(!out.status.success(), "{out:?}");
+    let said: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert!(
+        said["problem"]
+            .as_str()
+            .is_some_and(|p| p.contains("codex")),
+        "{said}"
+    );
+}
+
 /// `dream memory` with `provider: files`: what it remembers is a plain
 /// file in the project, a person's edit is what it shows next, and forget
 /// takes the file.
@@ -5087,6 +5143,7 @@ fn dream_memory_keeps_plain_files_a_person_can_edit() {
 fn app_check_reports_type_mistakes_in_an_app_ts_with_their_places() {
     let root = PathBuf::from(format!("/tmp/drm-cli-types-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    let _scratch = support::Scratch(root.clone());
     let pkg = root.join("panes");
     std::fs::create_dir_all(&pkg).expect("package");
     std::fs::write(
@@ -5167,13 +5224,13 @@ fn app_check_reports_type_mistakes_in_an_app_ts_with_their_places() {
     let dts = std::fs::read_to_string(pkg.join("types/dreamer.d.ts")).expect("d.ts");
     assert!(dts.contains("topology(params?: In<TopologyParams>): Promise<Topology>;"));
     assert!(pkg.join("tsconfig.json").is_file());
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn each_template_checks_previews_and_passes_its_test_straight_after_new() {
     let root = PathBuf::from(format!("/tmp/drm-cli-new-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    let _scratch = support::Scratch(root.clone());
     std::fs::create_dir_all(&root).expect("root");
     // None of this starts a daemon; the guards are there in case it would.
     let dream = |args: &[&str]| {
@@ -5384,7 +5441,6 @@ fn each_template_checks_previews_and_passes_its_test_straight_after_new() {
         "{}",
         said(&unbuilt)
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A page written in Rust, from the template to a built package, with
@@ -5399,6 +5455,7 @@ fn a_rust_page_is_built_with_the_tools_there_are_and_checked_against_its_sources
     use std::os::unix::fs::PermissionsExt as _;
     let root = std::env::temp_dir().join(format!("drm-cli-rust-page-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    let _scratch = support::Scratch(root.clone());
     let tools = root.join("tools");
     std::fs::create_dir_all(&tools).expect("tools");
     let tool = |name: &str, script: &str| {
@@ -5600,7 +5657,6 @@ fn a_rust_page_is_built_with_the_tools_there_are_and_checked_against_its_sources
     assert!(build.status.success(), "{}", said(&build));
     let checked = dream(&["app", "check", &path]);
     assert!(checked.status.success(), "{}", said(&checked));
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -5689,6 +5745,7 @@ fn a_preview_pane_follows_saves_and_an_image_needs_a_desktop() {
 fn skills_install_writes_where_each_agent_looks_opencode_under_its_config_dir() {
     let root = PathBuf::from(format!("/tmp/drm-skills-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    let _scratch = support::Scratch(root.clone());
     let home = root.join("home");
     let xdg = root.join("xdg");
     std::fs::create_dir_all(&home).expect("home");
@@ -5781,13 +5838,13 @@ fn skills_install_writes_where_each_agent_looks_opencode_under_its_config_dir() 
     let count = |what: &str| out.lines().filter(|l| l.starts_with(what)).count();
     assert_eq!((count("updated "), count("installed ")), (1, 1), "{out}");
     assert!(said(&["skills", "status"]).0);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn app_preview_draws_a_named_view_of_a_tree_app_and_of_a_script_app() {
     let root = PathBuf::from(format!("/tmp/drm-cli-views-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    let _scratch = support::Scratch(root.clone());
     let dream = |args: &[&str]| {
         Command::new(DREAM)
             .args(args)
@@ -5878,7 +5935,6 @@ fn app_preview_draws_a_named_view_of_a_tree_app_and_of_a_script_app() {
     assert!(text(&out).contains("SCRIPT LOG"), "{}", text(&out));
     let out = dream(&["app", "preview", &path, "--text"]);
     assert!(text(&out).contains("SCRIPT MAIN"), "{}", text(&out));
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// `dream ... | head`: when the reader of its output is gone, `dream`

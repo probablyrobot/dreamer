@@ -167,9 +167,9 @@ every tmux window created from then on. Each entry has one of `run:`
 such as `30%`), and `name`. `windows.except` (window names left out) and `existing: true` (also
 add it to windows already open) are optional too. `dream pin list` shows
 the pins; `dream pin show [NAME]` and `dream pin hide [NAME]` show and
-hide one in a window. `dream config schema` does not list a pin's keys:
-they are under "Pinned panes" in `docs/settings.md`, and `dream config
-check` validates each entry.
+hide one in a window. `dream config schema` lists a pin's keys as
+`pinned[].KEY`; "Pinned panes" in `docs/settings.md` has more, and
+`dream config check` validates each entry.
 
 ## Other people's themes and workspaces
 

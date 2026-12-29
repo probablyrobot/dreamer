@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 use tmux_backend::TmuxServer;
 use tmux_backend::server::tmux_program;
 
+mod support;
+
 const DREAM: &str = env!("CARGO_BIN_EXE_dream");
 
 /// A person's own tmux configuration: another prefix, bindings of their
@@ -411,7 +413,7 @@ impl Drop for Machine {
                 .stderr(Stdio::null())
                 .status();
         }
-        let _ = std::fs::remove_dir_all(&self.root);
+        support::remove_root(&self.root);
     }
 }
 
