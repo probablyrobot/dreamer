@@ -11,6 +11,13 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+Internal:
+
+- The gate waits until its guest sees the programs the host has just
+  built before a stage starts there. A stage sometimes failed in under a
+  second with "dreamer: No such file or directory" after the host had
+  linked the program anew (#636).
+
 ## 0.31.0 (2026-12-28)
 
 - A Dreamer window follows the tmux server's key tables, as a tmux
