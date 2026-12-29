@@ -17,6 +17,10 @@ Internal:
   built before a stage starts there. A stage sometimes failed in under a
   second with "dreamer: No such file or directory" after the host had
   linked the program anew (#636).
+- The gate's on-screen stages build one set of packages, so the host
+  no longer links `dreamer` anew between stages, and the guest's wait
+  for a program reads the file instead of asking whether it is there:
+  the first wait did not catch a stage that failed the same way (#636).
 
 ## 0.31.0 (2026-12-28)
 

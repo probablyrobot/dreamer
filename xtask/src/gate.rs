@@ -244,7 +244,22 @@ fn stages(platform: Platform) -> Vec<Stage> {
         },
         Stage {
             name: "gui",
-            action: Cmd("cargo", &["build", "--locked", "--package", "dreamer-app"]),
+            // The same set as `build`, for the reason given at `PROGRAMS`.
+            action: Cmd(
+                "cargo",
+                &[
+                    "build",
+                    "--locked",
+                    "-p",
+                    "dreamer-app",
+                    "-p",
+                    "dreamer-server",
+                    "-p",
+                    "dreamer-cli",
+                    "-p",
+                    "dreamer-termapp",
+                ],
+            ),
             when: When::Code,
         },
     ];
@@ -1056,12 +1071,27 @@ fn workspace_smoke(dir: &Path) -> Result<Done, String> {
     }
 }
 
-/// `cargo build` of `packages` in `dir`; nothing where the host built
-/// them already ([`prebuilt`]).
+/// The packages every on-screen stage builds, whichever of them it
+/// starts. Built as one set, cargo leaves the programs in `target/debug`
+/// as they are from one stage to the next; built as different sets, it
+/// resolves features anew for each and puts a newly linked `dreamer`
+/// in place of the last, which the gate's guest then fails to start
+/// ("No such file or directory") while it still answers for the old file.
+pub(crate) const PROGRAMS: [&str; 4] = [
+    "dreamer-app",
+    "dreamer-server",
+    "dreamer-cli",
+    "dreamer-termapp",
+];
+
+/// `cargo build` in `dir` of [`PROGRAMS`], which hold all of `packages`;
+/// nothing where the host built them already ([`prebuilt`]).
 fn build(dir: &Path, packages: &[&str]) -> Result<(), String> {
     if prebuilt() {
         return Ok(());
     }
+    debug_assert!(packages.iter().all(|p| PROGRAMS.contains(p)));
+    let packages = PROGRAMS;
     let mut cmd = clean_git_env(Command::new("cargo"));
     cmd.args(["build", "--locked"]).current_dir(dir);
     for p in packages {

@@ -524,8 +524,10 @@ fn built(made: &[PathBuf]) -> Vec<PathBuf> {
 /// the guest started a moment ago (the stages build different sets of
 /// packages, and cargo links the program anew for each), and the guest
 /// goes on for a while answering for the file that was there: starting
-/// the program then fails with "No such file or directory". Each wait is
-/// at most 10 s, and says so when it was needed.
+/// the program then fails with "No such file or directory". The guest
+/// has to read the file: asking whether it is there is answered from
+/// what the guest remembers, and was "yes" before a start that failed.
+/// Each wait is at most 10 s, and says so when it was needed.
 fn seen(programs: &[PathBuf]) -> String {
     programs
         .iter()
@@ -533,7 +535,7 @@ fn seen(programs: &[PathBuf]) -> String {
             let dir = program.parent().unwrap_or(Path::new("."));
             let poke = quoted(&dir.join(".dreamer-gate-guest"));
             format!(
-                "n=0; while ! [ -x {program} ] && [ $n -lt 50 ]; do \
+                "n=0; while ! head -c 4 {program} >/dev/null 2>&1 && [ $n -lt 50 ]; do \
                  : > {poke}; rm -f {poke}; sleep 0.2; n=$((n+1)); done; \
                  [ $n -gt 0 ] && echo \"gate:   the guest saw {name} after $n looks\"\n",
                 program = quoted(program),
