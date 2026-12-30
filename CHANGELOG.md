@@ -11,6 +11,22 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+## 0.31.1 (2026-12-30)
+
+- `dream hosts list` shows the encryption of each live host's connection
+  as OpenSSH negotiated it: the key exchange, whether it is post-quantum
+  (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`), and the cipher. A
+  connection whose key exchange is not post-quantum gets one more line
+  saying to update OpenSSH on the host. With `--json` and in the API
+  (1.99) these are `HostStatus.kex`, `cipher` and `kex_post_quantum`.
+  Dreamer only reports: the daemon runs the connection's `ssh` with `-v`,
+  reads the two lines that name the algorithms and discards the rest of
+  that output; it does not read or change an SSH configuration and passes
+  nothing that affects the negotiation. When ssh reports nothing (a
+  connection shared through `ControlMaster`, or an older daemon) the
+  line says `not known`. `docs/remote.md` has a section on the
+  transport's encryption and on requiring a post-quantum key exchange in
+  your own `~/.ssh/config` (#931).
 - Six places where the CLI and its documentation disagreed are put
   right. `dream agents open` exits with a failure when the harness did
   not start: it still opens the pane, which says why, and prints the
@@ -42,23 +58,6 @@ Internal:
   no longer links `dreamer` anew between stages, and the guest's wait
   for a program reads the file instead of asking whether it is there:
   the first wait did not catch a stage that failed the same way (#636).
-- `dream hosts list` shows the encryption of each live host's connection
-  as OpenSSH negotiated it: the key exchange, whether it is post-quantum
-  (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`), and the cipher. A
-  connection whose key exchange is not post-quantum gets one more line
-  saying to update OpenSSH on the host. With `--json` and in the API
-  (1.99) these are `HostStatus.kex`, `cipher` and `kex_post_quantum`.
-  Dreamer only reports: the daemon runs the connection's `ssh` with `-v`,
-  reads the two lines that name the algorithms and discards the rest of
-  that output; it does not read or change an SSH configuration and passes
-  nothing that affects the negotiation. When ssh reports nothing (a
-  connection shared through `ControlMaster`, or an older daemon) the
-  line says `not known`. `docs/remote.md` has a section on the
-  transport's encryption and on requiring a post-quantum key exchange in
-  your own `~/.ssh/config` (#931).
-
-Internal:
-
 - Remote acceptance through real OpenSSH checks that the key exchange
   and cipher in the host's status are the ones `ssh -v` names for the
   same destination (#931).
