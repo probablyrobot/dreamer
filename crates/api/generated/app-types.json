@@ -2992,6 +2992,10 @@
           "repeated": false,
           "type": "bool"
         },
+        "cipher": {
+          "repeated": false,
+          "type": "string"
+        },
         "destination": {
           "repeated": false,
           "type": "string"
@@ -3003,6 +3007,14 @@
         "failure": {
           "repeated": false,
           "type": "HostFailure"
+        },
+        "kex": {
+          "repeated": false,
+          "type": "string"
+        },
+        "kex_post_quantum": {
+          "repeated": false,
+          "type": "bool"
         },
         "last_contact_unix_ms": {
           "repeated": false,
@@ -7220,5 +7232,5 @@
       }
     }
   },
-  "version": "1.98"
+  "version": "1.99"
 }

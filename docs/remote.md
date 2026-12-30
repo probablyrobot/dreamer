@@ -62,7 +62,7 @@ often, add a profile and run `dream hosts connect devbox`.
 | --- | --- |
 | `dream hosts connect NAME DESTINATION [--dream PATH] [--remote-tmux PATH] [--remote-socket NAME \| --remote-socket-path PATH] [--auto-reconnect \| --manual]` | Connect and keep the connection. The options name the remote `dream`, the remote tmux, and its tmux server |
 | `dream hosts connect NAME [--auto-reconnect \| --manual]` | Connect to the profile of that name in `hosts.yaml`. With no such profile, `NAME` is the destination, as in `ssh NAME` |
-| `dream hosts list [--json]` | Every host, its state, the remote daemon, and why a host is not live |
+| `dream hosts list [--json]` | Every host, its state, the remote daemon, the encryption its connection negotiated ([Encryption](#encryption)), and why a host is not live |
 | `dream hosts verify NAME [--wait]` | Answer SSH's questions in this terminal ([First connection](#first-connection)) |
 | `dream hosts install NAME [--artifacts DIR] [--yes] [--wait]` | Install the server ([Installing a server](#installing-a-server)) |
 | `dream hosts upgrade NAME [--artifacts DIR] [--yes] [--allow-older] [--wait]` | Install and restart the host's daemon ([Upgrading a server](#upgrading-a-server)) |
@@ -575,13 +575,83 @@ refused login never becomes a loop. `hosts.disconnect` cancels any pending
 retry. A reconnect reaches the same remote daemon if it kept running; the
 remote side's `remote_instance` changes only when that daemon restarted.
 
-## The SSH command
+## Encryption
 
-`client::ssh::command` builds it. For a host alias `devbox` whose profile
-names `dream: ~/.local/bin/dream`:
+Everything between this machine and a host travels inside one connection
+of your system's OpenSSH: API calls, terminal streams, forwards, and
+pages loaded through the host. Dreamer has no transport or cryptography
+of its own, so the encryption is what your `ssh` and the host's `sshd`
+negotiate, under your SSH configuration.
+
+`dream hosts list` shows what was negotiated for each live host, in
+OpenSSH's own names:
 
 ```text
-ssh -T -a -x -o BatchMode=yes -- devbox '~/.local/bin/dream bridge --stdio'
+devbox (devbox) live: dreamerd pid 4172 on devbox ...
+  encryption: key exchange mlkem768x25519-sha256 (post-quantum), cipher chacha20-poly1305@openssh.com
+```
+
+With `--json` (and in `hosts.list`) these are the host's `kex`, `cipher`,
+and `kex_post_quantum`. The cipher is the one for what the host sends.
+
+A key exchange counts as post-quantum when it is one of OpenSSH's hybrids:
+`mlkem768x25519-sha256`, which OpenSSH 10.0 and later prefer, or
+`sntrup761x25519-sha512` (also named `sntrup761x25519-sha512@openssh.com`),
+the default from 9.0. A connection that got another one is marked, with
+what to do about it:
+
+```text
+oldbox (oldbox) live: dreamerd pid 911 on oldbox ...
+  encryption: key exchange curve25519-sha256 (not post-quantum), cipher chacha20-poly1305@openssh.com
+  to get a post-quantum key exchange, update OpenSSH on the host: 9.0 and later negotiate one by default
+```
+
+The same holds for this machine's OpenSSH (`ssh -V`), and for a
+`KexAlgorithms` line in an SSH configuration on either side that leaves
+the hybrids out.
+
+Dreamer only reports this. It learns it by running the connection's `ssh`
+with `-v` and reading two of the lines OpenSSH then prints as it connects
+(`kex: algorithm:` and `kex: server->client cipher:`); the rest of that
+output is discarded. It does not read or change your SSH configuration,
+and passes no option that affects what is negotiated. To see the same
+lines yourself:
+
+```sh
+ssh -v devbox true 2>&1 | grep 'kex:'
+```
+
+When there is nothing to read, the line is `encryption: not known (ssh did
+not report it)` and the three fields are absent. That says nothing about
+the connection, good or bad. It happens when your SSH configuration shares
+connections (`ControlMaster`) and this one reused an existing connection,
+which negotiates nothing of its own; with an `ssh` that prints no such
+lines; and when the local daemon is older than API 1.99. Through a jump host
+(`ProxyJump`), what is shown is the connection to the host itself, not the
+one to the jump.
+
+To refuse anything but a post-quantum key exchange, say so in your own
+`~/.ssh/config`. Dreamer never writes this for you:
+
+```text
+Host devbox
+    KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+```
+
+A host whose `sshd` offers none of these then fails to connect, in
+Dreamer as in `ssh devbox`, with SSH's own message in the host's status
+(`Unable to negotiate ... no matching key exchange method found`). Remove
+from the list a name your `ssh` does not know (`ssh -Q kex` lists the ones
+it does): before 9.9 that is `mlkem768x25519-sha256`.
+
+## The SSH command
+
+`client::ssh::command` builds it, and `client::ssh::link_command` adds
+`-v` for the connection the daemon keeps ([Encryption](#encryption)). For
+a host alias `devbox` whose profile names `dream: ~/.local/bin/dream`:
+
+```text
+ssh -T -a -x -o BatchMode=yes -v -- devbox '~/.local/bin/dream bridge --stdio'
 ```
 
 When no `dream` is named, the remote command is a short `sh -c` script
@@ -602,6 +672,7 @@ place, pass `--dream PATH` or set `dream:` in the profile.
 | `-T` | No PTY: the session is a byte pipe |
 | `-a`, `-x` | No agent or X11 forwarding |
 | `-o BatchMode=yes` | SSH fails instead of prompting (the daemon has no terminal) |
+| `-v` | Only on the connection the daemon keeps: SSH says what it negotiated ([Encryption](#encryption)); the rest of its debug output is discarded |
 | `--` | Ends options; the destination cannot be read as one |
 
 Everything else comes from your SSH configuration: host aliases,
@@ -656,6 +727,8 @@ involved:
   - probe and plan;
   - install this build's server archive;
   - connect with no PTY and no listener;
+  - the key exchange and cipher in the host's status, which are the ones
+    this OpenSSH names for the same destination with `ssh -v`;
   - cut SSH under a followed pane, which resumes from the journal with no
     second checkpoint and the same remote daemon;
   - input sent while the link is down, which is never replayed;

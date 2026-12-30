@@ -209,6 +209,8 @@ struct Link {
     failure: i32,
     attempts: u32,
     next_retry_unix_ms: Option<u64>,
+    /// What this link's SSH says it negotiated, as its lines arrive.
+    negotiation: Option<Arc<Mutex<client::ssh::Negotiation>>>,
     /// Bumped on every connect, reconnect, and disconnect, so a watcher or
     /// retry belonging to an earlier one cannot act on a later one.
     generation: u64,
@@ -520,6 +522,15 @@ fn status_of(name: &str, c: &Config, link: Option<&Link>) -> api::HostStatus {
         s.failure = l.failure;
         s.attempts = l.attempts;
         s.next_retry_unix_ms = l.next_retry_unix_ms;
+        // Of the live connection only: a closed or failed one has none.
+        if l.state == LinkState::Live as i32
+            && let Some(n) = &l.negotiation
+            && let Some(n) = lock(n).negotiated()
+        {
+            s.kex = Some(n.kex.clone());
+            s.cipher = n.cipher.clone();
+            s.kex_post_quantum = Some(n.post_quantum());
+        }
     }
     s
 }
@@ -971,8 +982,9 @@ fn attempt(
 ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> {
     Box::pin(async move {
         let remote = lock(&host.config).remote.clone();
-        let argv = client::ssh::command(&ssh_program(), &remote, Mode::Batch)
-            .map_err(|e| e.to_string())?;
+        // With `-v`, so SSH says what it negotiated; its other debug lines
+        // are dropped as they arrive.
+        let argv = client::ssh::link_command(&ssh_program(), &remote).map_err(|e| e.to_string())?;
         lock(&host.diag).clear();
         log::info(format!("hosts: connecting `{}` with {argv:?}", host.name));
         let mut child = match Command::new(&argv[0])
@@ -995,9 +1007,11 @@ fn attempt(
         else {
             return Err("ssh pipes missing".into());
         };
+        let negotiation = Arc::new(Mutex::new(client::ssh::Negotiation::default()));
         let diag_done = tokio::spawn(collect_diagnostics(
             stderr,
             host.diag.clone(),
+            negotiation.clone(),
             host.name.clone(),
         ));
         // Frames for relayed panes pass through (the host sends them only
@@ -1056,6 +1070,7 @@ fn attempt(
             l.remote_pid = Some(client.welcome.pid);
             l.remote_instance = Some(client.welcome.instance.clone());
             l.last_contact_unix_ms = Some(now_ms());
+            l.negotiation = Some(negotiation);
             l.detail = None;
             l.failure = HostFailure::Unspecified as i32;
             l.attempts = 0;
@@ -1167,14 +1182,21 @@ fn touch(host: &Host) {
     lock(&host.link).last_contact_unix_ms = Some(now_ms());
 }
 
-/// Keep SSH's last few diagnostic lines, and log them.
+/// Keep SSH's last few diagnostic lines, and log them. The lines that are
+/// there only because of `-v` are read for what SSH negotiated and then
+/// dropped: neither logged nor kept.
 async fn collect_diagnostics(
     stderr: ChildStderr,
     diag: Arc<Mutex<VecDeque<String>>>,
+    negotiation: Arc<Mutex<client::ssh::Negotiation>>,
     name: String,
 ) {
     let mut lines = BufReader::new(stderr).lines();
     while let Ok(Some(line)) = lines.next_line().await {
+        if client::ssh::verbose_only(&line) {
+            lock(&negotiation).observe(&line);
+            continue;
+        }
         let line: String = line.chars().take(DIAG_LINE_LEN).collect();
         log::info(format!("hosts: `{name}` ssh: {line}"));
         let mut d = lock(&diag);

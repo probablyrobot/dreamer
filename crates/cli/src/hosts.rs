@@ -435,6 +435,36 @@ fn forward(name: &str, method: &str, params: &str) -> Result<(), String> {
     })
 }
 
+/// What OpenSSH negotiated for a live host's connection, and, when the
+/// key exchange is not post-quantum, what to update. Nothing reported is
+/// "not known", never a guess.
+fn encryption(s: &api::HostStatus) -> Vec<String> {
+    let Some(kex) = &s.kex else {
+        return vec!["encryption: not known (ssh did not report it)".into()];
+    };
+    let post_quantum = s.kex_post_quantum == Some(true);
+    let mut line = format!(
+        "encryption: key exchange {kex} ({})",
+        if post_quantum {
+            "post-quantum"
+        } else {
+            "not post-quantum"
+        }
+    );
+    if let Some(cipher) = &s.cipher {
+        line.push_str(&format!(", cipher {cipher}"));
+    }
+    let mut lines = vec![line];
+    if !post_quantum {
+        lines.push(
+            "to get a post-quantum key exchange, update OpenSSH on the host: 9.0 and later \
+             negotiate one by default"
+                .into(),
+        );
+    }
+    lines
+}
+
 fn print_status(s: &api::HostStatus) {
     let state = match api::LinkState::try_from(s.state) {
         Ok(api::LinkState::Unspecified) => "not connected",
@@ -457,6 +487,9 @@ fn print_status(s: &api::HostStatus) {
     println!();
     if !s.tags.is_empty() {
         println!("  tags {}", s.tags.join(", "));
+    }
+    if s.state == api::LinkState::Live as i32 {
+        encryption(s).iter().for_each(|line| println!("  {line}"));
     }
     if let Some(detail) = &s.detail {
         println!("  {detail}");
