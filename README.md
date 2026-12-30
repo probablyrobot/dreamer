@@ -2,16 +2,22 @@
 
 <img src="packaging/icons/linux/128.png" width="96" height="96" alt="Dreamer’s halftone moon">
 
-**An agentic workbench born out of tmux. An application framework for the tools you wish existed.**
+**Build the world you want to work in.**
 
-Halfway through an experiment, you realize you need to see the last four
-runs on the same graph. The numbers are already scrolling past in a
-terminal. You want the graph *right there*, beside the experiment.
+Dreamer is an **agentic workbench** born out of tmux. We believe the
+distance between *“I wish this existed”* and *“I’m using it”* should
+be a conversation.
 
-Ask your agent to build it. Watch the curve take shape while the run
-continues. Add a list of experiments. Open the web app you're testing.
-Give the agent a pane of its own. What began as a question can grow
-into an application you use every day.
+> Plot my last four experiments on one graph, right beside the run
+> that’s still going.
+
+Your agent builds it. As the next point appears, you notice that all
+four curves bend at the same step.
+
+> Now show me where the learning rate changed.
+
+A minute ago, you wanted a graph. Now you’re inventing a new way to
+see your work, and the instrument is taking shape as you use it.
 
 [Read the manifesto](docs/manifesto.md) · [Install](#install) ·
 [Build your first workbench](docs/build-an-environment.md) ·
@@ -23,12 +29,13 @@ into an application you use every day.
   <em>A training workbench running on a remote host, drawn on a Mac.</em>
 </p>
 
-## Make the workbench part of what you build
+## Software you can shape like clay
 
-Dreamer is designed to be driven by agents so that software can feel
-like clay in your hands. Describe the tool you wish you had, try it
-while the problem is still in front of you, and change it as your
-understanding grows.
+Dreamer is an application framework designed to be driven by agents.
+You can dream up a tool so particular to this afternoon’s work that
+no one else would ever build it. Or you can build the application
+your whole team will open every morning. Both can begin in the
+terminal in front of you.
 
 Start with a **pane**. It can hold a terminal, an agent harness,
 a native Dreamer app, a website, or a web application. A window can be a
