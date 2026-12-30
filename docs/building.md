@@ -1,7 +1,9 @@
 # Building Dreamer
 
-How to build Dreamer from a checkout and run its checks. To install a
-release instead, see [Installing Dreamer](install.md).
+This guide is for working on Dreamer itself, from the headless server
+and app runtime to the native desktop. If you're building a tool *in*
+Dreamer, [install a release](install.md) and start with [Apps](apps.md).
+The built-in TypeScript templates need no Rust toolchain.
 
 ## Prerequisites
 

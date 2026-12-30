@@ -1,8 +1,13 @@
 # Designing apps
 
-How to make a Dreamer app that is clear at a glance and pleasant to use,
-in a terminal pane and in the desktop alike. [termapp.md](termapp.md)
-says what the components are; this page says how to use them well.
+A good workbench lets you glance up from a terminal, find the answer,
+and get back to the thought you were having. Design for that glance.
+A second person should be able to open the same app tomorrow and tell
+what it knows, how fresh the data is, and what they can do next.
+
+Use [the component reference](termapp.md) while you build and
+[the production guide](apps.md#from-an-experiment-to-production) before
+you share a tool people will depend on.
 
 The rules follow Apple's
 [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/),
@@ -17,9 +22,14 @@ when a Dreamer window is open.
 
 ## Start from the one question
 
-An app is a pane, not a program with a window of its own. Decide the one
-question it answers ("is training going well?", "which job failed?") and
-make the answer readable without pressing a key.
+Start with a decision someone needs to make. A person watching a build
+wants to know whether to keep waiting. If it failed, they need the first
+useful error and a way to reach the source.
+
+A single pane can answer both questions. In a whole window, give each
+view a job. In the [training monitor](build-an-environment.md) the chart
+shows a trend, the table compares runs, and the log supplies exact
+values. The shell is still there when it's time to try again.
 
 - **One purpose per view.** If a second question appears, give it a tab
   or a second view rather than more rows in the first.

@@ -1,9 +1,13 @@
 # Extensions
 
-An extension is a program `dreamerd` starts, supervises, and restarts. It
-talks to the daemon in JSON-RPC 2.0 on its standard input and output, and
-reaches everything through the same typed API as every other client,
-under the grant you give it.
+A build watcher can follow events, read a report from disk, and tell
+several apps where to find it. If it should be available whenever the
+workbench is running, make it an **extension**. For a command that
+should simply run to completion, use a [job](jobs.md).
+
+`dreamerd` starts, supervises, and restarts extensions. Each program
+speaks JSON-RPC 2.0 over standard input and output. It can use the same
+[typed API](api.md) as the desktop, within the grant you give it.
 
 **An extension is not sandboxed.** It runs as you, with your files,
 network, and processes. A separate process keeps its crashes away from

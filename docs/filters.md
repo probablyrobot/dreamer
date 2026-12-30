@@ -1,9 +1,14 @@
 # Filters
 
-A filter watches panes for lines that match and acts on them: it marks
-them, publishes them, records them as events, sends them to an app, or
-types a fixed command into a pane. It only reads. It never changes what a
-program wrote, the daemon's mirror, or what any tmux client sees.
+Use a filter when a line of output deserves attention as soon as it
+appears. Highlight a warning, tell an app a build is ready, or record
+a match as an [event](events.md). If you want to query a history of
+matches, start with a [collector](collectors.md).
+
+Filters observe the terminal stream without changing the original
+output or the daemon's mirror. A rule can also trigger a separate
+action, including sending a fixed command to a pane. Review the
+pattern, its target, and the grant before enabling that behavior.
 
 ## A first filter
 

@@ -1,17 +1,18 @@
 # How Dreamer works
 
-Dreamer is a place to work with an agent harness and to build the tools
-around that work. Terminals, native app views, and web pages share a
-desktop. You and your harness can inspect running programs, arrange the
-interface, and turn a useful experiment into a setup you use again.
+Think of two panes side by side. In one, a program prints a measurement.
+In the other, a point appears on a graph. You can move the graph, close
+it, or ask an agent to change what it shows, all while the program keeps
+running.
 
-Its approach to an IDE starts with the harness and the task. The editor,
-test runner, browser, dashboards, and conversations can be assembled into
-a workbench for that task. Dreamer supplies the components and control
-surface; you decide what the environment becomes.
+Three decisions make this possible. tmux owns the running programs and
+their layout. Dreamer's server gives agents and apps a way to observe
+and act on them. The desktop can draw a pane as a terminal, native
+components, or a web page. Together they form a workbench you can
+program while you're using it.
 
-[Build an environment](build-an-environment.md) puts this into practice.
-This page explains the parts and their boundaries.
+[Build the graph yourself](build-an-environment.md) or read on to see
+how the parts fit together.
 
 ## The short version
 
@@ -26,12 +27,22 @@ This page explains the parts and their boundaries.
 - **Your files describe what to keep.** App packages, workspace recipes,
   settings, and scripts can be versioned together.
 
-## Shape the environment through the same tools
+## How the pieces work together
 
-An agent can read a test failure, run a check, build a table of results,
-and open it beside your shell. A person can perform those steps with the
-CLI and desktop. An app can watch the same data and offer its own controls.
-They meet at the daemon's typed API, with different permissions.
+Sharing a window is a layout choice. Sharing information is a separate
+decision. Choose the smallest connection that does the job.
+
+| What you want | How to do it |
+| --- | --- |
+| Read documentation beside a shell | Open a [web pane](web-panes.md). An ordinary page gets no Dreamer API bridge. |
+| Follow numbers printed by a program | Use a [collector](collectors.md) to turn selected output into rows an app or agent can query. |
+| Select a run in one pane and see its details in another | Give one [app instance](termapp.md#app-instances) two views of its state. |
+| Tell independent tools a report is ready | Publish a [message](messages.md) to subscribers on the same daemon. |
+| Follow changes to a job or a layout | Subscribe to [events](events.md) and query the current state when needed. |
+| Have an agent open a tool or run a command | Connect a [harness](agents.md) and choose its [act level](grants.md#act-levels-and-approvals). |
+
+The desktop, command line, apps, and agent tools meet at the same
+[typed API](api.md). Here's how a request reaches the running work.
 
 ```mermaid
 flowchart LR
@@ -46,8 +57,10 @@ flowchart LR
     Daemon <-->|SSH| Remote[Remote dreamerd and tmux]
 ```
 
-The diagram shows control and data paths. It does not make the harness or
-an external app process part of Dreamer's sandbox.
+A program can drive this system with the desktop closed. For example,
+`dream ls --json` gives a script a list of sessions, windows, and panes.
+An MCP client asks for `terminals_list`. A native app calls
+`tmux.topology`. Each connection has its own grant.
 
 ## The four programs
 
@@ -105,9 +118,11 @@ into a workbench you use every day.
 | A process in Rust or another language | The same components, driven through the app protocol by a program with OS access |
 | A web page | HTML, CSS, and JavaScript, with an app-origin bridge to the API; Rust/Wasm can run in the page too |
 
-A native view is a tree of Dreamer's components, not an arbitrary
-application window embedded in the desktop. A web page is rendered by
-Chromium; its terminal representation is a placeholder.
+A native app describes its view with Dreamer's components. The desktop
+draws them, and the app host can render them as text for a tmux client.
+Existing macOS and Linux GUI windows stay in their own applications.
+For a browser interface, Chromium draws the page locally and plain tmux
+shows a placeholder.
 
 ### One pane or a whole workbench
 
@@ -160,16 +175,19 @@ separate boundary.
 
 ## Local and remote
 
-A local daemon coordinates connections to remote daemons over system SSH.
-Each host owns its processes and layout. The desktop renders remote
-terminal state and native app views locally; it does not stream a remote
-desktop's pixels.
+Your desktop can show sessions on your laptop, on a server in your
+network, and on an [instance or container](remote.md#temporary-instances-and-containers)
+you brought up this morning. Each session and its panes belong to one
+tmux server. Each machine runs its own daemon and keeps its own files,
+app installations, and harness logins.
 
-Web pages also render locally. Remote loopback servers can be reached
-through SSH forwarding, and a host profile can route page requests through
-that host. Connecting does not move your source files, apps, or harness
-credentials. [Remote hosts](remote.md) explains the setup and reconnect
-behavior.
+The local daemon connects to remote daemons through system SSH. Terminal
+state and native app views stream back to the desktop, which draws them
+locally. A headless host needs no display server or GPU for Dreamer.
+Chromium also runs locally. SSH forwarding makes the remote host's
+loopback services available to the page, and a host profile can route
+page requests through that host. [Remote hosts](remote.md) explains
+setup and recovery.
 
 ## What survives what
 
@@ -206,7 +224,7 @@ configuration path and `dream doctor` for the other paths.
 | Grant | What one connection to the daemon may do. |
 | Act level | How far an agent may act: `observe`, `own`, or `elsewhere`. |
 | Approval | A question the daemon asks you before an agent acts in one of your panes. |
-| App | A program that draws an interface in a pane instead of a terminal. |
+| App | A package that supplies an interface for one pane or a whole window. |
 | App host | `dreamer-termapp`, which runs packages, publishes views, and draws native components as a TUI. |
 | Instance | An app the daemon runs once, with no pane of its own, for several panes to show. |
 | View | One named screen of an app. A view pane shows one view of an instance. |

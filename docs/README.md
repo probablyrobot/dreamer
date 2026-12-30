@@ -1,49 +1,49 @@
 # Dreamer documentation
 
-Dreamer lets you and your agent harness build a working environment around
-a task. Start with a shell and a conversation, add native apps or web
-interfaces, work on this machine or another over SSH, and keep the setup
-when it becomes useful.
+Dreamer is an agentic workbench and application framework built on tmux.
+The fastest way to understand it is to put something in a terminal,
+ask an agent for a better way to see it, and use the result.
+
+[The manifesto](manifesto.md) tells the story behind Dreamer. These
+guides are for the moment you want to try it.
 
 ## Start here
 
-1. [Install Dreamer](install.md).
-2. [Get started](getting-started.md): connect a harness and make a first tool.
-3. [Build an environment](build-an-environment.md): assemble a project
-   workbench, use it remotely, and save it.
-4. [Understand how it works](overview.md): execution, permissions, and
-   what survives closing or restarting each part.
+| If you're here to… | Follow this path |
+| --- | --- |
+| Spend ten minutes with Dreamer | [Install it](install.md), [open a harness and make a pane](getting-started.md), then [learn the desktop](desktop.md). |
+| See how a whole window becomes an app | [Build a training workbench](build-an-environment.md) with simulated data, then [adapt it](apps.md). |
+| Bring your own agent | [Choose a harness](agents.md), [connect its tools](mcp.md), and [decide what it may do](grants.md). |
+| Build a tool other people rely on | [Choose an app model](apps.md#four-ways-to-write-one), [design the views](app-design.md), then [test and package it](apps.md#from-an-experiment-to-production). |
+| Drive Dreamer from a program | Try the [CLI](cli.md) or [JSON-RPC](api.md#json-rpc-endpoint), then connect [events](events.md), [actions](actions.md), and [messages](messages.md). |
+| Run on a different machine | [Connect over SSH](remote.md), [check a workspace on that host](workspaces.md#before-you-bring-one-up-on-another-machine), and [carry your setup with you](environment.md). |
 
 ## Find your way
 
-| You want to… | Read |
-| --- | --- |
-| Use the harness you already know | [Agents](agents.md), then [MCP setup](mcp.md) |
-| Make a native tool, web app, or whole workbench | [Apps](apps.md) |
-| Find something already built | [The app catalog](app-catalog.md) |
-| Work on a server over SSH | [Remote hosts](remote.md) |
-| Save a layout or your whole setup | [Workspaces](workspaces.md), [The environment](environment.md) |
-| Change the look and behavior | [Settings](settings.md), [The desktop](desktop.md) |
-| Understand what an agent may do | [Grants](grants.md) |
+A **pane** is a place to put a terminal, a harness, a native app view,
+or a web page. A tmux **window** arranges panes together and appears as
+a tab on the desktop. A **session** holds those windows on one host.
+A **workspace** is the recipe for making a session again.
 
-The guides below lead into detailed references. You do not need to learn
-the internals to use Dreamer. When a page names a program, these are the
-four installed together:
+[How Dreamer works](overview.md) explains what happens when you close
+a pane, lose a connection, or restart the server. When the guides name
+a program, these are the four you'll meet.
 
-| Program | What it is |
+| Program | What you use it for |
 | --- | --- |
-| `dreamer` | The desktop app. It draws each tmux pane as its own surface. |
-| `dreamerd` | The daemon. It drives tmux, mirrors every pane, and runs agents, jobs, and extensions. It starts on demand and keeps working when the window is closed. |
-| `dream` | The command line for inspecting and controlling the environment, including app tools and the MCP server. |
-| `dreamer-termapp` | The runtime for apps that live in panes. |
+| `dreamer` | Work in the native desktop on macOS or Linux. |
+| `dream` | Inspect and control the workbench, build and install apps, and connect agents through MCP. |
+| `dreamerd` | Keep track of panes, jobs, agents, and host connections in the background. It starts on demand. |
+| `dreamer-termapp` | Run apps, publish native views to the desktop, and draw text interfaces in tmux. |
 
 ## Using Dreamer
 
 | Page | What it covers |
 | --- | --- |
+| [Manifesto](manifesto.md) | Why the workbench itself should be yours to build |
 | [Installing Dreamer](install.md) | Install, update, uninstall, packages for each system |
 | [Getting started](getting-started.md) | Your harness, running work, a first app, and a saved setup |
-| [Build an environment](build-an-environment.md) | A project workbench, from an improvised tool to a repeatable layout |
+| [Build an environment](build-an-environment.md) | A training shell, a collector, and three views that follow the same experiment |
 | [How Dreamer works](overview.md) | tmux, the daemon, the desktop, apps, agents, permissions, and a glossary |
 | [The desktop app](desktop.md) | Panes, tabs, windows, keys, the palette, find, a harness in a pane |
 | [Web panes](web-panes.md) | Web pages in panes: opening them, the browser controls, remote pages, and the Chromium component |
@@ -79,7 +79,7 @@ four installed together:
 | [Scripts](scripts.md) | Small sandboxed Luau programs inside the daemon |
 | [Jobs](jobs.md) | Long-running programs in their own tmux windows |
 | [Host usage](usage.md) | CPU, memory, load, and uptime, for meters and charts |
-| [Apps](apps.md) | What apps are, and a walk from a first app to window apps and pinned apps |
+| [Apps](apps.md) | Build a first native app, add views, open a whole window, and ship a versioned package |
 | [Designing apps](app-design.md) | How to make an app clear and pleasant: layout, wording, tones, states, charts, keys; what `dream app check` advises |
 | [The app catalog](app-catalog.md) | App repositories, searching them, tiers, and installing what you find |
 | [Apps: the reference](termapp.md) | The manifest, every component, the script API, views and instances, packages |

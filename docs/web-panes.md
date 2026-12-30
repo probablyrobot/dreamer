@@ -1,15 +1,24 @@
 # Web panes
 
-A web pane brings a development preview, documentation, or a web tool into
-the environment beside your harness and terminals. Open an ordinary page
-by address, or build a [web app](apps.md#build-a-web-app) whose own page can
-use Dreamer's API under its declared permissions.
+When you're building a website, keep the page next to the server
+printing its requests. Run `dream browser localhost:3000` with the
+server already listening there, or choose **Open a web page…** from
+the palette and enter an address.
 
-A web pane shows one web page, drawn by Chromium itself. In
-tmux it is an ordinary pane, so splitting, resizing, zooming, moving it,
-and keeping it when the desktop restarts all work as for any pane. It is
-also a small [browser](#the-browser), whose controls show only when you
-ask for them.
+There are two ways a page can belong to the workbench.
+
+- **Open an address** for a site, documentation, or a development
+  preview. The page gets no Dreamer API bridge just by sharing a
+  window with a terminal.
+- **Build a [web app](apps.md#build-a-web-app)** when the interface
+  itself needs Dreamer data. The packaged app's own origin gets a
+  bridge limited by its declared permissions.
+
+Each page occupies a real tmux pane. Split, move, resize, or zoom it
+like any other. Chromium draws the page on your desktop, even for
+[a remote session](#pages-of-a-remote-host). tmux keeps the placeholder
+when the desktop closes. The page loads again when you return. The
+[browser controls](#the-browser) appear on demand.
 
 Web panes need [Dreamer Web](#dreamer-web), the Chromium component, which
 Dreamer adds the first time you want it. They work on macOS, and on Linux
@@ -600,4 +609,3 @@ typing:
   on a tab that is not shown stops drawing.
 - A page that loads, navigates or reloads does not take the keys either;
   a click in the page does, and so does choosing its pane.
-

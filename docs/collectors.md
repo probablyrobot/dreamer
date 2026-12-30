@@ -1,13 +1,18 @@
 # Collectors
 
-A collector is a named, standing rule that turns terminal output into rows
-of data: test failures, commands and their exit status, errors from a
-server's log. It runs in `dreamerd`, keeps a bounded table of rows, and
-survives daemon restarts, so you, an agent, or an app can ask for what
-happened without re-reading scrollback.
+A terminal is a good place to watch a test fail. It's a harder place
+to count how often the same test has failed today.
 
-A collector only reads. It never changes what a program wrote or what any
-tmux client sees, and it never writes to a pane.
+A **collector** watches for the lines you care about and turns each
+match into a row. Give it a name and you, an agent, and an app can
+query the same table. A graph can follow the numbers while you keep
+using the original terminal. [Build a training workbench](build-an-environment.md)
+shows that pattern with real app code and simulated measurements.
+
+Collectors run in `dreamerd` and survive daemon restarts. The table is
+bounded by [retention and rate limits](#keep-how-much). A collector
+only reads output. Your program and other tmux clients see the same
+terminal stream.
 
 ## A first collector
 

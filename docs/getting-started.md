@@ -1,16 +1,18 @@
 # Getting started
 
-Start with a terminal and your harness, then add a tool of your own.
-This tour ends with a setup you can keep. Install Dreamer and tmux first;
-[Installing Dreamer](install.md) covers the requirements.
+By the end of this guide you'll have a small native application that
+lists your terminals and takes you to the one you select. You can ask
+an agent to build it or work through the commands yourself. Either way,
+you'll have the source when you want to change it.
 
-## 1. Open your environment
+[Install Dreamer and tmux](install.md) first. If you want to try the
+framework without connecting a harness, go straight from opening the
+desktop to [building the app](#4-build-a-tool-for-the-work).
 
-```sh
-open -a Dreamer     # macOS
-# On Linux:
-dreamer
-```
+## 1. Open your workbench
+
+On macOS, open Dreamer from Applications or run `open -a Dreamer`. On
+Linux, choose Dreamer in your launcher or run `dreamer`.
 
 By default, Dreamer uses its own tmux server, named `dreamer`. Its window
 shows a tmux session; each tab is a tmux window. Your existing default
@@ -75,11 +77,21 @@ running stays as it is. [Agents](agents.md) explains switching and custom harnes
 
 ## 3. Give it a task you can see
 
-In another pane, start some work from your project: tests, a build, a
-server, or a log viewer. Then ask your connected harness:
+In your original shell, check the connection with `dream agents check`.
+Look at the entry for your harness. An installed program, a working
+login, and access to the tools are [three separate checks](agents.md#check-that-a-harness-can-use-dreamer).
 
-> Read the output in my other panes and tell me what needs attention.
-> Ask before changing anything there.
+Start something familiar in that shell, such as a build or a test run.
+If you don't have a project handy, print two lines you can recognize.
+
+```sh
+printf 'build 17 passed\nbuild 18 failed in checkout\n'
+```
+
+Ask your connected agent a question with a verifiable answer.
+
+> Which build failed? Tell me the pane number and quote the line
+> you're using. Leave my terminals as they are.
 
 Dreamer's tools let it read the running work directly. You can still type
 in the terminals yourself. By default, acting in a pane you own requires
@@ -94,37 +106,50 @@ the harness. [Grants](grants.md) explains the boundary.
 
 ## 4. Build a tool for the work
 
-Ask the harness for a specific interface:
+Once you have several panes, finding the right one is a problem of its
+own. Give your agent a small design brief.
 
-> Make a pane app that lists my panes and lets me select one. Check it,
-> preview it, and open it beside this terminal.
+> Build a native app that lists my panes and their current commands.
+> Let me jump to the selected pane with Enter. Show me a text preview
+> and explain the permissions. Then test it and open it beside our chat.
 
-You can do the same from a shell. Run these in a directory where you want
-to keep the app's source:
+The app needs to see the layout and select panes. The default table
+template asks for `tmux.topology` and `actions.submit` with `all_panes`.
+That gives it power to act across panes. Read the code and grant before
+installing it. At the `observe` level the agent can check, preview as
+text, and test an app. [Installing and launching](mcp.md#app-tools)
+need more access.
+
+To build the template yourself, use a directory where `panes` doesn't
+already exist. If your agent already built it, use its source directory
+and skip the creation step.
 
 ```sh
 dream app new panes
 dream app check panes
 dream app preview panes --text
+dream app test panes
 dream app install panes
 dream app launch local.panes
 ```
 
-The template creates `./panes`, including a manifest, TypeScript source,
-and sample data. The installed app opens in a new tab. It lists your
-panes; Enter selects one. Dreamer draws its native components, while a
-plain tmux client sees a TUI.
+The preview uses sample data. The installed copy opens in a new tab
+and shows live panes. Pick your original shell and press Enter. You
+should be back where you printed the build results.
 
-Edit `panes/app.ts`, then run `dream app install panes --dev` and launch
-it again to try the change. Use [Apps](apps.md) for web interfaces,
-process apps, multiple views, and windows that combine apps with terminals.
+The source stays in `./panes`. Change a column in `panes/app.ts`,
+check the preview, and run `dream app install panes --dev`. Launch it again
+to see the change. [Apps](apps.md) explains how to give one application
+several views or a window of its own.
 
 ## 5. Keep what you like
 
-To keep the layout and locations without recording the commands running
-in your panes:
+To return to the same running programs, simply close the desktop window
+and reopen it. For a layout you can recreate, preview the recipes for
+your sessions, then save them without the foreground commands.
 
 ```sh
+dream workspace save --no-commands --print
 dream workspace save --no-commands
 ```
 
@@ -159,7 +184,7 @@ terminal:
   theme: nord
 ```
 
-[Build an environment](build-an-environment.md) connects these pieces into
-a project workbench. [Remote hosts](remote.md) takes the same pattern to
+[Build a training workbench](build-an-environment.md) to see one shell feed
+three live views. [Remote hosts](remote.md) takes the same pattern to
 another machine over SSH. When something looks wrong, `dream doctor`
 checks your setup and `dream status` reports the daemon's state.

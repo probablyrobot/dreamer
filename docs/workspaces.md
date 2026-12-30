@@ -1,14 +1,21 @@
 # Workspaces
 
-A workspace is a recipe for a place to work: the windows, terminals,
-apps, and pages you want together. Use one to recreate a useful layout
-or give a project a starting point. You can write it yourself, save a
-running session, or ask your harness to help shape it.
+A **workspace** is a recipe for opening a project. One tab might put the
+development server beside a web preview. Another might open a complete
+native application with its own views and terminals. A third can be a
+quiet shell for you and your agent.
 
-The file describes one tmux session. `dream workspace up` creates it;
-any tmux client can attach to its terminals and native apps' TUI views.
-Web pages need the desktop. A workspace belongs to one host and does not
-snapshot live processes. It can be versioned with the rest of your
+Write the recipe in YAML, [save a layout you've arranged](#saving-what-is-running),
+or ask your agent to put one together. A workspace describes one tmux
+session on one host. `dream workspace check` previews the plan there.
+`dream workspace up` creates the session.
+
+If you just closed the desktop, your programs may still be running.
+Reopen the session to return to them. A recipe starts fresh processes
+when you need to recreate a setup. A plain tmux client can use terminals
+and the text views of native apps. Web pages need the desktop.
+
+To carry the recipe with your settings and app packages, save your
 [environment](environment.md).
 
 ## Where files live

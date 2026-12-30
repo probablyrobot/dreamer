@@ -2203,7 +2203,7 @@ impl Dreamer {
     }
 
     #[tool(
-        description = "Create a working app package to start from: app.toml, app.ts (TypeScript), fixtures to preview and test it, and types/dreamer.d.ts. Templates: table (a list of rows), form (fields and a button), monitor (a state line, gauges, and a trend chart, refreshed), browse (a filter, a list, and the selected item's detail), chat (a log and an input). Pick the closest and change it; do not start from an empty file. Directories are inside the apps directory (the working directory unless DREAMER_APPS_ROOT says otherwise). Then edit app.ts and run app_check."
+        description = "Create a Dreamer app package from the closest template. Choose table, form, monitor, browse, chat, or window (two views and a terminal) for a native app. Edit app.ts and use the fixtures to preview and test it. For a WebAssembly page, choose web-rust and build it with dream app build DIR. Run app_check after changes. Directories must be inside DREAMER_APPS_ROOT or, by default, the working directory."
     )]
     async fn app_new(
         &self,
@@ -2232,7 +2232,7 @@ impl Dreamer {
     }
 
     #[tool(
-        description = "Check an app package: build its app.ts, then the manifest, the grant it needs, TypeScript type errors, and the view tree. Returns ok, and problems as file, line, column, and message (a syntax error is in error instead); fix them in order and check again. The check does not hold the methods app.ts calls to the manifest's capabilities: add each one you call. It also returns advice: design rules the view breaks (docs/app-design.md), each with the node's key. Advice does not fail the check; follow it unless the user asked for otherwise."
+        description = "Check the manifest, requested grant, and view tree. For script apps, build app.ts and check recognized API calls and UI builders, including calls by name against the declared capabilities. The host also checks permissions at runtime. Read ok and problems (file, line, column, message), or error for a syntax error. Fix problems in order and check again. Design advice identifies nodes by key (docs/app-design.md). It is advisory. Follow it unless the user asked otherwise."
     )]
     async fn app_check(
         &self,

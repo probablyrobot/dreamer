@@ -1,11 +1,12 @@
 ---
 name: dreamer-manage
-description: "Install, update, check, and operate the Dreamer terminal for the user: install or update Dreamer, see whether its daemon is healthy and fix it when it is not, inspect sessions and panes, start long-running jobs, connect remote hosts over SSH and install the server on them, set up the web-pane component, install Dreamer's agent skills, connect Claude Code, Codex, or opencode to Dreamer's MCP server or plugin, check that an agent harness is logged in and has Dreamer's tools (and whether they reach remote hosts), and open a harness in a pane. Use when the user asks to install, update, or uninstall Dreamer, says Dreamer or dreamerd is not working, asks why an agent cannot see their panes or hosts, asks what a workspace needs on this machine, sees a tmux message over a pane, or wants a host, a job, or an agent connection set up. For settings and themes use dreamer-config; for building pane apps use dreamer-apps."
+description: "Install, update, check, and operate the Dreamer workbench for the user: install or update Dreamer, see whether its daemon is healthy and fix it when it is not, inspect sessions and panes, start long-running jobs, connect remote hosts over SSH and install the server on them, set up the web-pane component, install Dreamer's agent skills, connect Claude Code, Codex, or opencode to Dreamer's MCP server or plugin, check that an agent harness is logged in and has Dreamer's tools (and whether they reach remote hosts), and open a harness in a pane. Use when the user asks to install, update, or uninstall Dreamer, says Dreamer or dreamerd is not working, asks why an agent cannot see their panes or hosts, asks what a workspace needs on this machine, sees a tmux message over a pane, or wants a host, a job, or an agent connection set up. For settings and themes use dreamer-config; for building pane apps use dreamer-apps."
 ---
 
 # Managing Dreamer
 
-Dreamer is a terminal built on tmux. Four programs make it up: `dreamer`
+Dreamer is an agentic workbench and application framework built on tmux.
+Its four programs are `dreamer`
 (the desktop app), `dreamerd` (a per-user daemon that drives tmux and
 starts on demand), `dream` (the command line), and `dreamer-termapp` (the
 runtime for apps in panes). You manage all of it through `dream`.

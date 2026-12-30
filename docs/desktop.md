@@ -1,13 +1,18 @@
 # Desktop app
 
-The desktop is where you see and work with your environment: terminals,
-native app views, web pages, and your harness. Each desktop window shows
-one tmux session, its tmux windows as tabs. Panes retain their place in
-that layout whether they show a shell, an app, or a page.
+The first pane you see is usually a shell. Split it and you can keep
+the shell in sight while you talk to an agent, open a preview of your
+site, or try a native app the two of you just built.
 
-Use the palette to find commands, a pane beside your work for your
-harness, and apps to give the task its own interface. For a first session, follow
-[Getting started](getting-started.md); this page is the desktop reference.
+A desktop **window** shows a tmux session on one machine. Each **tab**
+is a tmux window. Its **panes** keep their place in that layout whether
+they hold terminals, native app views, or web pages. Zoom the pane
+you're working in, then zoom out to see the others again.
+
+Press Cmd-Shift-P on macOS or Ctrl-Shift-P on Linux for the command
+palette. Try **Open harness beside this pane** or **Open a web page…**.
+[Getting started](getting-started.md) walks through a first session.
+The rest of this page is a reference for the desktop.
 
 ```text
 dreamer [--workspace] [-L socket | --tmux-socket-path PATH] [--tmux PATH]

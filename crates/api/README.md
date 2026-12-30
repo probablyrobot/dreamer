@@ -1,8 +1,10 @@
 # dreamer-api
 
-The typed API of [Dreamer](https://github.com/probablyrobot/dreamer): the generated records, the method table,
-and dispatch that the desktop, the CLI, extensions, and apps share. It also
-carries the Luau module and TypeScript declarations generated from the same
+[Dreamer](https://github.com/probablyrobot/dreamer) is an agentic workbench
+built on tmux. Use its typed API to inspect sessions, follow work across
+panes, and coordinate applications. The desktop, CLI, extensions, and
+apps share the generated records, method table, and dispatch in this
+crate. The Luau module and TypeScript declarations come from the same
 schema.
 
 Most programs use it through [`dreamer-sdk`](https://crates.io/crates/dreamer-sdk).

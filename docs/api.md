@@ -1,16 +1,25 @@
 # API schema
 
-Every typed operation that the desktop app, the `dream` CLI, scripts, and
-extensions use is defined once, in `crates/api/schema/api.yaml`. You need
-this page if you are writing a client or an extension, or changing the
-API. To call the API from a script, start at
-[JSON-RPC endpoint](#json-rpc-endpoint):
+You can drive the workbench from a shell script, a native app, or a
+client you write yourself. Start with one read-only question. Which
+sessions, windows, and panes are here?
+
+`dream ls` prints the answer for a person. `dream ls --json` gives a
+script structured output. The [JSON-RPC endpoint](#json-rpc-endpoint)
+lets you ask the daemon directly.
 
 ```sh
 echo '{"jsonrpc":"2.0","id":1,"method":"tmux.topology"}' | dream rpc
 ```
 
-The following are generated from the schema and checked in:
+Look for the pane IDs in the result. They're the link between a view
+of the [layout](topology.md), a request to read a terminal, and an
+[action](actions.md) targeting a pane. The daemon checks the
+[grant](grants.md) on the connection for each method and target.
+
+The desktop, CLI, apps, scripts, and extensions share one contract,
+[`crates/api/schema/api.yaml`](../crates/api/schema/api.yaml). These
+files are generated from the schema and kept in the repository.
 
 | File | What it is |
 | --- | --- |

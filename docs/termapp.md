@@ -1,21 +1,23 @@
-# Apps: the reference
+# Application framework reference
 
-This is the reference for apps: the manifest, every component, the
-script API, packages, and how apps run. New to apps? Read
-[Apps](apps.md) first; it explains what they are and builds one step by
-step.
+Start with [Building applications](apps.md) for a guided tour or
+[the training workbench](build-an-environment.md) for a complete example.
+Use this page to look up components, API calls, package formats, and
+what happens to an app as you open and close its views.
 
-A pane app runs as a tmux pane's program; an app instance can publish
-views to several panes. Native component trees are drawn by the desktop
-and as a TUI by the app host. Web content is drawn by Chromium on a
-supported desktop and has a placeholder in a plain terminal.
+The **package** is the directory with `app.toml`. A **pane app** runs
+as the program in one tmux pane. An **instance** runs once under the
+daemon and can serve several views. A **window app** adds a layout that
+pairs those views with terminals the app can find by role.
 
-App logic can continue with no desktop open. Browser pages depend on the
-desktop. Script apps run sandboxed in QuickJS; external process apps run
-with the user's OS privileges. Both use grants for their Dreamer API calls.
+The desktop draws native component trees, and the app host renders the
+same trees as a terminal interface. Native logic can keep running with
+the desktop closed. Web pages run in Chromium on a supported desktop.
+A plain terminal shows their placeholder.
 
-An app is a package: a directory with a manifest, `app.toml`. There are
-four ways to write one.
+Choose how to implement the package separately from how to arrange it.
+TypeScript runs in a QuickJS sandbox. A process app runs with your OS
+privileges. Both use grants for their Dreamer API calls.
 
 | Kind | You write | Use it when |
 | --- | --- | --- |

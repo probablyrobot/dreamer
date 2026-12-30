@@ -1,11 +1,19 @@
 # Messages
 
-Connections to `dreamerd` can send each other structured messages: a
-pane app reporting progress, a monitor asking another app for its state.
-You need this page if you are writing a pane app or an extension that
-talks to another one. Messages travel only between connections.
-**Receiving a message never types anything into a shell**: input to a
-pane is always a separate, authorized `terminal.input` or action.
+Imagine a build monitor and a separate viewer for test reports. When a
+report is ready, the monitor can publish its ID on `reports.ready`. A
+viewer that subscribes to that topic can offer to open it. Either tool
+still works when the other is closed.
+
+Use **messages** for this kind of coordination between connections to
+one daemon. Use [events](events.md) for changes the daemon already
+reports. For two views of one app, [shared state](apps.md#3-a-second-view)
+is often all you need.
+
+A message carries data. Typing into a shell always takes a separate,
+authorized `terminal.input` call or [action](actions.md). Design the
+receiver to handle a missed message, for example by looking up the
+latest report when it connects.
 
 ## Who sends
 

@@ -1,19 +1,21 @@
 # MCP
 
-MCP connects your harness to the environment it is working in. It can
-read running work, arrange panes, create and preview apps, and open them
-for you to use. The harness can run inside Dreamer or in another
-application on the same machine.
+The Model Context Protocol (MCP) lets an agent reach the workbench
+from a pane or another application on the same machine. Ask it to find
+the terminal running a server, follow the next error, or build an app
+to track the errors you care about.
 
-`dream mcp` supplies these tools over standard input and output to an MCP
-client, such as Claude Code, Codex, or opencode. The daemon checks their
-permissions on every call. The app tools can build the interface as well
-as operate it; [Build an environment](build-an-environment.md) shows the
-human workflow.
+`dream mcp` serves tools over standard input and output. The client
+starts it with a [level of access](#choose-what-the-agent-may-do).
+The daemon checks requests against that grant. The [app tools](#app-tools)
+also let an agent check a package and show you a preview before you
+decide whether to install it.
 
-An [agent session](agent-sessions.md) that Dreamer starts gets this
-server by itself. Register it yourself for a Claude Code, Codex, or
-opencode that you start, in a shell or with [`dream agents open`](agents.md#a-harness-in-a-pane).
+A daemon-managed [agent session](agent-sessions.md) gets its server
+automatically. For Claude Code, Codex, or opencode that you run yourself,
+including with [`dream agents open`](agents.md#a-harness-in-a-pane),
+use the setup below or [the Dreamer plugin](#the-dreamer-plugin) where
+supported. Dreamer's [pi profile](pi.md) includes its own tools.
 
 ## Connect Claude Code, Codex, or opencode
 
@@ -208,9 +210,9 @@ components.
   manifest asks for), and `problems`, each with `file`, `line`, `column`,
   and a `message` that names the fix where it can (``did you mean
   `table`?``). A syntax error has no entry in `problems`; it is in
-  `error`, with its place. The check does not hold the methods `app.ts`
-  calls to the manifest's `capabilities`: a call outside them is refused
-  when the app runs.
+  `error`, with its place. The check compares calls it can identify by name with the
+  manifest's `capabilities`. The host also checks calls at runtime,
+  including methods chosen dynamically.
 - **Text, then image.** The text preview needs no daemon and works
   everywhere. The image preview needs a running Dreamer window: without
   one it fails at once with `no Dreamer window is running; --png needs

@@ -1,15 +1,20 @@
 # Agent sessions
 
-An app can include a conversation as part of its interface: a monitor
-that helps explain a run, or a workbench with a shared agent view. Use an
-agent session when that conversation should belong to the environment
-rather than to a terminal UI.
+A conversation can be part of an application. Imagine selecting a
+failed run, asking what changed, then reopening the conversation in a
+different view while the agent investigates. Your app chooses the
+context it sends and the way it presents the answer.
 
-An agent session is a conversation with a harness that the daemon runs,
-for apps, scripts, and other headless use. It keeps running when no
-client is connected, and its transcript outlives the daemon. The
-`agent.sessions.*` methods of the API work with sessions; `dream agents
-sessions` does the same from a shell ([cli.md](cli.md#agent-runs)).
+An **agent session** is a conversation that `dreamerd` runs through a
+harness. It needs no terminal of its own. It can keep working when
+the last client disconnects, and its transcript survives a daemon
+restart. For the harness's own interactive terminal, use
+[an agent in a pane](agents.md#a-harness-in-a-pane).
+
+Try [the chat example](../examples/apps/chat) or build with the
+[transcript and composer](termapp.md#agent-sessions-transcript-and-composer).
+Apps and scripts use `agent.sessions.*`. In a shell, use
+[`dream agents sessions`](cli.md#agent-runs).
 
 | Method | What it does |
 | --- | --- |

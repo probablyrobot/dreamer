@@ -1,13 +1,18 @@
 # dreamerd
 
-`dreamerd` is Dreamer's per-user headless daemon. It drives one tmux server
-through control mode, runs typed actions, and keeps the action ledger.
-Clients reach it over a Unix socket using the [wire protocol](wire.md).
-Stopping it never stops tmux: sessions, windows, panes, and their programs
-keep running.
+Close the desktop and a collector can still record the next result,
+an agent session can continue, and a script can react to a job finishing.
+`dreamerd` is the per-user, headless server behind that work.
 
-You rarely start it yourself: the desktop app and `dream` start it when
-they need it. To see what it is doing:
+Each daemon drives one tmux server through control mode. It keeps
+[terminal mirrors](mirrors.md), runs [actions](actions.md), and records
+their outcomes. Local clients use a Unix socket and the
+[wire protocol](wire.md). A [remote host](remote.md) has its own
+daemon, reached over SSH.
+
+The desktop and `dream` start the daemon on demand. Stopping it leaves
+tmux and its programs running. Use these commands to inspect it or
+stop it explicitly.
 
 ```sh
 dream status     # process, socket, log, clients, tmux link

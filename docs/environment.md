@@ -1,25 +1,28 @@
 # The environment
 
-An environment is the setup you build around your work. It can begin as
-a few panes and an app made for one task, then become something you keep,
-change, and carry to another machine.
+Once a workbench feels right, you may want it on another machine. Think
+about what made it yours. Perhaps a particular theme makes long sessions
+easier on your eyes. A layout brings up your project and a few tools.
+An app you made one afternoon has earned a permanent place beside the
+shell.
 
-The saved form is a directory of files: settings, themes, workspaces,
-the scripts and extensions that start by themselves, and the apps you
-installed. Dreamer can version that directory with git, so that you can
-see what changed, go back to an earlier state, keep it in a repository
-of your own, and set up another machine from it. That versioned
-directory is your **environment**.
+Dreamer keeps those choices in its configuration directory. Together
+they form your **environment**. `dream env` versions the directory with
+git, so you can inspect what changed, go back to an earlier save, and
+share the setup through a repository you control.
 
-Everything here is `dream env`. Nothing is sent anywhere until you run
-`dream env publish`, and nothing that arrives from elsewhere runs until
-you approve it.
+| What you want to keep | Where it belongs |
+| --- | --- |
+| A command that's still running | Its tmux session on the original host |
+| A recipe for the windows and panes | A [workspace](workspaces.md) in the environment |
+| Settings, themes, installed apps, startup scripts and extension configuration | An environment save |
+| Project source, datasets, and results | Your project repository or storage |
+| Host profiles, memory, and harness logins | Managed separately on each machine |
 
-An environment save includes configuration and installed app packages.
-It does not include your project repositories, running processes,
-scrollback, or harness credentials. A [workspace](workspaces.md) is one
-recipe within that environment; tmux keeps the current processes alive.
-Use [Build an environment](build-an-environment.md) for the complete workflow.
+A save stays local. Publishing is a separate step, and incoming changes
+that can run code need your approval. An environment save leaves live
+processes and scrollback on the host. See [Build a workbench](build-an-environment.md)
+for an example of saving a layout and the app it uses.
 
 It needs git. Pulling needs git 2.38 or later.
 

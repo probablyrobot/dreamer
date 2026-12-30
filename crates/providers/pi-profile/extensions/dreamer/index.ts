@@ -387,7 +387,7 @@ export default function (pi: ExtensionAPI) {
 		name: "app_check",
 		label: "Check app",
 		description:
-			"Check an app package: build its app.ts, then the manifest, the grant it needs, TypeScript type errors, and the view tree. Returns ok, and problems as file, line, column, and message (a syntax error is in error instead); fix them in order and check again. The check does not hold the methods app.ts calls to the manifest's capabilities: add each one you call. It also returns advice: design rules the view breaks (docs/app-design.md), each with the node's key. Advice does not fail the check; follow it unless the user asked for otherwise.",
+			"Check the manifest, requested grant, and view tree. For script apps, build app.ts and check recognized API calls and UI builders, including calls by name against the declared capabilities. The host also checks permissions at runtime. Read ok and problems (file, line, column, message), or error for a syntax error. Fix problems in order and check again. Design advice identifies nodes by key (docs/app-design.md). It is advisory. Follow it unless the user asked otherwise.",
 		parameters: Type.Object({ dir: appDirParam }),
 		run: (p) => appTools().check(p),
 	});

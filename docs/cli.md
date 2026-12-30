@@ -1,10 +1,13 @@
 # dream
 
-`dream` is Dreamer's command-line interface. Use it to list and read
-panes, act on them, manage the daemon, connect remote hosts, and build
-pane apps, from a shell or a script. It works without the desktop app:
-commands that touch tmux go through the daemon, `dreamerd`
-([daemon.md](daemon.md)), which is started on demand.
+Use `dream` to inspect a workbench, arrange panes, connect hosts, and
+build applications from a shell or script. You can work headlessly.
+Commands that need tmux go through [`dreamerd`](daemon.md), which
+starts on demand.
+
+Start with `dream ls` and substitute an actual pane ID for `%3` in the
+examples. The last two pane commands change the layout and run work,
+so choose a shell where you want that to happen.
 
 ```sh
 dream ls                           # sessions, windows, and panes
@@ -16,7 +19,10 @@ dream doctor                       # when something is wrong
 ```
 
 `dream` with no arguments prints every command. `dream --version` prints
-the version. Most commands that print take `--json`.
+the version. Most commands that print take `--json`. For an operation
+without a dedicated command, [`dream rpc`](api.md#json-rpc-endpoint)
+accepts a JSON-RPC request. To give an agent tools, start with
+[`dream mcp`](mcp.md) and choose its permissions.
 
 **Which tmux server.** A command that starts `dreamerd` takes the tmux
 options the new daemon should use: `-L name` (or `--tmux-socket name`) or

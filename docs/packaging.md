@@ -1,9 +1,12 @@
 # Packaging
 
-How to build, check, and sign Dreamer's packages, and how to make a
-release. This page is for maintainers.
+Use this guide to build and verify the desktop, web component, and
+headless server for distribution, or jump to [making a release](#releases)
+for the complete sequence.
 
-End users: see [Installing Dreamer](install.md).
+For a workstation, see [Installing Dreamer](install.md). For a machine
+you reach over SSH, see [Installing a server](remote.md#installing-a-server).
+To distribute an app you built in Dreamer, see [Sharing an app](apps.md#sharing-an-app).
 
 | Package | Command | Output |
 | --- | --- | --- |

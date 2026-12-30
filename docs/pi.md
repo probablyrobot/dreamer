@@ -1,9 +1,12 @@
 # pi
 
-pi is the agent Dreamer installs and sets up for you. This page covers
-the install, its login, the profile Dreamer keeps for it, and the tools
-it gets. For choosing and running an agent, start with
-[Agents](agents.md).
+pi is Dreamer's default harness. Open it beside a project and it can
+read a terminal, follow a command, or build an app using the tools in
+Dreamer's pi profile. pi handles your model login. Dreamer manages a
+separate installation and profile so you can keep your own pi setup.
+
+For a first session, use [Getting started](getting-started.md). To
+compare harnesses or change the default, see [Agents](agents.md).
 
 ## Install
 

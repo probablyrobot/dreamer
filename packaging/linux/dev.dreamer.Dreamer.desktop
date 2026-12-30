@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=Dreamer
-GenericName=Terminal
-Comment=Terminal on tmux with live panes and automation
+GenericName=Agentic Workbench
+Comment=Build and run native and web apps alongside agents and terminals on tmux
 Exec=dreamer
 Terminal=false
 Categories=System;TerminalEmulator;
-Keywords=terminal;tmux;shell;
+Keywords=terminal;tmux;shell;agents;workbench;
 Icon=dev.dreamer.Dreamer
 StartupWMClass=dev.dreamer.Dreamer
