@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 98;
+pub const PROTOCOL_MINOR: u32 = 99;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -3132,6 +3132,18 @@ pub struct HostStatus {
     /// Its profile says `pages: host`: the web pages in its windows load through it (hosts.proxy).
     #[prost(bool, tag = "17")]
     pub pages_through_host: bool,
+    /// The key exchange OpenSSH negotiated for the live connection, in its own name (mlkem768x25519-sha256, curve25519-sha256), read from what ssh reports as it connects. Absent when the host is not live, when ssh reported none (a connection shared through ControlMaster negotiates nothing of its own), and from a daemon older than API 1.99: not known, which says nothing about the connection. Since API 1.99.
+    #[prost(string, optional, tag = "18")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kex: Option<String>,
+    /// The cipher OpenSSH negotiated for what the host sends, in its own name (chacha20-poly1305@openssh.com). Absent as kex is. Since API 1.99.
+    #[prost(string, optional, tag = "19")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cipher: Option<String>,
+    /// Whether kex is a post-quantum hybrid (mlkem768x25519-sha256, sntrup761x25519-sha512). Absent when kex is. Since API 1.99.
+    #[prost(bool, optional, tag = "20")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kex_post_quantum: Option<bool>,
 }
 
 /// Every profile in hosts.yaml and every other host connected since the daemon started.

@@ -499,7 +499,7 @@ exec /bin/sh -c "$3"
     assert!(out.contains("devbox (devbox) live: dreamerd pid"), "{out}");
     let argv = std::fs::read_to_string(&ssh_argv).expect("argv");
     assert!(
-        argv.starts_with("-T\n-a\n-x\n-o\nBatchMode=yes\n--\ndevbox\n"),
+        argv.starts_with("-T\n-a\n-x\n-o\nBatchMode=yes\n-v\n--\ndevbox\n"),
         "{argv}"
     );
     let far_pid = far_daemon
@@ -555,6 +555,147 @@ exec /bin/sh -c "$3"
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// What `dream hosts list` says about a live host's encryption comes from
+/// what ssh reports with `-v` as it connects, here from a stand-in that
+/// prints OpenSSH's lines: a post-quantum key exchange, a classical one
+/// with what to update, and "not known" when ssh reported none. None of the
+/// debug output reaches the host's diagnostics.
+#[test]
+fn hosts_list_shows_the_key_exchange_and_cipher_ssh_negotiated() {
+    let cli = Cli::new();
+    let far = TmuxServer::start(100, 30, "/bin/sh").expect("remote tmux");
+    let far_root = cli.root.join("far");
+    let far_daemon = DaemonGuard(far_root.join("rt"));
+    let kex = cli.root.join("kex");
+    let ssh = cli.root.join("ssh");
+    // With a `kex` file the stand-in negotiates that exchange, as a first
+    // connection does; without one it says what a connection shared
+    // through ControlMaster says, which negotiates nothing.
+    std::fs::write(
+        &ssh,
+        format!(
+            r#"#!/bin/sh
+[ "$1" = -T ] || exit 90
+verbose=
+while [ "$1" != -- ]; do [ "$1" = -v ] && verbose=1; shift; done
+[ -n "$verbose" ] || exit 92
+echo "debug1: OpenSSH_10.0p2, LibreSSL 3.3.6" >&2
+if [ -e '{kex}' ]; then
+  echo "debug1: Authenticating to $2:22 as 'me'" >&2
+  echo "debug1: kex: algorithm: $(cat '{kex}')" >&2
+  echo "debug1: kex: host key algorithm: ssh-ed25519" >&2
+  echo "debug1: kex: server->client cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none" >&2
+  echo "debug1: kex: client->server cipher: aes256-gcm@openssh.com MAC: <implicit> compression: none" >&2
+  echo "Authenticated to $2 ([192.0.2.7]:22) using \"publickey\"." >&2
+  echo "debug1: Sending command: $3" >&2
+else
+  echo "debug1: auto-mux: Trying existing master at '/tmp/cm'" >&2
+  echo "debug1: mux_client_request_session: master session id: 2" >&2
+fi
+echo "stand-in ssh: connected to $2" >&2
+export DREAMER_RUNTIME_DIR='{rt}' DREAMER_STATE_DIR='{st}'
+export DREAMER_FORBID_DEFAULT_TMUX=1 DREAMER_DAEMON='{daemon}'
+exec /bin/sh -c "$3"
+"#,
+            kex = kex.display(),
+            rt = far_root.join("rt").display(),
+            st = far_root.join("st").display(),
+            daemon = Cli::daemon().display(),
+        ),
+    )
+    .expect("stand-in ssh");
+    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    let program = tmux_program().display().to_string();
+    let connect = [
+        "hosts",
+        "connect",
+        "devbox",
+        "devbox",
+        "--dream",
+        DREAM,
+        "--remote-socket",
+        far.socket(),
+        "--remote-tmux",
+        program.as_str(),
+    ];
+    // The host as JSON once `ready` holds for it (ssh's lines are read as
+    // they arrive, beside the handshake), and the lines under its first
+    // line in the text listing.
+    let listed = |ready: &dyn Fn(&serde_json::Value) -> bool| {
+        let mut host = serde_json::Value::Null;
+        wait_until("the host is listed as expected", 10, || {
+            host = host_json(&cli);
+            ready(&host)
+        });
+        let text = cli.ok(&["hosts", "list"]);
+        let rest: Vec<String> = text.lines().skip(1).map(str::to_owned).collect();
+        (host, rest)
+    };
+
+    // A post-quantum exchange: named, and nothing to do.
+    std::fs::write(&kex, "mlkem768x25519-sha256\n").expect("kex");
+    let out = cli.ok(&connect);
+    assert!(out.contains("devbox (devbox) live"), "{out}");
+    let (host, lines) = listed(&|h| !h["kex"].is_null());
+    assert_eq!(host["kex"], "mlkem768x25519-sha256", "{host}");
+    assert_eq!(host["cipher"], "chacha20-poly1305@openssh.com", "{host}");
+    assert_eq!(host["kex_post_quantum"], true, "{host}");
+    assert_eq!(
+        lines,
+        [
+            "  encryption: key exchange mlkem768x25519-sha256 (post-quantum), cipher chacha20-poly1305@openssh.com"
+        ]
+    );
+
+    // A closed connection has no encryption to show.
+    cli.ok(&["hosts", "disconnect", "devbox"]);
+    let (host, lines) = listed(&|h| h["state"] == "closed");
+    assert!(
+        host["kex"].is_null() && host["kex_post_quantum"].is_null(),
+        "{host}"
+    );
+    assert_eq!(lines, ["  disconnected"]);
+
+    // A classical exchange: marked, with what to update.
+    std::fs::write(&kex, "curve25519-sha256\n").expect("kex");
+    cli.ok(&connect);
+    let (host, lines) = listed(&|h| !h["kex"].is_null());
+    assert_eq!(host["kex"], "curve25519-sha256", "{host}");
+    assert_eq!(host["kex_post_quantum"], false, "{host}");
+    assert_eq!(
+        lines,
+        [
+            "  encryption: key exchange curve25519-sha256 (not post-quantum), cipher chacha20-poly1305@openssh.com",
+            "  to get a post-quantum key exchange, update OpenSSH on the host: 9.0 and later negotiate one by default"
+        ]
+    );
+
+    // Nothing reported: not known, and nothing of the earlier connection.
+    cli.ok(&["hosts", "disconnect", "devbox"]);
+    std::fs::remove_file(&kex).expect("kex");
+    cli.ok(&connect);
+    let (host, lines) = listed(&|h| h["state"] == "live");
+    assert!(host["kex"].is_null(), "{host}");
+    assert!(host["cipher"].is_null(), "{host}");
+    assert!(host["kex_post_quantum"].is_null(), "{host}");
+    assert_eq!(lines, ["  encryption: not known (ssh did not report it)"]);
+
+    // Losing the host: SSH's own words are kept as before, and none of
+    // what `-v` added is among them.
+    let far_pid = far_daemon.pid().expect("the remote daemon");
+    let _ = Command::new("kill")
+        .args(["-9", &far_pid.to_string()])
+        .status();
+    let (host, _) = listed(&|h| h["state"] == "failed");
+    let detail = host["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.ends_with("ssh: stand-in ssh: connected to devbox"),
+        "{detail}"
+    );
+    assert!(!detail.contains("debug1"), "{detail}");
 }
 
 fn lines_in(path: &std::path::Path) -> usize {

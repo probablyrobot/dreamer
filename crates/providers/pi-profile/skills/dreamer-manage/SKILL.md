@@ -191,6 +191,16 @@ Host profiles live in `hosts.yaml` in the configuration directory.
 `dream hosts verify NAME` checks an installed server, and `dream hosts
 reconnect NAME` connects again after a break.
 
+The connection is OpenSSH's, and so is its encryption. Under a live host,
+`dream hosts list` prints what was negotiated:
+`encryption: key exchange NAME (post-quantum), cipher NAME`, or
+`(not post-quantum)` with a line saying to update OpenSSH on the host
+(`--json`: `kex`, `cipher`, `kex_post_quantum`). `encryption: not known`
+means ssh reported nothing, which is neither good nor bad. Pass the
+advice on; never edit the user's SSH configuration. A user who wants to
+require a post-quantum exchange adds a `KexAlgorithms` line to their own
+`~/.ssh/config`.
+
 `install` and `upgrade` put the server alone under the user's home on the
 host. They never replace a Dreamer the host has from a system package
 (pacman, `.deb`, `.rpm`): the plan lists it under "not changed by this:"

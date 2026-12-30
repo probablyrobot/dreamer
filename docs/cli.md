@@ -102,7 +102,7 @@ and [running as a service](daemon.md#running-as-a-service).
 | `dream hosts install NAME [--artifacts DIR] [--yes] [--wait]` | Install this version's server on the host after showing the plan; see [remote.md](remote.md#installing-a-server) |
 | `dream hosts upgrade NAME [--artifacts DIR] [--yes] [--allow-older] [--wait]` | Install, restart the host's daemon on the new version (tmux keeps running), and reconnect; see [remote.md](remote.md#upgrading-a-server). A Dreamer the host has from a system package is not replaced: the plan says so and names the command that updates it there ([remote.md](remote.md#a-host-with-its-own-dreamer)) |
 | `dream hosts reconnect NAME` | Connect again now, also after a failure that is not retried automatically |
-| `dream hosts list [--json]` | Every host, its state, the remote daemon, and why a host is not live |
+| `dream hosts list [--json]` | Every host, its state, the remote daemon, the key exchange and cipher OpenSSH negotiated for a live one ([remote.md](remote.md#encryption)), and why a host is not live |
 | `dream hosts call NAME METHOD [JSON]` | Forward one typed call, for example `dream hosts call devbox tmux.topology`, and print the remote result as JSON |
 | `dream hosts disconnect NAME` | Close the SSH connection. The remote daemon and its tmux keep running |
 

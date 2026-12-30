@@ -78,6 +78,102 @@ pub fn command(ssh_program: &str, remote: &Remote, mode: Mode) -> Result<Vec<Str
     Ok(argv)
 }
 
+/// The argv for the connection a daemon keeps to a host: [`command`] in
+/// batch mode, with `-v`. The option changes nothing SSH negotiates or
+/// asks; it only makes SSH say on its error output what it negotiated,
+/// which [`Negotiation`] reads. Whoever runs this must take the lines
+/// [`verbose_only`] names out of what it shows or keeps.
+pub fn link_command(ssh_program: &str, remote: &Remote) -> Result<Vec<String>, SshError> {
+    let mut argv = command(ssh_program, remote, Mode::Batch)?;
+    let at = argv.iter().position(|a| a == "--").unwrap_or(1);
+    argv.insert(at, "-v".into());
+    Ok(argv)
+}
+
+/// What SSH negotiated for a connection, in OpenSSH's own names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Negotiated {
+    /// The key exchange, such as `mlkem768x25519-sha256`.
+    pub kex: String,
+    /// The cipher for what the host sends, such as
+    /// `chacha20-poly1305@openssh.com`.
+    pub cipher: Option<String>,
+}
+
+impl Negotiated {
+    /// Whether the key exchange is one of OpenSSH's post-quantum hybrids
+    /// (`mlkem768x25519-sha256`, `sntrup761x25519-sha512` and its
+    /// `@openssh.com` name): their names start with the post-quantum part.
+    pub fn post_quantum(&self) -> bool {
+        self.kex.starts_with("mlkem") || self.kex.starts_with("sntrup")
+    }
+}
+
+/// Reads what SSH negotiated from the debug lines of `ssh -v`, one line at
+/// a time, for one run of `ssh`.
+///
+/// A connection through a jump host (`ProxyJump`) prints the jump's
+/// negotiation first, in the same words, and the destination's last. So
+/// the newest lines win until SSH says it is sending the command, which
+/// only the connection to the destination does; from then on nothing
+/// changes, and only then is there an answer. A run that never negotiated
+/// (one that reused a shared connection, `ControlMaster`) or an `ssh` that
+/// says none of this has no answer, never a wrong one.
+#[derive(Debug, Default)]
+pub struct Negotiation {
+    seen: Option<Negotiated>,
+    settled: bool,
+}
+
+impl Negotiation {
+    pub fn observe(&mut self, line: &str) {
+        if self.settled {
+            return;
+        }
+        let Some(said) = line.trim_end().strip_prefix("debug1: ") else {
+            return;
+        };
+        let name = |rest: &str| {
+            rest.split_whitespace()
+                .next()
+                .filter(|n| n.len() <= 128 && n.chars().all(|c| c.is_ascii_graphic()))
+                .map(str::to_owned)
+        };
+        if let Some(rest) = said.strip_prefix("kex: algorithm: ") {
+            // A new negotiation: nothing of an earlier one applies to it.
+            self.seen = name(rest).map(|kex| Negotiated { kex, cipher: None });
+        } else if let Some(rest) = said.strip_prefix("kex: server->client cipher: ") {
+            if let Some(n) = &mut self.seen {
+                n.cipher = name(rest);
+            }
+        } else if said.starts_with("Sending command: ") {
+            self.settled = true;
+        }
+    }
+
+    /// What the connection to the destination negotiated, once known.
+    pub fn negotiated(&self) -> Option<&Negotiated> {
+        self.seen.as_ref().filter(|_| self.settled)
+    }
+}
+
+/// Whether a line of SSH's error output is there only because of `-v`:
+/// its debug lines, and the few it prints unmarked at that level. What is
+/// left is what SSH says without `-v`.
+pub fn verbose_only(line: &str) -> bool {
+    [
+        "debug1: ",
+        "debug2: ",
+        "debug3: ",
+        "OpenSSH_",
+        "Authenticated to ",
+        "Transferred: sent ",
+        "Bytes per second: sent ",
+    ]
+    .iter()
+    .any(|p| line.starts_with(p))
+}
+
 /// The argv for a visible first connection: the user's own `ssh` to the
 /// destination, in a terminal, running `true`. With a terminal, SSH asks
 /// its usual questions there (an unknown host key, a passphrase), and the
@@ -228,6 +324,84 @@ fn check_destination(d: &str) -> Result<(), SshError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(lines: &[&str]) -> Option<Negotiated> {
+        let mut n = Negotiation::default();
+        lines.iter().for_each(|l| n.observe(l));
+        n.negotiated().cloned()
+    }
+
+    /// The lines are OpenSSH 10's own. Through a jump host the jump's
+    /// negotiation comes first and the destination's is the answer; a later
+    /// rekey of either changes nothing; and with no negotiation of its own
+    /// (a shared connection) a run has no answer.
+    #[test]
+    fn the_negotiation_read_is_the_destinations_or_nothing() {
+        let jump = [
+            "debug1: kex: algorithm: mlkem768x25519-sha256",
+            "debug1: kex: host key algorithm: ssh-ed25519",
+            "debug1: kex: server->client cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none",
+            "debug1: kex: client->server cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none",
+            "Authenticated to jump ([192.0.2.1]:22) using \"publickey\".",
+        ];
+        let destination = [
+            "debug1: kex: algorithm: curve25519-sha256",
+            "debug1: kex: host key algorithm: ssh-ed25519",
+            "debug1: kex: server->client cipher: aes128-ctr MAC: umac-64-etm@openssh.com compression: none",
+            "debug1: kex: client->server cipher: aes256-ctr MAC: umac-64-etm@openssh.com compression: none",
+        ];
+        let rekey = ["debug1: kex: algorithm: sntrup761x25519-sha512"];
+        let sending = ["debug1: Sending command: dream bridge --stdio"];
+
+        let all = [&jump[..], &destination, &sending, &rekey].concat();
+        let got = read(&all).expect("negotiated");
+        assert_eq!(got.kex, "curve25519-sha256");
+        assert_eq!(got.cipher.as_deref(), Some("aes128-ctr"));
+        assert!(!got.post_quantum());
+
+        let got = read(&[&jump[..], &sending].concat()).expect("negotiated");
+        assert_eq!(got.kex, "mlkem768x25519-sha256");
+        assert_eq!(got.cipher.as_deref(), Some("chacha20-poly1305@openssh.com"));
+        assert!(got.post_quantum());
+        for kex in [
+            "sntrup761x25519-sha512",
+            "sntrup761x25519-sha512@openssh.com",
+        ] {
+            let line = format!("debug1: kex: algorithm: {kex}");
+            assert!(
+                read(&[&line, sending[0]])
+                    .expect("negotiated")
+                    .post_quantum()
+            );
+        }
+
+        // Not yet at the destination, or nothing negotiated by this run.
+        assert_eq!(read(&jump), None);
+        assert_eq!(
+            read(&["debug1: auto-mux: Trying existing master", sending[0]]),
+            None
+        );
+        // What the remote side prints is not SSH's debug output.
+        assert_eq!(
+            read(&["kex: algorithm: mlkem768x25519-sha256", sending[0]]),
+            None
+        );
+    }
+
+    /// `-v` goes before the destination, after everything `command` gives.
+    #[test]
+    fn the_link_command_only_adds_v() {
+        let remote = Remote {
+            destination: "devbox".into(),
+            dream: Some("dream".into()),
+            ..Remote::default()
+        };
+        let plain = command("ssh", &remote, Mode::Batch).expect("argv");
+        let link = link_command("ssh", &remote).expect("argv");
+        assert_eq!(link[..6], ["ssh", "-T", "-a", "-x", "-o", "BatchMode=yes"]);
+        assert_eq!(link[6..], ["-v", "--", "devbox", "dream bridge --stdio"]);
+        assert_eq!(link.len(), plain.len() + 1);
+    }
 
     /// The quiet look asks nothing and gives up soon, and a destination
     /// that would be read as an option is refused as everywhere else.

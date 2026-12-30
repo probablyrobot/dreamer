@@ -279,6 +279,43 @@ async fn remote_acceptance_through_real_openssh() {
     let instance = h.remote_instance.clone();
     passed("connect through system ssh: no PTY, no listener, the installed server");
 
+    // What the status says was negotiated is what this OpenSSH says for
+    // the same destination when asked directly.
+    let said = Command::new(accept.join("ssh"))
+        .args(["-v", "-o", "BatchMode=yes", "--", "accept", "true"])
+        .output()
+        .expect("ssh -v");
+    let said = String::from_utf8_lossy(&said.stderr).into_owned();
+    let after = |prefix: &str| {
+        said.lines()
+            .find_map(|l| l.strip_prefix(prefix))
+            .and_then(|rest| rest.split_whitespace().next())
+            .map(str::to_owned)
+    };
+    let kex = after("debug1: kex: algorithm: ");
+    let cipher = after("debug1: kex: server->client cipher: ");
+    assert!(
+        kex.is_some() && cipher.is_some(),
+        "ssh -v named none: {said}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let h = loop {
+        let h = host(&c).await;
+        if h.kex.is_some() {
+            break h;
+        }
+        assert!(Instant::now() < deadline, "no key exchange reported: {h:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!((h.kex.clone(), h.cipher.clone()), (kex, cipher), "{h:?}");
+    println!(
+        "acceptance: negotiated key exchange {} (post-quantum: {}), cipher {}",
+        h.kex.as_deref().unwrap_or_default(),
+        h.kex_post_quantum == Some(true),
+        h.cipher.as_deref().unwrap_or_default()
+    );
+    passed("the status names the key exchange and cipher OpenSSH negotiated");
+
     // Follow a pane; cut SSH; resume from the journal.
     let sub = subscribe(&c).await;
     let mut replica = Replica::new(0);
