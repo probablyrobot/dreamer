@@ -618,10 +618,10 @@ fn usr_tree(stage: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-const PACKAGE_SUMMARY: &str = "Native terminal on tmux with live pane mirrors";
-const PACKAGE_DESCRIPTION: &str = "Dreamer draws every tmux pane as its own surface. Its server keeps \
-working when the window closes, and panes can host scripted apps and agents that watch and \
-query other terminals.";
+const PACKAGE_SUMMARY: &str = "Agentic workbench and application framework built on tmux";
+const PACKAGE_DESCRIPTION: &str = "Build native and web apps alongside agent harnesses and terminals. \
+Use a pane for a one-off tool or combine several views in a window. Run work locally or stream \
+terminal state and native app views from a remote host over SSH.";
 
 /// Write `file`'s SHA-256 beside it, as `<file>.sha256`.
 fn write_sha256(file: &Path) -> Result<(), String> {

@@ -1,11 +1,15 @@
 # Scripts
 
-Scripts are small programs in [Luau](https://luau.org) that `dreamerd`
-runs in a sandbox. Use one to react to events: publish a message when a
-window opens, or act when a [filter](filters.md) matches a line. The same
-sandbox runs the Luau modules of pane apps
-([termapp.md](termapp.md#modules)). For work that needs files, the
-network, or other programs, write an [extension](extensions.md) instead.
+A script can connect pieces of the workbench that already exist. When
+a window opens, publish a [message](messages.md). When a
+[filter](filters.md) spots a warning, react to the match. A script runs
+in the daemon and needs no pane of its own.
+
+Dreamer runs scripts in a [Luau](https://luau.org) sandbox. The same
+sandbox runs [Luau modules](termapp.md#modules) in pane apps. Use a
+[TypeScript app](apps.md) to build a new interactive view, or a
+[supervised extension](extensions.md) for work that needs direct access
+to files, the network, or other programs.
 
 ## A first script
 

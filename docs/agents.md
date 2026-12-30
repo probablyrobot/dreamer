@@ -1,16 +1,21 @@
 # Agents
 
-Your harness is a collaborator in the environment. It can inspect the
-work running in your panes, run checks, build an app to make the results
-clearer, and arrange the tools around the task. Dreamer supplies the
-shared workspace and its API; the harness supplies the conversation and
-model, using its own login.
+An agent in Dreamer can leave a working tool behind. Suppose you ask
+why the same test keeps failing. Your agent can read the failure, run a
+check in a pane you can watch, and make a view that groups the next
+failures by test. Tomorrow you can open that view without asking the
+question again.
 
-You can work in the harness's terminal interface, connect an MCP client
-from another application, or put a daemon-managed conversation inside an
-app. Choose the path that suits how you want to work. Deeper integration
-needs a supported protocol; running an arbitrary CLI in a pane alone does
-not give it Dreamer's tools.
+The **harness** is the program you talk to. It handles the model and
+login. Dreamer gives it a way to inspect the workbench and change it
+within the [permissions you choose](#what-an-agent-can-see-and-do).
+Running a CLI in a pane gives you its terminal interface. To use
+Dreamer's tools, it also needs a connection.
+
+For your first session, [open a harness](#start-an-agent) and
+[check the connection](#check-that-a-harness-can-use-dreamer). If you
+already talk to an agent in another application, you can
+[connect it there](mcp.md).
 
 ## Three ways to work with an agent
 
@@ -20,8 +25,7 @@ not give it Dreamer's tools.
 | **An agent session** | A conversation the daemon runs, with no terminal of its own. Apps show it and write to it. It keeps going when no window is open. | Chat apps, monitors, anything scripted. See [Agent sessions](agent-sessions.md). |
 | **A one-shot run** | One prompt, one answer: `dream agents ask`. | A quick question from a shell or a script. See [Agent providers](providers.md). |
 
-The program that does the work is called a **harness**. Dreamer knows
-these:
+Choose a harness for the kind of interaction you want.
 
 | Harness | Program | Installed by |
 | --- | --- | --- |

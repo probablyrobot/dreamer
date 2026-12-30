@@ -1,8 +1,12 @@
 # Jobs
 
-A job is an exact program that runs in a tmux window of its own, for work
-that should outlive everything else: builds, long tests, migrations,
-agent runs you start by hand. The daemon starts it; tmux owns it.
+Start a build as a **job** when you want to return to its output and
+exit status later. An agent can start it, you can watch it in a real
+tmux window, and an app can follow its progress. The same pattern works
+for a migration, a long test suite, or a batch run.
+
+The daemon starts the program. tmux keeps it running when the desktop
+closes or the daemon restarts. Closing the job's window ends the work.
 
 ```sh
 dream jobs start --name build -- cargo build --release

@@ -2,9 +2,11 @@
   "author": {
     "name": "Dreamer developers"
   },
-  "description": "Configure and manage the Dreamer terminal, build pane apps, and see and drive your panes through Dreamer's MCP server.",
+  "description": "Give your agent Dreamer’s workbench tools to inspect and arrange tmux panes, build native and web apps, and manage local and remote sessions.",
   "homepage": "https://github.com/probablyrobot/dreamer",
   "keywords": [
+    "agents",
+    "workbench",
     "terminal",
     "tmux",
     "dreamer"
@@ -12,5 +14,5 @@
   "license": "Apache-2.0",
   "name": "dreamer",
   "repository": "https://github.com/probablyrobot/dreamer",
-  "version": "0.31.1"
+  "version": "0.32.0"
 }

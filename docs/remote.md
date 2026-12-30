@@ -1,43 +1,64 @@
 # Remote hosts
 
-Keep the interface on your desktop and run the work where it belongs:
-a development machine, a build server, or a host with the hardware your
-project needs. Dreamer brings that host's terminals and native app views
-into the same desktop as your local sessions.
+A build on a machine in the next room, an experiment on a rented GPU,
+and a shell on your laptop can all be open in Dreamer at once. Each
+session belongs to one host. Switch between them on the same desktop,
+with the name of the host to tell you where you're working.
 
-Your local daemon reaches the remote daemon through system SSH, using
-your SSH configuration and keys. No public Dreamer service port is needed;
-web forwarding and proxies use local loopback listeners.
+Dreamer streams terminal state and native app views over your existing
+SSH connection. Your desktop draws them locally. There's no remote
+desktop to capture and no public Dreamer service port to open. Your
+system SSH client handles the connection using your own configuration
+and keys.
 
 ## What runs where
 
-| Part | Location |
+| Part of a remote session | Where it runs |
 | --- | --- |
-| Shells, builds, jobs, and terminal harnesses in a remote session | The remote host, in its tmux server |
-| Native app logic and daemon-managed conversations on that host | The remote host |
-| Terminal rendering and native app views | Your local desktop, from state and view data sent over SSH |
-| Chromium and page JavaScript | Your local desktop machine |
-| A remote web development server | The remote host; its loopback port is reached through SSH |
+| Shells, builds, jobs, and terminal harnesses | In tmux on the remote host |
+| Native app logic, collectors, and daemon-managed conversations | On the remote host |
+| Terminal rendering and native app views | On your desktop, from the state sent over SSH |
+| Chromium and page JavaScript | On your desktop |
+| A web development server you started on the host | On the host, with its loopback port reached through SSH |
 
-This streams terminal state and app views, not a remote desktop's video.
-Each session belongs to one host; a split does not join panes from
-different tmux servers into one layout. Connecting a host does not copy
-project files, install your apps there, or transfer harness logins. Set
-those up on the host, or use a [saved environment](environment.md) for the
-configuration and packages that can travel.
+Suppose you start a server on `localhost:3000` in a remote shell and
+open that address in a web pane in the host's window. Dreamer forwards
+the remote loopback address. By default (`pages: local`), ordinary web
+requests still leave from your desktop. With `pages: host`, the host's
+network handles them. [Pages of a remote host](web-panes.md#pages-of-a-remote-host)
+explains the difference.
 
-For a remote page, `pages: local` is the default: ordinary requests leave
-from your desktop, while the host's loopback addresses are forwarded.
-With `pages: host`, requests go through the host's network. Chromium
-renders locally in both cases. See [Pages of a remote host](web-panes.md#pages-of-a-remote-host).
+Disconnecting leaves the remote work running. Dreamer reconnects the
+views when the link returns. If a command was in flight, check its
+outcome before repeating it. Dreamer won't replay it for you.
 
-A dropped connection leaves remote work running. Dreamer reconnects views;
-it does not automatically repeat an action whose result was lost.
+## Temporary instances and containers
+
+A container can be a Dreamer host when you can reach **the container
+itself** over SSH and run tmux and the server there. A shell opened with
+`docker exec` inside a pane on the parent host still belongs to that
+parent's tmux session. Use that simpler arrangement if all you need is
+a shell inside the container.
+
+1. Provision the instance or container with your usual tools. Give it
+   a supported [operating system](install.md), a writable home directory,
+   tmux 3.8 or later, and an SSH destination your machine can reach.
+   The [headless archive](#installing-a-server) needs no display or GPU.
+2. [Connect](#connect-to-a-host) and install the server if prompted.
+   Open the host's session and set up the project, dependencies, apps,
+   and any harness login you want to use there. Connecting leaves your
+   local files and logins on your machine.
+3. In a shell **on that host**, run `dream workspace check` with the
+   name or path of your [recipe](workspaces.md). A saved
+   [environment](environment.md) can bring the settings and installed
+   packages. Check the project paths separately.
+4. Before destroying the host, save results and source changes to
+   storage that will survive it. tmux survives an SSH disconnect. The
+   processes end when the machine or container stops.
 
 ## Connect to a host
 
-Any destination you can `ssh` to works: a host alias, `user@host`, or an
-`ssh://` URI. A host you reach with `ssh devbox` needs only that word; for
+Use a host alias, `user@host`, or an `ssh://` URI. A host you reach with `ssh devbox` needs only that word; for
 another destination, give it a name of your own first:
 
 ```sh

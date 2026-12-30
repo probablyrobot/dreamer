@@ -1,17 +1,24 @@
 # Dreamer plugin for Claude Code and Codex
 
-Lets your coding agent work with the [Dreamer](https://github.com/probablyrobot/dreamer)
-terminal:
+Give your agent a working view of [Dreamer](https://github.com/probablyrobot/dreamer),
+an agentic workbench built on tmux. It can find the build that just
+failed, open a shell to investigate, and make an app that shows you
+the next failure as it happens.
 
-- **Three skills.** `dreamer-config` changes settings, themes, hosts, and
-  workspaces. `dreamer-manage` installs, updates, and checks Dreamer.
-  `dreamer-apps` builds apps that live in panes.
-- **An MCP server.** `dream mcp --level elsewhere` gives the agent tools to
-  read panes, run commands in new panes, watch for output, and arrange the
-  layout. Anything it does in a pane it did not create waits for your
-  approval.
+The plugin connects Claude Code or Codex to `dream mcp --level elsewhere`.
+By default, acting in your existing panes asks for approval. The grant
+covers Dreamer's tools. Your harness manages its own file and shell
+permissions.
 
-Install Dreamer first; the plugin runs the `dream` on your `PATH`.
+Three skills guide the agent through common tasks.
+
+- `dreamer-apps` builds, previews, tests, and installs native and web
+  apps, from a single pane to a window with several views.
+- `dreamer-config` changes themes, settings, hosts, and workspace layouts.
+- `dreamer-manage` installs, updates, and checks Dreamer and its connections.
+
+[Install Dreamer](https://github.com/probablyrobot/dreamer/blob/main/docs/install.md)
+first. The plugin runs the `dream` on your `PATH`.
 
 Claude Code:
 

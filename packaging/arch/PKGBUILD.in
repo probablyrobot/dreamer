@@ -10,7 +10,7 @@
 pkgname=dreamer
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc='Native terminal on tmux with live pane mirrors, typed automation, and scripted panes'
+pkgdesc='Agentic workbench and application framework built on tmux'
 arch=('x86_64' 'aarch64')
 url='https://github.com/probablyrobot/dreamer'
 license=('Apache-2.0')

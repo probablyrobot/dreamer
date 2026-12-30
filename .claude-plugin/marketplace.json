@@ -1,12 +1,12 @@
 {
   "name": "dreamer",
-  "description": "Plugins for the Dreamer terminal",
+  "description": "Plugins for Dreamer, the agentic workbench built on tmux",
   "owner": { "name": "Dreamer developers" },
   "plugins": [
     {
       "name": "dreamer",
       "source": "./plugins/dreamer",
-      "description": "Configure and manage Dreamer, build pane apps, and see and drive your panes."
+      "description": "Give your agent Dreamer’s workbench tools to inspect and arrange tmux panes, build native and web apps, and manage local and remote sessions."
     }
   ]
 }

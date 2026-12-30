@@ -4,7 +4,7 @@ Instructions for any coding agent working in this repository.
 
 ## What this is
 
-Dreamer is a native terminal for macOS (Apple Silicon) and Linux, written in Rust. Each real tmux pane is drawn as its own GUI surface. A headless server keeps working when the GUI closes, and panes can host scripted apps and agents that watch, query, and filter other terminals.
+Dreamer is an agentic workbench and application framework built on tmux, written in Rust for macOS (Apple Silicon) and Linux. Panes can host terminals, agent harnesses, native Dreamer apps, and web pages. A headless server keeps work running when the desktop closes and streams terminal state and native views over SSH.
 
 | Executable | Role |
 | --- | --- |

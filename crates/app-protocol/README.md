@@ -1,7 +1,9 @@
 # dreamer-app-protocol
 
-The protocol between [Dreamer](https://github.com/probablyrobot/dreamer)'s app host and an app process: JSON
-lines carrying the app's view tree, its events, and its calls.
+Build a native [Dreamer](https://github.com/probablyrobot/dreamer) app
+in a separate process. This crate defines the JSON lines your program
+exchanges with the app host over standard streams. Publish a view,
+handle input, and call the workbench API under the app's grant.
 
 Most programs use it through [`dreamer-sdk`](https://crates.io/crates/dreamer-sdk).
 See the [app protocol](https://github.com/probablyrobot/dreamer/blob/main/docs/app-protocol.md).

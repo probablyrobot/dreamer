@@ -1,16 +1,17 @@
 ---
 name: dreamer-apps
-description: "Build small apps for the Dreamer terminal: monitors, dashboards, lists, forms, and tools that run in a real tmux pane and are drawn natively by the desktop, and web pages in panes, including pages written in Rust and built to WebAssembly. Use when the user asks for a pane that shows or watches something (jobs, panes, agent runs, collector rows), a small tool inside Dreamer, or an existing app from an app repository. Starts from a template, checks it, previews it as text and as an image (the desktop's own drawing, on macOS and Linux), tests it from sample data, installs it, and opens it beside the chat; finds, verifies, installs and updates apps others made."
+description: "Build native and web applications for Dreamer, from an ad hoc monitor in a tmux pane to a versioned window app with several views and terminals. Use when the user asks for a dashboard, a form, a chart, an agent conversation, a web interface, a tool for working with panes, or an app from a repository. Covers TypeScript, native components, web pages, Rust and WebAssembly, permissions, templates, previews, fixture tests, installation, launch, verification, and updates."
 ---
 
 # Building Dreamer apps
 
-A Dreamer app is a package directory: `app.toml` (id, title, and the
-capabilities it needs), `app.ts` (its logic, TypeScript), and sample data
-in `fixtures/`. The app host runs `app.ts` sandboxed (QuickJS) in a real
-tmux pane; the desktop draws its view natively, and a plain `tmux attach`
-shows it as a terminal interface. There is no Node, no npm, and no build
-tool: `dream app check` strips the types.
+A package starts with `app.toml` (id, title, permissions). For a native
+script app, write the view and logic in `app.ts` and sample data in
+`fixtures/`. The app host runs the script sandboxed in QuickJS, either
+in one pane or as an instance with several views. The desktop draws
+the components natively. A plain tmux client sees a terminal interface.
+`dream app check` strips types without Node or npm. Web apps run their
+page in Chromium on a supported desktop.
 
 Build the app for the user instead of explaining how. The check names
 every mistake with `file:line:column`, so let it guide you. For anything

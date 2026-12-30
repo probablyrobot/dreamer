@@ -1,14 +1,14 @@
 # The app catalog
 
-The catalog is how you find apps other people wrote: a list of **app
-repositories** to look in, and a search over what they hold. It adds
-nothing to how an app is installed: an app found here is installed from
-its repository, asking first, as
-[`dream app install URL`](termapp.md#apps-from-a-git-repository) does.
+Before you ask an agent to build a tool from scratch, look for one you
+can use or adapt. The catalog searches the **app repositories** you've
+added. A search leaves your installation untouched.
 
-Every row of a search says where an app comes from and what stands
-behind it. A title is free text anyone can write, so it is never shown
-without the app's id and its origin.
+Pay attention to the app ID and origin beside each title. Anyone can
+give an app a familiar name. Check where the code comes from, which
+permissions it needs, and whether it launches a program. When you choose
+an app, Dreamer shows the same review as
+[installing from its repository](termapp.md#apps-from-a-git-repository).
 
 ## App repositories
 

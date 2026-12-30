@@ -1,11 +1,14 @@
 # Memory
 
-Durable memory is for facts worth keeping across agent sessions and
-harnesses: what the user prefers, guidance they gave, decisions in a
-project, where to find things. The daemon keeps it through a **provider**
-and serves it with the `memory.*` API, `dream memory`, and the agent
-grants. Instructions files (`AGENTS.md`, `CLAUDE.md`) and session
-transcripts are separate; memory never changes them.
+When a new agent joins a project, it helps to know why the tests run
+in a particular order or where the team keeps its reference data.
+Memory lets you keep facts like these across conversations and
+harnesses.
+
+A provider stores the memories for the daemon. You can inspect them
+with `dream memory`. Apps and agents use `memory.*` under their grants.
+Your project instructions (`AGENTS.md` or `CLAUDE.md`) and conversation
+transcripts remain separate and unchanged.
 
 ## Use memory
 

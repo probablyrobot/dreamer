@@ -1,11 +1,14 @@
 # Events
 
-`dreamerd` keeps a log of small events: what changed, not the content.
-A client follows it with `events.subscribe` instead of polling, and can
-pick up where it left off after a reconnect. You need this page if you
-are writing a client, a script, or an extension that reacts to changes.
-Events never contain terminal output; read that with `terminal.read` or
-`terminal.subscribe`.
+A build finishes while you're looking at another tab. A monitor can
+learn about it through `jobs.state`, look up the job, and offer to show
+the output. It doesn't have to keep asking whether the build is done.
+
+Use `events.subscribe` to follow the daemon's event log and resume after
+a reconnect. Events carry details of a change. Some include excerpts,
+such as a line matched by a filter. To read a pane's screen or follow
+its output, use `terminal.read` or `terminal.subscribe`. To send your
+own data to other tools, use [messages](messages.md).
 
 ## Kinds
 

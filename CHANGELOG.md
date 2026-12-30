@@ -11,6 +11,22 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+## 0.32.0 (2026-12-30)
+
+- The [README](README.md) and new [Dreamer manifesto](docs/manifesto.md)
+  introduce Dreamer as an agentic workbench and application framework
+  built on tmux. The [guides](docs/README.md) follow a tool from a
+  first conversation to a tested, versioned application.
+- [Build a training workbench](docs/build-an-environment.md) walks through
+  the training monitor with simulated data. Follow a measurement from
+  a shell into three native views, save the layout, and recreate it on
+  an [SSH host, instance, or container](docs/remote.md#temporary-instances-and-containers).
+- The [app guide](docs/apps.md#from-an-experiment-to-production) covers
+  testing, permission review, distribution, and rollback. The Linux
+  package descriptions, agent plugin, and pi profile now describe the
+  workbench and its app tools. MCP and pi now explain how
+  `dream app check` catches undeclared API calls before launch.
+
 ## 0.31.1 (2026-12-30)
 
 - `dream hosts list` shows the encryption of each live host's connection

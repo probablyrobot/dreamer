@@ -1,15 +1,23 @@
-# Apps
+# Building applications in Dreamer
 
-An app gives a task its own interface. It might be a temporary view of
-test failures, a web tool, a chart of training runs, or a whole workbench
-with an agent and terminals. You can write it yourself or ask your
-harness to build it through Dreamer's app tools.
+A pane listing your running terminals is a useful first app. Give it
+a search field, and it becomes a way to move around a large project.
+Give it a second view, and you can read details without losing your
+place in the list. A window can hold the whole application alongside
+the very terminals it helps you navigate.
 
-This guide starts with native components, then grows an app into several
-views and a window. [Web apps](#build-a-web-app) and
-[process apps](#build-a-process-app) offer other ways to build.
-[The reference](termapp.md) lists the full API; [Designing apps](app-design.md)
-covers layout, wording, and interaction.
+Dreamer's application framework lets you start at any of those sizes.
+You and your agent work with the same package on disk. You can read the
+source, preview a change with sample data, and try the result in the
+workbench where you asked for it.
+
+This guide builds a native app by hand so you can see what goes into
+one. For a complete example to explore with an agent, try the
+[training workbench](build-an-environment.md). For another starting
+point, jump to [web apps](#build-a-web-app), [process apps](#build-a-process-app),
+or [preparing an app for production](#from-an-experiment-to-production).
+[The reference](termapp.md) covers the API and [Designing apps](app-design.md)
+covers layout and interaction.
 
 ## What an app is
 
@@ -35,8 +43,11 @@ These have different execution and permission boundaries, described below.
 | A window laid out for one task | A **window app** | An instance, plus a tmux window that mixes its views with ordinary terminals. |
 | Something in every window | A **pinned pane** showing the app (a pinned app) | One instance; the daemon adds a pane showing it to each new window. |
 
-They are the same app underneath. You can start with a pane app and
-grow it without rewriting it.
+A native script app can grow from one pane to several views by keeping
+its state in one instance. A workspace is a better fit when the tools
+are independent and all you want to share is a layout. A
+[window app](termapp.md#window-apps) is useful when the application
+needs to know which terminal has a particular role.
 
 ## Four ways to write one
 
@@ -55,6 +66,7 @@ The rest of this page uses a script app.
 dream app new panes                 # writes ./panes: app.toml, app.ts, sample data, types
 dream app check panes               # validate it, and build app.ts
 dream app preview panes --text      # draw it once as text, from its sample data, with no daemon
+dream app test panes                # replay the template’s sample interactions
 dream app install panes             # installed as local.panes
 dream app launch local.panes        # open it in a new tab (a tmux window)
 ```
@@ -136,8 +148,9 @@ app({
 ```
 
 `load` fetches the app's data; `refresh: 2000` beside it would fetch
-again every two seconds. A method that is not in `capabilities` does not
-exist for the app, and `dream app check` reports any use of one.
+again every two seconds. The host refuses calls outside `capabilities`. `dream app check` can
+catch [calls it recognizes by name](termapp.md#types-and-dream-app-check)
+before you run the app.
 
 While you work on an app made from a template, `dream app preview panes
 --open` runs it in a tab from the sample data in its `fixtures` folder,
@@ -437,20 +450,85 @@ before installing. Nothing an app sends can widen its own grant.
 
 ## Examples to read
 
-The source tree has complete apps under `examples/apps/`:
+Explore the [complete examples](../examples/apps) in the source tree.
 
 | Example | What it shows |
 | --- | --- |
-| `train-monitor` | A window app: a run list, a loss chart, and a log beside a shell. It reads `step` and `loss` from whatever the shell prints, through a [collector](collectors.md), so it works with any training script. |
-| `usage` | CPU, memory, and load as gauges with a short chart, from [`system.usage`](usage.md). Made to be pinned. |
-| `charts` | A line chart with two series, and a sparkline. |
-| `components` | Every text, input, and status component, as a manifest app. |
-| `chat` | A conversation with an agent session. |
-| `panes-web` | A web page as an app. |
+| [`train-monitor`](../examples/apps/train-monitor) | A window app: a run list, a loss chart, and a log beside a shell. It reads `step` and `loss` from whatever the shell prints, through a [collector](collectors.md), so it works with any training script. |
+| [`usage`](../examples/apps/usage) | CPU, memory, and load as gauges with a short chart, from [`system.usage`](usage.md). Made to be pinned. |
+| [`charts`](../examples/apps/charts) | A line chart with two series, and a sparkline. |
+| [`components`](../examples/apps/components) | Every text, input, and status component, as a manifest app. |
+| [`chat`](../examples/apps/chat) | A conversation with an agent session. |
+| [`panes-web`](../examples/apps/panes-web) | A web page as an app. |
+| [`particles`](../examples/apps/particles) | A browser canvas driven by Rust compiled to WebAssembly. |
 
 Install one with `dream app install examples/apps/NAME`, or start your
 own from a template: `dream app new NAME --template window` writes a
 working window app.
+
+## From an experiment to production
+
+An app that only you use can rely on what you remember. A tool that
+someone else opens on a busy morning has to explain itself. Imagine a
+chart with no points. Has the run just started? Has the host gone away?
+Did yesterday's update change the format of a log line? Each calls for
+a different decision.
+
+### Test the decisions people will make
+
+Start with the [training monitor](../examples/apps/train-monitor) or
+substitute your own script app's directory. These commands work from
+the repository root.
+
+```sh
+dream app check examples/apps/train-monitor
+dream app preview examples/apps/train-monitor --text --size 80x24
+dream app test examples/apps/train-monitor
+```
+
+- Give each important state a fixture. Include an empty result, a stale
+  reading, and a failed request. Make the last successful reading and
+  its age visible if someone might rely on them.
+- Exercise the keys and buttons people use to get out of trouble.
+  Read a failing [screen comparison](termapp.md#testing-an-app) before
+  accepting new output with `--update`.
+- Try the installed app with real data on the hosts you support. Check
+  reconnects, narrow panes, and keyboard focus. For native components,
+  look at both desktop and terminal views. Test browser behavior in
+  Dreamer Web. A text fixture can only tell you about the text view.
+
+### Review authority and recovery
+
+Read the grant printed by `dream app check`. Can a window app use a
+terminal named by role instead of asking for every pane? Should a button
+that restarts a job ask for confirmation? If the response is lost, give
+the user a way to check what happened before trying again.
+
+Review external programs separately. A [process app](#build-a-process-app)
+runs with the operating system privileges of the account that starts
+it. Plan where to keep durable data. An instance can start again with
+empty memory after the daemon restarts.
+
+### Ship a version you can identify
+
+During development, `--dev` gives each install its own version. For
+distribution, give the tested package a new version in `app.toml`,
+keep its source under version control, and [pack it](#sharing-an-app).
+Install that exact archive in a clean environment and try the critical
+workflow before handing it to someone else.
+
+For example, on a machine with two versions of the monitor installed
+over time, inspect the registry before deciding to go back.
+
+```sh
+dream app versions dreamer.train-monitor
+dream app info dreamer.train-monitor
+```
+
+`dream app rollback dreamer.train-monitor` reinstalls the previous
+package if it is still in the [registry](termapp.md#the-local-registry).
+If an update also changed external files or a database, you need a
+separate recovery plan for that data.
 
 ## Sharing an app
 

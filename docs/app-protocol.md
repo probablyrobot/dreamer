@@ -1,17 +1,23 @@
 # The app process protocol
 
-A process app is a pane app whose own program draws its view. The app
-host (`dreamer-termapp`) starts the program, and the two talk over the
-program's standard input and output. This page defines that conversation
-so you can write an app in any language. To write one in Rust, skip to
-[the Rust SDK](#the-rust-sdk), which speaks the protocol for you. For the
-package and how it runs in a pane, see
-[termapp.md](termapp.md#process-apps).
+Use a process app when you already have a program that knows how to do
+the work. A Rust analyzer, for example, can read a project and return
+a tree of native Dreamer components. The same interface can appear
+graphically on the desktop and as text in tmux.
 
-A script app (`app.ts`, [termapp.md](termapp.md#script-apps-appts)) is
-one more client of the same protocol: the host runs it in its own
-engine and exchanges these messages with it in memory, so its calls pass
-the same capability check.
+The app host (`dreamer-termapp`) starts your program, sends it events,
+and reads views and API calls over standard streams. This page defines
+the exchange for any language. [The Rust SDK](#the-rust-sdk) handles
+the protocol and event loop for you.
+
+A process runs with your OS privileges. A [grant](grants.md) controls
+what it can request through Dreamer. Review its file and network
+access as you would for any program you install.
+
+See [process apps](termapp.md#process-apps) for packaging. A
+[TypeScript app](termapp.md#script-apps-appts) speaks the same protocol
+in memory inside the host's engine. Its calls pass the same capability
+checks.
 
 ## Framing
 

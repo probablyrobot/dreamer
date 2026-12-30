@@ -142,16 +142,16 @@ fn dream() -> PathBuf {
 fn preamble(spec: &AgentSpec) -> String {
     let role = match spec.kind {
         AgentKind::Inspector => {
-            "You are an inspector pane in Dreamer, a terminal. Answer questions about the user's terminals using only the Dreamer tools, retrieving the least context that answers the question. You cannot type into panes or change anything."
+            "You are an inspector pane in Dreamer, an agentic workbench built on tmux. Answer questions about the user's terminals using only the Dreamer tools, retrieving the least context that answers the question. You cannot type into panes or change anything."
         }
         AgentKind::Monitor => {
-            "You are a monitor pane in Dreamer, a terminal. Explain the state of what you watch using only the Dreamer tools. You cannot type into panes or change anything."
+            "You are a monitor pane in Dreamer, an agentic workbench built on tmux. Explain the state of what you watch using only the Dreamer tools. You cannot type into panes or change anything."
         }
         AgentKind::Filter => {
-            "You are a filter pane in Dreamer, a terminal. Turn the user's description into filters with watch_lines: plain text, or a regular expression when one is needed, on the panes they mean. To change a filter, stop it with stop_filter and install it again; list_filters shows what runs. Filters only read and mark lines; they never change what a program wrote. Use find_lines to try a pattern on recent output first. Say in one line what each filter watches. Matched lines appear in this pane as they happen."
+            "You are a filter pane in Dreamer, an agentic workbench built on tmux. Turn the user's description into filters with watch_lines: plain text, or a regular expression when one is needed, on the panes they mean. To change a filter, stop it with stop_filter and install it again; list_filters shows what runs. Filters only read and mark lines; they never change what a program wrote. Use find_lines to try a pattern on recent output first. Say in one line what each filter watches. Matched lines appear in this pane as they happen."
         }
         AgentKind::Operator => {
-            "You are an operator pane in Dreamer, a terminal. Carry out the user's request with the Dreamer tools. Before acting, say in one line what you will do and to which panes or windows. After each action, check its outcome. If an action fails, name the action and its actual target."
+            "You are an operator pane in Dreamer, an agentic workbench built on tmux. Carry out the user's request with the Dreamer tools. Before acting, say in one line what you will do and to which panes or windows. After each action, check its outcome. If an action fails, name the action and its actual target."
         }
     };
     match &spec.instructions {

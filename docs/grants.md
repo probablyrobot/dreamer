@@ -1,9 +1,18 @@
 # Grants
 
-Every connection to `dreamerd` holds a **grant**: what it may do. The daemon
-checks it before every request, before the request acts on anything.
-Nothing a client sends, and no terminal output, manifest, or model
-response, can widen a grant. Only the daemon assigns one.
+A chart needs the measurements from your experiment. A control panel
+might also need to start a new run. Placing them beside each other
+says nothing about what either is allowed to do.
+
+A **grant** answers two questions for a connection to `dreamerd`.
+Which methods may it call? Which targets may it reach? The daemon
+assigns the grant and checks it before acting on each request. A client
+can't expand its own authority through a manifest, a model response,
+or a line of terminal output.
+
+These limits apply to Dreamer's API. An external harness or process
+may also have file, shell, or network access through the operating
+system. Review those permissions separately.
 
 To choose how far an agent may act, give it an act level: `dream mcp
 --level observe|own|elsewhere` for Claude Code, Codex, and other MCP

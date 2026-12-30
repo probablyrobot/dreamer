@@ -1,11 +1,14 @@
 # Actions
 
-An action is one typed change to tmux: split a pane, send input, rename a
-window. Clients submit actions with `actions.submit` and never send tmux
-command strings. Every action is recorded in the action ledger and settles
-with an outcome observed in tmux. You need this page if you are writing a
-client, a script, or an extension that changes tmux. From a shell,
-`dream act` runs the common ones ([cli.md](cli.md#panes-and-actions)).
+When an agent says it split a pane, how can you tell it worked? An
+**action** is a typed change to tmux with a recorded outcome. Ask for a
+split and the result tells you which pane tmux created and how large it
+actually is. Send input and the result confirms delivery. To learn
+whether the program succeeded, follow its output or [job](jobs.md).
+
+Clients, scripts, and extensions call `actions.submit`. The daemon
+records each request in the action ledger and handles the tmux command.
+From a shell, use [`dream act`](cli.md#panes-and-actions).
 
 | Action | Effect | Reported when completed |
 | --- | --- | --- |

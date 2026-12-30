@@ -1,10 +1,15 @@
 # Settings
 
-Dreamer reads `dreamer.yaml` from its configuration directory:
-`~/.config/dreamer/dreamer.yaml` on macOS and Linux, or `$XDG_CONFIG_HOME`
-or `DREAMER_CONFIG_DIR` when set. Every field is optional; without the file
-everything is a default. Remote host profiles live beside it in
-`hosts.yaml` ([remote.md](remote.md#profiles)).
+Start with the defaults. As you work, you can change the typeface,
+choose a harness, or give a useful app a permanent place in new
+windows. Open Settings from the command palette or edit `dreamer.yaml`
+directly. Every field is optional.
+
+Run `dream config-dir` to find the directory. On macOS and Linux the
+default is `~/.config/dreamer/`. Dreamer uses `$XDG_CONFIG_HOME/dreamer/`
+when set, and `DREAMER_CONFIG_DIR` takes precedence over both.
+[Remote host profiles](remote.md#profiles) live alongside the settings
+in `hosts.yaml`.
 
 ## Live, and checked
 
@@ -815,4 +820,3 @@ and account `claude-api` or `openai-api`. Store it there yourself, for
 example `security add-generic-password -s dreamer -a claude-api -w` on
 macOS, or `secret-tool store --label dreamer service dreamer account
 claude-api` on Linux.
-

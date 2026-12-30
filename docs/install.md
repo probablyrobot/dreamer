@@ -1,28 +1,32 @@
 # Installing Dreamer
 
-Dreamer runs on macOS 15 or later (Apple Silicon) and on Linux (x86-64 and
-ARM64, glibc 2.39 or later: Ubuntu 24.04, Debian 13, Fedora 40, RHEL 10 and
-newer, and Arch Linux and the distributions built on it, such as Omarchy).
+Install the desktop where you want to sit and work. To use a second
+machine for builds, experiments, or a whole session, you can
+[install just the server over SSH](remote.md#installing-a-server).
 
-It requires [tmux](https://github.com/tmux/tmux) 3.8 or later, which you
-install yourself: `brew install tmux`, `sudo apt install tmux`,
-`sudo dnf install tmux`. On Arch the install script's package brings it.
-Check with `tmux -V`: where a system's own package is older than 3.8, take
-tmux from Homebrew or build it from its
-[releases](https://github.com/tmux/tmux/releases).
-The install script says so at its end when tmux is missing or older than
-3.8, with the command to install it here.
-Without tmux, Dreamer's window has no session to show: it says so, with
-the reason and what to install, and opens one by itself once tmux is
-there.
+| What you need | Supported systems |
+| --- | --- |
+| macOS | Apple Silicon, macOS 15 or later |
+| Linux | x86-64 or ARM64 with glibc 2.39 or later, including Ubuntu 24.04, Debian 13, Fedora 40, RHEL 10 and newer, and Arch Linux and derivatives such as Omarchy |
+| Linux desktop | Wayland or X11 and a working Vulkan driver. The server and CLI need neither. |
+| Web panes | Dreamer Web on macOS Apple Silicon or Linux x86-64. A remote Linux ARM64 host can still serve a page to a supported desktop. |
 
-On Linux the desktop also needs Wayland or X11 and a working Vulkan
-driver; the server and the `dream` tool need neither.
+Every machine running a session needs [tmux](https://github.com/tmux/tmux)
+3.8 or later. Check with `tmux -V`. Use `brew install tmux`,
+`sudo apt install tmux`, or `sudo dnf install tmux` as appropriate. If
+your distribution has an older package, use Homebrew or build tmux from
+a [release](https://github.com/tmux/tmux/releases). The Arch package
+includes tmux as a dependency.
+
+The installer tells you if tmux is missing or too old. You can also
+open the desktop first. It explains what's missing and opens a session
+once tmux is available.
 
 ## Install
 
-One command installs the latest release for your system. It does not need
-root.
+One command installs the latest release. The macOS and Linux archive
+installs run as your user. On [Arch Linux and Omarchy](#arch-linux-and-omarchy)
+the default x86-64 install uses `sudo pacman`.
 
 ```sh
 curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh
@@ -114,7 +118,7 @@ sh install.sh
 Pass options after `sh -s --`:
 
 ```sh
-curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh -s -- --version 0.31.1
+curl -fsSL https://github.com/probablyrobot/dreamer/releases/latest/download/install.sh | sh -s -- --version 0.32.0
 ```
 
 `DREAMER_VERSION`, `DREAMER_PREFIX`, and `DREAMER_APP_DIR` in the
@@ -125,7 +129,7 @@ environment do the same as the options.
 ```sh
 dream update            # install the latest release over this one
 dream update --check    # only say whether a newer release exists
-dream update --version 0.31.1
+dream update --version 0.32.0
 ```
 
 `dream update` runs the new release's installer into the place Dreamer is
