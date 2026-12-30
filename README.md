@@ -2,7 +2,10 @@
 
 <img src="packaging/icons/linux/128.png" width="96" height="96" alt="Dreamer’s halftone moon">
 
-**An agentic workbench born out of tmux. An application framework for the tools you wish existed.**
+**Dreamer is an agentic workbench.**
+
+Think of software as clay. You and your agents can shape it into
+anything you dream of.
 
 Halfway through an experiment, you realize you need to see the last four
 runs on the same graph. The numbers are already scrolling past in a
@@ -25,10 +28,10 @@ into an application you use every day.
 
 ## Make the workbench part of what you build
 
-Dreamer is designed to be driven by agents so that software can feel
-like clay in your hands. Describe the tool you wish you had, try it
-while the problem is still in front of you, and change it as your
-understanding grows.
+Born out of tmux, Dreamer is an application framework designed to be
+driven by agents. Describe the tool you wish you had, try it while the
+problem is still in front of you, and change it as your understanding
+grows.
 
 Start with a **pane**. It can hold a terminal, an agent harness,
 a native Dreamer app, a website, or a web application. A window can be a
