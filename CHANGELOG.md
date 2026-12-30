@@ -11,8 +11,29 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+- Six places where the CLI and its documentation disagreed are put
+  right. `dream agents open` exits with a failure when the harness did
+  not start: it still opens the pane, which says why, and prints the
+  pane, and the reason now goes to standard error (with `--json`, the
+  answer is printed as before and the command fails too). `dream app
+  list` shows the version an app was recorded as, so an app installed
+  with `--dev` is `0.1.0-dev.1` there as in `dream app versions` and
+  `dream app info`, not its manifest's `0.1.0`; a folder edited by hand
+  still shows what its own manifest says. `dream config schema` lists
+  the keys of a `pinned:` item (`pinned[].run`, `pinned[].side`, and
+  the rest) and the fields of a harness of your own
+  (`agents.NAME.protocol`, `command`, `model`, `mode`), in the text and
+  with `--json`. `dream` and `dream web` list the same five `dream web`
+  commands (`open`, `ps`, `install`, `status`, `remove`). `dream themes`
+  says a theme applies at once, as it does, where it said it applied
+  when dreamerd starts (#923).
+
 Internal:
 
+- The CLI's tests remove their `drm-*` directories from the temporary
+  directory: the registry and verify tests never did, and a test whose
+  daemon was still shutting down could leave its directory behind
+  (#923).
 - The gate waits until its guest sees the programs the host has just
   built before a stage starts there. A stage sometimes failed in under a
   second with "dreamer: No such file or directory" after the host had

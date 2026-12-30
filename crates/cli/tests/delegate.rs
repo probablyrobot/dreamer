@@ -10,6 +10,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod support;
+
 const DREAM: &str = env!("CARGO_BIN_EXE_dream");
 
 /// Says whether any API key variable is set, as the stand-ins report it.
@@ -113,7 +115,7 @@ impl Env {
 
 impl Drop for Env {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        support::remove_root(&self.root);
     }
 }
 

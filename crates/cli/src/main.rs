@@ -128,6 +128,7 @@ const USAGE: &str = "usage:
   dream approvals [--json] | allow ID [--pane] | deny ID
   dream pin list [--json] | dream pin show|hide [NAME] [--window @N] [--pane %N] [--json]   (pinned panes: `pinned:` in dreamer.yaml)
   dream web open URL [--session $N|NAME | --pane %N] [--json]   (a web page in a new pane; drawn by the desktop)
+  dream web ps [--json]   (every web pane's page, and what its process uses)
   dream web install [ARCHIVE | DIR | URL] | dream web status | dream web remove   (Dreamer Web: Chromium for web panes, installed apart from Dreamer)
   dream browser ADDRESS [--pane %N | --session $N|NAME] [--json] | dream browser clear   (the browser: a new pane, or another address in web pane %N)
   dream agents status [--json] | update [--version X.Y.Z] | rollback   (the pi Dreamer installs)
@@ -686,8 +687,7 @@ fn themes() -> Result<(), String> {
         eprintln!("dream: theme {p}");
     }
     println!(
-        "\nSet one with `terminal: {{theme: NAME}}` in {}; it applies when dreamerd starts \
-         (`dream shutdown` restarts it on next use; tmux keeps running).\n\
+        "\nSet one with `terminal: {{theme: NAME}}` in {}; it applies at once, to every open window.\n\
          Add your own: an alacritty-theme .toml or a Ghostty theme file in {}.",
         workspace_config::settings_path()
             .map(|p| p.display().to_string())
@@ -958,5 +958,15 @@ mod tests {
     #[test]
     fn version_line_names_the_binary() {
         assert!(super::version_line().starts_with("dream "));
+    }
+
+    /// `dream` and `dream web` list the same `dream web` commands.
+    #[test]
+    fn both_usages_list_every_dream_web_command() {
+        for verb in ["open", "ps", "install", "status", "remove"] {
+            let command = format!("dream web {verb}");
+            assert!(super::USAGE.contains(&command), "{command}");
+            assert!(crate::webcomp::USAGE.contains(&command), "{command}");
+        }
     }
 }

@@ -13,8 +13,12 @@ use std::io::{IsTerminal as _, Write as _};
 use web_component::install::{Installer, Origin, Source, Step, describe, remove as remove_at};
 use web_component::{NAME, State, check, installed_dir};
 
-pub const USAGE: &str =
-    "usage: dream web install [ARCHIVE | DIR | URL] | dream web status | dream web remove";
+/// Every `dream web` command: the pages (`open`, `ps`) and the component.
+pub const USAGE: &str = "usage: dream web open URL [--session $N|NAME | --pane %N] [--json]\n       \
+     dream web ps [--json]\n       \
+     dream web install [ARCHIVE | DIR | URL]\n       \
+     dream web status\n       \
+     dream web remove";
 
 /// Whether the component is installed and is this Dreamer's.
 pub fn status() -> Result<(), String> {

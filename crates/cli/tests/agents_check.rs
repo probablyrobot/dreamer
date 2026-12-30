@@ -11,6 +11,8 @@ use std::process::{Command, Output};
 use tmux_backend::TmuxServer;
 use tmux_backend::server::tmux_program;
 
+mod support;
+
 const DREAM: &str = env!("CARGO_BIN_EXE_dream");
 
 struct Env {
@@ -173,7 +175,7 @@ impl Drop for Env {
                     .status();
             }
         }
-        let _ = std::fs::remove_dir_all(&self.root);
+        support::remove_root(&self.root);
     }
 }
 
