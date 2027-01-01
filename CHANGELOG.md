@@ -11,6 +11,13 @@ benchmarks, and the release process that do not change what Dreamer does.
 
 ## Unreleased
 
+- `dream web install` from an archive address that cannot be opened
+  says so on macOS 27.3.1 too. That version's `curl` exits 0 for a
+  `file://` address it could not open when told to retry, so the
+  install went on and failed on the missing file with `No such file or
+  directory`. A download that left no file is now a failed download,
+  and says where the archive was looked for and what to set (#941).
+
 ## 0.32.0 (2026-12-30)
 
 - The [README](README.md) and new [Dreamer manifesto](docs/manifesto.md)
