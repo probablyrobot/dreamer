@@ -185,6 +185,8 @@ reason a typed command was refused.
   before the question has come back from the daemon, and answers it with
   them in order. Prefix `,` and a name typed without a pause renames
   the window; none of it reaches the program.
+- **Windows by number:** the prefix and a digit shows the tab that has
+  that number in the strip ([below](#windows-by-number)).
 - **In an app pane,** the prefix works for keys that need nothing more.
   A binding that asks is not asked there; use a terminal pane.
 - **In a web pane,** the prefix works while the page has the keys
@@ -202,6 +204,41 @@ reason a typed command was refused.
   server's bindings, and the same rules hold for it: its keys after the
   prefix, its keys bound without one, its repeating keys and its modes
   are followed as the next section says.
+
+### Windows by number
+
+The number beside a tab in the [bottom strip](desktop.md#workspace)
+is the digit that selects it after the prefix.
+
+| The strip shows | Prefix and a digit | Prefix `n`, `p` |
+| --- | --- | --- |
+| One session's windows, each with its tmux number | tmux runs its binding, `select-window -t :=N`, as for any key | tmux's next and previous window |
+| The windows of several sessions, numbered along the strip | The tab with that number is shown, in whichever session its window is | The next and previous tab of the strip, around at the ends, as Next Tab and Previous Tab go |
+
+tmux counts the windows of one session, and the strip lists every
+window of the machine. With several sessions the two disagree: the
+strip's tab 2 may be window 0 of another session, and tmux itself has
+no window 2 to select. So there the desktop answers the key from the
+strip, and tmux is asked only to select the window in its own session,
+as for a click on the tab.
+
+- **Whose keys:** only a key whose whole binding is tmux's own
+  `select-window -t :=N` (or `-t :N`), `next-window`, or
+  `previous-window`. `tmux.key_options` lists them (`windows`). A key
+  you bound to anything else, or to one of these and more, runs your
+  binding on tmux as before, and so do prefix `l` (the last window of
+  the session), prefix `'` (a window by its tmux number, asked), and
+  prefix Alt-n and Alt-p.
+- **No such tab:** the strip says `there is no window N` at its right
+  for four seconds, in every kind of pane, and nothing moves. With one
+  session tmux says it (`can't find window: N`), as a notice in the
+  pane.
+- **Counting from 1:** the strip counts on from the first tab's tmux
+  number, so with tmux's `base-index 1` the tabs are 1, 2, 3 and digit
+  0 has no tab.
+- **A host's window** follows the host's bindings and the host's
+  sessions. A host whose daemon is older than API 1.100 does not list
+  these keys, and a digit is then tmux's there.
 
 ### Keys without a prefix, repeating keys, and modes
 

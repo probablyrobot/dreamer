@@ -472,4 +472,24 @@ async fn the_pane_beside_is_selected_by_side_with_no_wrapping_and_ends_a_zoom() 
     let o = key_options(&c).await;
     assert_eq!(keys(&o, "zoom"), [""; 0]);
     assert_eq!(keys(&o, "pane-left"), ["h", "Left"]);
+
+    // So do the keys whose binding only selects a window: a desktop that
+    // numbers the windows of several sessions along one strip answers
+    // those from the strip. A digit bound to anything else is tmux's.
+    let window = |o: &api::KeyOptions, key: &str| -> Option<String> {
+        o.windows
+            .iter()
+            .find(|w| w.key == key)
+            .map(|w| w.to.clone())
+    };
+    assert_eq!(o.windows.len(), 12, "{:?}", o.windows);
+    assert_eq!(window(&o, "0").as_deref(), Some("0"));
+    assert_eq!(window(&o, "9").as_deref(), Some("9"));
+    assert_eq!(window(&o, "n").as_deref(), Some("next"));
+    assert_eq!(window(&o, "p").as_deref(), Some("previous"));
+    s.tmux(&["bind-key", "1", "display-message", "one"]);
+    s.tmux(&["bind-key", "F5", "select-window", "-t", ":3"]);
+    let o = key_options(&c).await;
+    assert_eq!(window(&o, "1"), None);
+    assert_eq!(window(&o, "F5").as_deref(), Some("3"));
 }

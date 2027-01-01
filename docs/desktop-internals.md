@@ -197,6 +197,11 @@ step, and `gate linux-desktop` runs it on each backend. It checks that:
   makes and renames a window, and switches windows (wrapping both ways);
 - with a refreshing display, the palette opens from its shortcut and
   Escape closes it;
+- with the windows of two sessions in the strip (numbered 0, 1, 2),
+  tmux's prefix and a digit shows the tab with that number, in
+  whichever session it is; the prefix and `n` or `p` goes along the
+  strip and around; and the prefix and a digit with no tab moves
+  nothing and says `there is no window 7` in the strip;
 - a tab click switches the tmux window and shows only its pane.
 - the palette opens the sidebar, the window switches to a
   second session, and the arrangement is saved;

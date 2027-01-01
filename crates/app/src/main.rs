@@ -697,7 +697,7 @@ impl Shell {
         };
         if self.prefixed {
             self.prefixed = false;
-            self.after_prefix(key, cx);
+            self.after_prefix(key, window, cx);
             prefix::refresh(cx, &via);
             cx.notify();
             return true;
@@ -715,7 +715,7 @@ impl Shell {
                 true
             }
             prefix::Turn::AfterPrefix => {
-                self.after_prefix(key, cx);
+                self.after_prefix(key, window, cx);
                 cx.notify();
                 true
             }
@@ -744,12 +744,17 @@ impl Shell {
     }
 
     /// The key after the prefix.
-    fn after_prefix(&mut self, key: replica::keys::Key, cx: &mut Context<Self>) {
+    fn after_prefix(&mut self, key: replica::keys::Key, window: &Window, cx: &mut Context<Self>) {
         match key.text() {
             Some('[') => return self.enter_copy(cx),
             Some(']') => return self.paste_buffer(None, cx),
             Some('=') => return self.open_chooser(cx),
             _ => {}
+        }
+        // A key that selects a window, where the strip shows the windows
+        // of several sessions: the tab with that number, not tmux's.
+        if workspace::prefix_tab(window, cx, &key) {
+            return;
         }
         // A key known to ask takes the keys that follow at once, before
         // the question itself is here.

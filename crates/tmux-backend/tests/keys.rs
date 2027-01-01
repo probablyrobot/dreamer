@@ -3,7 +3,7 @@
 //! here is isolated; nothing touches the user's tmux.
 
 use domain::TmuxPaneId;
-use tmux_backend::ops::{self, KeyOptions, KeyTable};
+use tmux_backend::ops::{self, KeyOptions, KeyTable, WindowKey};
 use tmux_backend::server::tmux_program;
 use tmux_backend::{Connection, ConnectionConfig, Socket, TmuxServer};
 
@@ -79,6 +79,23 @@ async fn the_users_prefix_and_mode_keys_are_read_and_left_alone() {
             // tmux's defaults bind only the mouse without a prefix: no
             // key is taken from the programs.
             root: Vec::new(),
+            // The keys of tmux's default table that only select a window.
+            windows: [
+                ("0", WindowKey::Index(0)),
+                ("1", WindowKey::Index(1)),
+                ("2", WindowKey::Index(2)),
+                ("3", WindowKey::Index(3)),
+                ("4", WindowKey::Index(4)),
+                ("5", WindowKey::Index(5)),
+                ("6", WindowKey::Index(6)),
+                ("7", WindowKey::Index(7)),
+                ("8", WindowKey::Index(8)),
+                ("9", WindowKey::Index(9)),
+                ("n", WindowKey::Next),
+                ("p", WindowKey::Previous),
+            ]
+            .map(|(k, w)| (k.to_owned(), w))
+            .to_vec(),
         }
     );
     // A key the user bound shows under the user's key, and a key the user

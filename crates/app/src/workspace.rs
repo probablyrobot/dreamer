@@ -439,6 +439,10 @@ const VIEW_MODE: &str = "view-mode";
 /// ended.
 const TMUX_SAID: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long the status strip says why a key did nothing: as long as a
+/// pane's own notice stays.
+const NOTICE: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// The banner across the top of a pane tmux has in a mode.
 #[derive(Debug, PartialEq, Eq)]
 struct ModeBanner {
@@ -503,6 +507,40 @@ fn tmux_said(shown: &[api::Pane], now: &api::Topology) -> Option<String> {
             Some((at, _)) => format!("tmux showed: {}…", &l[..at]),
             None => format!("tmux showed: {l}"),
         })
+}
+
+/// The number beside each tab of the window strip, given each tab's tmux
+/// number in the strip's order: tmux's own with one session, and with
+/// `several` the tab's place, counted from the first tab's tmux number.
+fn tab_numbers(indexes: &[u32], several: bool) -> Vec<u32> {
+    match indexes.first() {
+        Some(first) if several => (*first..).take(indexes.len()).collect(),
+        _ => indexes.to_vec(),
+    }
+}
+
+/// The key after tmux's prefix, typed in a pane of `window`: true when
+/// the window's strip answers it in tmux's place
+/// ([`Workspace::prefix_tab`]), and the pane then does not type it on
+/// tmux. The strip acts once the pane is done with the key.
+pub(crate) fn prefix_tab(window: &Window, cx: &mut gpui::App, key: &replica::keys::Key) -> bool {
+    let Some(ws) = window.root::<Workspace>().flatten() else {
+        return false;
+    };
+    let (via, several) = {
+        let ws = ws.read(cx);
+        (ws.via.clone(), ws.sessions().len() > 1)
+    };
+    let Some(tab) = crate::prefix::tab_key(&via, key).filter(|_| several) else {
+        return false;
+    };
+    let handle = window.window_handle();
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, window, cx| {
+            ws.update(cx, |ws, cx| ws.prefix_tab(tab, window, cx));
+        });
+    });
+    true
 }
 
 /// The status strip's words for panes whose view is not current: `behind`
@@ -2933,18 +2971,7 @@ impl Workspace {
         // A message of tmux's that was over a pane and is gone (typing
         // leaves its mode): its last line stays in the strip for a while.
         if let Some(said) = tmux_said(&self.visible(), &t) {
-            let at = std::time::Instant::now();
-            self.tmux_said = Some((said, at));
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(TMUX_SAID).await;
-                let _ = this.update(cx, |ws, cx| {
-                    if ws.tmux_said.as_ref().is_some_and(|(_, since)| *since == at) {
-                        ws.tmux_said = None;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+            self.say(said, TMUX_SAID, cx);
         }
         if let Opening::Pane(pane, since) = self.opening {
             // A new window: the new session, once the topology has it.
@@ -3471,6 +3498,87 @@ impl Workspace {
         out
     }
 
+    /// The number beside each tab of the strip, in the strip's order: a
+    /// session, one of its windows, and the number. With one session it
+    /// is the window's tmux number; with several, the tab's place in the
+    /// strip, counted from the first tab's tmux number (tmux's
+    /// `base-index`), so no two tabs have the same. The key after tmux's
+    /// prefix that selects window N shows the tab numbered N
+    /// ([`Workspace::prefix_tab`]).
+    fn strip_numbers(&self) -> Vec<(u32, u32, u32)> {
+        let index = |id: u32| {
+            self.current
+                .as_ref()
+                .and_then(|t| t.windows.iter().find(|w| w.id == id))
+                .map_or(0, |w| w.index)
+        };
+        let strip = self.strip_windows();
+        let indexes: Vec<u32> = strip.iter().map(|(_, id)| index(*id)).collect();
+        let numbers = tab_numbers(&indexes, self.sessions().len() > 1);
+        strip
+            .into_iter()
+            .zip(numbers)
+            .map(|((session, id), number)| (session, id, number))
+            .collect()
+    }
+
+    /// The key after tmux's prefix, when the server's binding for it only
+    /// selects a window (`key`: by number, the next, the previous) and
+    /// the strip shows the windows of several sessions. tmux would look
+    /// the window up in one session; the strip numbers every window of
+    /// the machine, so the tab with that number is shown, and the next
+    /// and previous ones are the strip's. A number with no tab is said in
+    /// the strip. False with one session: tmux's numbers are the strip's
+    /// then, and the key is tmux's.
+    fn prefix_tab(
+        &mut self,
+        key: crate::prefix::TabKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::prefix::TabKey;
+        if self.sessions().len() < 2 {
+            return false;
+        }
+        match key {
+            TabKey::Number(n) => {
+                let tab = self
+                    .strip_numbers()
+                    .into_iter()
+                    .find(|(_, _, number)| *number == n);
+                match tab {
+                    Some((session, id, _)) => self.show_tab(session, id, window, cx),
+                    None => self.say(format!("there is no window {n}"), NOTICE, cx),
+                }
+            }
+            TabKey::Next => {
+                self.run_command(crate::palette::Command::NextWindow, None, window, cx);
+            }
+            TabKey::Previous => {
+                self.run_command(crate::palette::Command::PreviousWindow, None, window, cx);
+            }
+        }
+        true
+    }
+
+    /// Say `text` at the right of the window strip for `time`, or until
+    /// something else is said there.
+    fn say(&mut self, text: String, time: std::time::Duration, cx: &mut Context<Self>) {
+        let at = std::time::Instant::now();
+        self.tmux_said = Some((text, at));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(time).await;
+            let _ = this.update(cx, |ws, cx| {
+                if ws.tmux_said.as_ref().is_some_and(|(_, since)| *since == at) {
+                    ws.tmux_said = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Show a window from the strip, whichever session it is in: that
     /// session first when it is not the one shown, then the window.
     fn show_tab(
@@ -3943,11 +4051,7 @@ impl Render for Workspace {
                         .child(div().text_color(c(t.faint)).child("›"))
                         .into_any_element(),
                 });
-                let several = groups.len() > 1;
-                let mut place = groups
-                    .first()
-                    .and_then(|(_, tabs)| tabs.first())
-                    .map_or(0, |w| w.index);
+                let numbers = self.strip_numbers();
                 for (s, tabs) in groups {
                     let sid = s.id;
                     let shown = Some(sid) == self.session;
@@ -3979,12 +4083,15 @@ impl Render for Workspace {
                             .when(is_active, |d| d.bg(c(t.selected)))
                             .text_color(if is_active { c(t.text) } else { c(t.muted) })
                             .hover(|s| s.text_color(c(t.text)));
-                        // The window's number, small beside the name: as
-                        // tmux counts it (the prefix and the digit selects
-                        // it) with one session; with several, where it is
-                        // in the strip, so no two tabs have the same.
-                        let shown_number = if several { place } else { w.index };
-                        place += 1;
+                        // The window's number, small beside the name: the
+                        // digit that selects it after tmux's prefix. As
+                        // tmux counts it with one session; with several,
+                        // where it is in the strip, so no two tabs have
+                        // the same.
+                        let shown_number = numbers
+                            .iter()
+                            .find(|(session, window, _)| (*session, *window) == (sid, id))
+                            .map_or(w.index, |(_, _, number)| *number);
                         let number = div()
                             .text_size(px(10.0))
                             .text_color(c(t.faint))
@@ -6195,6 +6302,160 @@ mod smoke {
         );
     }
 
+    /// tmux's prefix and a digit show the tab the strip has that number
+    /// on, whichever session its window is in. The isolated tmux has two
+    /// sessions: `main` with windows 0 and 1, and `other` with window 0,
+    /// so the strip numbers its tabs 0, 1, 2, and tmux itself knows no
+    /// window 2 anywhere. `n` and `p` follow the strip, around at its
+    /// ends, and a digit with no tab says so in the strip. Ends on the
+    /// tab it started on, the same pane focused.
+    async fn prefix_tabs(
+        any: AnyWindowHandle,
+        ws: &WeakEntity<Workspace>,
+        daemon: &[String],
+        cx: &mut AsyncApp,
+    ) {
+        let (numbers, focused) = read(any, ws, cx, |w, _| (w.strip_numbers(), w.focused))
+            .unwrap_or_else(|| fail("the window closed"));
+        let [(main, first, 0), (also_main, second, 1), (other, third, 2)] = numbers[..] else {
+            fail(&format!(
+                "the strip's tabs (session, window, number) are {numbers:?}, not two sessions' numbered 0, 1, 2"
+            ));
+        };
+        if main != also_main || other == main {
+            fail(&format!(
+                "tabs 0 and 1 are not one session's and tab 2 another's: {numbers:?}"
+            ));
+        }
+        // The tab shown, with a pane of its window focused to take keys:
+        // a pane takes the prefix once its feed has said which tmux pane
+        // it follows, which a pane just made for a session shown has not
+        // yet.
+        let on = |session: u32, id: u32| {
+            move |w: &Workspace, cx: &gpui::App| {
+                let pane_there = w.focused.is_some_and(|f| {
+                    w.pane_shell(f).is_some_and(|s| s.read(cx).tmux().is_some())
+                        && w.topology()
+                            .is_some_and(|t| t.panes.iter().any(|p| p.id == f && p.window == id))
+                });
+                w.session == Some(session)
+                    && w.active_window().is_some_and(|x| x.id == id)
+                    && pane_there
+            }
+        };
+        wait_for(
+            any,
+            ws,
+            cx,
+            "tab 0 shown before the prefix",
+            on(main, first),
+        )
+        .await;
+        wait_for(
+            any,
+            ws,
+            cx,
+            "the keys that select a window read",
+            |w, cx| {
+                let zero = replica::keys::parse("0").unwrap_or_else(|| fail("0 is not a key"));
+                crate::prefix::ensure(cx, &w.via);
+                crate::prefix::tab_key(&w.via, &zero).is_some()
+            },
+        )
+        .await;
+        for (keys, what, session, id) in [
+            // tmux has no window 2 in `main`: the strip's tab 2 is the
+            // other session's window 0.
+            (
+                ["ctrl-b", "2"],
+                "tab 2 after the prefix and 2",
+                other,
+                third,
+            ),
+            // tmux's window 0 there is the window shown: the strip's tab
+            // 0 is the first session's.
+            (["ctrl-b", "0"], "tab 0 after the prefix and 0", main, first),
+            (
+                ["ctrl-b", "1"],
+                "tab 1 after the prefix and 1",
+                main,
+                second,
+            ),
+            (
+                ["ctrl-b", "n"],
+                "tab 2 after the prefix and n",
+                other,
+                third,
+            ),
+            (
+                ["ctrl-b", "n"],
+                "tab 0 after the prefix and n, around",
+                main,
+                first,
+            ),
+            (
+                ["ctrl-b", "p"],
+                "tab 2 after the prefix and p, around",
+                other,
+                third,
+            ),
+            (
+                ["ctrl-b", "p"],
+                "tab 1 after the prefix and p",
+                main,
+                second,
+            ),
+        ] {
+            clipboard::press(any, cx, &keys);
+            wait_for(any, ws, cx, what, on(session, id)).await;
+        }
+        // tmux selected the window too, in its own session.
+        let d = daemon.to_vec();
+        wait_for(
+            any,
+            ws,
+            cx,
+            "tmux's own window of `main` the tab shown",
+            move |_, _| {
+                let selected = tmux_output(
+                    &d,
+                    &["display-message", "-p", "-t", "main:", "#{window_id}"],
+                );
+                selected.trim() == format!("@{second}")
+            },
+        )
+        .await;
+        // No tab 7: nothing moves, and the strip says why.
+        clipboard::press(any, cx, &["ctrl-b", "7"]);
+        wait_for(
+            any,
+            ws,
+            cx,
+            "the strip saying there is no window 7",
+            |w, _| {
+                w.tmux_said
+                    .as_ref()
+                    .is_some_and(|(said, _)| said == "there is no window 7")
+            },
+        )
+        .await;
+        if read(any, ws, cx, on(main, second)) != Some(true) {
+            fail("the prefix and a digit with no tab moved to another tab");
+        }
+        clipboard::press(any, cx, &["ctrl-b", "0"]);
+        wait_for(
+            any,
+            ws,
+            cx,
+            "tab 0 and its focused pane again",
+            move |w, cx| on(main, first)(w, cx) && w.focused == focused && w.pane_ids().len() == 4,
+        )
+        .await;
+        println!(
+            "smoke: tmux's prefix and 0, 1, 2 showed the strip's tabs of two sessions, n and p went along the strip and around, and the prefix and 7 said \"there is no window 7\""
+        );
+    }
+
     pub(super) async fn run(
         any: AnyWindowHandle,
         ws: WeakEntity<Workspace>,
@@ -6280,6 +6541,7 @@ mod smoke {
         .await;
         println!("smoke: zoom showed the focused pane alone, and unzoom brought all four back");
         pane_keys(any, &ws, cx).await;
+        prefix_tabs(any, &ws, &daemon, cx).await;
         palette_commands(any, &ws, cx).await;
         contributions(any, &ws, &daemon, cx).await;
         find_in_pane(any, &ws, cx).await;
@@ -7937,6 +8199,18 @@ mod tests {
         assert_eq!(size_wait(SIZE_RETRIES + 2), SIZE_CHECK * 4);
         assert_eq!(size_wait(SIZE_RETRIES + 5), SIZE_CHECK_MAX);
         assert_eq!(size_wait(u32::MAX), SIZE_CHECK_MAX);
+    }
+
+    #[test]
+    fn a_tab_s_number_is_tmux_s_with_one_session_and_its_place_with_several() {
+        // One session: what tmux's prefix and a digit select there.
+        assert_eq!(tab_numbers(&[0, 1, 3], false), [0, 1, 3]);
+        // Several: each session counts from its own first window, so the
+        // strip counts on from the first tab and no number is there twice.
+        assert_eq!(tab_numbers(&[0, 1, 0, 0, 4], true), [0, 1, 2, 3, 4]);
+        // tmux's `base-index 1`.
+        assert_eq!(tab_numbers(&[1, 2, 1], true), [1, 2, 3]);
+        assert_eq!(tab_numbers(&[], true), [0u32; 0]);
     }
 
     #[test]

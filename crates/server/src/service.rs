@@ -1085,6 +1085,18 @@ impl api::Service for DaemonService {
                 })
                 .collect(),
             root: o.root,
+            windows: o
+                .windows
+                .into_iter()
+                .map(|(key, to)| api::WindowKey {
+                    key,
+                    to: match to {
+                        tmux_backend::ops::WindowKey::Index(n) => n.to_string(),
+                        tmux_backend::ops::WindowKey::Next => "next".into(),
+                        tmux_backend::ops::WindowKey::Previous => "previous".into(),
+                    },
+                })
+                .collect(),
         })
     }
 
