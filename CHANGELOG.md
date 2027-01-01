@@ -30,6 +30,18 @@ benchmarks, and the release process that do not change what Dreamer does.
   bound to anything else still runs its binding. With one session
   nothing changes. `tmux.key_options` lists these keys as `windows`
   (API 1.100) (#940).
+- tmux's prefix does in an app pane what it does in a terminal pane. A
+  binding that asks (prefix `,` to rename the window, `x` to close the
+  pane, `:` for a tmux command) is now asked at the bottom of the app
+  pane and answered there, also when the answer is typed without a
+  pause; before, the question was dropped and nothing happened. What
+  tmux says about a key, why a menu or a chooser is not drawn, and why
+  a key could not be sent now show in the app pane, and prefix `[` and
+  `=` say that an app pane has neither copy mode nor the buffer list.
+  The app's focused input gets none of these keys. The prefix twice
+  gives the app one prefix key, as it gives a program or a page one.
+  [input.md](docs/input.md#where-the-prefix-is-not-taken) lists where
+  the prefix is not taken, and why (#942).
 
 ## 0.32.0 (2026-12-30)
 

@@ -804,7 +804,11 @@ capabilities = ["messages.publish"]
 type = "form"
 source = "none"
 submit = "send"
-fields = [{ name = "name", kind = "text" }, { name = "note", kind = "text" }]
+fields = [
+  { name = "name", kind = "text" },
+  { name = "note", kind = "text" },
+  { name = "loud", kind = "toggle" },
+]
 
 [commands.send]
 key = "Enter"
@@ -812,22 +816,42 @@ method = "messages.publish"
 params = { topic = "smoke.form", payload = "${form.name}" }
 "#;
 
-/// A native app pane: click focuses it, typing and an IME commit go into
-/// the focused field, Dreamer's shortcuts still work, Paste and a middle
-/// click type into the focused field, Copy takes the field, and the
-/// prefix and an arrow move focus to the terminal and back.
-async fn app_pane(
-    any: AnyWindowHandle,
-    ws: &WeakEntity<Workspace>,
-    daemon: &[String],
-    cx: &mut AsyncApp,
-) {
-    let (socket, session) = read(any, ws, cx, |w, _| Some((w.socket.clone(), w.session?)))
-        .flatten()
-        .unwrap_or_else(|| fail("no session for the app pane"));
-    let dir = std::env::temp_dir().join(format!("dreamer-smoke-form-{}", std::process::id()));
-    let manifest = dir.join("app.toml");
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&manifest, FORM)) {
+/// A table whose own command is bound to tmux's default prefix key.
+const KEYS: &str = r#"schema_version = 1
+id = "smoke.keys"
+version = "0.1.0"
+title = "Smoke keys"
+capabilities = ["tmux.topology", "messages.publish"]
+
+[data.windows]
+method = "tmux.topology"
+path = "windows"
+
+[view]
+type = "table"
+source = "windows"
+row_key = "id"
+columns = ["id", "name"]
+
+[commands.mark]
+key = "Ctrl-b"
+method = "messages.publish"
+params = { topic = "smoke.keys", payload = "mark" }
+"#;
+
+/// Launch the app package written as `manifest` in a new directory, as
+/// the registered app `id` in `session`, holding `grant`: its pane and
+/// the directory.
+fn launch_app(
+    socket: std::path::PathBuf,
+    session: u32,
+    id: &'static str,
+    manifest: &str,
+    grant: api::Grant,
+) -> (u32, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("dreamer-{id}-{}", std::process::id()));
+    let file = dir.join("app.toml");
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, manifest)) {
         fail(&format!("could not write the app package: {e}"));
     }
     let termapp = std::env::current_exe()
@@ -835,10 +859,7 @@ async fn app_pane(
         .and_then(|e| Some(e.parent()?.join("dreamer-termapp")))
         .filter(|p| p.exists())
         .unwrap_or_else(|| fail("no dreamer-termapp beside dreamer (build it first)"));
-    let argv = vec![
-        termapp.display().to_string(),
-        manifest.display().to_string(),
-    ];
+    let argv = vec![termapp.display().to_string(), file.display().to_string()];
     let launched = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -850,8 +871,8 @@ async fn app_pane(
                 .map_err(|e| e.to_string())?;
             match c
                 .call(api::Request::AppsLaunch(api::LaunchApp {
-                    app_id: "smoke.form".into(),
-                    grant: Some(api::Grant::default()),
+                    app_id: id.into(),
+                    grant: Some(grant),
                     argv,
                     session,
                     ..api::LaunchApp::default()
@@ -866,7 +887,32 @@ async fn app_pane(
     })
     .join()
     .unwrap_or_else(|_| Err("the launch thread panicked".into()));
-    let pane = launched.unwrap_or_else(|e| fail(&format!("could not launch the form app: {e}")));
+    let pane = launched.unwrap_or_else(|e| fail(&format!("could not launch the app {id}: {e}")));
+    (pane, dir)
+}
+
+/// A native app pane: click focuses it, typing and an IME commit go into
+/// the focused field, Dreamer's shortcuts still work, Paste and a middle
+/// click type into the focused field, Copy takes the field, and the
+/// prefix and an arrow move focus to the terminal and back. With the
+/// field focused, tmux's prefix is tmux's as in a terminal pane
+/// ([`app_prefix`]).
+async fn app_pane(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    daemon: &[String],
+    cx: &mut AsyncApp,
+) {
+    let (socket, session) = read(any, ws, cx, |w, _| Some((w.socket.clone(), w.session?)))
+        .flatten()
+        .unwrap_or_else(|| fail("no session for the app pane"));
+    let (pane, dir) = launch_app(
+        socket.clone(),
+        session,
+        "smoke.form",
+        FORM,
+        api::Grant::default(),
+    );
     // Beside the terminal pane, in the window shown.
     tmux(
         daemon,
@@ -1040,6 +1086,299 @@ async fn app_pane(
     )
     .await;
     println!("smoke: app pane: the prefix and an arrow moved focus to the terminal pane and back");
+    app_prefix(any, ws, daemon, cx, pane).await;
     tmux(daemon, &["kill-pane", "-t", &format!("%{pane}")]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// tmux's prefix in the app pane `pane`, whose second field has the keys
+/// and holds `pasted words+MID`: the key after the prefix runs tmux's
+/// binding and is never typed into the field; a binding that asks is
+/// asked in the pane and answered there; what tmux says about a key shows
+/// in the pane; and the prefix twice gives the app one Ctrl-b, which runs
+/// the form's `mark` command.
+async fn app_prefix(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    daemon: &[String],
+    cx: &mut AsyncApp,
+    pane: u32,
+) {
+    const FIELD: &str = "pasted words+MID";
+    fn panel<'a>(
+        w: &'a Workspace,
+        cx: &'a gpui::App,
+        pane: u32,
+    ) -> Option<&'a crate::panel::AppPanel> {
+        match w.panes.get(&pane)? {
+            PaneView::App { view, .. } => Some(view.read(cx)),
+            PaneView::Terminal(_) | PaneView::Web { .. } => None,
+        }
+    }
+    // The app as the desktop shows it: its fields, and its status line.
+    let field = move |w: &Workspace, cx: &gpui::App| {
+        panel(w, cx, pane)?
+            .shown
+            .as_ref()
+            .map(|a| a.form[1].clone())
+    };
+    let asking = move |w: &Workspace, cx: &gpui::App| {
+        panel(w, cx, pane)?
+            .ask
+            .as_ref()
+            .map(crate::prefix::Ask::shown)
+    };
+    let notice = move |w: &Workspace, cx: &gpui::App| panel(w, cx, pane)?.notice.clone();
+    let name = |daemon: &[String]| {
+        let target = format!("%{pane}");
+        tmux_output(
+            daemon,
+            &["display-message", "-p", "-t", &target, "#{window_name}"],
+        )
+        .trim()
+        .to_owned()
+    };
+
+    // A key after the prefix: tmux zooms the pane and unzooms it, and the
+    // field does not get the `z`.
+    press(any, cx, &["ctrl-b", "z"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the app pane zoomed by the prefix and z",
+        move |w, _| w.zoomed() && w.focused == Some(pane),
+    )
+    .await;
+    press(any, cx, &["ctrl-b", "z"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the app pane unzoomed by the prefix and z",
+        move |w, cx| {
+            !w.zoomed() && w.focused == Some(pane) && field(w, cx).as_deref() == Some(FIELD)
+        },
+    )
+    .await;
+
+    // A binding that asks: the question shows in the app pane, starting
+    // from the window's name, and the keys answer it.
+    let before = name(daemon);
+    press(any, cx, &["ctrl-b", ","]);
+    let want = format!("(rename-window) {before}\u{2588}");
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the rename prompt in the app pane",
+        move |w, cx| asking(w, cx).as_deref() == Some(want.as_str()),
+    )
+    .await;
+    press(any, cx, &["escape"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the app pane's prompt closed by Escape",
+        move |w, cx| asking(w, cx).is_none(),
+    )
+    .await;
+    if name(daemon) != before {
+        fail("Escape in the app pane's rename prompt renamed the window");
+    }
+    // Typed without a pause, before the question is back from tmux.
+    press(
+        any,
+        cx,
+        &["ctrl-b", ",", "ctrl-u", "f", "o", "r", "m", "s", "enter"],
+    );
+    let d = daemon.to_vec();
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the window renamed from the app pane",
+        move |w, cx| name(&d) == "forms" && asking(w, cx).is_none(),
+    )
+    .await;
+    if read(any, ws, cx, field).flatten().as_deref() != Some(FIELD) {
+        fail("the answer to tmux's question was typed into the app's field");
+    }
+    tmux(
+        daemon,
+        &["rename-window", "-t", &format!("%{pane}"), &before],
+    );
+    println!(
+        "smoke: app pane: the prefix and z zoomed and unzoomed it, and the prefix and , asked in the pane and renamed the window; the focused field got none of those keys"
+    );
+
+    // What tmux says about a key shows in the pane: its answer to a
+    // command, why a menu does nothing, and that there is no copy mode.
+    press(any, cx, &["ctrl-b", ":"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "tmux's command prompt in the app pane",
+        move |w, cx| asking(w, cx).as_deref() == Some(":\u{2588}"),
+    )
+    .await;
+    let mut keys: Vec<&'static str> = "display-message"
+        .chars()
+        .map(|c| match c {
+            '-' => "-",
+            c => &*Box::leak(c.to_string().into_boxed_str()),
+        })
+        .collect();
+    keys.extend(["space", "h", "i", "enter"]);
+    press(any, cx, &keys);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "tmux's message as a notice in the app pane",
+        move |w, cx| notice(w, cx).as_deref() == Some("hi"),
+    )
+    .await;
+    press(any, cx, &["ctrl-b", "<"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "a notice for a menu binding in the app pane",
+        move |w, cx| notice(w, cx).is_some_and(|n| n.contains("a tmux menu")),
+    )
+    .await;
+    press(any, cx, &["ctrl-b", "["]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "a notice that an app pane has no copy mode",
+        move |w, cx| notice(w, cx).is_some_and(|n| n.contains("no copy mode")),
+    )
+    .await;
+    if read(any, ws, cx, field).flatten().as_deref() != Some(FIELD) {
+        fail("a key typed at tmux reached the app's field");
+    }
+    println!(
+        "smoke: app pane: the prefix and : ran a command and showed tmux's answer; a menu binding and copy mode said why they do nothing"
+    );
+
+    // The prefix twice: tmux's own binding for it (`send-prefix`) types
+    // one prefix key into the pane, and the app gets it as its Ctrl-b. A
+    // form takes no such key, so this is a table beside it whose own
+    // command is bound to Ctrl-b.
+    let (socket, session) = read(any, ws, cx, |w, _| Some((w.socket.clone(), w.session?)))
+        .flatten()
+        .unwrap_or_else(|| fail("no session for the second app pane"));
+    // Its rows are tmux's windows, which its grant lets it read.
+    let grant = api::Grant {
+        methods: vec!["tmux.topology".into(), "messages.publish".into()],
+        all_panes: true,
+        ..api::Grant::default()
+    };
+    let (keys, dir) = launch_app(socket, session, "smoke.keys", KEYS, grant);
+    tmux(
+        daemon,
+        &[
+            "join-pane",
+            "-d",
+            "-v",
+            "-s",
+            &format!("%{keys}"),
+            "-t",
+            &format!("%{pane}"),
+        ],
+    );
+    let status = move |w: &Workspace, cx: &gpui::App| {
+        let shown = panel(w, cx, keys)?.shown.as_ref()?;
+        (shown.link == app_model::Link::Live).then(|| shown.status.clone().unwrap_or_default())
+    };
+    wait_long(
+        any,
+        ws,
+        cx,
+        "the table drawn natively in its pane",
+        Duration::from_secs(20),
+        move |w, cx| status(w, cx).is_some(),
+    )
+    .await;
+    tmux(daemon, &["select-pane", "-t", &format!("%{keys}")]);
+    wait_for(any, ws, cx, "the table's pane focused", move |w, _| {
+        w.focused == Some(keys)
+    })
+    .await;
+    if read(any, ws, cx, status)
+        .flatten()
+        .is_some_and(|s| s.starts_with("mark"))
+    {
+        fail("the app ran its Ctrl-b command before the prefix was pressed twice");
+    }
+    press(any, cx, &["ctrl-b", "ctrl-b"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the app's Ctrl-b command run by the prefix pressed twice",
+        move |w, cx| status(w, cx).is_some_and(|s| s.starts_with("mark")),
+    )
+    .await;
+    println!(
+        "smoke: app pane: the prefix twice gave an app one Ctrl-b, which ran the command it binds to that key"
+    );
+    tmux(daemon, &["select-pane", "-t", &format!("%{pane}")]);
+    tmux(daemon, &["kill-pane", "-t", &format!("%{keys}")]);
+    let _ = std::fs::remove_dir_all(&dir);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the form's pane focused again, the table's closed",
+        move |w, _| w.focused == Some(pane) && !w.panes.contains_key(&keys),
+    )
+    .await;
+    if read(any, ws, cx, field).flatten().as_deref() != Some(FIELD) {
+        fail("the form's field changed while another app had the keys");
+    }
+
+    // The same with no input focused: on the form's toggle, which a key
+    // would flip or leave.
+    let toggle = move |w: &Workspace, cx: &gpui::App| {
+        panel(w, cx, pane)?
+            .shown
+            .as_ref()
+            .map(|a| (a.focus, a.form[2].clone()))
+    };
+    press(any, cx, &["tab"]);
+    wait_for(any, ws, cx, "the form's toggle focused", move |w, cx| {
+        toggle(w, cx).is_some_and(|(focus, _)| focus == 2)
+    })
+    .await;
+    let unflipped = read(any, ws, cx, toggle).flatten();
+    press(any, cx, &["ctrl-b", "z"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the app pane zoomed by the prefix and z, its toggle focused",
+        move |w, _| w.zoomed() && w.focused == Some(pane),
+    )
+    .await;
+    press(any, cx, &["ctrl-b", "z"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the app pane unzoomed by the prefix and z, its toggle focused",
+        move |w, _| !w.zoomed() && w.focused == Some(pane),
+    )
+    .await;
+    if read(any, ws, cx, toggle).flatten() != unflipped {
+        fail("a key after the prefix reached the app's toggle");
+    }
+    println!(
+        "smoke: app pane: with a toggle focused in place of an input, the prefix and z zoomed and unzoomed the pane"
+    );
 }

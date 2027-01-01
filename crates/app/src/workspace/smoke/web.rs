@@ -25,7 +25,9 @@
 //! page (the isolated tmux has tmux's default, Ctrl+B): the prefix alone
 //! and a pause, and its label lists what the next key can do; the prefix
 //! and `z` zoom and unzoom the page's pane, the page sees neither key, the prefix
-//! twice gives the page one Ctrl+B, and the prefix and an arrow focus the
+//! twice gives the page one Ctrl+B, the prefix and `z` work the same with
+//! the page's own focus in a frame's field, on a canvas, and in an
+//! editable element, and the prefix and an arrow focus the
 //! pane beside it. Each passed check is a `smoke: web prefix:` line. A
 //! window that is not the key window cannot be typed into or clicked:
 //! exit 5.
@@ -1466,19 +1468,21 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
 }
 
 /// What [`prefix`] checks, for the lines of a backend it cannot run on.
-const PREFIX_CHECKS: [&str; 5] = [
+const PREFIX_CHECKS: [&str; 6] = [
     "the prefix label of a web pane lists what the next key can do after a pause",
     "tmux's prefix and z from inside the page zoom and unzoom its pane",
     "the key after the prefix does not reach the page",
     "the prefix twice gives the page one prefix key",
+    "tmux's prefix works with the page's focus in a frame, on a canvas, and in an editable element",
     "tmux's prefix and an arrow from inside the page focus the next pane",
 ];
 
 /// tmux's prefix while the page has the keys (the isolated tmux has
 /// tmux's default, C-b): the prefix and `z` zoom and unzoom the page's
 /// pane, the page has the keys again after each and saw neither key, the
-/// prefix twice gives the page one C-b, and the prefix and the arrow
-/// toward the shell pane `shell` focus it. `typed` is what the page's
+/// prefix twice gives the page one C-b, the prefix and `z` do the same
+/// wherever the page's own focus is ([`prefix_wherever`]), and the prefix
+/// and the arrow toward the shell pane `shell` focus it. `typed` is what the page's
 /// field holds, and the field has the page's focus, so a key that reached
 /// the page would have changed it. Ends with the page focused again.
 async fn prefix(
@@ -1629,6 +1633,7 @@ async fn prefix(
         "smoke: web prefix: {} twice gave the page one {}",
         PREFIX.name, PREFIX.name
     );
+    prefix_wherever(any, ws, cx, pane, seen).await;
 
     // An arrow: tmux selects the pane on that side, and focus follows.
     let toward = read(any, ws, cx, |w, _| {
@@ -1679,6 +1684,126 @@ async fn prefix(
         move |w, cx| page_focus(w, cx, pane, true),
     )
     .await;
+}
+
+/// tmux's prefix wherever the page's own focus is: in the field of a
+/// frame, on a canvas that takes keys, and in an editable element. In
+/// each, the prefix and `z` zoom the pane and unzoom it, and neither key
+/// reaches the page: `seen` (the page's record of its `keydown` events,
+/// the frame's among them) still reads one C-b, and nothing was typed.
+/// Ends with the page's focus in its field `a` again.
+async fn prefix_wherever(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+    seen: &str,
+) {
+    // A frame with a field, a canvas, and an editable element, below the
+    // page's own content. The frame's keys are recorded with the page's.
+    let made = eval(
+        any,
+        ws,
+        cx,
+        pane,
+        "(() => { \
+           const f = document.createElement('iframe'); f.id = 'fr'; \
+           f.onload = () => { \
+             f.contentWindow.addEventListener('keydown', e => \
+               window.dreamerKeys.push('frame ' + (e.ctrlKey ? 'C-' : '') + e.keyCode), true); \
+             window.dreamerFrame = 'loaded'; \
+           }; \
+           f.srcdoc = '<input id=i>'; \
+           const c = document.createElement('canvas'); c.id = 'cv'; c.tabIndex = 0; \
+           const e = document.createElement('div'); e.id = 'ed'; e.contentEditable = 'true'; \
+           document.body.append(f, c, e); \
+           return 'made'; \
+         })()",
+    )
+    .await;
+    if made.as_ref().and_then(serde_json::Value::as_str) != Some("made") {
+        fail(&format!(
+            "the page did not make a frame, a canvas, and an editable element: {made:?}"
+        ));
+    }
+    if let Err(e) = wait_value(any, ws, cx, pane, "window.dreamerFrame || ''", "loaded").await {
+        fail(&format!("the page's frame did not load: {e}"));
+    }
+    let awaited = move |w: &Workspace, cx: &gpui::App| {
+        w.panes
+            .get(&pane)
+            .and_then(PaneView::web_pane)
+            .is_some_and(|p| p.read(cx).prefixed)
+    };
+    // Where the page's focus is: the element, and inside a frame the
+    // frame's own focused element.
+    let focused = "(a => a.id + (a.contentDocument ? ' ' + a.contentDocument.activeElement.id : ''))\
+                   (document.activeElement)";
+    for (what, focus, want) in [
+        (
+            "a frame's field",
+            "(f => { f.contentWindow.focus(); f.contentDocument.getElementById('i').focus(); })\
+             (document.getElementById('fr'))",
+            "fr i",
+        ),
+        ("a canvas", "document.getElementById('cv').focus()", "cv"),
+        (
+            "an editable element",
+            "document.getElementById('ed').focus()",
+            "ed",
+        ),
+    ] {
+        let _ = eval(any, ws, cx, pane, focus).await;
+        if let Err(e) = wait_value(any, ws, cx, pane, focused, want).await {
+            fail(&format!("the page's focus in {what}: {e}"));
+        }
+        press(any, ws, cx, pane, &[PREFIX, KEY_Z]).unwrap_or_else(|e| fail(&e));
+        wait_long(
+            any,
+            ws,
+            cx,
+            &format!("the web pane zoomed by tmux's prefix and z, the page's focus in {what}"),
+            TEN,
+            move |w, cx| w.zoomed() && !awaited(w, cx) && page_focus(w, cx, pane, true),
+        )
+        .await;
+        press(any, ws, cx, pane, &[PREFIX, KEY_Z]).unwrap_or_else(|e| fail(&e));
+        wait_long(
+            any,
+            ws,
+            cx,
+            &format!("the web pane unzoomed by tmux's prefix and z, the page's focus in {what}"),
+            TEN,
+            move |w, cx| !w.zoomed() && !awaited(w, cx) && page_focus(w, cx, pane, true),
+        )
+        .await;
+        // The page's focus is where it was, and it saw neither key.
+        if let Err(e) = wait_value(any, ws, cx, pane, focused, want).await {
+            fail(&format!(
+                "the page's focus in {what} after tmux's prefix: {e}"
+            ));
+        }
+        if let Err(e) = wait_value(any, ws, cx, pane, seen, "C-66").await {
+            fail(&format!(
+                "a key after the prefix reached the page, its focus in {what}: {e}"
+            ));
+        }
+    }
+    let typed = "document.getElementById('fr').contentDocument.getElementById('i').value + '|' + \
+                 document.getElementById('ed').textContent";
+    if let Err(e) = wait_value(any, ws, cx, pane, typed, "|").await {
+        fail(&format!(
+            "a key after the prefix was typed into the frame's field or the editable element: {e}"
+        ));
+    }
+    let _ = eval(any, ws, cx, pane, "document.getElementById('a').focus()").await;
+    if let Err(e) = wait_value(any, ws, cx, pane, focused, "a").await {
+        fail(&format!("the page's focus back in its field: {e}"));
+    }
+    println!(
+        "smoke: web prefix: {} and z zoomed and unzoomed the pane with the page's focus in a frame's field, on a canvas, and in an editable element",
+        PREFIX.name
+    );
 }
 
 /// Another tab while the page has the keys: the hidden page gives them

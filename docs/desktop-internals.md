@@ -281,7 +281,17 @@ decides what it does.
   and closing the palette leaves it focused; Tab moves to the second
   field; Paste and a middle click type into it; Copy takes the field to
   the clipboard and tmux's newest buffer; tmux's prefix and Left move
-  focus to the terminal pane, and the prefix and Right back.
+  focus to the terminal pane, and the prefix and Right back. Then, with
+  the field still focused: the prefix and `z` zoom and unzoom the pane;
+  the prefix and `,` asks for the window's name in the app pane, Escape
+  leaves it, and a name typed without a pause renames the window; the
+  prefix and `:` runs a tmux command and its answer shows in the pane;
+  a menu binding and prefix `[` say why they do nothing; and in a
+  second app beside it, a table whose own command is bound to Ctrl-b,
+  the prefix twice runs that command. The field holds the same
+  text after all of it. Last, with the form's toggle focused in place
+  of an input, the prefix and `z` zoom and unzoom the pane and the
+  toggle is not flipped.
 - **Web pane:** not checked: copy and paste in a page is Chromium's own,
   on the system clipboard, which a check never touches. The [web pane
   check](#web-pane-check) checks only that Cmd+A is Chromium's select
@@ -369,9 +379,11 @@ configuration directories:
   the keys again; the prefix and `z` without a pause unzoom it; the
   prefix twice gives the page one Ctrl+B, the only key the page saw of
   all those (its `keydown` events are recorded, and its field is
-  unchanged); and the prefix and the arrow toward the shell pane focus
-  that pane. Each passed check is a `smoke: web prefix:` line, and the
-  gate wants all five;
+  unchanged); the prefix and `z` zoom and unzoom the pane the same way
+  with the page's own focus in the field of a frame, on a canvas, and
+  in an editable element, none of which gets a key; and the prefix and
+  the arrow toward the shell pane focus that pane. Each passed check is
+  a `smoke: web prefix:` line, and the gate wants all six;
 - then an [app page](web-panes.md#app-pages): the example web app
   (`examples/apps/panes-web`), granted `tmux.topology`, opens beside the
   shell pane. Its page lists the panes through the bridge, and a call
