@@ -3551,6 +3551,10 @@
         "root": {
           "repeated": true,
           "type": "string"
+        },
+        "windows": {
+          "repeated": true,
+          "type": "WindowKey"
         }
       }
     },
@@ -6796,6 +6800,18 @@
         }
       }
     },
+    "WindowKey": {
+      "fields": {
+        "key": {
+          "repeated": false,
+          "type": "string"
+        },
+        "to": {
+          "repeated": false,
+          "type": "string"
+        }
+      }
+    },
     "ZoomPane": {
       "fields": {
         "pane": {
@@ -7232,5 +7248,5 @@
       }
     }
   },
-  "version": "1.99"
+  "version": "1.100"
 }

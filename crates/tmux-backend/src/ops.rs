@@ -1056,6 +1056,24 @@ pub struct KeyOptions {
     /// place. Mouse keys and `Any` are left out. tmux's defaults bind
     /// none.
     pub root: Vec<String>,
+    /// The keys of the prefix table whose whole binding selects a window
+    /// of the session, in the table's order: each key as tmux names it,
+    /// and which window (see [`WindowKey`]).
+    pub windows: Vec<(String, WindowKey)>,
+}
+
+/// The window a key of the prefix table selects, when that is all its
+/// binding does. A client that lists the windows of several sessions
+/// together numbers them along its list, and answers these keys from the
+/// list: tmux counts a session's windows only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowKey {
+    /// `select-window -t :=N` (tmux's `0` to `9`), or `-t :N`.
+    Index(u32),
+    /// `next-window`.
+    Next,
+    /// `previous-window`.
+    Previous,
 }
 
 fn show_global(name: &'static str, window: bool) -> TmuxCommand {
@@ -1097,6 +1115,12 @@ pub async fn key_options(conn: &Connection) -> Result<KeyOptions, CommandError> 
             Some((key, everyday(&command)?))
         })
         .collect();
+    let windows = keys()
+        .filter_map(|l| {
+            let (key, command) = bound(&l)?;
+            Some((key, window_key(&command)?))
+        })
+        .collect();
     let root = default_table_keys(conn).await;
     Ok(KeyOptions {
         prefix: line(0),
@@ -1106,6 +1130,7 @@ pub async fn key_options(conn: &Connection) -> Result<KeyOptions, CommandError> 
         asking,
         everyday,
         root,
+        windows,
     })
 }
 
@@ -1522,6 +1547,28 @@ fn everyday(command: &[String]) -> Option<&'static str> {
     }
 }
 
+/// The window a bound command selects, when the binding is that one
+/// command and nothing else: `select-window -t :=N` or `-t :N` with a
+/// number, `next-window`, or `previous-window`. A binding with other
+/// flags (`next-window -a`) or of several commands is not one: tmux runs
+/// it as it is.
+fn window_key(command: &[String]) -> Option<WindowKey> {
+    match command {
+        [name, flag, target] if name == "select-window" && flag == "-t" => {
+            let n = target
+                .strip_prefix(":=")
+                .or_else(|| target.strip_prefix(':'))?;
+            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| n.parse().ok())
+                .flatten()
+                .map(WindowKey::Index)
+        }
+        [name] if name == "next-window" => Some(WindowKey::Next),
+        [name] if name == "previous-window" => Some(WindowKey::Previous),
+        _ => None,
+    }
+}
+
 /// How long a binding may take before it is taken to be waiting for
 /// something only a person at an ordinary client could give it.
 const BINDING_WAIT: Duration = Duration::from_secs(3);
@@ -1913,7 +1960,9 @@ async fn type_prefix_key(
 
 #[cfg(test)]
 mod prefix_tests {
-    use super::{Binding, Prompt, PromptKind, binding, bound, everyday, words};
+    use super::{
+        Binding, Prompt, PromptKind, WindowKey, binding, bound, everyday, window_key, words,
+    };
 
     #[test]
     fn a_binding_line_is_split_as_tmux_writes_it() {
@@ -2086,6 +2135,54 @@ mod prefix_tests {
         ] {
             let (_, command) = bound(line).expect("a binding");
             assert_eq!(everyday(&command), want, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_key_that_only_selects_a_window_is_named_by_the_window() {
+        for (line, want) in [
+            (
+                "bind-key    -T prefix 0       select-window -t :=0",
+                Some(WindowKey::Index(0)),
+            ),
+            (
+                "bind-key    -T prefix 9       select-window -t :=9",
+                Some(WindowKey::Index(9)),
+            ),
+            (
+                "bind-key    -T prefix F1      select-window -t :12",
+                Some(WindowKey::Index(12)),
+            ),
+            (
+                "bind-key    -T prefix n       next-window",
+                Some(WindowKey::Next),
+            ),
+            (
+                "bind-key    -T prefix p       previous-window",
+                Some(WindowKey::Previous),
+            ),
+            // The next window with an alert, the last one, a window by
+            // name or of another session, and a binding that does more:
+            // tmux runs those as they are.
+            ("bind-key    -T prefix M-n     next-window -a", None),
+            ("bind-key    -T prefix l       last-window", None),
+            (
+                "bind-key    -T prefix 1       select-window -t :=logs",
+                None,
+            ),
+            ("bind-key    -T prefix 1       select-window -t :+", None),
+            (
+                "bind-key    -T prefix 1       select-window -t work:1",
+                None,
+            ),
+            (
+                r"bind-key    -T prefix 1       select-window -t :=1 \; resize-pane -Z",
+                None,
+            ),
+            ("bind-key    -T prefix 1       select-pane -t :.1", None),
+        ] {
+            let (_, command) = bound(line).expect("a binding");
+            assert_eq!(window_key(&command), want, "{line}");
         }
     }
 }
