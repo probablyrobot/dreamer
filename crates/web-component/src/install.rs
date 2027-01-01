@@ -443,7 +443,10 @@ fn download(url: &str, to: &Path, progress: &mut dyn FnMut(Step)) -> Result<(), 
             Err(e) => return Err(download_failed(url, &e.to_string())),
         }
     };
-    if !status.success() {
+    // curl's word is not enough: with `--retry`, macOS 27.3.1's curl
+    // (8.14.1) reports a `file://` address it could not open, writes
+    // nothing, and still exits 0. A download that left no file failed.
+    if !status.success() || !to.is_file() {
         let mut err = String::new();
         if let Some(mut s) = child.stderr.take() {
             let _ = s.read_to_string(&mut err);
