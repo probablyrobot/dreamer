@@ -17,6 +17,10 @@ benchmarks, and the release process that do not change what Dreamer does.
   install went on and failed on the missing file with `No such file or
   directory`. A download that left no file is now a failed download,
   and says where the archive was looked for and what to set (#941).
+  So is one that left an empty file, fewer bytes than the address said
+  it has, an archive that does not match its checksum, or a checksum
+  that did not come: each stops the install with the address and where
+  else to get Dreamer Web (#946).
 
 ## 0.32.0 (2026-12-30)
 
