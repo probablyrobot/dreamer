@@ -138,6 +138,22 @@ impl PaneView {
         }
     }
 
+    /// What tmux said about a key typed in this pane, while it shows.
+    fn said(&self, cx: &gpui::App) -> Option<String> {
+        let of_page = |p: &Entity<crate::web::WebPane>| p.read(cx).said.clone();
+        match self {
+            PaneView::Terminal(s) => s.read(cx).said.clone(),
+            PaneView::Web { view, .. } => of_page(view),
+            PaneView::App { view, .. } => {
+                let panel = view.read(cx);
+                panel
+                    .notice
+                    .clone()
+                    .or_else(|| panel.pages().iter().find_map(of_page))
+            }
+        }
+    }
+
     /// Close tmux's question in this pane unanswered, as Escape does.
     fn drop_question(&self, cx: &mut gpui::App) {
         let close = |p: &Entity<crate::web::WebPane>, cx: &mut gpui::App| {
@@ -3575,6 +3591,30 @@ impl Workspace {
         Some((text, crate::prefix::asks_at_top(&self.via)))
     }
 
+    /// What tmux said about a key (the answer of a command typed at
+    /// prefix `:`, why a key did nothing), while it shows: tmux says it in
+    /// its status line, so the window does, in the place of
+    /// [`Workspace::question`], whichever pane the key was typed in.
+    pub(crate) fn said(&self, cx: &gpui::App) -> Option<String> {
+        let of = |id: &u32| self.panes.get(id)?.said(cx);
+        self.focused
+            .as_ref()
+            .and_then(of)
+            .or_else(|| self.panes.keys().find_map(of))
+            .or_else(|| self.tmux_said.as_ref().map(|(said, _)| said.clone()))
+    }
+
+    /// The line the window shows in tmux's place, where tmux has its
+    /// status line: its question, or else what it said. The text, whether
+    /// it is at the top, and whether it is a question.
+    pub(crate) fn tmux_line(&self, cx: &gpui::App) -> Option<(String, bool, bool)> {
+        let top = crate::prefix::asks_at_top(&self.via);
+        match self.question(cx) {
+            Some((text, top)) => Some((text, top, true)),
+            None => self.said(cx).map(|text| (text, top, false)),
+        }
+    }
+
     /// The number beside each tab of the strip, in the strip's order: a
     /// session, one of its windows, and the number. With one session it
     /// is the window's tmux number; with several, the tab's place in the
@@ -4046,15 +4086,6 @@ impl Render for Workspace {
                     .text_color(c(t.warning))
                     .child(s)
             }))
-            // What tmux showed over a pane until its view mode ended.
-            .children(self.tmux_said.as_ref().map(|(said, _)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .px_2()
-                    .text_color(c(t.muted))
-                    .child(said.clone())
-            }))
             // A daemon from another version of Dreamer, still running.
             .children(server_age(&self.topology.age(), &t, entity.clone()))
             // An agent's action waiting for an answer.
@@ -4085,9 +4116,10 @@ impl Render for Workspace {
                             .child(format!("dreamer.yaml not applied: {short}"))
                     }),
             );
-        // tmux's question for a key, across a strip of the window.
-        let asked = self.question(cx);
-        let question = |text: &str, height: f32| {
+        // tmux's question for a key, or what it said about one, across
+        // a strip of the window.
+        let asked = self.tmux_line(cx);
+        let question = |text: &str, asking: bool, height: f32| {
             div()
                 .id("tmux-question")
                 .font_family(UI_FONT)
@@ -4100,7 +4132,7 @@ impl Render for Workspace {
                 .bg(c(t.background))
                 .border_color(c(t.divider))
                 .text_size(px(12.0))
-                .text_color(c(t.text))
+                .text_color(c(if asking { t.text } else { t.muted }))
                 .overflow_hidden()
                 .child(text.to_owned())
         };
@@ -4811,8 +4843,8 @@ impl Render for Workspace {
             .children(match &asked {
                 // tmux's question, where tmux has its status line at the
                 // top: across the strip there, shown or not.
-                Some((text, true)) => Some(
-                    question(text, TAB_STRIP)
+                Some((text, true, asking)) => Some(
+                    question(text, *asking, TAB_STRIP)
                         .pl(px(if bare { 0.0 } else { TITLE_BUTTONS } + 8.0))
                         .border_b_1()
                         .into_any_element(),
@@ -4845,7 +4877,7 @@ impl Render for Workspace {
             // what there is. tmux's question takes its place while it is
             // asked, as tmux's prompt takes its status line's.
             .child(match &asked {
-                Some((text, false)) => question(text, WINDOW_STRIP)
+                Some((text, false, asking)) => question(text, *asking, WINDOW_STRIP)
                     .pl_2()
                     .border_t_1()
                     .into_any_element(),

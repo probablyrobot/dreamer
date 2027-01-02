@@ -270,8 +270,14 @@ decides what it does.
   for the window's name across the bottom of the window; Escape leaves
   the name as it was; with the server's `status-position` set to `top`
   the same question shows at the top of the window; and a name typed
-  without a pause renames the window. The question is read from the
-  window, which draws it, not from the pane.
+  without a pause renames the window; and the answer of a command
+  typed at prefix `:` shows in the same line. The question is read
+  from the window, which draws it, not from the pane. With the app pane
+  beside the terminal pane, the screen is captured while each of the
+  two asks, and while the window shows tmux's answer
+  (`question-app-pane.png`, `question-terminal-pane.png`,
+  `said-app-pane.png` in `target/gate/clipboard`, macOS only), for
+  whoever looks: the check does not read them.
 - **tmux's key tables:** a key the check binds without a prefix, typed
   in the middle of a command line, runs its binding while the line
   reaches the shell whole and in order; a key that enters a mode shows

@@ -434,6 +434,8 @@ pub(crate) struct WebPane {
     pub(crate) prefixed: bool,
     /// tmux's question for a prefix binding (prefix `x`, prefix `,`).
     pub(crate) ask: Option<crate::prefix::Ask>,
+    /// What tmux said about a key typed here, for the window to show.
+    pub(crate) said: Option<String>,
     /// The page has the keys exactly while the pane has Dreamer's focus,
     /// and the prefix layer does not await a key.
     _focus: [Subscription; 2],
@@ -577,6 +579,7 @@ impl WebPane {
             views: 0,
             prefixed: false,
             ask: None,
+            said: None,
             _focus,
         }
     }
@@ -939,9 +942,9 @@ impl WebPane {
             return false;
         }
         match key.text() {
-            Some('[') => self.status(NO_COPY_MODE.into(), cx),
+            Some('[') => self.tmux_says(NO_COPY_MODE.into(), cx),
             Some(']') => self.paste_tmux_buffer(via, cx),
-            Some('=') => self.status("tmux's buffers are listed in a terminal pane".into(), cx),
+            Some('=') => self.tmux_says("tmux's buffers are listed in a terminal pane".into(), cx),
             // A key that selects a window, where the strip shows the
             // windows of several sessions: the tab with that number.
             _ if crate::workspace::prefix_tab(window, cx, &key) => {}
@@ -1018,7 +1021,7 @@ impl WebPane {
                     self.ask = None;
                     self.keys_back(window);
                 }
-                return self.status(format!("tmux key not sent: {e}"), cx);
+                return self.tmux_says(format!("tmux key not sent: {e}"), cx);
             }
         };
         if let Some(q) = &r.prompt {
@@ -1051,21 +1054,21 @@ impl WebPane {
             cx.notify();
         }
         if let Some(what) = r.unsupported {
-            self.status(
+            self.tmux_says(
                 format!("prefix {name} makes {what}, which Dreamer does not draw"),
                 cx,
             );
         } else if r.mode_cancelled.as_deref() == Some("copy-mode") {
-            self.status(NO_COPY_MODE.into(), cx);
+            self.tmux_says(NO_COPY_MODE.into(), cx);
         } else if let Some(mode) = r.mode_cancelled {
-            self.status(
+            self.tmux_says(
                 format!("tmux opened {mode}, which Dreamer does not draw; it was closed"),
                 cx,
             );
         } else if let Some(m) = r.message.as_deref().map(prefix::said)
             && !m.is_empty()
         {
-            self.status(m, cx);
+            self.tmux_says(m, cx);
         }
     }
 
@@ -1567,6 +1570,26 @@ impl WebPane {
         #[cfg(not(feature = "web"))]
         let _ = window;
         cx.notify();
+    }
+
+    /// What tmux said about a key typed here, or why the key did nothing
+    /// on tmux, for four seconds. The window shows it, where tmux has its
+    /// status line (`Workspace::tmux_line`).
+    fn tmux_says(&mut self, text: String, cx: &mut Context<Self>) {
+        self.said = Some(text.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(4))
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                if p.said.as_deref() == Some(text.as_str()) {
+                    p.said = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Show `line` in the pane's status for a few seconds.

@@ -152,7 +152,8 @@ windows (`c`, `n`, `p`, `l`, `0` to `9`), the panes (`"`, `%`, `o`, `;`,
 `z`, `!`, `{`, `}`, the arrows), the layouts (Space, `E`, Alt-1 to Alt-7),
 and resizing (Ctrl and Alt with the arrows). What tmux says about a
 binding, such as the answer of prefix `i` or of a command typed at
-prefix `:`, shows as a notice at the bottom of the pane; so does the
+prefix `:`, shows for four seconds in the window's line where the
+question was ([below](#where-tmuxs-question-is-asked)); so does the
 reason a typed command was refused.
 
 - **Which prefix:** `prefix` and `prefix2`, read from tmux with
@@ -230,10 +231,11 @@ as for a click on the tab.
   binding on tmux as before, and so do prefix `l` (the last window of
   the session), prefix `'` (a window by its tmux number, asked), and
   prefix Alt-n and Alt-p.
-- **No such tab:** the strip says `there is no window N` at its right
-  for four seconds, in every kind of pane, and nothing moves. With one
-  session tmux says it (`can't find window: N`), as a notice in the
-  pane.
+- **No such tab:** the window says `there is no window N` for four
+  seconds, where it shows what tmux says
+  ([below](#where-tmuxs-question-is-asked)), in every kind of pane, and
+  nothing moves. With one session tmux says it
+  (`can't find window: N`), in the same place.
 - **Counting from 1:** the strip counts on from the first tab's tmux
   number, so with tmux's `base-index 1` the tabs are 1, 2, 3 and digit
   0 has no tab.
@@ -345,8 +347,8 @@ pane, so the keys you move around with keep working inside a page:
 - **A binding that asks** (prefix `x`, `&`, `,`, `:`) is asked
   [by the window](#where-tmuxs-question-is-asked) and answered as from
   a terminal pane; the page has the keys again once it is answered or
-  cancelled. What tmux says about a binding shows in the pane's strip
-  for a few seconds.
+  cancelled. What tmux says about a binding shows in the same place
+  for four seconds.
 - **The prefix twice** gives the page one prefix key, as tmux's
   `send-prefix` (`C-b C-b`) gives a program one. A page that uses the
   same key (Ctrl-B is bold in many editors) gets it that way.
@@ -399,6 +401,12 @@ when it is answered or cancelled.
   that pane. When the keys leave that pane before the question is
   answered (a click in another pane, another tab, `select-pane` from
   another client) the question is over, unanswered, as after Escape.
+- **What tmux says is there too.** The answer of a command typed at
+  prefix `:`, an error of tmux's for a key, and why a key did nothing
+  (a menu Dreamer does not draw, a mode that was closed again, a key
+  that could not be sent) show in the same line for four seconds, in
+  muted text, as tmux shows its messages in its status line. A
+  question comes first.
 - **A host that does not say** (its daemon is older than API 1.101) is
   asked at the bottom.
 
@@ -418,8 +426,8 @@ a composer.
   typed before the question is back from the daemon answer it in
   order, so prefix `,` and a name typed without a pause renames the
   window. The app gets none of them.
-- **What tmux says** about a key shows at the bottom left of the pane
-  for four seconds: the answer of a command typed at prefix `:`, why a
+- **What tmux says** about a key shows in the window's same place for
+  four seconds: the answer of a command typed at prefix `:`, why a
   menu or a chooser is not drawn, and why a key could not be sent.
 - **The prefix twice** gives the app one prefix key. tmux's own binding
   for it (`send-prefix`) types the key into the pane, and the app's
