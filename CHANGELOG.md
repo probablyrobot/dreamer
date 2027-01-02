@@ -17,6 +17,10 @@ benchmarks, and the release process that do not change what Dreamer does.
   install went on and failed on the missing file with `No such file or
   directory`. A download that left no file is now a failed download,
   and says where the archive was looked for and what to set (#941).
+  So is one that left an empty file, fewer bytes than the address said
+  it has, an archive that does not match its checksum, or a checksum
+  that did not come: each stops the install with the address and where
+  else to get Dreamer Web (#946).
 - tmux's prefix and a digit shows the tab that has that number in the
   window strip. With the windows of several sessions in the strip the
   tabs are numbered along it, while tmux counts each session's windows
