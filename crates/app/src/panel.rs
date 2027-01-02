@@ -97,6 +97,11 @@ pub(crate) struct AppPanel {
     scrolled_to: HashMap<String, Option<String>>,
     /// tmux's prefix was pressed in this app pane: the next key is tmux's.
     pub(crate) prefixed: bool,
+    /// tmux's question for a key's binding, asked in the pane.
+    pub(crate) ask: Option<crate::prefix::Ask>,
+    /// What tmux said about a key, or why a key did nothing, for a few
+    /// seconds.
+    pub(crate) notice: Option<String>,
     /// Lines selected with the mouse, in one node of the tree; and whether
     /// the button is still down.
     pub(crate) lines: Option<LineSel>,
@@ -272,6 +277,8 @@ impl AppPanel {
             scrolls: HashMap::new(),
             scrolled_to: HashMap::new(),
             prefixed: false,
+            ask: None,
+            notice: None,
             lines: None,
             dragging: false,
             wheel: 0.0,
@@ -373,6 +380,8 @@ impl AppPanel {
             scrolls: HashMap::new(),
             scrolled_to: HashMap::new(),
             prefixed: false,
+            ask: None,
+            notice: None,
             lines: None,
             dragging: false,
             wheel: 0.0,
@@ -760,22 +769,38 @@ impl AppPanel {
 
     /// tmux's prefix in an app pane, as in a terminal pane: the key after
     /// it runs tmux's binding for it (prefix and an arrow selects the
-    /// next pane), and `]` pastes tmux's newest buffer into the focused
-    /// input. A key the server binds without a prefix, and the keys of a
-    /// mode such a key entered, are tmux's here too. True when the key
-    /// was the layer's.
+    /// next pane), asked first here if it asks, and `]` pastes tmux's
+    /// newest buffer into the focused input. The prefix again goes to
+    /// tmux as any key does, whose `send-prefix` types it into the pane,
+    /// where the app's host reads it as the app's key. A key the server
+    /// binds without a prefix, and the keys of a mode such a key entered,
+    /// are tmux's here too. True when the key was the layer's.
     fn tmux_key(&mut self, ev: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) -> bool {
-        use crate::prefix::{self, Turn};
-        let (Some((pane, _)), Some(_)) = (self.pane.as_ref(), crate::TMUX_BUFFERS.get()) else {
+        use crate::prefix::{self, Answer, Ask, Turn};
+        if self.pane.is_none() || crate::TMUX_BUFFERS.get().is_none() {
             return false;
-        };
+        }
         let Some(key) = crate::tmux_keys::from_keystroke(&ev.keystroke) else {
             return false;
         };
-        let (via, pane) = (self.via.clone(), *pane);
+        let via = self.via.clone();
         // A key typed before this one is at tmux: this one waits for its
         // answer, and is given to the window again then.
         if prefix::hold(&via, window, &ev.keystroke) {
+            return true;
+        }
+        // A question of tmux's is open: the keys answer it.
+        if let Some(ask) = self.ask.as_mut() {
+            match ask.key(&key) {
+                Answer::Stay => {}
+                Answer::Close => self.ask = None,
+                Answer::Send(answer) => {
+                    if let Some(ask) = self.ask.take() {
+                        self.typed_key(ask.key, ask.table, Some(answer), None, cx);
+                    }
+                }
+            }
+            cx.notify();
             return true;
         }
         let (table, press) = if self.prefixed {
@@ -800,29 +825,150 @@ impl AppPanel {
             }
         };
         cx.notify();
-        if table.is_none() && key.text() == Some(']') {
-            self.paste_tmux_buffer(cx);
-            return true;
+        if table.is_none() {
+            match key.text() {
+                Some(']') => {
+                    self.paste_tmux_buffer(cx);
+                    return true;
+                }
+                Some('[') => {
+                    self.show_notice(NO_COPY_MODE.into(), cx);
+                    return true;
+                }
+                Some('=') => {
+                    self.show_notice("tmux's buffers are listed in a terminal pane".into(), cx);
+                    return true;
+                }
+                _ => {}
+            }
+            // A key that selects a window, where the strip shows the
+            // windows of several sessions: the tab with that number.
+            if crate::workspace::prefix_tab(window, cx, &key) {
+                return true;
+            }
+            // A key known to ask takes the keys that follow at once,
+            // before the question itself is here.
+            if prefix::asks(&via, &key) {
+                self.ask = Some(Ask::coming(key.tmux_name()));
+            }
         }
-        // A key that selects a window, where the strip shows the windows
-        // of several sessions: the tab with that number, not tmux's.
-        if table.is_none() && crate::workspace::prefix_tab(window, cx, &key) {
-            return true;
-        }
-        // A mode tmux opens (copy mode, a chooser) is closed by the
-        // daemon: an app pane has no terminal to show it in. A binding
-        // that asks is not asked here.
+        self.typed_key(key.tmux_name(), table, None, press, cx);
+        true
+    }
+
+    /// Type the key `name` on tmux, after the prefix or looked up in the
+    /// key table `table` names, so its binding runs on this pane. A
+    /// binding that asks first is asked here in tmux's place (`answer` is
+    /// what was answered), and what tmux says about the key shows as a
+    /// notice, as in a terminal pane. `press` is the key press it was:
+    /// one tmux finds unbound is the app's after all.
+    fn typed_key(
+        &mut self,
+        name: String,
+        table: Option<(String, bool)>,
+        answer: Option<String>,
+        press: Option<((gpui::AnyWindowHandle, gpui::Keystroke), replica::keys::Key)>,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::prefix::{self, Answer, Ask};
+        let Some((pane, _)) = self.pane else {
+            return;
+        };
+        let via = self.via.clone();
+        // How a notice names the key.
+        let typed = match &table {
+            None => format!("prefix {name}"),
+            Some(_) => name.clone(),
+        };
         prefix::type_key(
             cx,
             &via,
             pane,
-            key.tmux_name(),
-            table,
-            None,
+            name.clone(),
+            table.clone(),
+            answer,
             press,
-            |_, _, _| {},
+            move |p, r, cx| {
+                // A question that was expected and is no longer wanted
+                // (Escape) is dropped; one that was expected and did not
+                // come leaves nothing open.
+                let expected = p
+                    .ask
+                    .as_ref()
+                    .is_some_and(|a| a.waiting.is_some() && a.key == name);
+                let r = match r {
+                    Ok(r) => r,
+                    Err(e) => {
+                        if expected {
+                            p.ask = None;
+                        }
+                        return p.show_notice(format!("tmux key not sent: {e}"), cx);
+                    }
+                };
+                if let Some(q) = &r.prompt {
+                    let answer = match p.ask.as_mut() {
+                        Some(a) if expected => a.arrived(q),
+                        _ => {
+                            let mut ask = Ask::new(name.clone(), q);
+                            ask.table = table.clone();
+                            p.ask = Some(ask);
+                            Answer::Stay
+                        }
+                    };
+                    match answer {
+                        Answer::Stay => {}
+                        Answer::Close => p.ask = None,
+                        Answer::Send(answer) => {
+                            p.ask = None;
+                            p.typed_key(name, table, Some(answer), None, cx);
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
+                if expected {
+                    p.ask = None;
+                    cx.notify();
+                }
+                if let Some(what) = r.unsupported {
+                    p.show_notice(
+                        format!("{typed} makes {what}, which Dreamer does not draw"),
+                        cx,
+                    );
+                } else if r.mode_cancelled.as_deref() == Some("copy-mode") {
+                    // tmux's copy mode (prefix PageUp, say) was closed
+                    // again by the daemon.
+                    p.show_notice(NO_COPY_MODE.into(), cx);
+                } else if let Some(mode) = r.mode_cancelled {
+                    p.show_notice(
+                        format!("tmux opened {mode}, which Dreamer does not draw; it was closed"),
+                        cx,
+                    );
+                } else if let Some(m) = r.message.as_deref().map(prefix::said)
+                    && !m.is_empty()
+                {
+                    p.show_notice(m, cx);
+                }
+            },
         );
-        true
+    }
+
+    /// A short message at the bottom of the pane for four seconds.
+    fn show_notice(&mut self, text: String, cx: &mut Context<Self>) {
+        self.notice = Some(text.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(4))
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                if p.notice.as_deref() == Some(text.as_str()) {
+                    p.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// A left press on line `i` of node `node`: the start of a mouse
@@ -891,6 +1037,9 @@ impl AppPanel {
     }
 }
 
+/// What the prefix and `[` say in an app pane.
+const NO_COPY_MODE: &str = "An app pane has no copy mode; select in it with the mouse";
+
 /// The height of a drawn line, for turning trackpad pixels into rows.
 const LINE_HEIGHT: f32 = 16.0;
 
@@ -943,7 +1092,7 @@ impl EntityInputHandler for AppPanel {
         // The key after tmux's prefix is never typed into the app, nor
         // are a mode's; while a key is at tmux, text waits its turn.
         let tmuxs = self.pane.is_some() && crate::prefix::takes_text(&self.via, window, text);
-        if !self.prefixed && !tmuxs {
+        if !self.prefixed && self.ask.is_none() && !tmuxs {
             self.lines = None;
             self.typed(text);
         }
@@ -1524,6 +1673,24 @@ impl AppPanel {
                 .max_w_full()
                 .child(label)
         });
+        // tmux's question for a key, or what it said about one, at the
+        // bottom left as in a terminal pane.
+        let said = match (&self.ask, &self.notice) {
+            (Some(ask), _) => Some(
+                div()
+                    .bg(c(t.accent))
+                    .text_color(c(t.background))
+                    .child(ask.shown()),
+            ),
+            (None, Some(notice)) => Some(
+                div()
+                    .bg(c(t.danger_surface))
+                    .text_color(c(t.danger_text))
+                    .child(notice.clone()),
+            ),
+            (None, None) => None,
+        }
+        .map(|d| d.absolute().bottom_0().left_0().px_1().max_w_full());
         let root = div()
             .id("app-panel")
             .relative()
@@ -1547,6 +1714,7 @@ impl AppPanel {
                 cx.listener(|p, _: &MouseUpEvent, _, cx| p.mouse_up(cx)),
             )
             .children(preedit)
+            .children(said)
             .children(prefix)
             // Registers the platform text input (IME) each frame.
             .child(
@@ -1704,6 +1872,8 @@ impl AppPanel {
             scrolls: HashMap::new(),
             scrolled_to: HashMap::new(),
             prefixed: false,
+            ask: None,
+            notice: None,
             lines: None,
             dragging: false,
             wheel: 0.0,

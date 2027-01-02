@@ -244,10 +244,11 @@ What differs in a Dreamer window, scheme by scheme:
 - **`pain-control`** binds keys after the prefix only. Prefix `<` and
   `>` move the window left and right and repeat; they replace tmux's
   own bindings of those keys, which open menus Dreamer does not draw.
-- **In an app pane** a binding that asks is not asked, and **in a web
-  pane** the page has the keys: the prefix and one key after it work
-  there, a key bound without a prefix is the page's, a repeating key
-  acts once, and a mode is not entered from a page.
+- **In a web pane** the page has the keys: the prefix and one key
+  after it work there, a key bound without a prefix is the page's, a
+  repeating key acts once, and a mode is not entered from a page.
+  [Where the prefix is not taken](input.md#where-the-prefix-is-not-taken)
+  lists the rest.
 
 Prefix `[`, `]` and `=` stay Dreamer's own in a Dreamer window whatever
 the scheme binds there. `tmux.key_tables: false`

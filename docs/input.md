@@ -187,8 +187,9 @@ reason a typed command was refused.
   the window; none of it reaches the program.
 - **Windows by number:** the prefix and a digit shows the tab that has
   that number in the strip ([below](#windows-by-number)).
-- **In an app pane,** the prefix works for keys that need nothing more.
-  A binding that asks is not asked there; use a terminal pane.
+- **In an app pane,** the prefix works as in a terminal pane: a
+  binding that asks is asked in the pane, and what tmux says shows
+  there ([below](#in-an-app-pane)).
 - **In a web pane,** the prefix works while the page has the keys
   ([below](#in-a-web-pane)).
 - **A binding that never finishes** (one that waits for something only a
@@ -295,7 +296,7 @@ bar's.
   typed in that moment is typed on the pane tmux made active.
 - **Questions:** a binding of the root table or of a mode that asks
   (`command-prompt`, `confirm-before`) is asked in the pane as one after
-  the prefix is. A binding that opens tmux's copy mode opens Dreamer's.
+  the prefix is, in a terminal pane and in an app pane. A binding that opens tmux's copy mode opens Dreamer's.
 - **The prefix comes first:** in a mode, the prefix starts the prefix
   layer and ends the mode, as in tmux.
 - **One keyboard:** the mode belongs to the tmux server, for this
@@ -323,8 +324,6 @@ What is not followed:
   bound without a prefix is the page's, a repeating key acts once, and
   a mode is not entered from a page. A mode ends when a web pane takes
   the focus.
-- **In an app pane** a binding that asks is not asked, as after the
-  prefix.
 - **tmux's status line** is not drawn, so a configuration that shows the
   keys of a mode there shows them only in a plain tmux client. The
   mode's name in the pane is what a Dreamer window shows.
@@ -373,6 +372,61 @@ Where it works:
 - **Linux, X11:** not while the page has the keys. The page's own
   window takes them from the X server, as it does Dreamer's shortcuts
   (#907). The prefix works again once another pane has the focus.
+
+### In an app pane
+
+An app pane the desktop draws
+([desktop.md](desktop.md#app-panes)) takes the prefix as a terminal
+pane does, whatever has the app's own focus: a table, a form's field,
+a composer.
+
+- **The prefix and a key** runs tmux's binding for it on the app's
+  pane. The app gets neither key, and a focused input is not typed
+  into.
+- **A binding that asks** (prefix `,`, `:`, `x`, `&`) is asked at the
+  bottom left of the pane and answered as in a terminal pane. Keys
+  typed before the question is back from the daemon answer it in
+  order, so prefix `,` and a name typed without a pause renames the
+  window. The app gets none of them.
+- **What tmux says** about a key shows at the bottom left of the pane
+  for four seconds: the answer of a command typed at prefix `:`, why a
+  menu or a chooser is not drawn, and why a key could not be sent.
+- **The prefix twice** gives the app one prefix key. tmux's own binding
+  for it (`send-prefix`) types the key into the pane, and the app's
+  host reads it there as it reads a key typed in a plain tmux client.
+  An app that uses the same key (Ctrl-b as a command's key) gets it
+  that way. If you bound the prefix after the prefix to something
+  else, that runs instead, as in a terminal pane.
+- **Prefix `]`** pastes tmux's newest buffer into the focused input.
+- **Prefix `[` and prefix `=`** do nothing in an app pane, and a notice
+  says so: an app pane has no history for copy mode to move through,
+  and the buffer list is drawn only in a terminal pane. Select an
+  app's lines with the mouse. A binding that opens tmux's copy mode
+  (prefix PageUp) says the same.
+- **A page in an app pane**
+  ([App pages](web-panes.md#app-pages)) has the keys while it is
+  focused, and then the [web pane's layer](#in-a-web-pane) is the one
+  that takes the prefix.
+
+### Where the prefix is not taken
+
+The prefix is Dreamer's in every kind of pane: a terminal, a harness, an
+app, a web page. What is left:
+
+| Where | What happens | Why |
+| --- | --- | --- |
+| A page has the keys, on macOS, and the prefix is a key pressed without Control (a backtick, say) | The page gets the key | The window is offered a key before the page only when Control or Command is held; any other key goes to the page as typing does. Click another pane first, or use a prefix with Control |
+| A page has the keys, on Linux under X11 | The page gets every key | The page's own window takes the keys from the X server, as it takes Dreamer's shortcuts (#907). It works on Wayland |
+| `web.tmux_prefix: false` | Pages get the prefix | Your setting ([settings.md](settings.md#tmuxs-prefix-in-web-panes)), for a page that needs the key more than you need tmux there |
+| An input method is composing in a terminal pane or an app pane (marked text shows) | The key goes to the input method first; one it does not use is the prefix | A composition may use any key. Commit or cancel it, and the prefix is yours again |
+| One of Dreamer's own fields has the keys: the palette, the find bar, a name being edited in the strip | The field gets the key | It is a text field, and what is typed there is its own. Escape leaves the field |
+| The window shows a host that is not connected yet | No key is taken | The prefix is the host's own, read from its tmux once the host answers |
+
+A program, a page, or an app that uses the prefix key itself is not a
+reason to give the key up: the prefix twice sends it one prefix key, in
+every kind of pane, as tmux's `send-prefix` does for a program in a
+plain tmux client. Ctrl-b is bold in many editors and moves the caret
+back in a text field; both get it from Ctrl-b Ctrl-b.
 
 ### The hint after the prefix
 
