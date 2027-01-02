@@ -52,6 +52,7 @@ const PALETTE_WIDTH: f32 = 460.0;
 /// for a pane whose program is a registered app host, the app drawn
 /// natively from the model its host publishes; or, for a web pane, the
 /// page Chromium draws over it.
+#[derive(Clone)]
 enum PaneView {
     Terminal(Entity<Shell>),
     App {
@@ -113,6 +114,73 @@ impl PaneView {
         match self {
             PaneView::Web { view, .. } => Some(view),
             PaneView::Terminal(_) | PaneView::App { .. } => None,
+        }
+    }
+
+    /// tmux's question for a key typed in this pane, as it reads now:
+    /// the pane holds it and answers it with the keys that follow, and
+    /// the window shows it ([`Workspace::question`]).
+    fn question(&self, cx: &gpui::App) -> Option<String> {
+        let of_page = |p: &Entity<crate::web::WebPane>| {
+            p.read(cx).ask.as_ref().map(crate::prefix::Ask::shown)
+        };
+        match self {
+            PaneView::Terminal(s) => s.read(cx).ask.as_ref().map(crate::prefix::Ask::shown),
+            PaneView::Web { view, .. } => of_page(view),
+            PaneView::App { view, .. } => {
+                let panel = view.read(cx);
+                panel
+                    .ask
+                    .as_ref()
+                    .map(crate::prefix::Ask::shown)
+                    .or_else(|| panel.pages().iter().find_map(of_page))
+            }
+        }
+    }
+
+    /// What tmux said about a key typed in this pane, while it shows.
+    fn said(&self, cx: &gpui::App) -> Option<String> {
+        let of_page = |p: &Entity<crate::web::WebPane>| p.read(cx).said.clone();
+        match self {
+            PaneView::Terminal(s) => s.read(cx).said.clone(),
+            PaneView::Web { view, .. } => of_page(view),
+            PaneView::App { view, .. } => {
+                let panel = view.read(cx);
+                panel
+                    .notice
+                    .clone()
+                    .or_else(|| panel.pages().iter().find_map(of_page))
+            }
+        }
+    }
+
+    /// Close tmux's question in this pane unanswered, as Escape does.
+    fn drop_question(&self, cx: &mut gpui::App) {
+        let close = |p: &Entity<crate::web::WebPane>, cx: &mut gpui::App| {
+            p.update(cx, |p, cx| {
+                if p.ask.take().is_some() {
+                    cx.notify();
+                }
+            });
+        };
+        match self {
+            PaneView::Terminal(s) => s.update(cx, |s, cx| {
+                if s.ask.take().is_some() {
+                    cx.notify();
+                }
+            }),
+            PaneView::Web { view, .. } => close(view, cx),
+            PaneView::App { view, .. } => {
+                let pages = view.update(cx, |p, cx| {
+                    if p.ask.take().is_some() {
+                        cx.notify();
+                    }
+                    p.pages()
+                });
+                for page in &pages {
+                    close(page, cx);
+                }
+            }
         }
     }
 
@@ -3132,6 +3200,13 @@ impl Workspace {
         for page in left.map(|v| v.pages(cx)).unwrap_or_default() {
             page.read(cx).release_focus();
         }
+        // A question of tmux's is answered by the pane that has the keys:
+        // one left open in the pane the keys leave is over, as tmux's own
+        // is when its client goes. Once that pane is done with what moved
+        // the focus.
+        if let Some(left) = left.filter(|v| v.question(cx).is_some()).cloned() {
+            cx.defer(move |cx| left.drop_question(cx));
+        }
         self.focused = pane;
         if let Some(p) = pane {
             self.recent.retain(|r| *r != p);
@@ -3496,6 +3571,48 @@ impl Workspace {
             out.extend(of.into_iter().map(|(_, id)| (s.id, id)));
         }
         out
+    }
+
+    /// tmux's question for a key whose binding asks first
+    /// (`command-prompt`, `confirm-before`), as it reads now, and whether
+    /// it shows at the top of the window. tmux asks in its status line,
+    /// which belongs to the window and not to a pane, so the window shows
+    /// the question in one place whichever pane had the keys: across the
+    /// strip at the bottom, in place of the tabs, or across the strip at
+    /// the top when the server's `status-position` is `top`. The pane
+    /// that had the keys answers it.
+    pub(crate) fn question(&self, cx: &gpui::App) -> Option<(String, bool)> {
+        let of = |id: &u32| self.panes.get(id)?.question(cx);
+        let text = self
+            .focused
+            .as_ref()
+            .and_then(of)
+            .or_else(|| self.panes.keys().find_map(of))?;
+        Some((text, crate::prefix::asks_at_top(&self.via)))
+    }
+
+    /// What tmux said about a key (the answer of a command typed at
+    /// prefix `:`, why a key did nothing), while it shows: tmux says it in
+    /// its status line, so the window does, in the place of
+    /// [`Workspace::question`], whichever pane the key was typed in.
+    pub(crate) fn said(&self, cx: &gpui::App) -> Option<String> {
+        let of = |id: &u32| self.panes.get(id)?.said(cx);
+        self.focused
+            .as_ref()
+            .and_then(of)
+            .or_else(|| self.panes.keys().find_map(of))
+            .or_else(|| self.tmux_said.as_ref().map(|(said, _)| said.clone()))
+    }
+
+    /// The line the window shows in tmux's place, where tmux has its
+    /// status line: its question, or else what it said. The text, whether
+    /// it is at the top, and whether it is a question.
+    pub(crate) fn tmux_line(&self, cx: &gpui::App) -> Option<(String, bool, bool)> {
+        let top = crate::prefix::asks_at_top(&self.via);
+        match self.question(cx) {
+            Some((text, top)) => Some((text, top, true)),
+            None => self.said(cx).map(|text| (text, top, false)),
+        }
     }
 
     /// The number beside each tab of the strip, in the strip's order: a
@@ -3969,15 +4086,6 @@ impl Render for Workspace {
                     .text_color(c(t.warning))
                     .child(s)
             }))
-            // What tmux showed over a pane until its view mode ended.
-            .children(self.tmux_said.as_ref().map(|(said, _)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .px_2()
-                    .text_color(c(t.muted))
-                    .child(said.clone())
-            }))
             // A daemon from another version of Dreamer, still running.
             .children(server_age(&self.topology.age(), &t, entity.clone()))
             // An agent's action waiting for an answer.
@@ -4008,6 +4116,26 @@ impl Render for Workspace {
                             .child(format!("dreamer.yaml not applied: {short}"))
                     }),
             );
+        // tmux's question for a key, or what it said about one, across
+        // a strip of the window.
+        let asked = self.tmux_line(cx);
+        let question = |text: &str, asking: bool, height: f32| {
+            div()
+                .id("tmux-question")
+                .font_family(UI_FONT)
+                .h(px(height))
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .pr_2()
+                .bg(c(t.background))
+                .border_color(c(t.divider))
+                .text_size(px(12.0))
+                .text_color(c(if asking { t.text } else { t.muted }))
+                .overflow_hidden()
+                .child(text.to_owned())
+        };
         let (place_line, _) = t.place(self.via.host());
         let windows = div()
             .id("window-strip")
@@ -4712,7 +4840,19 @@ impl Render for Workspace {
                     cx.notify();
                 }
             }))
-            .children(self.place_strip_shown().then_some(strip))
+            .children(match &asked {
+                // tmux's question, where tmux has its status line at the
+                // top: across the strip there, shown or not.
+                Some((text, true, asking)) => Some(
+                    question(text, *asking, TAB_STRIP)
+                        .pl(px(if bare { 0.0 } else { TITLE_BUTTONS } + 8.0))
+                        .border_b_1()
+                        .into_any_element(),
+                ),
+                _ => self
+                    .place_strip_shown()
+                    .then(|| strip.into_any_element()),
+            })
             .child(
                 div()
                     .flex()
@@ -4734,8 +4874,15 @@ impl Render for Workspace {
                     .children(self.panel.clone()),
             )
             // Always there, also with one window: where one is tells
-            // what there is.
-            .child(windows)
+            // what there is. tmux's question takes its place while it is
+            // asked, as tmux's prompt takes its status line's.
+            .child(match &asked {
+                Some((text, false, asking)) => question(text, *asking, WINDOW_STRIP)
+                    .pl_2()
+                    .border_t_1()
+                    .into_any_element(),
+                _ => windows.into_any_element(),
+            })
             .children((self.tmux_hint == Some(true)).then(|| {
                 div()
                     .flex()

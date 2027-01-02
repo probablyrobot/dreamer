@@ -168,6 +168,14 @@ pub(crate) fn is_prefix(via: &Via, key: &Key) -> bool {
 
 /// Whether the binding of `key` after the prefix asks a question first,
 /// as last read from tmux.
+/// Whether tmux has its status line at the top (`status-position top`):
+/// a binding's question is asked there, at the top of the window, and at
+/// the bottom otherwise. False until the server's options are read, and
+/// for a host whose daemon does not say.
+pub(crate) fn asks_at_top(via: &Via) -> bool {
+    with(via, |o| o.status_position == "top").unwrap_or(false)
+}
+
 pub(crate) fn asks(via: &Via, key: &Key) -> bool {
     with(via, |o| {
         o.asking
@@ -720,7 +728,9 @@ impl Chooser {
 }
 
 /// tmux's question for a prefix binding (`command-prompt`,
-/// `confirm-before`), asked in the pane in tmux's place.
+/// `confirm-before`), asked in tmux's place. The pane that had the keys
+/// holds it and answers it with the keys that follow; the window shows
+/// it, where tmux has its status line (`Workspace::question`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ask {
     /// The key after the prefix, as tmux names it.

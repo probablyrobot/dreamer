@@ -28,24 +28,36 @@ benchmarks, and the release process that do not change what Dreamer does.
   or to none (`can't find window: 1`). There the desktop now answers
   the key from the strip: the tab with that number is shown, whichever
   session it is in, prefix `n` and `p` go along the strip as Next Tab
-  and Previous Tab do, and a digit with no tab says so at the strip's
-  right. Only keys whose binding is tmux's own `select-window -t :=N`,
+  and Previous Tab do, and a digit with no tab says so in the
+  window's strip. Only keys whose binding is tmux's own `select-window -t :=N`,
   `next-window`, or `previous-window` are answered this way; a key
   bound to anything else still runs its binding. With one session
   nothing changes. `tmux.key_options` lists these keys as `windows`
   (API 1.100) (#940).
 - tmux's prefix does in an app pane what it does in a terminal pane. A
   binding that asks (prefix `,` to rename the window, `x` to close the
-  pane, `:` for a tmux command) is now asked at the bottom of the app
-  pane and answered there, also when the answer is typed without a
-  pause; before, the question was dropped and nothing happened. What
+  pane, `:` for a tmux command) is now asked and answered, also when
+  the answer is typed without a pause; before, the question was dropped and nothing happened. What
   tmux says about a key, why a menu or a chooser is not drawn, and why
-  a key could not be sent now show in the app pane, and prefix `[` and
+  a key could not be sent are now shown, and prefix `[` and
   `=` say that an app pane has neither copy mode nor the buffer list.
   The app's focused input gets none of these keys. The prefix twice
   gives the app one prefix key, as it gives a program or a page one.
   [input.md](docs/input.md#where-the-prefix-is-not-taken) lists where
   the prefix is not taken, and why (#942).
+- tmux's question for a key (prefix `:` for a command, `,` and `$` to
+  rename, `.`, `f`, the confirmations of `x` and `&`) is asked by the
+  window, where tmux asks it: across the strip at the bottom in place
+  of the tabs, or across the strip at the top when the server's
+  `status-position` is `top`. It was drawn inside the pane that had the
+  keys, in a different place for a terminal, a web page, and an app.
+  It is now the same place from every kind of pane. The keys are the
+  question's until it is answered or cancelled, and it is over when
+  the keys leave the pane it was asked from. What tmux says about a
+  key (the answer of a command typed at prefix `:`, why a key did
+  nothing) shows in the same line for four seconds, and no longer in
+  the pane or at the strip's right. `tmux.key_options` gives
+  `status_position` (API 1.101) (#947).
 
 ## 0.32.0 (2026-12-30)
 

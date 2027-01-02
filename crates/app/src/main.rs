@@ -177,6 +177,8 @@ pub(crate) struct Shell {
     link: Option<replica::feed::Link>,
     /// A short message shown over the grid (a refused link).
     notice: Option<String>,
+    /// What tmux said about a key typed here, for the window to show.
+    said: Option<String>,
     /// The window title last set, and when the last bell flashed.
     title: String,
     flash: Option<std::time::Instant>,
@@ -234,6 +236,7 @@ impl Shell {
             pointer_at: None,
             link: None,
             notice: None,
+            said: None,
             title: String::new(),
             flash: None,
             grid: None,
@@ -838,12 +841,12 @@ impl Shell {
                         cx.notify();
                     }
                     if let Some(what) = r.unsupported {
-                        s.show_notice(
+                        s.tmux_says(
                             format!("{typed} makes {what}, which Dreamer does not draw"),
                             cx,
                         );
                     } else if let Some(mode) = r.mode_cancelled {
-                        s.show_notice(
+                        s.tmux_says(
                             format!(
                                 "tmux opened {mode}, which Dreamer does not draw; it was closed"
                             ),
@@ -852,17 +855,37 @@ impl Shell {
                     } else if let Some(m) = r.message.as_deref().map(prefix::said)
                         && !m.is_empty()
                     {
-                        s.show_notice(m, cx);
+                        s.tmux_says(m, cx);
                     }
                 }
                 Err(e) => {
                     if s.ask.as_ref().is_some_and(|a| a.waiting.is_some()) {
                         s.ask = None;
                     }
-                    s.show_notice(format!("tmux key not sent: {e}"), cx)
+                    s.tmux_says(format!("tmux key not sent: {e}"), cx)
                 }
             },
         );
+    }
+
+    /// What tmux said about a key typed here, or why the key did nothing
+    /// on tmux, for four seconds. The window shows it, where tmux has its
+    /// status line (`Workspace::tmux_line`).
+    fn tmux_says(&mut self, text: String, cx: &mut Context<Self>) {
+        self.said = Some(text.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(4))
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                if p.said.as_deref() == Some(text.as_str()) {
+                    p.said = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// A short message at the bottom of the pane for four seconds.
@@ -1111,15 +1134,6 @@ impl Shell {
             if let Some(text) = cm.prompt().or_else(|| cm.message().map(str::to_owned)) {
                 out.push(div().absolute().bottom_0().left_0().child(label(text)));
             }
-        }
-        if let Some(ask) = &self.ask {
-            out.push(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .child(label(ask.shown())),
-            );
         }
         if let Some(ch) = &self.chooser {
             let rows = ch.buffers.iter().enumerate().map(|(i, b)| {

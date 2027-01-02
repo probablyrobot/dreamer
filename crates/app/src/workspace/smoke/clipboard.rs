@@ -482,9 +482,13 @@ async fn prefix_prompt(
         .trim()
         .to_owned()
     };
+    // The question is the window's: at the bottom, where tmux has its
+    // status line, while the pane that had the keys answers it.
     let asking = |w: &Workspace, cx: &gpui::App| {
-        w.pane_shell(0)
-            .and_then(|s| s.read(cx).ask.as_ref().map(|a| a.shown()))
+        let held = w.pane_shell(0).is_some_and(|s| s.read(cx).ask.is_some());
+        w.question(cx)
+            .filter(|(_, top)| held && !top)
+            .map(|(text, _)| text)
     };
     let before = name(daemon);
     // prefix , asks for the window's name, starting from the one it has.
@@ -507,6 +511,36 @@ async fn prefix_prompt(
     if name(daemon) != before {
         fail("Escape in the rename prompt renamed the window");
     }
+    // With tmux's status line at the top, the question is at the top.
+    tmux(daemon, &["set-option", "-g", "status-position", "top"]);
+    let _ = read(any, ws, cx, |w, cx| crate::prefix::refresh(cx, &w.via));
+    wait_for(any, ws, cx, "tmux's status-position read as top", |w, _| {
+        crate::prefix::asks_at_top(&w.via)
+    })
+    .await;
+    press(any, cx, &["ctrl-b", ","]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the rename prompt at the window's top",
+        move |w, cx| {
+            w.question(cx)
+                .is_some_and(|(text, top)| top && text.starts_with("(rename-window) "))
+        },
+    )
+    .await;
+    press(any, cx, &["escape"]);
+    tmux(daemon, &["set-option", "-g", "status-position", "bottom"]);
+    let _ = read(any, ws, cx, |w, cx| crate::prefix::refresh(cx, &w.via));
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the prompt closed and tmux's status-position read as bottom",
+        |w, cx| w.question(cx).is_none() && !crate::prefix::asks_at_top(&w.via),
+    )
+    .await;
     press(
         any,
         cx,
@@ -536,20 +570,20 @@ async fn prefix_prompt(
         .collect();
     keys.extend(["space", "h", "i", "enter"]);
     press(any, cx, &keys);
-    wait_for(any, ws, cx, "tmux's message as a notice", move |w, cx| {
-        w.pane_shell(0)
-            .is_some_and(|s| s.read(cx).notice.as_deref() == Some("hi"))
-    })
+    // tmux says it in its status line; the window does, in the same
+    // place as the question.
+    wait_for(
+        any,
+        ws,
+        cx,
+        "tmux's message in the window's line",
+        move |w, cx| w.tmux_line(cx) == Some(("hi".into(), false, false)),
+    )
     .await;
     // A menu is tmux's own drawing: the pane says so and nothing waits.
     press(any, cx, &["ctrl-b", "<"]);
     wait_for(any, ws, cx, "a notice for a menu binding", move |w, cx| {
-        w.pane_shell(0).is_some_and(|s| {
-            s.read(cx)
-                .notice
-                .as_deref()
-                .is_some_and(|n| n.contains("a tmux menu"))
-        })
+        w.said(cx).is_some_and(|n| n.contains("a tmux menu"))
     })
     .await;
     tmux(daemon, &["rename-window", "-t", "%0", &before]);
@@ -815,6 +849,42 @@ key = "Enter"
 method = "messages.publish"
 params = { topic = "smoke.form", payload = "${form.name}" }
 "#;
+
+/// Capture the screen as `NAME.png` in `gate/clipboard` beside the
+/// build's own directory, for whoever looks: where the window draws
+/// tmux's question is not something its state says. On macOS only, and a
+/// capture that cannot be taken fails nothing.
+async fn shot(cx: &mut AsyncApp, name: &'static str) {
+    let Some(dir) = std::env::current_exe().ok().and_then(|exe| {
+        let target = exe.parent()?.parent()?;
+        Some(target.join("gate").join("clipboard"))
+    }) else {
+        return;
+    };
+    // Drawn first.
+    cx.background_executor()
+        .timer(Duration::from_millis(300))
+        .await;
+    let taken = cx
+        .background_executor()
+        .spawn(async move {
+            let path = dir.join(format!("{name}.png"));
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::remove_file(&path);
+            if cfg!(target_os = "macos") {
+                let _ = std::process::Command::new("screencapture")
+                    .arg("-x")
+                    .arg(&path)
+                    .output();
+            }
+            path.is_file().then_some(path)
+        })
+        .await;
+    match taken {
+        Some(path) => println!("smoke: screen captured to {}", path.display()),
+        None => println!("smoke: screen not captured ({name})"),
+    }
+}
 
 /// A table whose own command is bound to tmux's default prefix key.
 const KEYS: &str = r#"schema_version = 1
@@ -1122,13 +1192,18 @@ async fn app_prefix(
             .as_ref()
             .map(|a| a.form[1].clone())
     };
+    // The question is the window's, at the bottom as from a terminal
+    // pane, while the app pane that had the keys answers it.
     let asking = move |w: &Workspace, cx: &gpui::App| {
-        panel(w, cx, pane)?
-            .ask
-            .as_ref()
-            .map(crate::prefix::Ask::shown)
+        panel(w, cx, pane)?.ask.as_ref()?;
+        w.question(cx).filter(|(_, top)| !top).map(|(text, _)| text)
     };
-    let notice = move |w: &Workspace, cx: &gpui::App| panel(w, cx, pane)?.notice.clone();
+    // What tmux said about a key typed in the app pane, as the window
+    // shows it.
+    let notice = move |w: &Workspace, cx: &gpui::App| {
+        panel(w, cx, pane)?.notice.as_ref()?;
+        w.said(cx)
+    };
     let name = |daemon: &[String]| {
         let target = format!("%{pane}");
         tmux_output(
@@ -1187,6 +1262,61 @@ async fn app_prefix(
     if name(daemon) != before {
         fail("Escape in the app pane's rename prompt renamed the window");
     }
+    // The keys leaving the pane end its question, as Escape does.
+    press(any, cx, &["ctrl-b", ","]);
+    let want = format!("(rename-window) {before}\u{2588}");
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the rename prompt again, before the keys leave the pane",
+        move |w, cx| asking(w, cx).as_deref() == Some(want.as_str()),
+    )
+    .await;
+    // As it is drawn, asked from the app pane, for whoever looks.
+    shot(cx, "question-app-pane").await;
+    tmux(daemon, &["select-pane", "-t", "%0"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the question over once another pane has the keys",
+        move |w, cx| w.focused == Some(0) && w.question(cx).is_none(),
+    )
+    .await;
+    // The same question from the terminal pane beside it, in the same
+    // place.
+    press(any, cx, &["ctrl-b", ","]);
+    let want = format!("(rename-window) {before}\u{2588}");
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the rename prompt asked from the terminal pane beside the app",
+        move |w, cx| {
+            w.pane_shell(0).is_some_and(|s| s.read(cx).ask.is_some())
+                && w.question(cx) == Some((want.clone(), false))
+        },
+    )
+    .await;
+    shot(cx, "question-terminal-pane").await;
+    press(any, cx, &["escape"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the terminal pane's question closed",
+        |w, cx| w.question(cx).is_none(),
+    )
+    .await;
+    tmux(daemon, &["select-pane", "-t", &format!("%{pane}")]);
+    wait_for(any, ws, cx, "the app pane focused again", move |w, cx| {
+        w.focused == Some(pane) && w.question(cx).is_none()
+    })
+    .await;
+    if name(daemon) != before {
+        fail("a question left unanswered renamed the window");
+    }
     // Typed without a pause, before the question is back from tmux.
     press(
         any,
@@ -1241,6 +1371,7 @@ async fn app_prefix(
         move |w, cx| notice(w, cx).as_deref() == Some("hi"),
     )
     .await;
+    shot(cx, "said-app-pane").await;
     press(any, cx, &["ctrl-b", "<"]);
     wait_for(
         any,

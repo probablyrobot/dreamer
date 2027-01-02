@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const PACKAGE: &str = "dreamer.v1";
 pub const PROTOCOL_MAJOR: u32 = 1;
-pub const PROTOCOL_MINOR: u32 = 100;
+pub const PROTOCOL_MINOR: u32 = 101;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -4137,6 +4137,9 @@ pub struct KeyOptions {
     /// The keys of tmux's prefix table whose whole binding selects a window of the session: by its number (tmux's own 0 to 9), the next one, or the previous one. A client that shows the windows of several sessions in one list, numbered along the list, selects its own entry for such a key instead of typing the key. A key the user bound to anything else is not here. Empty from a daemon older than API 1.100. Since API 1.100.
     #[prost(message, repeated, tag = "8")]
     pub windows: Vec<WindowKey>,
+    /// tmux's global status-position, `top` or `bottom`: where tmux has its status line, and so where it asks the question of a binding that asks first. A client that asks in tmux's place asks there. Empty from a daemon older than API 1.101. Since API 1.101.
+    #[prost(string, tag = "9")]
+    pub status_position: String,
 }
 
 /// One key of tmux's prefix table whose binding selects a window, and which. Since API 1.100.
@@ -7326,7 +7329,7 @@ pub const METHODS: &[MethodInfo] = &[
         params: "KeyOptionsParams",
         result: "KeyOptions",
         mutation: false,
-        doc: "tmux's prefix, prefix2, mode-keys, and mode-style, the keys of its prefix table that ask a question, run an everyday command, or select a window, and the keys bound without a prefix.",
+        doc: "tmux's prefix, prefix2, mode-keys, and mode-style, the keys of its prefix table that ask a question, run an everyday command, or select a window, its status-position, and the keys bound without a prefix.",
     },
     MethodInfo {
         name: "tmux.prefix_key",
@@ -10265,7 +10268,7 @@ pub trait Service: Sync {
         &self,
         params: TmuxBufferListParams,
     ) -> impl ::core::future::Future<Output = Result<TmuxBufferList, RpcError>> + Send;
-    /// tmux's prefix, prefix2, mode-keys, and mode-style, the keys of its prefix table that ask a question, run an everyday command, or select a window, and the keys bound without a prefix.
+    /// tmux's prefix, prefix2, mode-keys, and mode-style, the keys of its prefix table that ask a question, run an everyday command, or select a window, its status-position, and the keys bound without a prefix.
     fn tmux_key_options(
         &self,
         params: KeyOptionsParams,

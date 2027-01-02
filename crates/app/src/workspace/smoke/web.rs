@@ -27,7 +27,9 @@
 //! and `z` zoom and unzoom the page's pane, the page sees neither key, the prefix
 //! twice gives the page one Ctrl+B, the prefix and `z` work the same with
 //! the page's own focus in a frame's field, on a canvas, and in an
-//! editable element, and the prefix and an arrow focus the
+//! editable element, the prefix and `,` ask their question at the window's
+//! bottom and Escape gives the page the keys again, and the prefix and an
+//! arrow focus the
 //! pane beside it. Each passed check is a `smoke: web prefix:` line. A
 //! window that is not the key window cannot be typed into or clicked:
 //! exit 5.
@@ -623,7 +625,7 @@ pub(crate) async fn run(
     checks.inside_only("closed.png", BOTTOM, resized);
     println!("smoke: the palette closed: the live page is back");
 
-    input(any, &ws, cx, pane).await;
+    input(any, &ws, cx, pane, (&out, window)).await;
     app_page(any, &ws, cx, pane, &out, window).await;
     browser(any, &ws, cx, pane).await;
     inspect(any, &ws, cx, &out).await;
@@ -949,6 +951,7 @@ const SELECT_ALL: Key = shortcut(0x00, "a", "Cmd+A", "ctrl-shift-a", "Ctrl+Shift
 /// tmux's default prefix, and keys pressed after it.
 const PREFIX: Key = control(0x0b, "b", "ctrl-b", "Ctrl+B");
 const KEY_Z: Key = plain(0x06, "z", "z");
+const KEY_COMMA: Key = plain(0x2b, ",", ",");
 const LEFT: Key = plain(0x7b, "\u{f702}", "left");
 const RIGHT: Key = plain(0x7c, "\u{f703}", "right");
 const UP: Key = plain(0x7e, "\u{f700}", "up");
@@ -1267,7 +1270,13 @@ async fn focused_by_click(
 /// A click focuses the page, keys and an input method type into it,
 /// Dreamer's own shortcut works from inside it, and copy and paste are
 /// Chromium's (see the module's description).
-async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncApp, pane: u32) {
+async fn input(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+    shots: (&Path, isize),
+) {
     if let Some(why) = no_input(any, ws, cx, pane) {
         for what in [
             "a click in the page focuses its pane and the field",
@@ -1464,16 +1473,17 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
         SELECT_ALL.name
     );
     hidden_page_gives_up_keys(any, ws, cx, pane).await;
-    prefix(any, ws, cx, pane, shell, typed).await;
+    prefix(any, ws, cx, pane, shell, typed, shots).await;
 }
 
 /// What [`prefix`] checks, for the lines of a backend it cannot run on.
-const PREFIX_CHECKS: [&str; 6] = [
+const PREFIX_CHECKS: [&str; 7] = [
     "the prefix label of a web pane lists what the next key can do after a pause",
     "tmux's prefix and z from inside the page zoom and unzoom its pane",
     "the key after the prefix does not reach the page",
     "the prefix twice gives the page one prefix key",
     "tmux's prefix works with the page's focus in a frame, on a canvas, and in an editable element",
+    "a binding that asks, typed from inside the page, is asked by the window",
     "tmux's prefix and an arrow from inside the page focus the next pane",
 ];
 
@@ -1492,6 +1502,7 @@ async fn prefix(
     pane: u32,
     shell: u32,
     typed: &str,
+    (out, window): (&Path, isize),
 ) {
     // The page has the keys, as after a click in it.
     let _ = cx.update_window(any, |_, window, cx| {
@@ -1634,6 +1645,51 @@ async fn prefix(
         PREFIX.name, PREFIX.name
     );
     prefix_wherever(any, ws, cx, pane, seen).await;
+
+    // A binding that asks (the prefix and `,` renames the window): the
+    // question is the window's, at the bottom where tmux has its status
+    // line, and the keys are the question's until Escape.
+    press(any, ws, cx, pane, &[PREFIX, KEY_COMMA]).unwrap_or_else(|e| fail(&e));
+    wait_long(
+        any,
+        ws,
+        cx,
+        "tmux's question for the prefix and , from a web pane, at the window's bottom",
+        TEN,
+        move |w, cx| {
+            w.question(cx)
+                .is_some_and(|(text, top)| !top && text.starts_with("(rename-window) "))
+                && !page_focus(w, cx, pane, true)
+        },
+    )
+    .await;
+    // As it is drawn, for whoever looks: the question across the bottom
+    // of the window, the page above it.
+    cx.background_executor()
+        .timer(Duration::from_millis(300))
+        .await;
+    capture(cx, window, &out.join("question.png")).await;
+    let _ = cx.update_window(any, |_, window, cx| {
+        if let Ok(escape) = gpui::Keystroke::parse("escape") {
+            window.dispatch_keystroke(escape, cx);
+        }
+    });
+    wait_long(
+        any,
+        ws,
+        cx,
+        "tmux's question closed by Escape, the page with the keys again",
+        TEN,
+        move |w, cx| w.question(cx).is_none() && page_focus(w, cx, pane, true),
+    )
+    .await;
+    if let Err(e) = wait_value(any, ws, cx, pane, seen, "C-66").await {
+        fail(&format!("a key of tmux's question reached the page: {e}"));
+    }
+    println!(
+        "smoke: web prefix: {} and , asked its question at the window's bottom, and Escape gave the page the keys again",
+        PREFIX.name
+    );
 
     // An arrow: tmux selects the pane on that side, and focus follows.
     let toward = read(any, ws, cx, |w, _| {

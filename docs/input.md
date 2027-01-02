@@ -140,7 +140,7 @@ Some bindings need more than a key press. What happens with those:
 
 | The binding | For example | In Dreamer |
 | --- | --- | --- |
-| Asks for a line of text (`command-prompt`) | prefix `:` (a tmux command), `,` (rename the window), `$` (rename the session), `.` (move the window), `'` (go to a window), `f` (find a window), `T` (the pane's title) | The question shows at the bottom of the pane, starting from the text tmux would start from. Type, then Enter; Escape cancels. tmux runs the binding with your answer |
+| Asks for a line of text (`command-prompt`) | prefix `:` (a tmux command), `,` (rename the window), `$` (rename the session), `.` (move the window), `'` (go to a window), `f` (find a window), `T` (the pane's title) | The question shows [across the bottom of the window](#where-tmuxs-question-is-asked), starting from the text tmux would start from. Type, then Enter; Escape cancels. tmux runs the binding with your answer |
 | Asks for one key (`command-prompt -k`) | prefix `/` (what a key does) | The question shows; the next key answers it |
 | Asks to confirm (`confirm-before`) | prefix `x` (kill the pane), `&` (kill the window) | The question shows; `y` does it, any other key does not |
 | Opens a mode tmux draws | prefix `w` and `s` (choose a window or session), `q`, `t`, `C`, `D` | Nothing to see: the mode is closed again and a notice names it. Prefix PageUp opens Dreamer's copy mode instead |
@@ -152,7 +152,8 @@ windows (`c`, `n`, `p`, `l`, `0` to `9`), the panes (`"`, `%`, `o`, `;`,
 `z`, `!`, `{`, `}`, the arrows), the layouts (Space, `E`, Alt-1 to Alt-7),
 and resizing (Ctrl and Alt with the arrows). What tmux says about a
 binding, such as the answer of prefix `i` or of a command typed at
-prefix `:`, shows as a notice at the bottom of the pane; so does the
+prefix `:`, shows for four seconds in the window's line where the
+question was ([below](#where-tmuxs-question-is-asked)); so does the
 reason a typed command was refused.
 
 - **Which prefix:** `prefix` and `prefix2`, read from tmux with
@@ -188,8 +189,8 @@ reason a typed command was refused.
 - **Windows by number:** the prefix and a digit shows the tab that has
   that number in the strip ([below](#windows-by-number)).
 - **In an app pane,** the prefix works as in a terminal pane: a
-  binding that asks is asked in the pane, and what tmux says shows
-  there ([below](#in-an-app-pane)).
+  binding that asks is asked by the window, and what tmux says shows
+  in the pane ([below](#in-an-app-pane)).
 - **In a web pane,** the prefix works while the page has the keys
   ([below](#in-a-web-pane)).
 - **A binding that never finishes** (one that waits for something only a
@@ -230,10 +231,11 @@ as for a click on the tab.
   binding on tmux as before, and so do prefix `l` (the last window of
   the session), prefix `'` (a window by its tmux number, asked), and
   prefix Alt-n and Alt-p.
-- **No such tab:** the strip says `there is no window N` at its right
-  for four seconds, in every kind of pane, and nothing moves. With one
-  session tmux says it (`can't find window: N`), as a notice in the
-  pane.
+- **No such tab:** the window says `there is no window N` for four
+  seconds, where it shows what tmux says
+  ([below](#where-tmuxs-question-is-asked)), in every kind of pane, and
+  nothing moves. With one session tmux says it
+  (`can't find window: N`), in the same place.
 - **Counting from 1:** the strip counts on from the first tab's tmux
   number, so with tmux's `base-index 1` the tabs are 1, 2, 3 and digit
   0 has no tab.
@@ -295,8 +297,8 @@ bar's.
   tmux's active pane elsewhere before the window has followed. A key
   typed in that moment is typed on the pane tmux made active.
 - **Questions:** a binding of the root table or of a mode that asks
-  (`command-prompt`, `confirm-before`) is asked in the pane as one after
-  the prefix is, in a terminal pane and in an app pane. A binding that opens tmux's copy mode opens Dreamer's.
+  (`command-prompt`, `confirm-before`) is asked by the window as one
+  after the prefix is, from a terminal pane and from an app pane. A binding that opens tmux's copy mode opens Dreamer's.
 - **The prefix comes first:** in a mode, the prefix starts the prefix
   layer and ends the mode, as in tmux.
 - **One keyboard:** the mode belongs to the tmux server, for this
@@ -342,9 +344,11 @@ pane, so the keys you move around with keep working inside a page:
   prefix and an arrow moves to the pane on that side, prefix `c` makes a
   window, and so on. The page has the keys again once that key is done,
   unless focus moved to another pane. Neither key reaches the page.
-- **A binding that asks** (prefix `x`, `&`, `,`, `:`) is asked in the
-  same strip and answered as in a terminal pane. What tmux says about a
-  binding shows there for a few seconds.
+- **A binding that asks** (prefix `x`, `&`, `,`, `:`) is asked
+  [by the window](#where-tmuxs-question-is-asked) and answered as from
+  a terminal pane; the page has the keys again once it is answered or
+  cancelled. What tmux says about a binding shows in the same place
+  for four seconds.
 - **The prefix twice** gives the page one prefix key, as tmux's
   `send-prefix` (`C-b C-b`) gives a program one. A page that uses the
   same key (Ctrl-B is bold in many editors) gets it that way.
@@ -373,6 +377,39 @@ Where it works:
   window takes them from the X server, as it does Dreamer's shortcuts
   (#907). The prefix works again once another pane has the focus.
 
+### Where tmux's question is asked
+
+tmux asks a binding's question in its status line: one line that
+belongs to the window, not to a pane. A Dreamer window does the same.
+The question of prefix `:`, `,`, `$`, `.`, `'`, `f`, `T`, `/`, and of
+the confirmations of `x` and `&`, shows across the
+[strip at the bottom](desktop.md#workspace) in place of the tabs, as
+tmux's prompt takes the place of its status line, and the tabs are back
+when it is answered or cancelled.
+
+- **The same place from every pane.** A terminal pane, a harness, an
+  app pane, and a web pane all ask there. Nothing is drawn in the pane.
+- **At the top with `status-position top`.** The place follows the tmux
+  server's global `status-position`: with `top`, the question shows
+  across the strip at the top of the window. The window's own strips do
+  not move.
+- **The keys are the question's** until it is answered (Enter, the one
+  key a `command-prompt -k` waits for, or `y`) or cancelled (Escape,
+  Ctrl-c, Ctrl-g, or any other key than `y` for a confirmation). The
+  program, the app, or the page gets none of them.
+- **The pane that had the keys answers it,** and the binding runs on
+  that pane. When the keys leave that pane before the question is
+  answered (a click in another pane, another tab, `select-pane` from
+  another client) the question is over, unanswered, as after Escape.
+- **What tmux says is there too.** The answer of a command typed at
+  prefix `:`, an error of tmux's for a key, and why a key did nothing
+  (a menu Dreamer does not draw, a mode that was closed again, a key
+  that could not be sent) show in the same line for four seconds, in
+  muted text, as tmux shows its messages in its status line. A
+  question comes first.
+- **A host that does not say** (its daemon is older than API 1.101) is
+  asked at the bottom.
+
 ### In an app pane
 
 An app pane the desktop draws
@@ -383,13 +420,14 @@ a composer.
 - **The prefix and a key** runs tmux's binding for it on the app's
   pane. The app gets neither key, and a focused input is not typed
   into.
-- **A binding that asks** (prefix `,`, `:`, `x`, `&`) is asked at the
-  bottom left of the pane and answered as in a terminal pane. Keys
+- **A binding that asks** (prefix `,`, `:`, `x`, `&`) is asked
+  [by the window](#where-tmuxs-question-is-asked) and answered as from
+  a terminal pane. Keys
   typed before the question is back from the daemon answer it in
   order, so prefix `,` and a name typed without a pause renames the
   window. The app gets none of them.
-- **What tmux says** about a key shows at the bottom left of the pane
-  for four seconds: the answer of a command typed at prefix `:`, why a
+- **What tmux says** about a key shows in the window's same place for
+  four seconds: the answer of a command typed at prefix `:`, why a
   menu or a chooser is not drawn, and why a key could not be sent.
 - **The prefix twice** gives the app one prefix key. tmux's own binding
   for it (`send-prefix`) types the key into the pane, and the app's
@@ -475,8 +513,9 @@ host's tmux server:
   windows keep `C-b`. Each tmux server's options are kept apart.
 - **Keys run on the host.** The key after the prefix goes to the host's
   daemon (`tmux.prefix_key`), which types it on the host's tmux. A
-  binding that asks is asked in the pane here and answered there: prefix
-  `,` renames the host's window.
+  binding that asks is asked in the window here and answered there:
+  prefix `,` renames the host's window. The question is at the top when
+  the host's `status-position` is `top`.
 - **Copy mode and buffers are the host's.** Prefix `[` uses the host's
   `mode-keys`; a copy made there becomes the host's newest buffer; prefix
   `]`, prefix `=`, and the middle button paste the host's buffers. A copy

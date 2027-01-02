@@ -963,9 +963,9 @@ const INPUT_CHECKS: usize = 6;
 /// and unzoom the page's pane, the page sees none of those keys, the
 /// prefix twice gives the page one prefix key, the prefix and `z` work
 /// with the page's own focus in a frame's field, on a canvas, and in an
-/// editable element, and the prefix and an arrow focus the pane beside
-/// it.
-const PREFIX_CHECKS: usize = 6;
+/// editable element, a binding that asks is asked by the window, and the
+/// prefix and an arrow focus the pane beside it.
+const PREFIX_CHECKS: usize = 7;
 
 /// The web app checks the web smoke reports passing (`smoke: web app:`):
 /// the example app's page lists the panes through its bridge, a call

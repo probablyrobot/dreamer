@@ -1060,6 +1060,9 @@ pub struct KeyOptions {
     /// of the session, in the table's order: each key as tmux names it,
     /// and which window (see [`WindowKey`]).
     pub windows: Vec<(String, WindowKey)>,
+    /// `status-position`: `top` or `bottom`, where tmux has its status
+    /// line and asks a binding's question.
+    pub status_position: String,
 }
 
 /// The window a key of the prefix table selects, when that is all its
@@ -1082,8 +1085,9 @@ fn show_global(name: &'static str, window: bool) -> TmuxCommand {
     cmd.flag("-q").flag("-v").arg(name)
 }
 
-/// Read the global `prefix`, `prefix2`, `mode-keys`, and `mode-style`,
-/// and which keys the prefix table asks with and the default tables bind.
+/// Read the global `prefix`, `prefix2`, `mode-keys`, `mode-style`, and
+/// `status-position`, and which keys the prefix table asks with and the
+/// default tables bind.
 pub async fn key_options(conn: &Connection) -> Result<KeyOptions, CommandError> {
     let r = conn
         .execute(
@@ -1092,7 +1096,8 @@ pub async fn key_options(conn: &Connection) -> Result<KeyOptions, CommandError> 
                 .push(show_global("prefix2", false))
                 .push(show_global("mode-keys", true))
                 .push(show_global("mode-style", true))
-                .push(TmuxCommand::new("list-keys").opt("-T", "prefix")),
+                .push(TmuxCommand::new("list-keys").opt("-T", "prefix"))
+                .push(show_global("status-position", false)),
         )
         .await?;
     let line = |i: usize| r.get(i).map(first_line).unwrap_or_default();
@@ -1131,6 +1136,7 @@ pub async fn key_options(conn: &Connection) -> Result<KeyOptions, CommandError> 
         everyday,
         root,
         windows,
+        status_position: line(5),
     })
 }
 

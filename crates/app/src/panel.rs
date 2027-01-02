@@ -100,7 +100,7 @@ pub(crate) struct AppPanel {
     /// tmux's question for a key's binding, asked in the pane.
     pub(crate) ask: Option<crate::prefix::Ask>,
     /// What tmux said about a key, or why a key did nothing, for a few
-    /// seconds.
+    /// seconds. The window shows it (`Workspace::tmux_line`).
     pub(crate) notice: Option<String>,
     /// Lines selected with the mouse, in one node of the tree; and whether
     /// the button is still down.
@@ -1673,24 +1673,6 @@ impl AppPanel {
                 .max_w_full()
                 .child(label)
         });
-        // tmux's question for a key, or what it said about one, at the
-        // bottom left as in a terminal pane.
-        let said = match (&self.ask, &self.notice) {
-            (Some(ask), _) => Some(
-                div()
-                    .bg(c(t.accent))
-                    .text_color(c(t.background))
-                    .child(ask.shown()),
-            ),
-            (None, Some(notice)) => Some(
-                div()
-                    .bg(c(t.danger_surface))
-                    .text_color(c(t.danger_text))
-                    .child(notice.clone()),
-            ),
-            (None, None) => None,
-        }
-        .map(|d| d.absolute().bottom_0().left_0().px_1().max_w_full());
         let root = div()
             .id("app-panel")
             .relative()
@@ -1714,7 +1696,6 @@ impl AppPanel {
                 cx.listener(|p, _: &MouseUpEvent, _, cx| p.mouse_up(cx)),
             )
             .children(preedit)
-            .children(said)
             .children(prefix)
             // Registers the platform text input (IME) each frame.
             .child(
