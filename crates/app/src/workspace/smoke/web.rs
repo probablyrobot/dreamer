@@ -625,7 +625,7 @@ pub(crate) async fn run(
     checks.inside_only("closed.png", BOTTOM, resized);
     println!("smoke: the palette closed: the live page is back");
 
-    input(any, &ws, cx, pane).await;
+    input(any, &ws, cx, pane, (&out, window)).await;
     app_page(any, &ws, cx, pane, &out, window).await;
     browser(any, &ws, cx, pane).await;
     inspect(any, &ws, cx, &out).await;
@@ -1270,7 +1270,13 @@ async fn focused_by_click(
 /// A click focuses the page, keys and an input method type into it,
 /// Dreamer's own shortcut works from inside it, and copy and paste are
 /// Chromium's (see the module's description).
-async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncApp, pane: u32) {
+async fn input(
+    any: AnyWindowHandle,
+    ws: &WeakEntity<Workspace>,
+    cx: &mut AsyncApp,
+    pane: u32,
+    shots: (&Path, isize),
+) {
     if let Some(why) = no_input(any, ws, cx, pane) {
         for what in [
             "a click in the page focuses its pane and the field",
@@ -1467,7 +1473,7 @@ async fn input(any: AnyWindowHandle, ws: &WeakEntity<Workspace>, cx: &mut AsyncA
         SELECT_ALL.name
     );
     hidden_page_gives_up_keys(any, ws, cx, pane).await;
-    prefix(any, ws, cx, pane, shell, typed).await;
+    prefix(any, ws, cx, pane, shell, typed, shots).await;
 }
 
 /// What [`prefix`] checks, for the lines of a backend it cannot run on.
@@ -1496,6 +1502,7 @@ async fn prefix(
     pane: u32,
     shell: u32,
     typed: &str,
+    (out, window): (&Path, isize),
 ) {
     // The page has the keys, as after a click in it.
     let _ = cx.update_window(any, |_, window, cx| {
@@ -1656,6 +1663,12 @@ async fn prefix(
         },
     )
     .await;
+    // As it is drawn, for whoever looks: the question across the bottom
+    // of the window, the page above it.
+    cx.background_executor()
+        .timer(Duration::from_millis(300))
+        .await;
+    capture(cx, window, &out.join("question.png")).await;
     let _ = cx.update_window(any, |_, window, cx| {
         if let Ok(escape) = gpui::Keystroke::parse("escape") {
             window.dispatch_keystroke(escape, cx);
