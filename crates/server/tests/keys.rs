@@ -131,9 +131,15 @@ async fn a_custom_prefix_and_mode_keys_are_read_and_prefix_keys_reach_tmux() {
     );
     assert!(!o.mode_style.is_empty());
 
+    // Where tmux has its status line, and so asks a binding's question.
+    assert_eq!(o.status_position, "bottom");
+
     // Changes are followed: the next read sees them.
     s.tmux(&["set-option", "-gw", "mode-keys", "emacs"]);
-    assert_eq!(key_options(&c).await.mode_keys, "emacs");
+    s.tmux(&["set-option", "-g", "status-position", "top"]);
+    let o = key_options(&c).await;
+    assert_eq!(o.mode_keys, "emacs");
+    assert_eq!(o.status_position, "top");
 
     let pane: u32 = s
         .tmux(&["display-message", "-p", "-t", "main:", "#{pane_id}"])

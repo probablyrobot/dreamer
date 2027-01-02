@@ -482,9 +482,13 @@ async fn prefix_prompt(
         .trim()
         .to_owned()
     };
+    // The question is the window's: at the bottom, where tmux has its
+    // status line, while the pane that had the keys answers it.
     let asking = |w: &Workspace, cx: &gpui::App| {
-        w.pane_shell(0)
-            .and_then(|s| s.read(cx).ask.as_ref().map(|a| a.shown()))
+        let held = w.pane_shell(0).is_some_and(|s| s.read(cx).ask.is_some());
+        w.question(cx)
+            .filter(|(_, top)| held && !top)
+            .map(|(text, _)| text)
     };
     let before = name(daemon);
     // prefix , asks for the window's name, starting from the one it has.
@@ -507,6 +511,36 @@ async fn prefix_prompt(
     if name(daemon) != before {
         fail("Escape in the rename prompt renamed the window");
     }
+    // With tmux's status line at the top, the question is at the top.
+    tmux(daemon, &["set-option", "-g", "status-position", "top"]);
+    let _ = read(any, ws, cx, |w, cx| crate::prefix::refresh(cx, &w.via));
+    wait_for(any, ws, cx, "tmux's status-position read as top", |w, _| {
+        crate::prefix::asks_at_top(&w.via)
+    })
+    .await;
+    press(any, cx, &["ctrl-b", ","]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the rename prompt at the window's top",
+        move |w, cx| {
+            w.question(cx)
+                .is_some_and(|(text, top)| top && text.starts_with("(rename-window) "))
+        },
+    )
+    .await;
+    press(any, cx, &["escape"]);
+    tmux(daemon, &["set-option", "-g", "status-position", "bottom"]);
+    let _ = read(any, ws, cx, |w, cx| crate::prefix::refresh(cx, &w.via));
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the prompt closed and tmux's status-position read as bottom",
+        |w, cx| w.question(cx).is_none() && !crate::prefix::asks_at_top(&w.via),
+    )
+    .await;
     press(
         any,
         cx,
@@ -1122,11 +1156,11 @@ async fn app_prefix(
             .as_ref()
             .map(|a| a.form[1].clone())
     };
+    // The question is the window's, at the bottom as from a terminal
+    // pane, while the app pane that had the keys answers it.
     let asking = move |w: &Workspace, cx: &gpui::App| {
-        panel(w, cx, pane)?
-            .ask
-            .as_ref()
-            .map(crate::prefix::Ask::shown)
+        panel(w, cx, pane)?.ask.as_ref()?;
+        w.question(cx).filter(|(_, top)| !top).map(|(text, _)| text)
     };
     let notice = move |w: &Workspace, cx: &gpui::App| panel(w, cx, pane)?.notice.clone();
     let name = |daemon: &[String]| {
@@ -1186,6 +1220,34 @@ async fn app_prefix(
     .await;
     if name(daemon) != before {
         fail("Escape in the app pane's rename prompt renamed the window");
+    }
+    // The keys leaving the pane end its question, as Escape does.
+    press(any, cx, &["ctrl-b", ","]);
+    let want = format!("(rename-window) {before}\u{2588}");
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the rename prompt again, before the keys leave the pane",
+        move |w, cx| asking(w, cx).as_deref() == Some(want.as_str()),
+    )
+    .await;
+    tmux(daemon, &["select-pane", "-t", "%0"]);
+    wait_for(
+        any,
+        ws,
+        cx,
+        "the question over once another pane has the keys",
+        move |w, cx| w.focused == Some(0) && w.question(cx).is_none(),
+    )
+    .await;
+    tmux(daemon, &["select-pane", "-t", &format!("%{pane}")]);
+    wait_for(any, ws, cx, "the app pane focused again", move |w, cx| {
+        w.focused == Some(pane) && w.question(cx).is_none()
+    })
+    .await;
+    if name(daemon) != before {
+        fail("a question left unanswered renamed the window");
     }
     // Typed without a pause, before the question is back from tmux.
     press(

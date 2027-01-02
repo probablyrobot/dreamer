@@ -3552,6 +3552,10 @@
           "repeated": true,
           "type": "string"
         },
+        "status_position": {
+          "repeated": false,
+          "type": "string"
+        },
         "windows": {
           "repeated": true,
           "type": "WindowKey"
@@ -7248,5 +7252,5 @@
       }
     }
   },
-  "version": "1.100"
+  "version": "1.101"
 }

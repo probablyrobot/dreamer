@@ -1673,24 +1673,19 @@ impl AppPanel {
                 .max_w_full()
                 .child(label)
         });
-        // tmux's question for a key, or what it said about one, at the
-        // bottom left as in a terminal pane.
-        let said = match (&self.ask, &self.notice) {
-            (Some(ask), _) => Some(
-                div()
-                    .bg(c(t.accent))
-                    .text_color(c(t.background))
-                    .child(ask.shown()),
-            ),
-            (None, Some(notice)) => Some(
-                div()
-                    .bg(c(t.danger_surface))
-                    .text_color(c(t.danger_text))
-                    .child(notice.clone()),
-            ),
-            (None, None) => None,
-        }
-        .map(|d| d.absolute().bottom_0().left_0().px_1().max_w_full());
+        // What tmux said about a key, at the bottom left as in a terminal
+        // pane. Its question for one is the window's to show.
+        let said = self.notice.clone().map(|notice| {
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .px_1()
+                .max_w_full()
+                .bg(c(t.danger_surface))
+                .text_color(c(t.danger_text))
+                .child(notice)
+        });
         let root = div()
             .id("app-panel")
             .relative()

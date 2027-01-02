@@ -32,9 +32,8 @@ benchmarks, and the release process that do not change what Dreamer does.
   (API 1.100) (#940).
 - tmux's prefix does in an app pane what it does in a terminal pane. A
   binding that asks (prefix `,` to rename the window, `x` to close the
-  pane, `:` for a tmux command) is now asked at the bottom of the app
-  pane and answered there, also when the answer is typed without a
-  pause; before, the question was dropped and nothing happened. What
+  pane, `:` for a tmux command) is now asked and answered, also when
+  the answer is typed without a pause; before, the question was dropped and nothing happened. What
   tmux says about a key, why a menu or a chooser is not drawn, and why
   a key could not be sent now show in the app pane, and prefix `[` and
   `=` say that an app pane has neither copy mode nor the buffer list.
@@ -42,6 +41,16 @@ benchmarks, and the release process that do not change what Dreamer does.
   gives the app one prefix key, as it gives a program or a page one.
   [input.md](docs/input.md#where-the-prefix-is-not-taken) lists where
   the prefix is not taken, and why (#942).
+- tmux's question for a key (prefix `:` for a command, `,` and `$` to
+  rename, `.`, `f`, the confirmations of `x` and `&`) is asked by the
+  window, where tmux asks it: across the strip at the bottom in place
+  of the tabs, or across the strip at the top when the server's
+  `status-position` is `top`. It was drawn inside the pane that had the
+  keys, in a different place for a terminal, a web page, and an app.
+  It is now the same place from every kind of pane. The keys are the
+  question's until it is answered or cancelled, and it is over when
+  the keys leave the pane it was asked from. `tmux.key_options` gives
+  `status_position` (API 1.101) (#947).
 
 ## 0.32.0 (2026-12-30)
 

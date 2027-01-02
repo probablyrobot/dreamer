@@ -1097,6 +1097,7 @@ impl api::Service for DaemonService {
                     },
                 })
                 .collect(),
+            status_position: o.status_position,
         })
     }
 

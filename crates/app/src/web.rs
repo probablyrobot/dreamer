@@ -2170,7 +2170,7 @@ impl WebPane {
     /// The browser's strip: the address bar or the find field, and the
     /// status line.
     fn strip(&self, window: &Window, cx: &Context<Self>) -> Option<gpui::Div> {
-        if !self.bar.shown() && !self.prefixed && self.ask.is_none() {
+        if !self.bar.shown() && !self.prefixed {
             return None;
         }
         let t = crate::theme::for_window(window);
@@ -2211,21 +2211,6 @@ impl WebPane {
                 ),
                 (None, None) => (None, None),
             };
-        // tmux's question comes first: it has the keys.
-        let (left, note) = match &self.ask {
-            Some(ask) => (
-                Some(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_color(c(t.text))
-                        .child(ask.shown()),
-                ),
-                None,
-            ),
-            None => (left, note),
-        };
         // The next key is tmux's.
         let prefix = self.prefixed.then(|| {
             div()

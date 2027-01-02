@@ -13,7 +13,7 @@
 # name. `repeated: true` makes a list; `optional: true` an explicitly
 # optional scalar (messages are always optional).
 
-version: { major: 1, minor: 100 }
+version: { major: 1, minor: 101 }
 package: dreamer.v1
 
 types:
@@ -1418,6 +1418,7 @@ types:
       - { n: 6, name: everyday, type: EverydayKey, repeated: true, doc: "The keys of tmux's prefix table bound to the everyday commands, in the table's order. A key the user bound to one of them is here under the user's key, and a key the user unbound is not here. Empty from a daemon older than API 1.97. Since API 1.97." }
       - { n: 7, name: root, type: string, repeated: true, doc: "The keys bound without a prefix, as tmux names them (C-p, M-Left): those of tmux's root table, or of the table a session's key-table option names in its place. Mouse keys are left out. A client that follows tmux's key tables types these with tmux.prefix_key and table root instead of sending them to the program. tmux's own defaults bind none. Empty from a daemon older than API 1.98. Since API 1.98." }
       - { n: 8, name: windows, type: WindowKey, repeated: true, doc: "The keys of tmux's prefix table whose whole binding selects a window of the session: by its number (tmux's own 0 to 9), the next one, or the previous one. A client that shows the windows of several sessions in one list, numbered along the list, selects its own entry for such a key instead of typing the key. A key the user bound to anything else is not here. Empty from a daemon older than API 1.100. Since API 1.100." }
+      - { n: 9, name: status_position, type: string, doc: "tmux's global status-position, `top` or `bottom`: where tmux has its status line, and so where it asks the question of a binding that asks first. A client that asks in tmux's place asks there. Empty from a daemon older than API 1.101. Since API 1.101." }
 
   - message: WindowKey
     doc: "One key of tmux's prefix table whose binding selects a window, and which. Since API 1.100."
@@ -2902,7 +2903,7 @@ methods:
   - { method: clipboard.read_tmux_buffer, params: TmuxBufferRead, result: TmuxBuffer, doc: "A tmux paste buffer's text: the newest, or one a clipboard.tmux_buffer event named." }
   - { method: clipboard.write_tmux_buffer, params: TmuxBufferWrite, result: Empty, mutation: true, doc: "Make text tmux's newest paste buffer, for tmux's own paste and other tmux clients. Not reported back as a clipboard.tmux_buffer event." }
   - { method: clipboard.list_tmux_buffers, params: TmuxBufferListParams, result: TmuxBufferList, doc: "tmux's paste buffers, newest first, without their text." }
-  - { method: tmux.key_options, params: KeyOptionsParams, result: KeyOptions, doc: "tmux's prefix, prefix2, mode-keys, and mode-style, the keys of its prefix table that ask a question, run an everyday command, or select a window, and the keys bound without a prefix." }
+  - { method: tmux.key_options, params: KeyOptionsParams, result: KeyOptions, doc: "tmux's prefix, prefix2, mode-keys, and mode-style, the keys of its prefix table that ask a question, run an everyday command, or select a window, its status-position, and the keys bound without a prefix." }
   - { method: tmux.prefix_key, params: PrefixKey, result: PrefixKeyResult, mutation: true, doc: "Type tmux's prefix and then a key on a pane, as a person at an ordinary client would, so tmux's own prefix bindings run there. With table, the key is looked up in that key table instead: one bound without a prefix, or one of a mode a key entered. A binding that asks a question first returns the question instead; call again with the answer." }
   - { method: tmux.watch, params: TopologyParams, result: TopologyUpdate, doc: "The current topology; afterwards `tmux.topology` events follow every change." }
   - { method: actions.submit, params: SubmitAction, result: ActionRecord, mutation: true, doc: "Run a typed action and report its observed outcome." }

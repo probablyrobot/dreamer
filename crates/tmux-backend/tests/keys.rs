@@ -96,6 +96,8 @@ async fn the_users_prefix_and_mode_keys_are_read_and_left_alone() {
             ]
             .map(|(k, w)| (k.to_owned(), w))
             .to_vec(),
+            // Where tmux has its status line, and asks.
+            status_position: "bottom".into(),
         }
     );
     // A key the user bound shows under the user's key, and a key the user

@@ -266,6 +266,12 @@ decides what it does.
 - **tmux:** a buffer set by another tmux client reaches the clipboard
   once, and a Dreamer copy becomes tmux's newest buffer without coming
   back to the clipboard.
+- **tmux's question:** the prefix and `,` from the terminal pane asks
+  for the window's name across the bottom of the window; Escape leaves
+  the name as it was; with the server's `status-position` set to `top`
+  the same question shows at the top of the window; and a name typed
+  without a pause renames the window. The question is read from the
+  window, which draws it, not from the pane.
 - **tmux's key tables:** a key the check binds without a prefix, typed
   in the middle of a command line, runs its binding while the line
   reaches the shell whole and in order; a key that enters a mode shows
@@ -283,8 +289,9 @@ decides what it does.
   the clipboard and tmux's newest buffer; tmux's prefix and Left move
   focus to the terminal pane, and the prefix and Right back. Then, with
   the field still focused: the prefix and `z` zoom and unzoom the pane;
-  the prefix and `,` asks for the window's name in the app pane, Escape
-  leaves it, and a name typed without a pause renames the window; the
+  the prefix and `,` asks for the window's name at the bottom of the
+  window, Escape leaves it, the keys moving to another pane end it, and
+  a name typed without a pause renames the window; the
   prefix and `:` runs a tmux command and its answer shows in the pane;
   a menu binding and prefix `[` say why they do nothing; and in a
   second app beside it, a table whose own command is bound to Ctrl-b,
@@ -381,9 +388,11 @@ configuration directories:
   all those (its `keydown` events are recorded, and its field is
   unchanged); the prefix and `z` zoom and unzoom the pane the same way
   with the page's own focus in the field of a frame, on a canvas, and
-  in an editable element, none of which gets a key; and the prefix and
+  in an editable element, none of which gets a key; the prefix and `,`
+  ask for the window's name at the bottom of the window, and Escape
+  gives the page the keys again; and the prefix and
   the arrow toward the shell pane focus that pane. Each passed check is
-  a `smoke: web prefix:` line, and the gate wants all six;
+  a `smoke: web prefix:` line, and the gate wants all seven;
 - then an [app page](web-panes.md#app-pages): the example web app
   (`examples/apps/panes-web`), granted `tmux.topology`, opens beside the
   shell pane. Its page lists the panes through the bridge, and a call

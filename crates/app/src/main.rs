@@ -1112,15 +1112,6 @@ impl Shell {
                 out.push(div().absolute().bottom_0().left_0().child(label(text)));
             }
         }
-        if let Some(ask) = &self.ask {
-            out.push(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .child(label(ask.shown())),
-            );
-        }
         if let Some(ch) = &self.chooser {
             let rows = ch.buffers.iter().enumerate().map(|(i, b)| {
                 div()
