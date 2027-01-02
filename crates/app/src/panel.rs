@@ -804,6 +804,11 @@ impl AppPanel {
             self.paste_tmux_buffer(cx);
             return true;
         }
+        // A key that selects a window, where the strip shows the windows
+        // of several sessions: the tab with that number, not tmux's.
+        if table.is_none() && crate::workspace::prefix_tab(window, cx, &key) {
+            return true;
+        }
         // A mode tmux opens (copy mode, a chooser) is closed by the
         // daemon: an app pane has no terminal to show it in. A binding
         // that asks is not asked here.

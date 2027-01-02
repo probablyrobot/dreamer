@@ -178,6 +178,41 @@ pub(crate) fn asks(via: &Via, key: &Key) -> bool {
     .unwrap_or(false)
 }
 
+/// The window a key after the prefix selects, when that is all its
+/// binding does (see [`tab_key`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TabKey {
+    /// The window with this number: tmux's `0` to `9`.
+    Number(u32),
+    /// tmux's `n`.
+    Next,
+    /// tmux's `p`.
+    Previous,
+}
+
+/// Which window `key` selects after the prefix of the tmux reached
+/// `via`, as last read: the server's own binding for it is
+/// `select-window -t :=N`, `next-window`, or `previous-window` and
+/// nothing more. tmux counts the windows of one session; a window strip
+/// that shows several sessions answers these keys itself
+/// (`Workspace::prefix_tab`), so the number beside a tab is the digit
+/// that selects it. A key the user bound to anything else is not one.
+pub(crate) fn tab_key(via: &Via, key: &Key) -> Option<TabKey> {
+    with(via, |o| window_key(o, key)).flatten()
+}
+
+fn window_key(o: &api::KeyOptions, key: &Key) -> Option<TabKey> {
+    let bound = o
+        .windows
+        .iter()
+        .find(|w| replica::keys::parse(&w.key) == Some(*key))?;
+    match bound.to.as_str() {
+        "next" => Some(TabKey::Next),
+        "previous" => Some(TabKey::Previous),
+        n => n.parse().ok().map(TabKey::Number),
+    }
+}
+
 /// How long the next key is awaited before the label says what it can
 /// do.
 pub(crate) const HINT_AFTER: Duration = Duration::from_millis(500);
@@ -1136,6 +1171,33 @@ mod tests {
             let key = parse(name).unwrap_or_else(|| panic!("{name} is not parsed"));
             assert_eq!(key.tmux_name(), name);
         }
+    }
+
+    #[test]
+    fn a_key_selects_a_window_only_when_the_server_binds_it_to_that() {
+        let o = api::KeyOptions {
+            windows: [("0", "0"), ("9", "9"), ("n", "next"), ("M-p", "previous")]
+                .into_iter()
+                .map(|(key, to)| api::WindowKey {
+                    key: key.into(),
+                    to: to.into(),
+                })
+                .collect(),
+            ..api::KeyOptions::default()
+        };
+        let key = |name: &str| window_key(&o, &parse(name).expect("a key"));
+        assert_eq!(key("0"), Some(TabKey::Number(0)));
+        assert_eq!(key("9"), Some(TabKey::Number(9)));
+        assert_eq!(key("n"), Some(TabKey::Next));
+        assert_eq!(key("M-p"), Some(TabKey::Previous));
+        // A digit the user bound to something else, or unbound, is not
+        // listed by the daemon: it goes to tmux as any key does. So does
+        // every key of a daemon that lists none (older than API 1.100).
+        assert_eq!(key("1"), None);
+        assert_eq!(key("p"), None);
+        assert_eq!(key("C-n"), None);
+        let old = api::KeyOptions::default();
+        assert_eq!(window_key(&old, &parse("0").expect("a key")), None);
     }
 
     #[test]

@@ -942,6 +942,9 @@ impl WebPane {
             Some('[') => self.status(NO_COPY_MODE.into(), cx),
             Some(']') => self.paste_tmux_buffer(via, cx),
             Some('=') => self.status("tmux's buffers are listed in a terminal pane".into(), cx),
+            // A key that selects a window, where the strip shows the
+            // windows of several sessions: the tab with that number.
+            _ if crate::workspace::prefix_tab(window, cx, &key) => {}
             _ => {
                 // A key known to ask takes the keys that follow at once,
                 // before the question itself is here.

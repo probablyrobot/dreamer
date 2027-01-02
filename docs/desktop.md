@@ -87,7 +87,9 @@ and works the same as one on this machine.
   lists windows, and only windows: every window of the machine in view,
   whichever session it is in, by name, each with a small number
   before it: its tmux number with one session, its place in the strip
-  with several. Next Tab and Previous Tab follow the strip's order. It is the same on this machine and on a host. The active
+  with several. The number is the digit that selects the tab after
+  tmux's prefix ([input.md](input.md#windows-by-number)). Next Tab and
+  Previous Tab follow the strip's order. It is the same on this machine and on a host. The active
   window of the session shown is a filled tab. Clicking a tab shows that
   window (its session first when that is another one, which is local and
   switches no tmux client; then `select-window` runs); double-clicking

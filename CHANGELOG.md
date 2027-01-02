@@ -21,6 +21,19 @@ benchmarks, and the release process that do not change what Dreamer does.
   it has, an archive that does not match its checksum, or a checksum
   that did not come: each stops the install with the address and where
   else to get Dreamer Web (#946).
+- tmux's prefix and a digit shows the tab that has that number in the
+  window strip. With the windows of several sessions in the strip the
+  tabs are numbered along it, while tmux counts each session's windows
+  from the start, so the digit went to a window of the session shown
+  or to none (`can't find window: 1`). There the desktop now answers
+  the key from the strip: the tab with that number is shown, whichever
+  session it is in, prefix `n` and `p` go along the strip as Next Tab
+  and Previous Tab do, and a digit with no tab says so at the strip's
+  right. Only keys whose binding is tmux's own `select-window -t :=N`,
+  `next-window`, or `previous-window` are answered this way; a key
+  bound to anything else still runs its binding. With one session
+  nothing changes. `tmux.key_options` lists these keys as `windows`
+  (API 1.100) (#940).
 
 ## 0.32.0 (2026-12-30)
 
