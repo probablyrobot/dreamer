@@ -242,9 +242,15 @@ impl Installer {
             Source::Find(url) | Source::Download(url) => {
                 let zip = staging.join(archive_name(&self.want.version, &self.want.target));
                 download(url, &zip, progress)?;
-                let sum = fetch_text(&format!("{url}.sha256"))
-                    .map_err(|e| download_failed(&format!("{url}.sha256"), &e))?;
-                verify_sum(&zip, Some(&sum))?;
+                let sum_url = format!("{url}.sha256");
+                let sum = fetch_text(&sum_url).map_err(|e| download_failed(&sum_url, &e))?;
+                // A checksum that did not come checks nothing.
+                if sum.trim().is_empty() {
+                    return Err(download_failed(&sum_url, "nothing came"));
+                }
+                // An archive that is not the one its checksum names did
+                // not arrive whole, or is not what was published.
+                verify_sum(&zip, Some(&sum)).map_err(|e| download_failed(url, &e))?;
                 progress(Step::Unpacking);
                 unpack(&zip, staging)?;
                 let _ = std::fs::remove_file(&zip);
@@ -443,26 +449,48 @@ fn download(url: &str, to: &Path, progress: &mut dyn FnMut(Step)) -> Result<(), 
             Err(e) => return Err(download_failed(url, &e.to_string())),
         }
     };
-    // curl's word is not enough: with `--retry`, macOS 27.3.1's curl
-    // (8.14.1) reports a `file://` address it could not open, writes
-    // nothing, and still exits 0. A download that left no file failed.
-    if !status.success() || !to.is_file() {
-        let mut err = String::new();
-        if let Some(mut s) = child.stderr.take() {
-            let _ = s.read_to_string(&mut err);
-        }
-        let err = err.trim();
+    let mut err = String::new();
+    if let Some(mut s) = child.stderr.take() {
+        let _ = s.read_to_string(&mut err);
+    }
+    let err = err.trim();
+    if !status.success() {
         return Err(download_failed(
             url,
             if err.is_empty() { "curl failed" } else { err },
         ));
     }
-    let got = std::fs::metadata(to).map_or(0, |m| m.len());
+    // curl's word is not enough: with `--retry`, macOS 27.3.1's curl
+    // (8.14.1) reports a `file://` address it could not open, writes
+    // nothing, and still exits 0. What it left is what counts.
+    let got = arrived(to, total).map_err(|why| {
+        let why = if err.is_empty() {
+            why
+        } else {
+            format!("{why}; curl said: {err}")
+        };
+        download_failed(url, &why)
+    })?;
     progress(Step::Downloading {
         got,
         total: Some(got),
     });
     Ok(())
+}
+
+/// The size of what a download left at `to`, or why that is not a whole
+/// download: no file, an empty one, or fewer bytes than the `total` the
+/// address said it has.
+fn arrived(to: &Path, total: Option<u64>) -> Result<u64, String> {
+    let got = match std::fs::metadata(to) {
+        Ok(m) if m.is_file() => m.len(),
+        _ => return Err("nothing was downloaded".into()),
+    };
+    match total {
+        _ if got == 0 => Err("what was downloaded is empty".into()),
+        Some(total) if got < total => Err(format!("only {got} of {total} bytes came")),
+        _ => Ok(got),
+    }
 }
 
 fn fetch_text(url: &str) -> Result<String, String> {
@@ -838,6 +866,45 @@ mod tests {
             .expect_err("missing");
         assert!(e.contains(&url) && e.contains(URL_ENV), "{e}");
         assert_eq!(i.check(&i.dest), State::Ready(want()));
+
+        // So does an archive that is there and empty, and one whose
+        // checksum is not there: whatever this system's curl makes of
+        // either, nothing is installed and the message names the address.
+        let empty = t.0.join("empty.zip");
+        std::fs::write(&empty, "").expect("empty");
+        let url = format!("file://{}", empty.display());
+        let e = i
+            .install(&Source::Download(url.clone()), &mut |_| {})
+            .expect_err("empty");
+        assert!(e.contains(&url) && e.contains(URL_ENV), "{e}");
+        let alone = t.0.join("alone.zip");
+        std::fs::write(&alone, "not an archive").expect("alone");
+        let url = format!("file://{}", alone.display());
+        let e = i
+            .install(&Source::Download(url.clone()), &mut |_| {})
+            .expect_err("no checksum");
+        assert!(
+            e.contains(&format!("{url}.sha256")) && e.contains(URL_ENV),
+            "{e}"
+        );
+        assert_eq!(i.check(&i.dest), State::Ready(want()));
+    }
+
+    #[test]
+    fn what_a_download_left_is_whole_only_with_every_byte_the_address_stated() {
+        let t = Temp::new("arrived");
+        let to = t.0.join("got");
+        // curl may say it succeeded and leave no file, or an empty one.
+        assert!(arrived(&to, None).is_err());
+        assert!(arrived(&to, Some(10)).is_err());
+        std::fs::write(&to, "").expect("empty");
+        assert!(arrived(&to, None).is_err());
+        std::fs::write(&to, "12345").expect("short");
+        let e = arrived(&to, Some(10)).expect_err("short");
+        assert!(e.contains("5 of 10"), "{e}");
+        assert_eq!(arrived(&to, Some(5)), Ok(5));
+        // With no stated length, what came is all there is to go by.
+        assert_eq!(arrived(&to, None), Ok(5));
     }
 
     #[test]
